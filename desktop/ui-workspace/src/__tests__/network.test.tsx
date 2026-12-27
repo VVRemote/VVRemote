@@ -25,7 +25,7 @@ describe('Controller network routes', () => {
 
   it('saves UDP and web preferences independently, including LAN bypass', async () => {
     render(<ControllerNetworkCard />);
-    await screen.findByText(/串流跟随系统路由/);
+    await screen.findByText(/串流 跟随系统路由/);
     fireEvent.click(screen.getByText('网络设置'));
     const warm = screen.getByLabelText('P2P 连接预热');
     fireEvent.click(warm);
@@ -34,23 +34,24 @@ describe('Controller network routes', () => {
     fireEvent.click(screen.getByText('保存'));
     expect(await screen.findByRole('alert')).toHaveTextContent('代理 IP 地址');
     fireEvent.change(screen.getByLabelText('串流代理地址'), { target: { value: '127.0.0.1:7890' } });
-    fireEvent.change(screen.getByLabelText('内嵌网页'), { target: { value: 'http' } });
-    fireEvent.change(screen.getByLabelText('网页代理地址'), { target: { value: '[::1]:8123' } });
+    expect(screen.getByText('代理与网卡')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('应用代理'), { target: { value: 'http' } });
+    fireEvent.change(screen.getByLabelText('应用代理地址'), { target: { value: '[::1]:8123' } });
     fireEvent.click(screen.getByText('测试设置'));
     expect(await screen.findByRole('status')).toHaveTextContent('预览模式');
     fireEvent.click(screen.getByText('保存'));
     await screen.findByText('已保存');
-    expect(screen.getByText(/串流SOCKS5 转发/)).toHaveTextContent('内嵌网页HTTP 代理');
+    expect(screen.getByText(/串流 SOCKS5 转发/)).toHaveTextContent('应用代理 HTTP 代理');
     expect(screen.getByText(/右击托盘图标.*重启应用/)).toBeInTheDocument();
     fireEvent.click(screen.getByText('网络设置'));
     expect(screen.getByLabelText('串流代理地址')).toHaveValue('127.0.0.1:7890');
-    expect(screen.getByLabelText('网页代理地址')).toHaveValue('[::1]:8123');
+    expect(screen.getByLabelText('应用代理地址')).toHaveValue('[::1]:8123');
     expect(screen.getByLabelText('跳过局域网')).toHaveAttribute('aria-checked', 'true');
   });
 
   it('binds a physical adapter, excludes the virtual adapter and enables background warming only on request', async () => {
     render(<ControllerNetworkCard />);
-    await screen.findByText(/串流跟随系统路由/);
+    await screen.findByText(/串流 跟随系统路由/);
     fireEvent.click(screen.getByText('网络设置'));
     fireEvent.change(screen.getByLabelText('串流连接'), { target: { value: 'direct' } });
     expect(screen.getByLabelText('直连网卡')).toHaveValue('1');

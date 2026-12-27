@@ -74,6 +74,8 @@ export function NetworkDiagnosticsView() {
   const captureLabel = hostDiagnostics?.capture_backend || 'dxgi_duplication';
   const encoderOk = captureLabel !== 'offline' && (!isLiveTauri || Boolean(hostDiagnostics?.hw_encoder));
   const stunOk = Boolean(natDiagnostics && natDiagnostics.nat_tier_code > 0 && natDiagnostics.nat_tier_code <= 4);
+  const natStatus = natDiagnostics?.upnp_pcp_status || tr('diagnostics.checking');
+  const natDetails = [natDiagnostics?.nat_tier_label, natStatus].filter(Boolean).join('\n');
 
   return (
     <div className="flex flex-col gap-6">
@@ -362,12 +364,10 @@ export function NetworkDiagnosticsView() {
             )}
           </div>
 
-          <div className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex items-center justify-between gap-2">
+          <div title={natDetails} className="rounded-[6px] border border-vd-border/80 bg-vd-container p-3 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('diagnostics.nat')}</span>
-              <span className="block truncate text-xs text-vd-muted">
-                {natDiagnostics?.upnp_pcp_status ?? tr('diagnostics.checking')}
-              </span>
+              <span className="block truncate text-xs text-vd-muted">{natStatus}</span>
             </div>
             {stunOk ? (
               <CheckCircle2 className="h-5 w-5 shrink-0 text-vd-secondary" />

@@ -32,6 +32,7 @@
 #include "host_mesh_settings.h"
 #include "host_network_debug.h"
 #include "host_pairing_status.h"
+#include "host_client_records.h"
 #include "host_interaction.h"
 #include "src/easytier/easytier_runtime.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
@@ -199,16 +200,17 @@ namespace vibe::host_daemon {
 
     nlohmann::json get_status() override {
       std::lock_guard<std::mutex> lock(mtx_);
-      (void) sync_clients_from_runtime_locked();
+      if (sync_clients_from_runtime_locked()) save_persisted_state_locked();
       auto &coord = vibe::coordinator::VspHostCoordinator::instance();
       const auto snap = coord.status();
       const auto et_snap = vibe::easytier::EasyTierHostRuntime::instance().snapshot();
 
       std::string active_name;
       std::string active_transport;
-      uint64_t pin_status = 0;
+      uint64_t pin_status = 0, invitation_status = 0;
       if (auto rt = coord.current_runtime(); rt != nullptr) {
         pin_status = vibe_server_controller_pin_status(rt->raw_server_handle());
+        invitation_status = vibe_server_invitation_status(rt->raw_server_handle());
         const auto cli = rt->query_active_client_ed25519();
         if (cli.connected && !cli.ed25519_pubkey_hex.empty()) {
           active_name = ::vv::ui::remote_device() + cli.ed25519_pubkey_hex.substr(0, 8);
@@ -229,6 +231,7 @@ namespace vibe::host_daemon {
         {"host_enabled", host_enabled_},
         {"session_active_owner", session_network_owner_},
         {"pin_pairing", controller_pin_status(pin_status)},
+        {"invitation_pairing", controller_pin_status(invitation_status)},
         {"quic_running", snap.quic_running},
         {"quic_bound_port", snap.quic_bound_port},
         {"host_ed25519_pubkey_hex", !live_fp.empty() ? live_fp : persisted_host_ed25519_hex_},
@@ -305,9 +308,11 @@ namespace vibe::host_daemon {
 
     vibe::local_ipc::ArmedPairingTicket arm_pairing(
       bool high_entropy_qr,
-      const std::string &host_hint
+      const std::string &host_hint,
+      const std::string &device_name
     ) override {
       std::lock_guard<std::mutex> lock(mtx_);
+      if (sync_clients_from_runtime_locked()) save_persisted_state_locked();
       auto &coord = vibe::coordinator::VspHostCoordinator::instance();
       if (!coord.is_active() && host_enabled_) {
         apply_runtime_configuration_locked(true);
@@ -319,17 +324,17 @@ namespace vibe::host_daemon {
       const std::string lan_ip = HostOsBridge::detect_local_lan_ipv4();
       const auto effective_host = pairing_host(lan_ip, port, host_hint);
 
-      const std::string pin = random_pin6();
+      const std::string pin = high_entropy_qr ? std::string{} : random_pin6();
       std::string uri;
+      uint64_t invitation_id = 0;
       if (auto rt = coord.current_runtime(); rt != nullptr) {
         if (high_entropy_qr) {
           if (auto armed_uri = rt->arm_one_time_enrollment_uri(effective_host); armed_uri.has_value()) {
             uri = *armed_uri;
+            invitation_id = vibe_server_invitation_status(rt->raw_server_handle()) >> 8;
+            records_.invitation = {invitation_id, client_label(device_name)};
           }
         } else {
-          (void) rt->arm_enrollment_token(pin);
-        }
-        if (uri.empty()) {
           (void) rt->arm_enrollment_token(pin);
           uri = "vsp://pair?host=" + effective_host + "&fp=" + fp + "&token=" + pin;
         }
@@ -338,7 +343,8 @@ namespace vibe::host_daemon {
         .short_pin = pin,
         .enrollment_uri = uri,
         .host_ed25519_pubkey_hex = fp,
-        .ttl_seconds = 300U,
+        .ttl_seconds = uri.empty() ? 0U : 300U,
+        .invitation_id = invitation_id ? std::to_string(invitation_id) : std::string{},
       };
     }
 
@@ -368,7 +374,7 @@ namespace vibe::host_daemon {
           .display_name = ::vv::ui::authorized_device() + norm.substr(0, 8) + ")",
           .permissions_mask = clean_mask,
           .currently_connected = false,
-          .last_seen_unix_sec = unix_now_sec(),
+          .last_seen_unix_sec = 0,
         });
       }
       if (auto rt = vibe::coordinator::VspHostCoordinator::instance().current_runtime(); rt != nullptr) {
@@ -533,6 +539,13 @@ namespace vibe::host_daemon {
           {"data_uri", HostScreenCapturer::encode_preview_bmp_data_uri(frm, max_w, max_h)},
         };
       }
+      if (method == "host.rename_client") {
+        const auto key = to_lower_ascii(params.value("ed25519_pubkey_hex", std::string{}));
+        const auto name = client_label(params.value("device_name", std::string{}));
+        std::lock_guard<std::mutex> lock(mtx_);
+        return nlohmann::json{{"ok", is_hex64(key) && HostClientRecords::rename(
+            clients_, key, name, [&] { return save_persisted_state_locked(); })}};
+      }
       if (method == "host.submit_controller_pin") {
         std::string pin;
         for (const char ch : params.value("pin", std::string {})) if (ch >= '0' && ch <= '9') pin.push_back(ch);
@@ -541,8 +554,11 @@ namespace vibe::host_daemon {
         auto &coord = vibe::coordinator::VspHostCoordinator::instance();
         if (!coord.is_active() && host_enabled_) apply_runtime_configuration_locked(true);
         const auto rt = coord.current_runtime();
-        return controller_pin_result(rt && host_enabled_ && session_network_owner_
-            ? vibe_server_submit_controller_pin(rt->raw_server_handle(),pin.c_str()) : -1);
+        if (sync_clients_from_runtime_locked()) save_persisted_state_locked();
+        const auto result = rt && host_enabled_ && session_network_owner_
+            ? vibe_server_submit_controller_pin(rt->raw_server_handle(),pin.c_str()) : -1;
+        if (result > 0) records_.pin = {uint64_t(result), client_label(params.value("device_name", std::string{}))};
+        return controller_pin_result(result);
       }
       if (method == "host.get_clipboard") {
         return nlohmann::json {{"ok", true}, {"text", os_bridge_.read_clipboard_utf8()}};
@@ -680,7 +696,7 @@ namespace vibe::host_daemon {
                 .display_name = item.value("display_name", ::vv::ui::authorized_device() + fp.substr(0, 8) + ")"),
                 .permissions_mask = item.value("permissions_mask", VSP_PERM_ALL_DEFAULT) & VSP_PERM_ALL_DEFAULT,
                 .currently_connected = false,
-                .last_seen_unix_sec = item.value("last_seen_unix_sec", unix_now_sec()),
+                .last_seen_unix_sec = item.value("last_access_unix_sec", uint64_t{0}),
               });
             }
           }
@@ -703,7 +719,7 @@ namespace vibe::host_daemon {
       }
     }
 
-    void save_persisted_state_locked() {
+    bool save_persisted_state_locked() {
       try {
         nlohmann::json cli_arr = nlohmann::json::array();
         for (const auto &c : clients_) {
@@ -711,7 +727,7 @@ namespace vibe::host_daemon {
             {"ed25519_pubkey_hex", c.ed25519_pubkey_hex},
             {"display_name", c.display_name},
             {"permissions_mask", c.permissions_mask},
-            {"last_seen_unix_sec", c.last_seen_unix_sec},
+            {"last_access_unix_sec", c.last_seen_unix_sec},
           });
         }
         nlohmann::json app_arr = nlohmann::json::array();
@@ -739,15 +755,20 @@ namespace vibe::host_daemon {
         {
           std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
           ofs << root.dump(2);
+          ofs.close();
+          if (!ofs) return false;
         }
         std::error_code ec;
         std::filesystem::rename(tmp, state_file_, ec);
         if (ec) {
           std::filesystem::copy_file(tmp, state_file_, std::filesystem::copy_options::overwrite_existing, ec);
+          if (ec) return false;
           std::filesystem::remove(tmp, ec);
         }
         win_session::apply_shared_host_acl(state_file_);
+        return true;
       } catch (...) {
+        return false;
       }
     }
 
@@ -783,22 +804,7 @@ namespace vibe::host_daemon {
           const auto arr = nlohmann::json::parse(s);
           if (arr.is_array()) {
             for (const auto &entry : arr) {
-              const std::string fp = to_lower_ascii(entry.value("ed25519_pubkey_hex", std::string {}));
-              const uint32_t mask = entry.value("permissions_mask", VSP_PERM_ALL_DEFAULT) & VSP_PERM_ALL_DEFAULT;
-              if (!is_hex64(fp)) continue;
-              auto it = std::find_if(clients_.begin(), clients_.end(), [&](const auto &c) {
-                return to_lower_ascii(c.ed25519_pubkey_hex) == fp;
-              });
-              if (it == clients_.end()) {
-                clients_.push_back(vibe::local_ipc::PairedClientRecord {
-                  .ed25519_pubkey_hex = fp,
-                  .display_name = ::vv::ui::authorized_device() + fp.substr(0, 8) + ")",
-                  .permissions_mask = mask,
-                  .currently_connected = false,
-                  .last_seen_unix_sec = unix_now_sec(),
-                });
-                changed = true;
-              }
+              changed |= records_.merge(clients_, entry);
             }
           }
         } catch (...) {
@@ -807,11 +813,7 @@ namespace vibe::host_daemon {
       const auto active = rt->query_active_client_ed25519();
       const std::string active_fp = active.connected ? to_lower_ascii(active.ed25519_pubkey_hex) : std::string {};
       for (auto &c : clients_) {
-        const bool is_cur = !active_fp.empty() && to_lower_ascii(c.ed25519_pubkey_hex) == active_fp;
-        c.currently_connected = is_cur;
-        if (is_cur) {
-          c.last_seen_unix_sec = unix_now_sec();
-        }
+        c.currently_connected = !active_fp.empty() && c.ed25519_pubkey_hex == active_fp;
       }
       return changed;
     }
@@ -970,6 +972,7 @@ namespace vibe::host_daemon {
     std::function<void()> shutdown_cb_;
     nlohmann::json config_store_;
     std::vector<vibe::local_ipc::PairedClientRecord> clients_;
+    HostClientRecords records_;
     std::vector<vibe::local_ipc::HostAppEntry> apps_;
 
     std::atomic<uint32_t> stream_width_ {1920U};

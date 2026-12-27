@@ -44,7 +44,9 @@ export function ControllerNetworkCard() {
           <h2 className="flex flex-wrap items-center gap-2 font-display text-sm font-semibold">{tr('network.adapter')}{saved && <span role="status" className="inline-flex items-center gap-1 text-xs font-normal text-vd-secondary">
               <CheckCircle2 className="h-3.5 w-3.5" />{tr('network.saved')}</span>}
           </h2>
-          {snapshot && <p className="text-xs leading-5 text-vd-muted">{tr('network.stream')}{streamLabel(snapshot)} {tr('network.web')}{webLabels[snapshot.preferences.web.mode]} {tr('network.preconnect')}{snapshot.preferences.background_checks ? tr('network.enabled') : tr('network.disabled')}
+          {snapshot && <p className="text-xs leading-5 text-vd-muted">
+            {tr('network.routeSummary', streamLabel(snapshot), webLabels[snapshot.preferences.web.mode],
+              tr(snapshot.preferences.background_checks ? 'network.enabled' : 'network.disabled'))}
           </p>}
           {snapshot?.web_restart && <p className="text-xs text-vd-tertiary">{tr('network.restartHint')}</p>}
           {error && <p role="alert" className="text-xs text-vd-error">{error}</p>}

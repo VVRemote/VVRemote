@@ -216,14 +216,10 @@ impl VibeQuicServer {
             true,
         );
 
-        let fec_pct = fec_pct_override
-            .unwrap_or_else(|| self.state.latest_abr.read().unwrap().recommended_fec_pct);
-        // Sparse-loss protection uses one shard. Do not double small
-        // cursor-sized payloads. Explicit parity minima are still honored.
-        let fec_pct = if fec_pct == 1 && min_parity_shards == 0
-            && raw_slices.iter().map(|s| s.len()).sum::<usize>() < 16 * 1024 {
-            0
-        } else { fec_pct };
+        let (fec_pct, min_parity_shards) = self.state.video_fec(
+            track_id == 0 && base_flags & VIDEO_FLAG_KEYFRAME == 0,
+            fec_pct_override, min_parity_shards, raw_slices,
+        );
         let epoch = self.state.media_epoch.load(Ordering::Relaxed);
         let probe_opt = if self.is_wire_observability_enabled() {
             let interval = self
@@ -277,6 +273,9 @@ impl VibeQuicServer {
             self.state.primary_anchor_admitted(&client, frame_id);
         }
         if !stats.used_uni_stream {
+            if track_id == 0 && stats.total_wire_bytes > 0 {
+                self.state.sample_video_path(&client.conn, Some(&client));
+            }
             if track_id == 0 && stats.total_wire_bytes > 0 && self.is_wire_observability_enabled() {
                 self.state.network_debug.note_datagram();
             }

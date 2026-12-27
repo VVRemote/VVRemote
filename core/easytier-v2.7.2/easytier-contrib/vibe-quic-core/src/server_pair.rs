@@ -24,6 +24,7 @@ use crate::protocol::{
     read_control_frame_raw, write_control_frame,
 };
 use crate::server::{PairingSecretMeta, VibeQuicServer, VibeServerState};
+use crate::host_pin::Phase;
 
 pub const HIGH_ENTROPY_TOKEN_MIN_CHARS: usize = 32;
 pub const HIGH_ENTROPY_TOKEN_TTL: Duration = Duration::from_secs(300);
@@ -69,6 +70,7 @@ impl VibeQuicServer {
 
     pub fn revoke_ed25519_pubkey(&self, pubkey: &[u8; 32]) {
         self.state.authorized_ed25519.remove(pubkey);
+        self.state.device_activity.remove(pubkey);
         self.release_revoked_client_inputs(pubkey);
         self.end_revoked_stream(pubkey);
         self.state.hybrid_socket.remove_prflx_paired_secrets(pubkey);
@@ -170,6 +172,7 @@ impl VibeQuicServer {
 
     pub fn clear_authorized_ed25519_pubkeys(&self) {
         self.state.authorized_ed25519.clear();
+        self.state.device_activity.clear();
         if let Some(client) = self.state.active_connection.read().unwrap().as_ref() {
             client.media_session_id.store(0, Ordering::Release);
         }
@@ -182,11 +185,7 @@ impl VibeQuicServer {
 
     fn refresh_prflx_pairing_window(&self) {
         let has_pin = self.state.active_pin.read().is_ok_and(|g| g.is_some());
-        let has_tok = self
-            .state
-            .active_enrollment_token
-            .read()
-            .is_ok_and(|g| g.is_some());
+        let has_tok = self.state.invitation.read().is_ok_and(|slot| slot.active());
         self.state
             .hybrid_socket
             .set_prflx_pairing_window_open(has_pin || has_tok);
@@ -213,19 +212,13 @@ impl VibeQuicServer {
                 if let Ok(mut g) = self.state.active_pin.write() {
                     *g = None;
                 }
-                if let Ok(mut g) = self.state.active_enrollment_token.write() {
-                    *g = None;
+                if let Ok(mut slot) = self.state.invitation.write() {
+                    *slot = Default::default();
                 }
             }
             Some(sec) if sec.len() >= HIGH_ENTROPY_TOKEN_MIN_CHARS => {
-                if let Ok(mut meta) = self.state.active_token_meta.lock() {
-                    *meta = PairingSecretMeta {
-                        armed_at: Instant::now(),
-                        last_failed_at: None,
-                    };
-                }
-                if let Ok(mut g) = self.state.active_enrollment_token.write() {
-                    *g = Some(sec);
+                if let Ok(mut slot) = self.state.invitation.write() {
+                    slot.arm(sec);
                 }
             }
             Some(short_pin) => {
@@ -244,13 +237,13 @@ impl VibeQuicServer {
         self.refresh_prflx_pairing_window();
     }
 
-    /// Deterministic test/admin helper backdating `active_pin_meta` & `active_token_meta` by `age`.
+    /// Deterministic test/admin helper backdating both pairing windows by `age`.
     pub fn backdate_active_pin_armed_at(&self, age: Duration) {
         if let Ok(mut meta) = self.state.active_pin_meta.lock() {
             meta.armed_at = Instant::now().checked_sub(age).unwrap_or(meta.armed_at);
         }
-        if let Ok(mut meta) = self.state.active_token_meta.lock() {
-            meta.armed_at = Instant::now().checked_sub(age).unwrap_or(meta.armed_at);
+        if let Ok(mut slot) = self.state.invitation.write() {
+            slot.meta.armed_at = Instant::now().checked_sub(age).unwrap_or(slot.meta.armed_at);
         }
     }
 
@@ -375,39 +368,18 @@ impl VibeQuicServer {
         let _flight_guard = exchange;
 
         let from_workbench = submitted.is_some();
-        let selected_secret: Option<(String, bool)> = if let Some(pin) = submitted {
-            Some((pin, false))
+        let invitation = || state.invitation.read().unwrap().selected();
+        let selected_secret = if let Some(pin) = submitted {
+            Some((pin, 0))
         } else if req.use_enrollment_token {
-            state
-                .active_enrollment_token
-                .read()
-                .unwrap()
-                .clone()
-                .map(|t| (t, true))
-                .or_else(|| {
-                    read_fresh_short_pin(&state).map(|p| {
-                        let is_high = p.len() >= HIGH_ENTROPY_TOKEN_MIN_CHARS;
-                        (p, is_high)
-                    })
-                })
+            invitation().or_else(|| read_fresh_short_pin(&state).map(|pin| (pin, 0)))
         } else {
             read_fresh_short_pin(&state)
-                .map(|p| (p, false))
-                .or_else(|| {
-                    if req.wait_for_host_pin {
-                        None
-                    } else {
-                        state
-                            .active_enrollment_token
-                            .read()
-                            .unwrap()
-                            .clone()
-                            .map(|t| (t, true))
-                    }
-                })
+                .map(|pin| (pin, 0))
+                .or_else(|| if req.wait_for_host_pin { None } else { invitation() })
         };
 
-        let Some((pin, used_token_slot)) = selected_secret else {
+        let Some((pin, invitation_id)) = selected_secret else {
             let fail_resp = PairComplete {
                 paired: false,
                 server_mac: Vec::new(),
@@ -422,21 +394,22 @@ impl VibeQuicServer {
             return Err("token not armed".to_string());
         };
 
-        let is_high_entropy_token = used_token_slot || pin.len() >= HIGH_ENTROPY_TOKEN_MIN_CHARS;
+        let is_high_entropy_token = invitation_id != 0;
         if is_high_entropy_token {
             let (expired, in_cooldown) = {
-                let meta = state.active_token_meta.lock().unwrap();
+                let slot = state.invitation.read().unwrap();
                 (
-                    meta.armed_at.elapsed() >= HIGH_ENTROPY_TOKEN_TTL,
-                    meta.last_failed_at
+                    !slot.matches(invitation_id) || !slot.active(),
+                    slot.meta.last_failed_at
                         .is_some_and(|t| t.elapsed() < HIGH_ENTROPY_FAILED_COOLDOWN),
                 )
             };
             if expired {
-                if let Ok(mut guard) = state.active_enrollment_token.write() {
-                    *guard = None;
+                let mut still_open = state.active_pin.read().is_ok_and(|g| g.is_some());
+                if let Ok(mut slot) = state.invitation.write() {
+                    slot.finish(invitation_id, Phase::Expired);
+                    still_open |= slot.active();
                 }
-                let still_open = state.active_pin.read().is_ok_and(|g| g.is_some());
                 state.hybrid_socket.set_prflx_pairing_window_open(still_open);
                 let fail_resp = PairComplete {
                     paired: false,
@@ -503,10 +476,7 @@ impl VibeQuicServer {
             && let Ok(mut guard) = state.active_pin.write()
         {
             *guard = None;
-            let still_open = state
-                .active_enrollment_token
-                .read()
-                .is_ok_and(|g| g.is_some());
+            let still_open = state.invitation.read().is_ok_and(|slot| slot.active());
             state.hybrid_socket.set_prflx_pairing_window_open(still_open);
         }
 
@@ -514,9 +484,10 @@ impl VibeQuicServer {
             server_pake.finish(&confirm.cpace_public_element, false)
         else {
             if is_high_entropy_token
-                && let Ok(mut meta) = state.active_token_meta.lock()
+                && let Ok(mut slot) = state.invitation.write()
+                && slot.matches(invitation_id)
             {
-                meta.last_failed_at = Some(Instant::now());
+                slot.meta.last_failed_at = Some(Instant::now());
             }
             let fail_resp = PairComplete {
                 paired: false,
@@ -530,9 +501,10 @@ impl VibeQuicServer {
 
         if !constant_time_eq_32(&confirm.client_mac, &expected_client_mac) {
             if is_high_entropy_token
-                && let Ok(mut meta) = state.active_token_meta.lock()
+                && let Ok(mut slot) = state.invitation.write()
+                && slot.matches(invitation_id)
             {
-                meta.last_failed_at = Some(Instant::now());
+                slot.meta.last_failed_at = Some(Instant::now());
             }
             let err_msg = if is_high_entropy_token {
                 "CPace PAKE verification failed (200 ms cooldown applied)".to_string()
@@ -549,18 +521,6 @@ impl VibeQuicServer {
             return Err("CPace PAKE verification failed".to_string());
         }
 
-        if is_high_entropy_token
-            && let Ok(mut guard) = state.active_enrollment_token.write()
-        {
-            *guard = None;
-        }
-        let still_open = state.active_pin.read().is_ok_and(|g| g.is_some())
-            || state
-                .active_enrollment_token
-                .read()
-                .is_ok_and(|g| g.is_some());
-        state.hybrid_socket.set_prflx_pairing_window_open(still_open);
-
         let perms = if req.requested_permissions == 0 {
             PERM_ALL_DEFAULT
         } else {
@@ -572,6 +532,14 @@ impl VibeQuicServer {
                 permissions_mask: perms,
             },
         );
+        let pairing_id = attempt.as_ref().map_or(invitation_id, |request| request.id());
+        state.device_activity.entry(client_ed25519).or_default().pairing_id = pairing_id;
+        if is_high_entropy_token {
+            state.invitation.write().unwrap().finish(invitation_id, Phase::Paired);
+        }
+        let still_open = state.active_pin.read().is_ok_and(|g| g.is_some())
+            || state.invitation.read().is_ok_and(|slot| slot.active());
+        state.hybrid_socket.set_prflx_pairing_window_open(still_open);
         state.hybrid_socket.register_prflx_paired_secret(
             client_ed25519,
             derive_exporter_pair_punch_secret(&ekm),

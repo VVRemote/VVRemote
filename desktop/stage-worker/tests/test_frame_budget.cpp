@@ -116,6 +116,51 @@ int main() {
     CHECK(policy.recheck_idle(options, true, false, t + 66s));
   }
   {
+    using Control = vibe::host_daemon::EncoderRateControl;
+    using Change = Control::Change;
+    CHECK(Control::reservoir(50'000'000, 60) == 6'250'000);
+    CHECK(Control::reservoir(4'000'000, 60) == 500'000);
+    CHECK(Control::reservoir(4'000'000, 60, true) == 320'000);
+    CHECK(Control::reservoir(250'000'000, 120) == 16'000'000);
+    for (auto backend : {"h264_amf", "hevc_amf", "av1_amf", "h264_nvenc", "hevc_nvenc",
+                         "av1_nvenc", "h264_qsv", "hevc_qsv", "av1_qsv"}) {
+      Control ctrl;
+      ctrl.opened(50'000, 0);
+      // Startup ramp, a tiny variation and a brief deep dip must not reset the codec.
+      for (unsigned i = 0; i < 400; i += 10)
+        CHECK(ctrl.decide(backend, 39'000 + i * 27, 50'000, 1000 * i) == Change::None);
+      CHECK(ctrl.decide(backend, 50'000, 50'000, 400'000) == Change::None);
+      CHECK(ctrl.decide(backend, 4'000, 50'000, 500'000) == Change::None);
+      CHECK(ctrl.decide(backend, 49'000, 50'000, 540'000) == Change::None);
+      CHECK(ctrl.decide(backend, 8'000, 50'000, 700'000) == Change::None);
+      const bool amf = std::string_view(backend).ends_with("_amf");
+      CHECK(ctrl.decide(backend, 4'000, 50'000, 800'000) == (amf ? Change::Reopen : Change::Update));
+      if (amf) ctrl.opened(4'000, 800'000);
+      else ctrl.updated(4'000, 800'000);
+      ctrl.observe(801'000, 800'000, true);
+      for (int n = 1; n <= 36; ++n) ctrl.observe(800'000 + n * 16'667, 8'300, false);
+      CHECK(ctrl.decide(backend, 4'000, 50'000, 1'410'000) == Change::None);
+      CHECK(ctrl.decide(backend, 50'000, 50'000, 1'420'000) == Change::None);
+      CHECK(ctrl.decide(backend, 50'000, 50'000, 1'650'000) == (amf ? Change::Reopen : Change::Update));
+      if (amf) continue;
+      // An ignored dynamic bitrate update must recover on the same backend.
+      ctrl.opened(50'000, 0);
+      ctrl.updated(4'000, 200'000);
+      for (int n = 1; n <= 36; ++n) ctrl.observe(200'000 + n * 16'667, 70'000, false);
+      CHECK(ctrl.decide(backend, 4'000, 50'000, 820'000) == Change::Reopen);
+      ctrl.failed(820'000);
+      CHECK(ctrl.decide(backend, 4'000, 50'000, 850'000) == Change::None);
+      CHECK(ctrl.decide(backend, 4'000, 50'000, 1'830'000) == Change::Reopen);
+      ctrl.opened(4'000, 1'840'000, true);
+      CHECK(ctrl.decide(backend, 50'000, 50'000, 2'000'000) == Change::None);
+      CHECK(ctrl.decide(backend, 50'000, 50'000, 2'600'000) == Change::Reopen);
+      ctrl.opened(50'000, 2'700'000);
+      ctrl.updated(10'000, 3'000'000);
+      ctrl.rejected_change();
+      CHECK(ctrl.decide(backend, 10'000, 50'000, 3'010'000) == Change::Reopen);
+    }
+  }
+  {
     using vibe::host_daemon::EncoderBitrate;
     EncoderBitrate rate;
     CHECK(!rate.matches(100000) && rate.for_limit(100000) == 100000);

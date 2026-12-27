@@ -369,6 +369,7 @@ impl VibeQuicServer {
                             client.experiments.begin(offer, &resp);
                             client.patches.start(if resp.desktop_patches { resp.session_id } else { 0 });
                             client.media_session_id.store(resp.session_id, Ordering::Release);
+                            state.note_device_access(client.pubkey);
                             crate::network_debug::HostDebug::begin(&state, conn, resp.session_id,
                                 duplex_debug, resp.wire_observability_active);
                         } else {

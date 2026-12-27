@@ -66,6 +66,8 @@ namespace vibe::host_daemon {
     uint32_t height = 0;
     uint32_t fps = 60;
     EncoderBitrate rate;
+    EncoderRateControl rate_control;
+    bool reopen_pending = false;
     bool prefer_hevc = false;
     uint32_t conversion_flags = 0;
     static int64_t rate_bits(uint32_t kbps,uint32_t flags) noexcept {
@@ -206,8 +208,8 @@ namespace vibe::host_daemon {
       // VBV is a bit reservoir, independent of the decoder frame queue.
       // One frame of VBV destroys fine text on IDRs at 144+ Hz.
       // Allow 83–125 ms of redistribution but never over 16 Mbit.
-      const auto reservoir = std::clamp((16 * bps) / safe_fps, bps / 12, bps / 8);
-      ctx->rc_buffer_size = static_cast<int>(std::min<int64_t>(reservoir, 16'000'000));
+      const bool constrained = rate.for_limit(kbps) < kbps / 2;
+      ctx->rc_buffer_size = EncoderRateControl::reservoir(bps, safe_fps, constrained);
       ctx->gop_size = safe_fps * 120;
       ctx->max_b_frames = 0;
       ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
@@ -242,8 +244,10 @@ namespace vibe::host_daemon {
           (void) av_opt_set(ctx->priv_data, "preanalysis", "0", 0);
           (void) av_opt_set(ctx->priv_data, "bf", "0", 0);
           (void) av_opt_set(ctx->priv_data, "rc", "vbr_latency", 0);
-          (void) av_opt_set_int(ctx->priv_data, "max_au_size",
-            std::min<int64_t>(bps * 16 / 100, 16'000'000), 0);
+          if (!av1) {
+            (void) av_opt_set_int(ctx->priv_data, "max_au_size",
+              std::min<int64_t>(bps * (constrained ? 8 : 16) / 100, 16'000'000), 0);
+          }
           if (av1) {
             (void) av_opt_set(ctx->priv_data, "align", "none", 0);
             (void) av_opt_set(ctx->priv_data, "header_insertion_mode", "gop", 0);
@@ -292,6 +296,8 @@ namespace vibe::host_daemon {
       height = static_cast<uint32_t>(ctx->height);
       fps = static_cast<uint32_t>(safe_fps);
       rate.opened(kbps);
+      rate_control.opened(rate.current(), now_steady_us(), reopen_pending && encoder_name == name);
+      reopen_pending = false;
       encoder_name = name;
       force_next_idr = true;
       next_pts = 0;
@@ -339,8 +345,8 @@ namespace vibe::host_daemon {
   bool HostVideoEncoder::refresh_due() const noexcept {
 #if defined(VIBE_HAS_FFMPEG)
     const auto *ctx = impl_->codec_ctx;
-    return ctx && ctx->gop_size > 0 && impl_->next_pts > 0 &&
-      impl_->next_pts % ctx->gop_size == 0;
+    return impl_->reopen_pending || (ctx && ctx->gop_size > 0 && impl_->next_pts > 0 &&
+      impl_->next_pts % ctx->gop_size == 0);
 #else
     return false;
 #endif
@@ -356,11 +362,7 @@ namespace vibe::host_daemon {
 #if defined(__APPLE__)
     if (impl_->apple) impl_->apple->set_bitrate(impl_->rate.current());
 #endif
-    if (impl_->codec_ctx != nullptr) {
-      const int64_t bps = Impl::rate_bits(impl_->rate.current(), impl_->conversion_flags);
-      impl_->codec_ctx->bit_rate = bps;
-      impl_->codec_ctx->rc_max_rate = bps;
-    }
+    // Apply on the encoder thread with a valid source in configure().
 #endif
   }
 
@@ -421,6 +423,32 @@ namespace vibe::host_daemon {
     if (matching_source && impl_->codec_ctx != nullptr && impl_->width == even_w && impl_->height == even_h &&
         impl_->fps == std::clamp(fps, 15U, 240U) && impl_->rate.matches(bitrate_kbps) &&
         impl_->prefer_hevc == prefer_hevc && impl_->negotiated_codec == negotiated_codec) {
+      const auto now = now_steady_us();
+      const auto target = impl_->rate.current();
+      const auto change = impl_->rate_control.decide(impl_->encoder_name, target, bitrate_kbps, now);
+      if (change != EncoderRateControl::Change::Reopen) impl_->reopen_pending = false;
+      if (change == EncoderRateControl::Change::Update) {
+        auto *ctx = impl_->codec_ctx;
+        const auto bps = Impl::rate_bits(target, impl_->conversion_flags);
+        ctx->bit_rate = ctx->rc_max_rate = bps;
+        ctx->rc_buffer_size = EncoderRateControl::reservoir(bps, impl_->fps, target < bitrate_kbps / 2);
+        ctx->rc_initial_buffer_occupancy = std::min(ctx->rc_buffer_size, ctx->rc_initial_buffer_occupancy);
+        impl_->rate_control.updated(target, now);
+      } else if (change == EncoderRateControl::Change::Reopen) {
+        // Announce the reset one tick in advance. Its setup must fit the
+        // recovery deadline and not lower the steady-state estimate.
+        if (!impl_->reopen_pending) {
+          impl_->reopen_pending = true;
+          return true;
+        }
+        // The original encoder and its references remain live until the
+        // replacement, including its D3D11 input surfaces, has opened.
+        const auto name = impl_->encoder_name;
+        if (!impl_->try_open_named_encoder(name.c_str(), even_w, even_h, fps, bitrate_kbps, source)) {
+          impl_->reopen_pending = false;
+          impl_->rate_control.failed(now);
+        }
+      }
       return true;
     }
 
@@ -574,7 +602,9 @@ namespace vibe::host_daemon {
       input->pict_type = AV_PICTURE_TYPE_NONE;
     }
 
-    if (avcodec_send_frame(impl_->codec_ctx, input) < 0) {
+    const int submitted = avcodec_send_frame(impl_->codec_ctx, input);
+    if (submitted < 0) {
+      if (submitted != AVERROR(EAGAIN)) impl_->rate_control.rejected_change();
       return false;
     }
     impl_->force_next_idr = false;
@@ -583,6 +613,7 @@ namespace vibe::host_daemon {
     while (true) {
       const int rc = avcodec_receive_packet(impl_->codec_ctx, impl_->pkt);
       if (rc < 0) {
+        if (rc != AVERROR(EAGAIN)) impl_->rate_control.rejected_change();
         break;
       }
       const bool key = (impl_->pkt->flags & AV_PKT_FLAG_KEY) != 0;
@@ -612,7 +643,9 @@ namespace vibe::host_daemon {
       av_packet_unref(impl_->pkt);
     }
 
-    out_au.encode_dur_us = static_cast<uint32_t>(std::max<uint64_t>(1U, now_steady_us() - t0));
+    const auto done = now_steady_us();
+    impl_->rate_control.observe(done, out_au.annex_b_bytes.size(), out_au.is_keyframe);
+    out_au.encode_dur_us = static_cast<uint32_t>(std::max<uint64_t>(1U, done - t0));
     return !out_au.annex_b_bytes.empty();
 #else
     return false;

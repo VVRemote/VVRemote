@@ -232,7 +232,7 @@ namespace vibe::local_ipc {
         return config_store_;
       }
 
-      ArmedPairingTicket arm_pairing(bool high_entropy_qr, const std::string &host_hint) override {
+      ArmedPairingTicket arm_pairing(bool high_entropy_qr, const std::string &host_hint, const std::string &) override {
         std::lock_guard<std::mutex> lock(mu_);
         auto &coord = coordinator::VspHostCoordinator::instance();
         std::string pubkey = coord.host_ed25519_pubkey_hex();
@@ -602,13 +602,15 @@ namespace vibe::local_ipc {
       if (method == kMethodArmPairing) {
         const auto ticket = backend_->arm_pairing(
           params.value("high_entropy_qr", true),
-          params.value("host_hint", std::string {})
+          params.value("host_hint", std::string {}),
+          params.value("device_name", std::string {})
         );
         return make_ok({
           {"short_pin", ticket.short_pin},
           {"enrollment_uri", ticket.enrollment_uri},
           {"host_ed25519_pubkey_hex", ticket.host_ed25519_pubkey_hex},
           {"ttl_seconds", ticket.ttl_seconds},
+          {"invitation_id", ticket.invitation_id},
         });
       }
       if (method == kMethodListClients) {

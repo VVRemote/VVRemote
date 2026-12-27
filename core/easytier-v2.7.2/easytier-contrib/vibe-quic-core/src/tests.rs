@@ -543,6 +543,7 @@ async fn test_unified_controller_wait_pin_and_simultaneous_qr_key_coexistence() 
     // Arm QR key on host FIRST; controller then initiates a waiting 6-digit PIN session (`wait:482915`)
     // and host confirms `482915` 120ms later — neither secret clobbers the other!
     let (_parsed_qr, qr_uri) = server.arm_one_time_enrollment_uri(None).unwrap();
+    let invitation = server.state.invitation.read().unwrap().status();
 
     let srv_clone = server.clone();
     tokio::spawn(async move {
@@ -560,6 +561,7 @@ async fn test_unified_controller_wait_pin_and_simultaneous_qr_key_coexistence() 
     .await
     .expect("Controller-generated 6-digit PIN must succeed once host enters PIN");
     assert_eq!(paired_by_pin, srv_id.ed25519_pubkey);
+    assert_eq!(server.state.invitation.read().unwrap().status(), invitation);
 
     // Meanwhile the armed QR / pairing key is STILL intact and valid for a QR client!
     let paired_by_qr = VibeQuicClient::pair_with_enrollment_uri(
@@ -571,6 +573,7 @@ async fn test_unified_controller_wait_pin_and_simultaneous_qr_key_coexistence() 
     .await
     .expect("Coexisting QR enrollment key must still succeed");
     assert_eq!(paired_by_qr, srv_id.ed25519_pubkey);
+    assert_eq!(server.state.invitation.read().unwrap().status() & 255, crate::host_pin::Phase::Paired as u64);
 
     server.shutdown();
 }

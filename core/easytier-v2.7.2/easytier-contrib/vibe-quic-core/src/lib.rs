@@ -107,6 +107,7 @@ pub mod tw_arrival_tracker;
 mod video_signal;
 mod pin_wait;
 mod host_pin;
+mod host_invitation;
 mod video_queue;
 pub mod playback;
 pub mod frame_diagnostics;

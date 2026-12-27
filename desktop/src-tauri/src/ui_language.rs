@@ -116,7 +116,7 @@ text!(random_hint, "临时端口偏置波束并发探测 + EasyTier Route A+ 兜
 text!(stun_timeout, "Tier-6 公网 STUN 未响应 (离线局域网环境或 UDP 受限)", "Tier 6 · Public STUN unavailable");
 text!(lan_available, "局域网直连可用；跨公网建议启用 EasyTier TCP/WSS 引导隧道", "LAN available. Try an EasyTier TCP or WSS server across networks.");
 text!(gateway_endpoint(wan_copy), "网关 PCPv2 / UPnP 已映射公网端点 {wan_copy}", "PCPv2 / UPnP endpoint {wan_copy}");
-text!(stun_endpoint(observed_wan), "STUN 实测公网反射地址 {observed_wan}（网关未分配静态端口映射）", "STUN public endpoint {observed_wan} (no static mapping)");
+text!(stun_endpoint(observed_wan), "STUN 公网反射地址 {observed_wan}（网关未分配静态端口映射）", "STUN public endpoint {observed_wan} (no static mapping)");
 text!(no_mapping, "未检测到公网映射（当前仅局域网 / 内网可达）", "No public mapping. Only local or private routes are available.");
 text!(nat_failed, "NAT 探测任务异常中断", "NAT check interrupted");
 text!(lan, "局域网直连", "LAN");
@@ -192,10 +192,10 @@ text!(desktop_capture, "桌面直连 (DXGI / X11 实时采集)", "Live desktop (
 text!(start_host, "本地被控服务尚未运行，请先启动被控服务", "Start the local host service first.");
 text!(window_peer(device), "VV远程 ({device})", "VV Remote ({device})");
 text!(save_failure(e), "无法保存控制端设置 {e}", "Could not save controller settings · {e}");
-text!(web_proxy_addr, "请填写有效的网页代理 IP 地址和端口", "Enter a valid IP address and port for the web proxy.");
-text!(web_proxy_invalid, "网页代理地址格式无效", "Invalid web proxy address.");
+text!(web_proxy_addr, "请填写有效的应用代理 IP 地址和端口", "Enter a valid IP address and port for the app proxy.");
+text!(web_proxy_invalid, "应用代理地址格式无效", "Invalid app proxy address.");
 text!(adapter_gone, "原直连网卡不可用，请重新选择", "The selected network adapter is unavailable. Choose another.");
-text!(proxy_unsupported, "此系统不支持应用单独关闭网页代理", "This system does not support disabling the web proxy for one app.");
+text!(proxy_unsupported, "此系统不支持单独为 VV远程 关闭代理", "This system does not support disabling the proxy for VV Remote alone.");
 text!(network_unavailable, "网络设置暂不可用", "Network settings are unavailable.");
 text!(network_location, "无法定位网络配置目录", "Could not find the network settings folder.");
 text!(network_directory(e), "无法创建配置目录，{e}", "Could not create the settings folder · {e}");
@@ -203,9 +203,9 @@ text!(network_save(e), "网络设置未保存，{e}", "Could not save network se
 text!(socks_forwarding, "SOCKS5 服务器已接受 UDP 转发请求", "SOCKS5 accepted UDP forwarding.");
 text!(adapter_bound, "已成功绑定所选网卡", "Connected using the selected adapter.");
 text!(default_route, "串流使用系统路由", "Streaming uses the system route.");
-text!(web_proxy_timeout, "连接网页代理超时", "Web proxy connection timed out.");
-text!(web_proxy_failed(e), "无法连接网页代理，{e}", "Could not connect to the web proxy · {e}");
-text!(web_proxy_open, "网页代理 TCP 端口可达", "The web proxy TCP port is reachable.");
+text!(web_proxy_timeout, "连接应用代理超时", "App proxy connection timed out.");
+text!(web_proxy_failed(e), "无法连接应用代理，{e}", "Could not connect to the app proxy · {e}");
+text!(web_proxy_open, "应用代理 TCP 端口可达", "The app proxy TCP port is reachable.");
 text!(mesh, "异地组网", "Mesh");
 text!(missing_device, "未找到已配对的设备", "Paired device not found.");
 text!(apps_timeout, "应用列表请求超时", "The app list request timed out.");

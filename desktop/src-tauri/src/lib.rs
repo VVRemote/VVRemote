@@ -268,6 +268,7 @@ pub fn run_desktop_daemon() {
             host_save_config,
             host_arm_pairing,
             host_submit_controller_pin,
+            host_rename_client,
             host_update_client_permissions,
             host_revoke_client,
             host_kick_active_session,

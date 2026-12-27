@@ -44,6 +44,19 @@ let hostPollGeneration = 0;
 let latestHostPoll = 0;
 let lastProbeKind: 'unchecked' | 'error' | 'time' = 'unchecked';
 
+function invitationResult(s: WorkbenchStore, host: WorkbenchStore['hostStatus']): Partial<WorkbenchStore> {
+  const ticket = s.pairingTicket;
+  const current = host?.invitation_pairing;
+  if (!host?.ipc_connected || !ticket?.invitation_id || current?.attempt_id !== ticket.invitation_id) return {};
+  if (current.state === 'expired') return { pairingTicket: null, invitationResult: 'expired' };
+  if (current.state !== 'paired') return {};
+  return {
+    pairingTicket: null,
+    invitationResult: 'paired',
+    pairingDeviceName: s.pairingDeviceName.trim() === ticket.armedName ? '' : s.pairingDeviceName,
+  };
+}
+
 function pruneCommittedDirtyPatch(
   dirty: Record<string, unknown>,
   saved: Record<string, unknown>,
@@ -85,6 +98,9 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   autostartStatus: null,
   hostAudioDriver: null,
   pairingTicket: null,
+  pairingDeviceName: '',
+  issuingInvitation: false,
+  invitationResult: null,
   uriReport: { valid_uris: [], stripped_loopback_or_synthetic: [], rejected_entries: [] },
   streamPreset: { ...DEFAULT_STREAM_PRESET },
   devicePresets: {},
@@ -252,6 +268,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
         controllerReady: true,
         ipcEndpoint: data.ipc_endpoint,
         hostStatus: data.host_status,
+        ...invitationResult(s, data.host_status),
         hostDiagnostics: data.host_diagnostics ?? null,
         hostConfig: data.host_config,
         dirtyConfigPatch: nextDirty,
@@ -289,16 +306,13 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       set((s) => {
         const nextClients = snap.paired_clients ?? s.pairedClients;
         const nextHost = snap.host_status ?? s.hostStatus;
-        const newlyPairedOrConnected =
-          nextClients.length > s.pairedClients.length ||
-          Boolean(!s.hostStatus?.client_connected && nextHost?.client_connected);
         const stagePatch = snap.stage_status ? stageResult(snap.stage_status, s.fleet) : {};
         return {
           hostStatus: nextHost,
           pairedClients: nextClients,
           hostDiagnostics: snap.host_diagnostics ?? s.hostDiagnostics,
           telemetry: snap.telemetry ?? s.telemetry,
-          pairingTicket: newlyPairedOrConnected ? null : s.pairingTicket,
+          ...invitationResult(s, nextHost),
           ...stagePatch,
         };
       });

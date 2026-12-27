@@ -7,7 +7,7 @@ use tokio::sync::oneshot;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u8)]
-enum Phase {
+pub(crate) enum Phase {
     #[default]
     Idle,
     Waiting,
@@ -33,20 +33,24 @@ pub(crate) struct Attempt<'a> {
     id: u64,
 }
 
+pub(crate) fn next_attempt_id() -> u64 {
+    static SEQ: LazyLock<AtomicU64> = LazyLock::new(|| {
+        let micros = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros() as u64;
+        AtomicU64::new(micros.max(1))
+    });
+    SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
 impl HostPin {
     pub(crate) fn begin(&self) -> Result<(Attempt<'_>, oneshot::Receiver<String>), String> {
-        static SEQ: LazyLock<AtomicU64> = LazyLock::new(|| {
-            let micros = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_micros() as u64;
-            AtomicU64::new(micros.max(1))
-        });
         let mut slot = self.0.lock().map_err(|_| "PIN status unavailable")?;
         if matches!(slot.phase, Phase::Waiting | Phase::Verifying) {
             return Err("another pairing in progress".into());
         }
-        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let id = next_attempt_id();
         let (send, recv) = oneshot::channel();
         *slot = Status {
             id,
@@ -80,6 +84,10 @@ impl HostPin {
 }
 
 impl Attempt<'_> {
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
     fn set(&self, phase: Phase) {
         if let Ok(mut slot) = self.host.0.lock()
             && slot.id == self.id

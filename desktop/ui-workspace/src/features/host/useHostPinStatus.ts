@@ -48,6 +48,7 @@ export function useHostPinStatus() {
   const finish = useCallback((id: Message) => {
     active.current = null;
     setPending(null);
+    if (id === 'pair.paired') useWorkbenchStore.setState({ pairingDeviceName: '' });
     if (id !== 'pair.pinNotWaiting') setInput('');
     setNotice({ id, isError: id !== 'pair.paired' });
   }, []);

@@ -179,6 +179,7 @@ pub(crate) async fn serve_bi_stream_after_header(
         return send_file_msg(tx, &err_msg(ERR_CODE_PERMISSION, "file transfer permission denied")).await;
     }
     let req = recv_file_msg(rx).await?;
+    state.note_device_access(peer);
     match req.action {
         ACTION_LIST_DIR_REQ => {
             let hub = state.file_hub.clone();

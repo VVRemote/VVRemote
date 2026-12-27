@@ -132,6 +132,7 @@ export function normalizeControllerPin(value: string): string | null {
 
 export interface HostStatusSnapshot {
   pin_pairing?: HostPinPairing;
+  invitation_pairing?: HostPinPairing;
   ipc_connected: boolean;
   os_family?: string;
   host_enabled: boolean;
@@ -173,6 +174,8 @@ export interface HostAppEntry {
 
 export interface ArmedPairingTicket {
   expiresAt?: number;
+  invitation_id?: string;
+  armedName?: string;
   short_pin: string;
   enrollment_uri: string;
   host_ed25519_pubkey_hex: string;

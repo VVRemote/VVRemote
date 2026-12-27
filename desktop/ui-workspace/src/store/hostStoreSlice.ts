@@ -25,6 +25,7 @@ export type HostActionsSlice = Pick<
   | 'commitScopedConfigPatch'
   | 'armCpacePairing'
   | 'submitControllerPin'
+  | 'renameClient'
   | 'updateClientPermissions'
   | 'revokePairedClient'
   | 'kickActiveRemoteClient'
@@ -122,6 +123,9 @@ export const createHostActionsSlice: StateCreator<
 
   armCpacePairing: async (highEntropyQr = true) => {
     const st = get();
+    if (st.issuingInvitation) return;
+    const deviceName = st.pairingDeviceName.trim();
+    set({ issuingInvitation: true, invitationResult: null, pairingTicket: null });
     const port = st.hostStatus?.quic_bound_port || 47999;
     // On Windows the host resolves its current interface when arming a
     // ticket. A cached diagnostics address may predate a network change.
@@ -130,13 +134,20 @@ export const createHostActionsSlice: StateCreator<
       lanIp && lanIp !== '127.0.0.1'
         ? `${lanIp}:${port}`
         : st.hostStatus?.mapped_wan_endpoint || '';
-    const ticket = await invokeDesktopCommand<ArmedPairingTicket>('host_arm_pairing', {
-      highEntropyQr,
-      high_entropy_qr: highEntropyQr,
-      hostHint,
-      host_hint: hostHint,
-    });
-    set({ pairingTicket: { ...ticket, expiresAt: Date.now() + ticket.ttl_seconds * 1000 } });
+    try {
+      const ticket = await invokeDesktopCommand<ArmedPairingTicket>('host_arm_pairing', {
+        highEntropyQr, high_entropy_qr: highEntropyQr, hostHint, host_hint: hostHint, deviceName,
+      });
+      if (!ticket.enrollment_uri || !ticket.ttl_seconds) {
+        set({ invitationResult: 'error' });
+        return;
+      }
+      set({ pairingTicket: { ...ticket, armedName: deviceName, expiresAt: Date.now() + ticket.ttl_seconds * 1000 } });
+    } catch {
+      set({ invitationResult: 'error' });
+    } finally {
+      set({ issuingInvitation: false });
+    }
   },
 
   submitControllerPin: async (pin) => {
@@ -146,10 +157,27 @@ export const createHostActionsSlice: StateCreator<
     }
     const res = await invokeDesktopCommand<HostPinSubmitResult>(
       'host_submit_controller_pin',
-      { pin: cleaned },
+      { pin: cleaned, deviceName: get().pairingDeviceName.trim() },
     );
     if (res.ok) void get().pollHostRuntimeState();
     return res;
+  },
+
+  renameClient: async (ed25519Hex, name) => {
+    const deviceName = name.trim();
+    if (!deviceName || deviceName.length > 64) return false;
+    try {
+      const response = await invokeDesktopCommand<{ ok: boolean }>('host_rename_client', {
+        ed25519PubkeyHex: ed25519Hex, ed25519_pubkey_hex: ed25519Hex, deviceName,
+      });
+      if (!response.ok) return false;
+      set((s) => ({
+        pairedClients: s.pairedClients.map(c =>
+          c.ed25519_pubkey_hex === ed25519Hex ? { ...c, display_name: deviceName } : c),
+      }));
+      void get().pollHostRuntimeState();
+      return true;
+    } catch { return false; }
   },
 
   updateClientPermissions: async (ed25519Hex, rawMask) => {

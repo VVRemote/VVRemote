@@ -56,6 +56,7 @@ pub struct VibeGccController {
     migration_path_validated: bool,
     fast_queue_drain_active: bool,
     receiver: crate::receiver_pressure::ReceiverPressure,
+    recovery_window: crate::media_recovery::RecoveryWindow,
     baseline_fec_pct: u8,
     current_fec_pct: u8,
     pub ltr_tracker: LtrSlotTracker,
@@ -71,6 +72,7 @@ pub struct VibeGccController {
     last_quic_sent_pkts: u64,
     last_quic_lost_pkts: u64,
     last_quic_congestion_events: u64,
+    last_quic_sample_us: u64,
 }
 
 impl VibeGccController {
@@ -105,6 +107,7 @@ impl VibeGccController {
             migration_path_validated: true,
             fast_queue_drain_active: false,
             receiver: Default::default(),
+            recovery_window: Default::default(),
             baseline_fec_pct: base_fec,
             current_fec_pct: base_fec,
             ltr_tracker: LtrSlotTracker::new(),
@@ -120,6 +123,7 @@ impl VibeGccController {
             last_quic_sent_pkts: 0,
             last_quic_lost_pkts: 0,
             last_quic_congestion_events: 0,
+            last_quic_sample_us: 0,
         }
     }
     #[inline]
@@ -196,6 +200,7 @@ impl VibeGccController {
     }
     pub fn on_path_changed(&mut self, relay_cap_kbps: Option<u32>) {
         self.receiver = Default::default();
+        self.recovery_window = Default::default();
         self.recovering_direct = self.relay_cap_kbps.is_some() && relay_cap_kbps.is_none();
         let saved_pre = self.current_bitrate_kbps;
         self.smoothed_loss_ratio = 0.0;
@@ -203,6 +208,7 @@ impl VibeGccController {
         self.detector.reset_for_path_change();
         self.min_quic_rtt_us = None;
         self.quic_stats_baseline_primed = false;
+        self.last_quic_sample_us = 0;
         self.last_dgram_loss_fb_us = None;
         self.last_inflection_kbps = None;
         self.fast_queue_drain_active = false;
@@ -275,15 +281,23 @@ impl VibeGccController {
                 || (self.state == BandwidthUsageState::Overusing
                     && self.detector.smoothed_delay_ms
                         >= VspScreamPacingPolicy::STANDING_QUEUE_SPIKE_MS));
+        let mut fec = self.current_fec_pct;
+        if !self.desktop_idle {
+            if self.state != BandwidthUsageState::Overusing {
+                fec = fec.max(self.receiver.fec(now));
+            }
+            if bitrate_kbps < eff_ceiling / 2 {
+                let latest = self.last_quic_sample_us.max(self.last_dgram_loss_fb_us.unwrap_or(0));
+                fec = fec.max(self.recovery_window.protection(latest));
+            }
+        }
         VibeAbrDecision {
             state: self.state,
             target_max_bitrate_kbps: eff_ceiling,
             min_floor_bitrate_kbps: self.effective_floor_kbps(),
             recommended_encoder_bitrate_kbps: bitrate_kbps,
             single_frame_vbv_bytes: frame_bytes.max(8_000),
-            recommended_fec_pct: if self.desktop_idle || self.state == BandwidthUsageState::Overusing {
-                self.current_fec_pct
-            } else { self.current_fec_pct.max(self.receiver.fec(now)) },
+            recommended_fec_pct: fec,
             recovery_action,
             next_ltr_mark_slot: self.ltr_tracker.choose_next_writable_slot(),
             trendline_slope: self.detector.prev_trend,
@@ -357,6 +371,10 @@ impl VibeGccController {
         }
 
         let rtt_inflated = clean_rtt > min_rtt.saturating_mul(145) / 100 + 10_000;
+        self.last_quic_sample_us = now_us;
+        if !self.desktop_idle && (delta_lost > 0 || delta_ce > 0 || rtt_inflated) {
+            self.recovery_window.observe(now_us, self.smoothed_loss_ratio, rtt_inflated);
+        }
         let elapsed = self.last_rate_update_us.map_or(u64::MAX, |t| now_us.saturating_sub(t));
         if !self.desktop_idle {
             let has_loss_and_overuse = (delta_lost > 0 || self.smoothed_loss_ratio > 0.02)
@@ -394,7 +412,8 @@ impl VibeGccController {
                 if delta_sent >= 4 && delta_lost == 0 && elapsed >= 40_000 && !self.awaiting_post_migration_fb {
                     self.fast_queue_drain_active = false;
                     self.state = BandwidthUsageState::Normal;
-                    if self.migration_path_validated && !recent_dgram_loss_fb && self.smoothed_loss_ratio < 0.002 {
+                    if self.migration_path_validated && !recent_dgram_loss_fb && self.smoothed_loss_ratio < 0.002
+                        && self.recovery_window.can_probe(now_us, elapsed) {
                         self.current_bitrate_kbps = (self.current_bitrate_kbps * 1.045 + 250.0).min(ceiling);
                     }
                     self.last_rate_update_us = Some(now_us);
@@ -463,6 +482,9 @@ impl VibeGccController {
         } else {
             0.0
         };
+        if !self.desktop_idle && total_pkts >= 32 && fb.lost_packets_window > 0 {
+            self.recovery_window.observe(host_us, inst_loss, false);
+        }
         self.smoothed_loss_ratio = if inst_loss == 0.0 && self.smoothed_loss_ratio < 0.003 {
             0.0
         } else {
@@ -567,7 +589,7 @@ impl VibeGccController {
                             .last_rate_update_us
                             .map(|prev| now_us.saturating_sub(prev))
                             .unwrap_or(50_000);
-                        if elapsed_us >= 40_000 && self.current_bitrate_kbps < ceiling {
+                        if self.recovery_window.can_probe(now_us, elapsed_us) && self.current_bitrate_kbps < ceiling {
                             let next = if self.handover_recover_steps > 0
                                 && let Some(target_pre) = self.pre_handover_kbps
                                 && self.current_bitrate_kbps + 500.0 < target_pre.min(ceiling)

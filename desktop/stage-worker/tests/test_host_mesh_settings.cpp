@@ -1,6 +1,7 @@
 #include "host_mesh_settings.h"
 #include "host_lan_selection.h"
 #include "host_pairing_status.h"
+#include "host_client_records.h"
 #include "src/easytier/peer_pipe_config_ast.h"
 
 namespace {
@@ -39,6 +40,26 @@ int main() {
   using namespace vibe::host_daemon;
   using nlohmann::json;
   const uint64_t attempt = 100000000000001ULL;
+  {
+    HostClientRecords records;
+    AuthorizedDevices clients;
+    const std::string key(64, 'a');
+    records.invitation = {attempt, client_label("  tablet  ")};
+    records.pin = {attempt + 1, "phone"};
+    json row{{"ed25519_pubkey_hex",key},{"permissions_mask",3},{"pairing_id",attempt}};
+    if (!records.merge(clients,row) || clients[0].display_name != "tablet" ||
+        clients[0].last_seen_unix_sec || clients[0].permissions_mask != 3) return 101;
+    if (records.merge(clients,row) || !records.pin.id) return 102;
+    if (records.rename(clients,key,"lost",[]{return false;}) || clients[0].display_name!="tablet") return 103;
+    if (!records.rename(clients,key,"Desk",[]{return true;}) || records.merge(clients,row)) return 104;
+    row["last_access_unix_sec"]=1234;
+    if (!records.merge(clients,row) || clients[0].last_seen_unix_sec!=1234 ||
+        clients[0].display_name!="Desk" || records.merge(clients,row)) return 105;
+    row["pairing_id"]=attempt+1;
+    if (!records.merge(clients,row) || clients.size()!=1 || clients[0].display_name!="phone") return 106;
+    if (records.rename(clients,std::string(64,'b'),"other",[]{return true;}) ||
+        !client_label(" \t ").empty() || !client_label("invalid\nname").empty()) return 107;
+  }
   if (controller_pin_status(0)["state"] != "idle" ||
       controller_pin_status((attempt<<8)|1)["state"] != "waiting" ||
       controller_pin_status((attempt<<8)|2)["state"] != "verifying" ||

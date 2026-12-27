@@ -29,6 +29,7 @@ export function HostCenterView() {
   const {
     hostStatus, hostDiagnostics, hostConfig, autostartStatus,
     pairingTicket, localPreviewDataUri, ensureLocalHostDaemon,
+    pairingDeviceName, invitationResult, issuingInvitation,
     toggleAutostart, captureLocalHostPreview, toggleHostMasterSwitch, armCpacePairing,
     kickActiveRemoteClient, togglePauseRemoteInput, togglePrivacyCurtain,
     recoverVirtualDisplay,
@@ -95,6 +96,7 @@ export function HostCenterView() {
   }, [invitation]);
   useEffect(() => { if (!mesh) setShareMesh(false); }, [!!mesh]);
   useEffect(() => { setCopiedKey(false); }, [invitation]);
+  useEffect(() => { if (invitationResult === 'paired') setShareMesh(false); }, [invitationResult]);
 
   const port = hostStatus?.quic_bound_port ?? 47999;
   const lanIp = hostDiagnostics?.lan_ip && hostDiagnostics.lan_ip !== '127.0.0.1'
@@ -193,10 +195,18 @@ export function HostCenterView() {
                 <QrCode className="h-4 w-4 text-vd-primary" />
                 <h3 className="font-display text-sm font-semibold text-vd-fg">{tr('host.pair')}</h3>
               </div>
-              <Button variant="primary" size="sm" onClick={() => void armCpacePairing(true)}>
-                <QrCode className="h-3.5 w-3.5" />{tr('host.refreshQR')}</Button>
+              <Button variant="primary" size="sm" disabled={issuingInvitation} onClick={() => void armCpacePairing(true)}>
+                <QrCode className="h-3.5 w-3.5" />{tr(pairingTicket ? 'host.refreshQR' : 'host.generateQR')}</Button>
             </div>
 
+            <label className="flex flex-wrap items-center gap-2 text-xs text-vd-fg">
+              <span>{tr('access.deviceName')}</span>
+              <Input value={pairingDeviceName} maxLength={64} autoComplete="off" disabled={submitting || issuingInvitation}
+                onChange={e => useWorkbenchStore.setState({ pairingDeviceName: e.target.value, invitationResult: null })}
+                className="flex-1 min-w-[150px] text-sm" placeholder={tr('access.nameOptional')} />
+            </label>
+            {pairingTicket && (pairingTicket.armedName ?? '') !== pairingDeviceName.trim() &&
+              <p className="text-xs text-vd-muted">{tr('access.refreshForName')}</p>}
             {mesh && (
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
@@ -251,8 +261,16 @@ export function HostCenterView() {
               </div>
             ) : (
               <div className="rounded-[6px] border border-dashed border-vd-border bg-vd-lowest p-4 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-vd-muted">{tr('host.generatePair')}</span>
-                <Button variant="secondary" size="sm" onClick={() => void armCpacePairing(true)}>{tr('host.generateQR')}</Button>
+                {invitationResult === 'paired' ? (
+                  <span role="status" className="flex items-center gap-2 text-sm font-medium text-vd-secondary">
+                    <Check className="h-4 w-4" />{tr('pair.paired')}
+                  </span>
+                ) : (
+                  <span role="status" className="text-xs text-vd-muted">
+                    {issuingInvitation ? tr('host.generatingQR') : invitationResult === 'expired'
+                      ? tr('host.expired') : invitationResult === 'error' ? tr('host.qrFailed') : tr('host.generatePair')}
+                  </span>
+                )}
               </div>
             )}
 

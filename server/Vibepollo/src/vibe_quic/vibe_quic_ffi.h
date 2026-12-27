@@ -307,6 +307,7 @@ extern "C" {
   int vibe_server_set_pin(uint64_t server_handle, const char *pin_str);
   // Local host UI only. Bits 8..63 identify the incoming attempt, 0..7 its phase.
   uint64_t vibe_server_controller_pin_status(uint64_t server_handle);
+  uint64_t vibe_server_invitation_status(uint64_t server_handle);
   // Positive: accepted by this attempt. 0: no receiver. -1: unavailable. -2: busy.
   int64_t vibe_server_submit_controller_pin(uint64_t server_handle, const char *pin_str);
   int vibe_server_arm_enrollment_uri(uint64_t server_handle, const char *host_override_str, char **out_uri_str);

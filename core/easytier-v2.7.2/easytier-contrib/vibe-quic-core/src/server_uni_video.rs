@@ -24,11 +24,14 @@ use crate::server_video_tail::{MAX_KEYFRAMES, await_ack};
 use crate::server::{QueuedUniVideoJob, TrackUniVideoDispatcher, VibeServerState};
 
 const UNI_STREAM_PACE_CHUNK_BYTES: usize = 32 * 1024;
-const STALLED_KEYFRAME_PREEMPT_AGE: Duration = Duration::from_millis(25);
 // One short burst (about 21 ms at 144 Hz), not a second jitter buffer.
 // Larger single frames remain legal up to the existing per-frame cap.
 const MAX_QUEUED_DELTAS: usize = 3;
 const DELTA_BURST_BYTES: usize = 1024 * 1024;
+
+fn anchor_write_grace(rtt: Duration) -> Duration {
+    (rtt * 2).clamp(Duration::from_millis(25), Duration::from_millis(400))
+}
 
 pub(crate) struct ServerQuicVideoChannel<'a> {
     pub input: crate::input_timing::InputEcho,
@@ -128,9 +131,11 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
             if let Some((_, act_ep, act_kf, started, ref cancel)) = *active_guard {
                 let epoch_newer = epoch4_is_newer(meta.media_epoch_low4, act_ep);
                 let elapsed = now_inst.saturating_duration_since(started);
-                if epoch_newer
-                    || (new_is_keyframe && (!act_kf || elapsed >= STALLED_KEYFRAME_PREEMPT_AGE))
-                {
+                // A replacement must not cancel the only in-flight anchor
+                // before it had a chance to cross the path. New display epochs
+                // and predictions superseded by an IDR still cancel immediately.
+                if epoch_newer || (new_is_keyframe &&
+                    (!act_kf || elapsed >= anchor_write_grace(self.client.conn.rtt()))) {
                     cancel.notify_one();
                 }
             }
@@ -149,11 +154,6 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                 self.state
                     .uni_video_preempt_resets
                     .fetch_add(evicted, Ordering::Relaxed);
-                if new_is_keyframe
-                    && let Some((_, _, _, _, ref cancel)) = *active_guard
-                {
-                    cancel.notify_one();
-                }
             }
 
             q.push_back(QueuedUniVideoJob {
@@ -219,26 +219,6 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                     // transport limit. Never give queued frames a fresh deadline.
                     let deadline_at = tokio::time::Instant::from_std(job.queued_at + deadline);
 
-                    let sample_stream_gcc =
-                        |st: &Arc<VibeServerState>, c: &quinn::Connection| -> u64 {
-                            let q_stats = c.stats();
-                            let rtt_us = c.rtt().as_micros() as u64;
-                            let now_us = boot_mono.elapsed().as_micros() as u64;
-                            let dec = st.gcc.lock().unwrap().observe_quic_path_stats(
-                                rtt_us,
-                                q_stats.path.sent_packets,
-                                q_stats.path.lost_packets,
-                                q_stats.path.congestion_events,
-                                now_us,
-                            );
-                            st.pacing_handle
-                                .update_recommended_kbps(dec.recommended_encoder_bitrate_kbps);
-                            st.pacing_handle
-                                .set_pacing_burst_slack_x100(dec.pacing_burst_slack_x100);
-                            st.publish_media_sample(dec);
-                            now_us
-                        };
-
                     let open_res = tokio::select! {
                         biased;
                         _ = cancel_notify.notified() => {
@@ -282,7 +262,7 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                                 pacing.record_video_bytes_sent(end - offset);
                                 offset = end;
                                 if last_sample.elapsed() >= Duration::from_millis(25) {
-                                    let _ = sample_stream_gcc(&st_for_gcc, &conn);
+                                    st_for_gcc.sample_video_path(&conn, None);
                                     last_sample = Instant::now();
                                 }
                             }
@@ -309,7 +289,7 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                                     let _ = send.finish();
                                     let tail_guard = pacing.enter_video_uni_tail_ack();
                                     drop(cwnd_guard);
-                                    let now_us = sample_stream_gcc(&st_for_gcc, &conn);
+                                    let now_us = st_for_gcc.sample_video_path(&conn, None);
                                     if let Some(mut p) = job.probe {
                                         if p.timing.host_pacer_hold_us == 0 {
                                             p.timing.host_pacer_hold_us = dispatch_us;

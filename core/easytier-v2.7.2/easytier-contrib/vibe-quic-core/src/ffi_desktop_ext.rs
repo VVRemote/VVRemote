@@ -27,6 +27,8 @@ static LAN_BEACONS: Lazy<DashMap<u64, Mutex<LanBeaconResponder>>> = Lazy::new(Da
 struct AuthorizedClientJsonEntry {
     ed25519_pubkey_hex: String,
     permissions_mask: u32,
+    pairing_id: u64,
+    last_access_unix_sec: u64,
 }
 
 #[derive(Deserialize)]
@@ -308,9 +310,12 @@ pub unsafe extern "C" fn vibe_server_export_authorized_clients_json(
         };
         let mut list = Vec::new();
         for item in srv.state.authorized_ed25519.iter() {
+            let activity = srv.state.device_activity.get(item.key()).map(|v| *v).unwrap_or_default();
             list.push(AuthorizedClientJsonEntry {
                 ed25519_pubkey_hex: hex_encode(item.key()),
                 permissions_mask: item.value().permissions_mask,
+                pairing_id: activity.pairing_id,
+                last_access_unix_sec: activity.last_access_unix_sec,
             });
         }
         let Ok(serialized) = serde_json::to_string(&list) else {

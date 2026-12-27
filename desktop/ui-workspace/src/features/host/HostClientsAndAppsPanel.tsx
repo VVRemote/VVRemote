@@ -10,6 +10,7 @@ import {
 } from '@/generated/vspConstants';
 import { cn, formatEd25519Fingerprint } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+import { AuthorizedDeviceName, DeviceLastAccess } from './AuthorizedDeviceName';
 
 const PERM_PILLS: Array<{ bit: number; readonly label: string }> = [
   { bit: VSP_PERM_INPUT, get label() { return tr('access.input'); } },
@@ -59,13 +60,14 @@ export function HostClientsAndAppsPanel() {
                 />
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-vd-fg">{client.display_name}</span>
+                    <AuthorizedDeviceName device={client} />
                     {client.currently_connected && (
                       <span className="font-mono text-xs text-vd-secondary">{tr('access.online')}</span>
                     )}
                   </div>
                   <p className="truncate font-mono text-xs text-vd-muted tabular-nums">{tr('access.id')} {formatEd25519Fingerprint(client.ed25519_pubkey_hex)}
                   </p>
+                  <DeviceLastAccess seconds={client.last_seen_unix_sec} />
                 </div>
               </div>
 

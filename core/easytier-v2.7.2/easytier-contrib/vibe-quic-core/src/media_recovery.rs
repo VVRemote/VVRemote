@@ -6,7 +6,99 @@ use crate::reasm_order_gate::REPAIR_STEADY_STATE_COOLDOWN;
 use crate::reassembler::MAX_REPAIR_FEEDBACK_RETRIES;
 use crate::seq_arith::{seq_ge_u32, seq_gt_u32};
 use crate::server::{ServerClient, VibeServerState};
-use std::sync::atomic::Ordering::Acquire;
+use std::sync::atomic::Ordering::{Acquire, Relaxed};
+use std::time::Duration;
+
+impl VibeServerState {
+    // A run of small frames can last seconds without a single stream write.
+    // Reuse the same path counters, sampling at most once per 50 ms between writes.
+    pub(crate) fn sample_video_path(&self, conn: &quinn::Connection, datagram: Option<&ServerClient>) -> u64 {
+        let now = self.boot_mono.elapsed().as_micros() as u64;
+        if datagram.is_some_and(|c| now.saturating_sub(c.last_video_path_us.load(Relaxed)) < 50_000) {
+            return now;
+        }
+        let owner = self.active_connection.read().unwrap();
+        let Some(client) = owner.as_ref().filter(|c| {
+            c.conn.stable_id() == conn.stable_id() && c.media_session_id.load(Acquire) != 0
+        }) else { return now };
+        client.last_video_path_us.fetch_max(now, Relaxed);
+        drop(owner);
+        let mut gcc = self.gcc.lock().unwrap();
+        let path = conn.stats().path;
+        let dec = gcc.observe_quic_path_stats(
+            conn.rtt().as_micros() as u64, path.sent_packets, path.lost_packets,
+            path.congestion_events, now,
+        );
+        drop(gcc);
+        self.pacing_handle.update_recommended_kbps(dec.recommended_encoder_bitrate_kbps);
+        self.pacing_handle.set_pacing_burst_slack_x100(dec.pacing_burst_slack_x100);
+        self.publish_media_sample(dec);
+        now
+    }
+
+    pub(crate) fn video_fec(
+        &self, primary_prediction: bool, requested: Option<u8>, minimum: usize, slices: &[&[u8]],
+    ) -> (u8, usize) {
+        let (pct, minimum) = match requested {
+            Some(pct @ 0..=3) => (pct, minimum),
+            _ => {
+                let abr = self.latest_abr.read().unwrap();
+                let pct = requested.unwrap_or(abr.recommended_fec_pct);
+                let extra = if primary_prediction && pct >= 4 {
+                    recovery_parity(pct, abr.target_max_bitrate_kbps,
+                        abr.recommended_encoder_bitrate_kbps, slices.iter().map(|s| s.len()).sum())
+                } else { 0 };
+                (pct, minimum.max(extra))
+            }
+        };
+        // Keep the sparse-loss rule for tiny updates. Explicit minima win.
+        if pct == 1 && minimum == 0 && slices.iter().map(|s| s.len()).sum::<usize>() < 16 * 1024 {
+            (0, 0)
+        } else {
+            (pct, minimum)
+        }
+    }
+}
+
+// Small predictive frames often have just one parity shard. Protect against
+// a second loss when rate control has already freed space for redundancy.
+pub(crate) fn recovery_parity(fec: u8, target: u32, rate: u32, bytes: usize) -> usize {
+    if fec < 4 || rate >= target / 2 || bytes < 1_400 {
+        return 0;
+    }
+    let cap = if bytes < 4_000 { 2 } else { 4 };
+    usize::from(fec.saturating_add(1) / 3).clamp(2, cap)
+}
+
+/// Loss reports and reliable-stream statistics use the same host clock. A
+/// clean packet between two bursts is not a reason to reset the encoder.
+#[derive(Default)]
+pub(crate) struct RecoveryWindow {
+    hold_until: u64,
+    limited_until: u64,
+    parity: u8,
+}
+
+impl RecoveryWindow {
+    pub fn observe(&mut self, now: u64, loss: f64, queued: bool) {
+        if loss < 0.002 && !queued {
+            return;
+        }
+        if queued || loss > 0.08 {
+            self.limited_until = now.saturating_add(2_000_000);
+        }
+        self.hold_until = now.saturating_add(if queued { 600_000 } else { 350_000 });
+        self.parity = (4.0 + (loss * 165.0).ceil()).clamp(5.0, 14.0) as u8;
+    }
+
+    pub fn protection(&self, now: u64) -> u8 {
+        if now < self.hold_until { self.parity } else { 0 }
+    }
+
+    pub fn can_probe(&self, now: u64, elapsed: u64) -> bool {
+        now >= self.hold_until && elapsed >= if now < self.limited_until { 180_000 } else { 40_000 }
+    }
+}
 
 impl VibeQuicClient {
     /// A codec reset can break the reference chain without a single missing
@@ -78,11 +170,14 @@ impl VibeServerState {
         let Some(client) = self.streaming_client().filter(|c| c.conn.stable_id() == sender) else { return };
         let anchor = client.primary_anchor.lock().unwrap();
         // A retry for the old reference can be delivered after its replacement.
-        // The same 180 ms guard as the encoder applies only to older references.
-        // Feedback acknowledging the new anchor is a new gap, even immediately.
-        if let (Some(ack), Some((session, frame, at))) = (decoded, *anchor)
-            && session == client.media_session_id.load(Acquire) && seq_gt_u32(frame, ack)
-            && at.elapsed() < std::time::Duration::from_millis(180)
+        // A delayed retry may have no decoded frame yet. Give an outstanding
+        // anchor time to arrive and be acknowledged, never suppress a new gap
+        // that already acknowledges that anchor.
+        if let Some((session, frame, at)) = *anchor
+            && session == client.media_session_id.load(Acquire)
+            && decoded.is_none_or(|ack| seq_gt_u32(frame, ack))
+            && at.elapsed() < (client.conn.rtt() * 2)
+                .clamp(Duration::from_millis(180), Duration::from_millis(500))
         {
             sample.recovery_action = LossRecoveryAction::None;
         }

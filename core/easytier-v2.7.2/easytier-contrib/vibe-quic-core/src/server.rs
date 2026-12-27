@@ -141,6 +141,7 @@ pub(crate) struct ServerClient {
     pub media_session_id: AtomicU64,
     pub preparation: Mutex<crate::nat_rendezvous::warm::Preparation>,
     pub primary_anchor: Mutex<Option<(u64, u32, Instant)>>,
+    pub last_video_path_us: AtomicU64,
     pub base_display_mode: AtomicU32,
     pub display_mode: AtomicU32,
     pub base_audio_mode: AtomicU32,
@@ -169,6 +170,7 @@ impl ServerClient {
             media_session_id: AtomicU64::new(0),
             preparation: Default::default(),
             primary_anchor: Mutex::new(None),
+            last_video_path_us: AtomicU64::new(0),
             base_display_mode: AtomicU32::new(0),
             display_mode: AtomicU32::new(0),
             base_audio_mode: AtomicU32::new(0),
@@ -195,14 +197,20 @@ impl ServerClient {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+pub(crate) struct DeviceActivity {
+    pub pairing_id: u64,
+    pub last_access_unix_sec: u64,
+}
+
 pub struct VibeServerState {
     pub(crate) peer_rendezvous: crate::peer_rendezvous::Host,
     pub identity: VibeIdentity,
     pub authorized_ed25519: Arc<DashMap<[u8; 32], DeviceGrant>>,
+    pub(crate) device_activity: DashMap<[u8; 32], DeviceActivity>,
     pub active_pin: RwLock<Option<String>>,
     pub active_pin_meta: Mutex<PairingSecretMeta>,
-    pub active_enrollment_token: RwLock<Option<String>>,
-    pub active_token_meta: Mutex<PairingSecretMeta>,
+    pub(crate) invitation: RwLock<crate::host_invitation::HostInvitation>,
     pub pin_armed_notify: tokio::sync::Notify,
     pub allow_wan_short_pin: AtomicBool,
     pub pairing_in_flight: AtomicBool,
@@ -262,6 +270,15 @@ pub struct VibeServerState {
 }
 
 impl VibeServerState {
+    // Presence, discovery and enrollment do not constitute a desktop or file visit.
+    pub(crate) fn note_device_access(&self, key: [u8; 32]) {
+        if let Some(_grant) = self.authorized_ed25519.get(&key) {
+            self.device_activity.entry(key).or_default().last_access_unix_sec =
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default().as_secs();
+        }
+    }
+
     #[inline]
     pub fn live_permissions(&self, pubkey: &[u8; 32], handshake_grant: DeviceGrant) -> u32 {
         self.authorized_ed25519
@@ -577,10 +594,10 @@ impl VibeQuicServer {
             peer_rendezvous: Default::default(),
             identity,
             authorized_ed25519,
+            device_activity: DashMap::new(),
             active_pin: RwLock::new(None),
             active_pin_meta: Mutex::new(PairingSecretMeta::default()),
-            active_enrollment_token: RwLock::new(None),
-            active_token_meta: Mutex::new(PairingSecretMeta::default()),
+            invitation: RwLock::default(),
             pin_armed_notify: tokio::sync::Notify::new(),
             allow_wan_short_pin: AtomicBool::new(false),
             pairing_in_flight: AtomicBool::new(false),

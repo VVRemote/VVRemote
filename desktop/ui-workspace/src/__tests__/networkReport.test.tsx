@@ -1,8 +1,31 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { TraceMetrics } from '@/features/network/NetworkReportCard';
+import { NetworkDiagnosticsView } from '@/features/network/NetworkDiagnosticsView';
+import { initialMockBootstrap } from '@/lib/tauriMockFixture';
+import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
 afterEach(cleanup);
+describe('NAT diagnostics', () => {
+  it('keeps the short row and exposes the full current mapping and type on the card', () => {
+    const original = useWorkbenchStore.getState().natDiagnostics;
+    const mapping = 'STUN 公网反射地址 192.0.2.10:12345（网关未分配静态端口映射）';
+    const type = '锥形 NAT';
+    useWorkbenchStore.setState({ natDiagnostics: {
+      ...initialMockBootstrap.nat_diagnostics, nat_tier_label: type, upnp_pcp_status: mapping,
+    } });
+    try {
+      const ui = render(<NetworkDiagnosticsView />);
+      const row = ui.getByText(mapping);
+      expect(row).toHaveClass('truncate');
+      expect(row.closest('[title]')?.getAttribute('title')).toBe([type, mapping].join('\n'));
+    } finally {
+      cleanup();
+      useWorkbenchStore.setState({ natDiagnostics: original });
+    }
+  });
+});
+
 describe('paired network statistics', () => {
   it('distinguishes zero from unavailable and pairs directional hop changes', () => {
     const pair = {

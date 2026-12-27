@@ -267,6 +267,8 @@ async fn late_repair_for_a_superseded_reference_does_not_retrigger_the_new_ancho
     let mut repair = server.poll_abr_decision();
     repair.recovery_action = LossRecoveryAction::ColdStartIdrFallback;
     server.state.primary_anchor_admitted(&peer, 30);
+    server.state.publish_peer_feedback(sender, repair, None);
+    assert_eq!(server.poll_abr_decision().recovery_action, LossRecoveryAction::None);
     server.state.publish_peer_feedback(sender, repair, Some(20));
     assert_eq!(server.poll_abr_decision().recovery_action, LossRecoveryAction::None);
     server.state.publish_peer_feedback(sender, repair, Some(30));
@@ -275,6 +277,50 @@ async fn late_repair_for_a_superseded_reference_does_not_retrigger_the_new_ancho
     peer.primary_anchor.lock().unwrap().as_mut().unwrap().2 -= Duration::from_millis(181);
     server.state.publish_peer_feedback(sender, repair, Some(30));
     assert_eq!(server.poll_abr_decision().recovery_action, repair.recovery_action);
+}
+
+#[test]
+fn recovery_window_preserves_clean_start_and_reopens_after_congestion() {
+    use crate::media_recovery::{RecoveryWindow, recovery_parity};
+    let mut window = RecoveryWindow::default();
+    assert!(window.can_probe(100_000, 40_000));
+    assert_eq!(window.protection(100_000), 0);
+    window.observe(110_000, 0.03, false);
+    assert!(!window.can_probe(150_000, 50_000));
+    assert!(window.protection(150_000) >= 4);
+    assert!(window.can_probe(500_000, 50_000));
+    assert_eq!(window.protection(500_000), 0);
+    window.observe(600_000, 0.11, true);
+    assert!(!window.can_probe(1_100_000, 500_000));
+    assert!(!window.can_probe(1_300_000, 50_000));
+    assert!(window.can_probe(1_300_000, 200_000));
+    assert!(window.can_probe(2_700_000, 40_000));
+    assert_eq!(recovery_parity(0, 50_000, 4_166, 10_000), 0);
+    assert_eq!(recovery_parity(10, 50_000, 39_000, 10_000), 0);
+    assert_eq!(recovery_parity(10, 50_000, 4_166, 512), 0);
+    assert_eq!(recovery_parity(10, 50_000, 4_166, 10_000), 3);
+    assert_eq!(recovery_parity(30, 50_000, 4_166, 10_000), 4);
+}
+
+#[tokio::test]
+async fn datagram_only_video_observes_the_live_transport_without_waiting_for_an_idr() {
+    let (server, client, _, _) = connect().await;
+    let peer = server.state.streaming_client().unwrap();
+    assert!(submit(&server, 1, true, 4096) > 0);
+    wait_for(&client, 1).await;
+    // Consume the IDR before the sampling interval. An unconsumed IDR
+    // would intentionally age the decoder queue and break the chain.
+    check_frames(&client, &[1]);
+    let initial = peer.last_video_path_us.load(Acquire);
+    let tiny = &[&[0u8; 128][..]][..];
+    assert_eq!(server.state.video_fec(true, Some(0), 0, tiny), (0, 0));
+    assert_eq!(server.state.video_fec(true, Some(1), 0, tiny), (0, 0));
+    assert_eq!(server.state.video_fec(true, Some(1), 2, tiny), (1, 2));
+    tokio::time::sleep(Duration::from_millis(65)).await;
+    assert!(submit(&server, 2, false, 4096) > 0);
+    assert!(peer.last_video_path_us.load(Acquire) > initial);
+    wait_for(&client, 2).await;
+    check_frames(&client, &[2]);
 }
 
 #[tokio::test]

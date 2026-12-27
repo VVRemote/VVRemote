@@ -171,6 +171,7 @@ export function invokeMockDesktopCommand<T>(
     }
     case 'host_arm_pairing':
       return {
+        invitation_id: String(Date.now()),
         short_pin: '628491',
         enrollment_uri: `vsp://pair?host=192.168.1.50:47999&fp=${LOCAL_MOCK_HOST_FP}&token=9f8e7d6c5b4a39281706f5e4d3c2b1a0`,
         host_ed25519_pubkey_hex: LOCAL_MOCK_HOST_FP,
@@ -179,6 +180,12 @@ export function invokeMockDesktopCommand<T>(
     case 'host_submit_controller_pin': {
       const ok = /^[0-9]{6}$/.test(String(args.pin ?? ''));
       return { ok, attempt_id: ok ? 'demo' : undefined, error: ok ? undefined : tr('errors.pin') } as T;
+    }
+    case 'host_rename_client': {
+      const target = mockMemory.paired_clients.find(c => c.ed25519_pubkey_hex === args.ed25519PubkeyHex);
+      if (!target) return { ok: false } as T;
+      target.display_name = String(args.deviceName);
+      return { ok: true } as T;
     }
     case 'host_update_client_permissions': {
       const fp = String(args.ed25519PubkeyHex ?? args.ed25519_pubkey_hex ?? '');

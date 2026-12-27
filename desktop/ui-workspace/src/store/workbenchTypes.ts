@@ -122,6 +122,9 @@ export interface WorkbenchStore {
   autostartStatus: AutostartStatus | null;
   hostAudioDriver: HostAudioDriverStatus | null;
   pairingTicket: ArmedPairingTicket | null;
+  pairingDeviceName: string;
+  issuingInvitation: boolean;
+  invitationResult: 'paired' | 'expired' | 'error' | null;
   uriReport: EasyTierUriValidationReport;
   streamPreset: StreamPresetState;
   devicePresets: Record<string, StreamPresetState>;
@@ -155,6 +158,7 @@ export interface WorkbenchStore {
   commitScopedConfigPatch: (patch: Record<string, unknown>) => Promise<void>;
   armCpacePairing: (highEntropyQr?: boolean) => Promise<void>;
   submitControllerPin: (pin: string) => Promise<HostPinSubmitResult>;
+  renameClient: (ed25519Hex: string, name: string) => Promise<boolean>;
   updateClientPermissions: (ed25519Hex: string, mask: number) => Promise<void>;
   revokePairedClient: (ed25519Hex: string) => Promise<void>;
   kickActiveRemoteClient: (reason?: string) => Promise<void>;

@@ -932,9 +932,9 @@ fn resolve_client_vp01_token_for_target(
             let open = srv.state.active_pin.read().map_or(false, |g| g.is_some())
                 || srv
                     .state
-                    .active_enrollment_token
+                    .invitation
                     .read()
-                    .map_or(false, |g| g.is_some());
+                    .is_ok_and(|g| g.active());
             (
                 srv.state.identity.ed25519_pubkey,
                 srv.state.authorized_ed25519.clone(),

@@ -47,6 +47,7 @@ namespace vibe::local_ipc {
     std::string enrollment_uri;
     std::string host_ed25519_pubkey_hex;
     uint32_t ttl_seconds = 300U;
+    std::string invitation_id;
   };
 
   struct LocalIpcServerOptions {
@@ -67,7 +68,8 @@ namespace vibe::local_ipc {
     virtual nlohmann::json set_host_enabled(bool enabled) = 0;
     virtual nlohmann::json get_config() = 0;
     virtual nlohmann::json save_config(const nlohmann::json &patch) = 0;
-    virtual ArmedPairingTicket arm_pairing(bool high_entropy_qr, const std::string &host_hint) = 0;
+    virtual ArmedPairingTicket arm_pairing(bool high_entropy_qr, const std::string &host_hint,
+                                           const std::string &device_name = {}) = 0;
     virtual std::vector<PairedClientRecord> list_clients() = 0;
     virtual bool update_client_permissions(const std::string &ed25519_hex, uint32_t permissions_mask) = 0;
     virtual bool revoke_client(const std::string &ed25519_hex) = 0;

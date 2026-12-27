@@ -123,8 +123,9 @@ describe('VV Remote theme and multi-DPI workbench', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^被控设置/ }));
     await waitFor(() => expect(screen.getByText('设备配对')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /刷新二维码/ }));
+    fireEvent.click(screen.getByRole('button', { name: '生成二维码' }));
     await waitFor(() => {
+      expect(screen.getByRole('button', { name: '刷新二维码' })).toBeInTheDocument();
       expect(screen.getByLabelText('配对二维码')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: '复制配对密钥' })).toBeInTheDocument();
       expect(screen.getByText(/剩余 \d+s/)).toBeInTheDocument();

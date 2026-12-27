@@ -43,6 +43,7 @@ export function useRuntimeSync() {
   const autoCheck = useAppUpdaterStore((s) => s.autoCheck);
   const previews = useAppUpdaterStore((s) => s.previews);
   const uiActive = useActiveVisibility();
+  const pairing = useWorkbenchStore(s => !!s.pairingTicket);
 
   useEffect(() => {
     return onLanguageRefresh(() => {
@@ -95,7 +96,14 @@ export function useRuntimeSync() {
 
   useEffect(() => {
     if (!ready || !uiActive || !hasTauriInternals()) return;
+    const timer = window.setInterval(() => {
+      void useWorkbenchStore.getState().pollHostRuntimeState();
+    }, pairing ? 700 : 1_800);
+    return () => window.clearInterval(timer);
+  }, [ready, uiActive, pairing]);
 
+  useEffect(() => {
+    if (!ready || !uiActive || !hasTauriInternals()) return;
     let lastFleetRefreshMs = 0;
     const fleetCadenceMs =
       activeSection === 'controller' || activeSection === 'network' ? 6_000 : 15_000;
@@ -125,16 +133,12 @@ export function useRuntimeSync() {
     };
 
     resumeSync();
-    const hostTimer = window.setInterval(() => {
-      void useWorkbenchStore.getState().pollHostRuntimeState();
-    }, 1_800);
     const fleetTimer = window.setInterval(() => {
       refreshFleetThrottled(fleetCadenceMs - 250);
     }, fleetCadenceMs);
 
     window.addEventListener('focus', resumeSync);
     return () => {
-      window.clearInterval(hostTimer);
       window.clearInterval(fleetTimer);
       window.removeEventListener('focus', resumeSync);
     };

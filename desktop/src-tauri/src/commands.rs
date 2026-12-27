@@ -305,6 +305,7 @@ pub mod tauri_commands {
     pub async fn host_arm_pairing(
         high_entropy_qr: bool,
         host_hint: String,
+        device_name: Option<String>,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
         let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
@@ -312,7 +313,8 @@ pub mod tauri_commands {
             .host_ipc
             .call_or_shadow(
                 "host.arm_pairing",
-                json!({ "high_entropy_qr": high_entropy_qr, "host_hint": host_hint }),
+                json!({ "high_entropy_qr": high_entropy_qr, "host_hint": host_hint,
+                        "device_name": device_name.unwrap_or_default().trim() }),
             )
             .await)
     }
@@ -320,6 +322,7 @@ pub mod tauri_commands {
     #[tauri::command]
     pub async fn host_submit_controller_pin(
         pin: String,
+        device_name: Option<String>,
         state: State<'_, AppDaemonState>,
     ) -> Result<Value, String> {
         let cleaned: String = pin.chars().filter(|c| c.is_ascii_digit()).collect();
@@ -329,8 +332,17 @@ pub mod tauri_commands {
         let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
         Ok(state
             .host_ipc
-            .call_or_shadow("host.submit_controller_pin", json!({ "pin": cleaned }))
+            .call_or_shadow("host.submit_controller_pin", json!({ "pin": cleaned, "device_name": device_name.unwrap_or_default().trim() }))
             .await)
+    }
+
+    #[tauri::command]
+    pub async fn host_rename_client(
+        ed25519_pubkey_hex: String, device_name: String, state: State<'_, AppDaemonState>,
+    ) -> Result<Value, String> {
+        state.host_ipc.call_raw_ipc("host.rename_client", json!({
+            "ed25519_pubkey_hex": ed25519_pubkey_hex, "device_name": device_name.trim(),
+        })).await
     }
 
     #[tauri::command]

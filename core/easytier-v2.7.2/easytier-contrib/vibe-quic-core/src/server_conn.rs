@@ -53,6 +53,11 @@ impl SessionTeardownTracker {
         if active.as_ref().is_none_or(|c| c.conn.stable_id() != self.stable_id) {
             return false;
         }
+        if let Some(c) = active.as_ref()
+            && c.media_session_id.load(Ordering::Acquire) != 0
+        {
+            state.note_device_access(c.pubkey);
+        }
         *active = None;
         let was_graceful = self.graceful_teardown_seen.load(Ordering::Acquire);
         state
