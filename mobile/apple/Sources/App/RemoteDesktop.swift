@@ -43,6 +43,7 @@ struct RemoteDesktop: View {
 
     @State private var controls = false
     @State private var keyboard = false
+    @State private var keyDeck = false
     @State private var privacyCurtain = false
     @State private var showFiles = false
     @State private var showExperiments = false
@@ -62,7 +63,8 @@ struct RemoteDesktop: View {
                 softwareKeyboard: keyboard, stretch: connection.stretch,
                 active: surfaceActive, viewportState: options.viewport,
                 editingViewport: editingViewport && !connection.observing && scenePhase == .active,
-                commitViewport: { options.saveViewport($0) }, localCursor: options.value(.cursor, true)
+                commitViewport: { options.saveViewport($0) }, localCursor: options.value(.cursor, true),
+                virtualMouse: options.value(.virtualMouse, false) && !keyDeck && !keyboard && !(hardwareMouse && relativeMouse)
             )
             .ignoresSafeArea()
 
@@ -131,7 +133,7 @@ struct RemoteDesktop: View {
         .onReceive(connection.controllers.$hasHardwareMouse) { hardwareMouse = $0 }
         .onChange(of: surfaceActive) {
             connection.controllers.updateState(active: surfaceActive, relativeMouse: relativeMouse)
-            if !surfaceActive { keyboard = false }
+            if !surfaceActive { keyboard = false; keyDeck = false }
         }
         .onChange(of: showHUD) { connection.session.setObservability(showHUD) }
         .onChange(of: relativeMouse) {
@@ -206,7 +208,10 @@ struct RemoteDesktop: View {
                 Color.clear.ignoresSafeArea().contentShape(Rectangle())
                     .onTapGesture { controls = false }
             }
-            if keyboard && surfaceActive {
+            if keyDeck && surfaceActive {
+                VVKeyDeck(session: connection.session) { keyDeck = false }
+                    .frame(maxHeight: .infinity, alignment: .bottom).padding(12)
+            } else if keyboard && surfaceActive {
                 ShortcutAccessoryBar(session: connection.session) { keyboard = false }
                     .frame(maxHeight: .infinity, alignment: .top).padding(.top, 12)
             }
@@ -266,6 +271,7 @@ struct RemoteDesktop: View {
     @ViewBuilder private var primaryActions: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], spacing: 8) {
             tile("stream.keyboard", "keyboard") { controls = false; keyboard = true }
+            tile("keyboard.full", "rectangle.split.3x3") { controls = false; keyDeck = true }
             tile("files.title", "folder") { controls = false; showFiles = true }
             tile("stream.adjust", "slider.horizontal.3") { controls = false; adjust = true }
             tile("stream.panZoom", "plus.magnifyingglass") { controls = false; editingViewport = true }
@@ -324,6 +330,8 @@ struct RemoteDesktop: View {
 
     @ViewBuilder private var inputControls: some View {
         Toggle("stream.trackpad", isOn: options.binding(.trackpad, false))
+        Toggle("mouse.virtual", isOn: options.binding(.virtualMouse, false))
+            .disabled(hardwareMouse && relativeMouse)
         if trackpad { Text("stream.trackpadHelp").font(.footnote).foregroundStyle(.secondary) }
         if hardwareMouse { Toggle("stream.relativeMouse", isOn: options.binding(.relative, false)) }
         Toggle("settings.localCursor", isOn: Binding(get: { options.value(.cursor, true) }, set: { enabled in

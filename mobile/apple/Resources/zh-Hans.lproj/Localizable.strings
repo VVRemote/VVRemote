@@ -192,3 +192,14 @@
 "stream.apply" = "应用";
 "stream.liveHint" = "电脑确认后才会保存到本设备。码率上限只影响当前线路。";
 "stream.applyReconnect" = "保存并重连";
+"mouse.virtual" = "虚拟鼠标";
+"mouse.move" = "移动指针";
+"mouse.left" = "左键";
+"mouse.middle" = "中键";
+"mouse.right" = "右键";
+"mouse.scroll" = "滚轮";
+"keyboard.full" = "虚拟全键盘";
+"keyboard.layout" = "键盘分区";
+"keyboard.main" = "主键区";
+"keyboard.numbers" = "数字区与导航键";
+"keyboard.combo" = "组合键";

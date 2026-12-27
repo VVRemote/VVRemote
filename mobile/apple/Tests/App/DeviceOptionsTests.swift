@@ -88,6 +88,14 @@ final class DeviceOptionsTests: XCTestCase {
         }
     }
 
+    @MainActor func testFullKeyboardHas104UniqueMappedKeysAndDoesNotReleasePhysicalModifiers() {
+        let keys = (VVKeyDeck.main + VVKeyDeck.extended + VVKeyDeck.number).flatMap { $0 }
+        XCTAssertEqual(keys.count, 104)
+        XCTAssertEqual(Set(keys.map(\.id)).count, 104)
+        XCTAssertTrue(keys.allSatisfy { InputMapping.key($0.id) != nil })
+        XCTAssertEqual(VVInput.ownedKeys([0xa2, 0x41, 0x41, 0], held: [0xa2]), [0x41])
+    }
+
     func testViewportGeometryIsBoundedAndHitTestingUsesTheSameRect() {
         let bounds = CGRect(x: 0, y: 0, width: 1200, height: 900)
         let frame = CGSize(width: 1920, height: 1080)

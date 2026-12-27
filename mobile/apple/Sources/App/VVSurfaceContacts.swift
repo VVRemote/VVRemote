@@ -81,6 +81,9 @@ final class VVSurfaceContacts {
     private var fingers: [ObjectIdentifier: UInt32] = [:]
     private var drag = VVFingerDrag()
     private var hardware = VVPointerPress()
+    private var virtual = VVVirtualMouseGesture()
+    private(set) var mouse: VVFloatingMouse?
+    private var remotePointer: CGPoint?
     private var pencilHover: CGPoint?
     var padHeld = false
     var pointer = CGPoint(x: 0.5, y: 0.5) {
@@ -93,15 +96,71 @@ final class VVSurfaceContacts {
     }
 
     var buttons: UInt32 { hardware.buttons | (drag.dragging || padHeld ? 1 : 0) }
-    var busy: Bool { !fingers.isEmpty || buttons != 0 || pencilHover != nil }
+    var virtualActive: Bool { virtual.owner != nil }
+    var busy: Bool { !fingers.isEmpty || buttons != 0 || pencilHover != nil || virtualActive }
     var hardwareHeld: Bool { hardware.buttons != 0 }
 
     func reset() {
+        cancelVirtualMouse()
         fingers.removeAll(keepingCapacity: true)
         drag = VVFingerDrag()
         hardware = VVPointerPress()
         pencilHover = nil
         padHeld = false
+    }
+
+    func showMouse(_ visible: Bool, in view: UIView, viewport: CGRect) {
+        guard visible != (mouse != nil) else { return }
+        if visible {
+            if let remotePointer, !busy { pointer = remotePointer }
+            let strip = VVFloatingMouse(frame: .zero)
+            mouse = strip
+            view.addSubview(strip)
+            strip.place(at: pointer, viewport: viewport, in: view)
+        } else {
+            cancelVirtualMouse()
+            mouse?.removeFromSuperview()
+            mouse = nil
+        }
+    }
+
+    func noteRemoteCursor(_ update: VVCursorUpdate?) {
+        guard let x = update?.normalizedX, let y = update?.normalizedY,
+              (0...1).contains(x), (0...1).contains(y) else {
+            remotePointer = nil
+            return
+        }
+        remotePointer = CGPoint(x: x, y: y)
+    }
+
+    func cancelVirtualMouse() {
+        guard virtualActive else { return }
+        if !virtual.cancel().isEmpty {
+            session.pointer(x: pointer.x, y: pointer.y, buttons: buttons)
+        }
+        mouse?.select(nil)
+    }
+
+    private func routeVirtual(_ phase: VVSurfacePhase, id: ObjectIdentifier, at location: CGPoint,
+                              viewport: CGRect, in view: UIView, single: Bool) -> Bool {
+        guard let mouse else { return false }
+        let commands: [VVVirtualMouseGesture.Event]
+        if phase == .down {
+            guard let key = mouse.key(at: location) else { return false }
+            guard single, !busy else { return true }
+            commands = virtual.begin(key, id: id, at: location)
+        } else {
+            guard virtual.owner == id else { return false }
+            commands = virtual.update(phase, id: id, at: location)
+        }
+        mouse.select(virtual.key)
+        for command in commands {
+            pointer = VVVirtualMouseGesture.position(from: pointer, delta: command.delta,
+                                                     viewport: viewport, bounds: view.bounds)
+            session.pointer(x: pointer.x, y: pointer.y, buttons: command.buttons, wheel: command.wheel)
+        }
+        if !commands.isEmpty { mouse.place(at: pointer, viewport: viewport, in: view) }
+        return true
     }
 
     func sendPointer(at point: CGPoint) {
@@ -119,12 +178,20 @@ final class VVSurfaceContacts {
     func route(_ touches: Set<UITouch>, _ event: UIEvent?, _ phase: VVSurfacePhase, in view: UIView,
                viewport: CGRect, trackpad: Bool, relativeMouse: Bool) {
         let canArm = phase == .down && touches.count == 1 && fingers.isEmpty && buttons == 0 && pencilHover == nil
-        if phase == .down { interruptDrag() }
+        let canBeginVirtual = canArm && !virtualActive
+        if phase == .down {
+            cancelVirtualMouse()
+            interruptDrag()
+        }
         var batch: [VVTouchPoint] = []
         let tsUs = DispatchTime.now().uptimeNanoseconds / 1000
         for touch in touches {
             let key = ObjectIdentifier(touch)
             let location = touch.location(in: view)
+            if touch.type == .direct, mouse != nil,
+               routeVirtual(phase, id: key, at: location, viewport: viewport, in: view, single: canBeginVirtual) {
+                continue
+            }
             if touch.type == .indirectPointer {
                 guard !relativeMouse, !padHeld else { continue }
                 let mask = UInt32((event?.buttonMask.rawValue ?? 0) & 31)
@@ -189,7 +256,7 @@ final class VVSurfaceContacts {
     }
 
     func hoverPencil(_ gesture: UIHoverGestureRecognizer, in view: UIView, viewport: CGRect) {
-        guard !fingers.values.contains(31) else { return }
+        guard !virtualActive, !fingers.values.contains(31) else { return }
         let tsUs = DispatchTime.now().uptimeNanoseconds / 1000
         guard gesture.state == .began || gesture.state == .changed,
               let point = InputMapping.project(gesture.location(in: view), in: viewport, held: false) else {

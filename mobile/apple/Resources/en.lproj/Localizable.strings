@@ -192,3 +192,14 @@
 "stream.apply" = "Apply";
 "stream.liveHint" = "Changes are saved for this device after the computer confirms them. The bitrate limit applies to the current route.";
 "stream.applyReconnect" = "Save and reconnect";
+"mouse.virtual" = "Virtual mouse";
+"mouse.move" = "Move pointer";
+"mouse.left" = "Left button";
+"mouse.middle" = "Middle button";
+"mouse.right" = "Right button";
+"mouse.scroll" = "Scroll";
+"keyboard.full" = "PC keyboard";
+"keyboard.layout" = "Keyboard section";
+"keyboard.main" = "Main keys";
+"keyboard.numbers" = "Numpad and navigation";
+"keyboard.combo" = "Combine keys";

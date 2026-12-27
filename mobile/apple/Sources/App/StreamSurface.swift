@@ -18,6 +18,7 @@ struct StreamSurface: UIViewRepresentable {
     var editingViewport: Bool = false
     var commitViewport: (VVViewport) -> Void = { _ in }
     var localCursor: Bool = true
+    var virtualMouse: Bool = false
 
     func makeUIView(context: Context) -> InputView {
         InputView(session: session, video: player.view)
@@ -29,7 +30,7 @@ struct StreamSurface: UIViewRepresentable {
                        capsLockAsEsc: capsLockAsEsc, relativeMouse: relativeMouse,
                        softwareKeyboard: softwareKeyboard, stretch: stretch,
                        viewportState: viewportState, editingViewport: editingViewport,
-                       commitViewport: commitViewport, localCursor: localCursor)
+                       commitViewport: commitViewport, localCursor: localCursor, virtualMouse: virtualMouse)
     }
 
     static func dismantleUIView(_ view: InputView, coordinator: ()) {
@@ -37,11 +38,12 @@ struct StreamSurface: UIViewRepresentable {
     }
 }
 
-final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
+final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput, UIGestureRecognizerDelegate {
     private let session: VVSession
     private let video: UIView
     private let cursorOverlay = VVCursorOverlayView(frame: .zero)
     private var localCursor = true
+    private var virtualMouse = false
     private var stretch = false
     private let suppressedKeyboardView = UIView(frame: .zero)
 
@@ -95,6 +97,7 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
         // Cursor updates already arrive on main. Keep them out of SwiftUI's high-frequency body updates.
         session.onCursor = { [weak self] cursor in
             guard let self, self.localCursor else { return }
+            self.contacts.noteRemoteCursor(cursor)
             self.cursorOverlay.apply(cursor)
         }
 
@@ -144,11 +147,14 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
                    capsLockAsEsc: Bool = false, relativeMouse: Bool = false,
                    softwareKeyboard: Bool = false, stretch: Bool = false,
                    viewportState: VVViewport = .init(), editingViewport: Bool = false,
-                   commitViewport: @escaping (VVViewport) -> Void = { _ in }, localCursor: Bool = true) {
+                   commitViewport: @escaping (VVViewport) -> Void = { _ in }, localCursor: Bool = true,
+                   virtualMouse: Bool = false) {
         let active = active && !editingViewport
         self.commitViewport = commitViewport
+        self.virtualMouse = virtualMouse
         if self.localCursor != localCursor {
             self.localCursor = localCursor
+            contacts.noteRemoteCursor(nil)
             cursorOverlay.apply(nil)
         }
         self.sensitivity = sensitivity
@@ -187,6 +193,7 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
             editor.load(viewportState)
             setNeedsLayout()
         }
+        updateMouseVisibility()
         cursorOverlay.updateLayout(viewport: viewport, frameSize: videoSize, active: active && localCursor)
     }
 
@@ -209,6 +216,10 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
             viewport = next
             if active { pointerInteraction.invalidate() }
         }
+        if let mouse = contacts.mouse {
+            mouse.place(at: contacts.pointer, viewport: viewport, in: self)
+            if mouse.isHidden { contacts.cancelVirtualMouse() }
+        }
         cursorOverlay.updateLayout(viewport: viewport, frameSize: videoSize, active: active && localCursor)
     }
 
@@ -216,6 +227,15 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        let center = NotificationCenter.default
+        for name in [UIWindow.didBecomeKeyNotification, UIWindow.didResignKeyNotification] {
+            center.removeObserver(self, name: name, object: nil)
+            if let window {
+                center.addObserver(self, selector: #selector(windowFocusChanged(_:)), name: name, object: window)
+            }
+        }
+        if window == nil { contacts.showMouse(false, in: self, viewport: viewport) }
+        else { updateMouseVisibility() }
         if window == nil && editingViewport {
             editor.cancel()
             setNeedsLayout()
@@ -224,6 +244,20 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
             if window != nil { _ = becomeFirstResponder() }
             else { releaseInputs() }
         }
+    }
+
+    @objc private func windowFocusChanged(_ notification: Notification) {
+        if notification.name == UIWindow.didResignKeyNotification {
+            contacts.showMouse(false, in: self, viewport: viewport)
+        } else {
+            updateMouseVisibility()
+        }
+    }
+
+    private func updateMouseVisibility() {
+        // The opt-in relative mouse is owned by GCMouse outside this view.
+        let show = active && virtualMouse && !relativeMouse && window?.isKeyWindow != false
+        contacts.showMouse(show, in: self, viewport: viewport)
     }
 
     private func releaseInputs() {
@@ -270,7 +304,7 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
     }
 
     @objc private func hoverPointer(_ gesture: UIHoverGestureRecognizer) {
-        guard active, !relativeMouse, contacts.buttons == 0 || contacts.hardwareHeld,
+        guard active, !relativeMouse, !contacts.virtualActive, contacts.buttons == 0 || contacts.hardwareHeld,
               gesture.state == .began || gesture.state == .changed,
               let point = InputMapping.project(gesture.location(in: self), in: viewport, held: contacts.hardwareHeld),
               point != contacts.pointer else { return }
@@ -284,7 +318,7 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
     @objc private func scroll(_ gesture: UIPanGestureRecognizer) {
         let delta = gesture.translation(in: self)
         gesture.setTranslation(.zero, in: self)
-        guard active, gesture.state != .cancelled, delta.x.isFinite, delta.y.isFinite,
+        guard active, !contacts.virtualActive, gesture.state != .cancelled, delta.x.isFinite, delta.y.isFinite,
               !relativeMouse || padGestures.contains(gesture) else { return }
         wheel.x -= delta.x * 3
         wheel.y += delta.y * 3
@@ -311,14 +345,20 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
         dragging.minimumPressDuration = 0.35
         padGestures = [tap, right, move, scrolling, dragging]
         for gesture in padGestures {
+            gesture.delegate = self
             gesture.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             gesture.isEnabled = false
             addGestureRecognizer(gesture)
         }
     }
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard touch.type == .direct, let mouse = contacts.mouse else { return true }
+        return mouse.key(at: touch.location(in: self)) == nil
+    }
+
     @objc private func click(_ gesture: UITapGestureRecognizer) {
-        guard active, trackpad, contacts.buttons == 0 else { return }
+        guard active, trackpad, !contacts.virtualActive, contacts.buttons == 0 else { return }
         lastSingleTapTime = gesture.numberOfTouchesRequired == 1 ? ProcessInfo.processInfo.systemUptime : 0
         let point = contacts.pointer
         session.pointer(x: point.x, y: point.y, buttons: gesture.numberOfTouchesRequired == 2 ? 2 : 1)
@@ -326,7 +366,7 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
     }
 
     @objc private func pan(_ gesture: UIPanGestureRecognizer) {
-        guard active, trackpad, !contacts.hardwareHeld else { return }
+        guard active, trackpad, !contacts.virtualActive, !contacts.hardwareHeld else { return }
         switch gesture.state {
         case .began:
             if contacts.buttons == 0 && lastSingleTapTime > 0 && ProcessInfo.processInfo.systemUptime - lastSingleTapTime < 0.28 {
@@ -353,7 +393,7 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput {
     }
 
     @objc private func drag(_ gesture: UILongPressGestureRecognizer) {
-        guard active, trackpad else { return }
+        guard active, trackpad, !contacts.virtualActive else { return }
         let point = gesture.location(in: self)
         var next = contacts.pointer
         switch gesture.state {

@@ -138,7 +138,7 @@ final class ControllerTests: XCTestCase {
                 "draft": false,
                 "prerelease": false,
                 "html_url": "https://github.com/VVRemote/VVRemote/releases/tag/v1.0.3",
-                "assets": [["name": "VVRemote-iPadOS.ipa", "label": "iPad (build 10003)"]]
+                "assets": [["name": "VVRemote-iPadOS.ipa", "label": "VVRemote-iPadOS.ipa (build 10003)"]]
             ],
             [
                 "tag_name": "v1.0.4",
@@ -146,7 +146,7 @@ final class ControllerTests: XCTestCase {
                 "prerelease": false,
                 "body": "Seamless network switch recovery\nMore details",
                 "html_url": "https://github.com/VVRemote/VVRemote/releases/tag/v1.0.4",
-                "assets": [["name": "VVRemote-iPadOS.ipa", "label": "iPad (build 10004)"]]
+                "assets": [["name": "VVRemote-iPadOS.ipa", "label": "VVRemote-iPadOS.ipa (build 10004)"]]
             ],
             [
                 "tag_name": "v1.0.5-rc.1",
@@ -154,7 +154,7 @@ final class ControllerTests: XCTestCase {
                 "prerelease": true,
                 "body": "Preview build",
                 "html_url": "https://github.com/VVRemote/VVRemote/releases/tag/v1.0.5-rc.1",
-                "assets": [["name": "VVRemote-iPadOS.ipa", "label": "iPad (build 10005)"]]
+                "assets": [["name": "VVRemote-iPadOS.ipa", "label": "VVRemote-iPadOS.ipa (build 10005)"]]
             ]
         ]
         let mock = MockState()
@@ -251,7 +251,7 @@ final class ControllerTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(VVReleaseVersion("1.0.4-rc.2")),
                           try XCTUnwrap(VVReleaseVersion("1.0.4-rc.10")))
         let desktopOnly = ["name": "windows.exe", "label": "Windows (build 20000)"]
-        let tablet = ["name": "VVRemote-iPadOS.ipa", "label": "iPad (build 10060)"]
+        let tablet = ["name": "VVRemote-iPadOS.ipa", "label": "VVRemote-iPadOS.ipa (build 10060)"]
         let releases: [[String: Any]] = [
             ["tag_name": "v2.0.0", "assets": [desktopOnly]],
             ["tag_name": "v1.0.4-rc.2", "prerelease": true, "assets": [tablet]]
@@ -260,6 +260,17 @@ final class ControllerTests: XCTestCase {
                                             currentBuild: 10050, includePreviews: true)
         XCTAssertFalse(current.hasUpdate)
         XCTAssertEqual(VVAppUpdater.extractBuildNumber(from: [desktopOnly]), 0)
+    }
+
+    @MainActor func testTabletBuildLabelsAndStablePromotion() {
+        let name = "VVRemote-v1.1.1-ipados-resign-required.ipa"
+        func update(_ label: String) -> VVUpdateReport {
+            VVAppUpdater.evaluate(releases: [["tag_name": "v1.1.1", "assets": [["name": name, "label": label]]]],
+                                  currentVersion: "1.1.1-preview.6", currentBuild: 10100, includePreviews: false)
+        }
+        XCTAssertFalse(update("other.ipa (build 10102)").hasUpdate)
+        XCTAssertFalse(update(name + " (build 10099)").hasUpdate)
+        XCTAssertTrue(update(name + " (build 10101)").hasUpdate)
     }
 
     @MainActor func testReactiveAppLocaleAndStoreColorScheme() async throws {

@@ -385,6 +385,7 @@ final class VVSession: @unchecked Sendable {
     func setPresentationPaused(_ value: Bool) { stream?.setPresentationPaused(value) }
     func requestRepair() { stream?.requestRepair() }
     func resetInput() { stream?.input.reset() }
+    func tapKeys(_ chord: [UInt16]) { stream?.input.tapKeys(chord) }
     func pointer(x: Double, y: Double, buttons: UInt32, wheel: Int = 0, horizontal: Int = 0) {
         stream?.input.pointer(x: x, y: y, buttons: buttons, wheel: wheel, horizontal: horizontal)
     }

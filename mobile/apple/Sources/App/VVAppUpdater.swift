@@ -103,7 +103,9 @@ final class VVAppUpdater: ObservableObject {
          transport: Transport? = nil) {
         self.defaults = defaults
         let info = Bundle.main.infoDictionary
+        let releaseTag = info?["VVReleaseTag"] as? String
         self.currentVersion = currentVersion
+            ?? releaseTag.flatMap { VVReleaseVersion($0) == nil ? nil : String($0.dropFirst()) }
             ?? (info?["CFBundleShortVersionString"] as? String)
             ?? "1.1.1"
         self.currentBuild = currentBuild
@@ -113,7 +115,7 @@ final class VVAppUpdater: ObservableObject {
         self.transport = transport ?? Self.defaultTransport
     }
 
-    var currentDisplayVersion: String { "v\(currentVersion)" }
+    var currentDisplayVersion: String { "v\(currentVersion) (\(currentBuild))" }
 
     var autoCheckEnabled: Bool {
         defaults.object(forKey: Self.autoCheckKey) as? Bool ?? true
@@ -267,16 +269,16 @@ final class VVAppUpdater: ObservableObject {
 
     private static func isTabletAsset(_ asset: [String: Any]) -> Bool {
         let name = ((asset["name"] as? String) ?? "").lowercased()
-        return name.hasSuffix(".ipa") || (name.contains("ipad") && name.hasSuffix(".zip"))
+        return name.contains("ipad") && (name.hasSuffix(".ipa") || name.hasSuffix(".zip"))
     }
 
     static func extractBuildNumber(from assets: [[String: Any]]) -> Int {
         func parseLabelBuild(_ asset: [String: Any]) -> Int? {
-            guard let label = asset["label"] as? String,
-                  let range = label.range(of: #"\(build\s+(\d+)\)"#, options: .regularExpression) else {
-                return nil
-            }
-            let digits = label[range].filter(\.isNumber)
+            guard let name = asset["name"] as? String, let label = asset["label"] as? String else { return nil }
+            let prefix = name + " (build "
+            guard label.hasPrefix(prefix), label.hasSuffix(")") else { return nil }
+            let digits = label.dropFirst(prefix.count).dropLast()
+            guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
             return Int(digits)
         }
         for asset in assets {
@@ -310,6 +312,7 @@ final class VVAppUpdater: ObservableObject {
             let assets = (rel["assets"] as? [[String: Any]]) ?? []
             guard assets.contains(where: isTabletAsset) else { continue }
             let build = extractBuildNumber(from: assets)
+            if currentBuild >= 10_000 && (build <= currentBuild || parsed < installed) { continue }
             var cleanTag = tag.trimmingCharacters(in: .whitespacesAndNewlines)
             if cleanTag.hasPrefix("v") || cleanTag.hasPrefix("V") { cleanTag.removeFirst() }
             let cand = Candidate(
@@ -321,8 +324,9 @@ final class VVAppUpdater: ObservableObject {
                 url: sanitizedReleaseURL(rel["html_url"] as? String)
             )
             if let prev = best {
-                if cand.parsed > prev.parsed
-                    || (cand.parsed == prev.parsed && cand.build > prev.build) {
+                let newer = currentBuild >= 10_000 ? cand.build > prev.build :
+                    (cand.parsed > prev.parsed || (cand.parsed == prev.parsed && cand.build > prev.build))
+                if newer {
                     best = cand
                 }
             } else {

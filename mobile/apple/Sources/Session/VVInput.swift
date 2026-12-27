@@ -66,6 +66,22 @@ final class VVInput {
         }
     }
 
+    // Emit a complete click/chord in one queue turn. A key held on the
+    // physical keyboard is neither replayed nor released by the virtual deck.
+    func tapKeys(_ chord: [UInt16]) {
+        queue.async { [self] in
+            guard !closed else { return }
+            let owned = Self.ownedKeys(chord, held: keys)
+            for vk in owned { sendKeyOrPointer(vk: vk, down: true) }
+            for vk in owned.reversed() { sendKeyOrPointer(vk: vk, down: false) }
+        }
+    }
+
+    static func ownedKeys(_ chord: [UInt16], held: Set<UInt16>) -> [UInt16] {
+        var seen = held
+        return chord.filter { $0 & 255 != 0 && seen.insert($0).inserted }
+    }
+
     func text(_ text: String) {
         guard !text.isEmpty, !text.utf8.contains(0) else { return }
         imeQueue.async { [self] in if !closed { vv_text(client, text) } }

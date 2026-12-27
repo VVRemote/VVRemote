@@ -141,6 +141,7 @@ struct StreamSettingsView: View {
                 Section("settings.inputSection") {
                     Toggle("settings.localCursor", isOn: options.binding(.cursor, true))
                     Toggle("stream.trackpad", isOn: options.binding(.trackpad, false))
+                    Toggle("mouse.virtual", isOn: options.binding(.virtualMouse, false))
                     Toggle("stream.relativeMouse", isOn: options.binding(.relative, false))
                     VStack(spacing: 8) {
                         LabeledContent("settings.trackpadSensitivity") {
