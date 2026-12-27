@@ -43,8 +43,11 @@
     <string name="vibe_pair_invalid_input">Enter 6-digit PIN or pairing key</string>
     <string name="vibe_pair_lan_only_err">Non-LAN device requires QR scan or pairing key</string>
     <string name="vibe_pair_pin6_dialog_msg" formatted="true">Enter this PIN on the target PC:\n\n%1$s\n\nWaiting…</string>
-    <string name="vibe_pair_rejected_fast">Target PC rejected PIN request. Please update VV Remote on PC and enable remote access.</string>
-    <string name="vibe_pair_pin_mismatch_or_timeout">PIN was not confirmed or did not match</string>
+    <string name="vv_pin_busy">The computer is handling another pairing request. Try again shortly.</string>
+    <string name="vv_pin_expired">The PIN has expired. Start pairing again.</string>
+    <string name="vv_pin_identity">Could not verify the computer’s identity. Check that you selected the right computer.</string>
+    <string name="vv_pin_denied">The computer declined pairing. Check the PIN and start pairing again.</string>
+    <string name="vv_pin_failed">Pairing was interrupted. Check the host service and your local network connection.</string>
 
     <string name="vibe_app_search_hint">Search remote apps...</string>
     <string name="vibe_app_full_desktop_sub">Enter Desktop Directly</string>

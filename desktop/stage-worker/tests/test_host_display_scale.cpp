@@ -5,6 +5,26 @@
 using namespace vibe::host_daemon;
 
 int main() {
+  // Recovery may restore the old percentage only on the same, unmodified
+  // physical target. A recycled GDI name or virtual output cannot confirm it.
+  using Action = ScaleRecovery::Action;
+  constexpr ScaleRecovery override_ {125,175};
+  constexpr DisplayScaleRange at_175 {-2,1,4};
+  static_assert(override_.action(at_175,true) == Action::Restore);
+  static_assert(override_.action(at_175,false) == Action::Keep);
+  static_assert(override_.action({-2,0,4},true) == Action::Discard);
+  static_assert(override_.action({-2,-1,4},true) == Action::Discard);
+  static_assert(override_.action({-2,7,4},true) == Action::Keep);
+  static_assert(ScaleRecovery{450,175}.action(at_175,true) == Action::Keep);
+
+  StreamViewport source {0,0,2560,1440};
+  source.fit(2560,1440);
+  if (source.needs_source_rebind({0,0,2560,1440},true) ||
+      source.needs_source_rebind({},true) || source.needs_source_rebind({1,0,2560,1440},true)) return 71;
+  if (!source.needs_source_rebind({0,0,1920,1080},true)) return 72;
+  const StreamViewport secondary {-2560,0,2560,1440};
+  if (!secondary.needs_source_rebind({3840,0,2560,1440},false) ||
+      secondary.needs_source_rebind({0,0,2560,1440},false)) return 73;
   for (bool stretch : {false, true}) {
     StreamViewport v {-3840, 400, 3840, 2160};
     v.fit(3200, 2136, stretch);

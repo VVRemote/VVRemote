@@ -136,6 +136,25 @@ namespace vibe::stage {
       else if (eff_fps > 0) active_fps_x100 = static_cast<uint32_t>(std::clamp(eff_fps * 100, 1500, 24000));
     }
 
+    [[nodiscard]] bool has_route_profiles() const noexcept {
+      return (!p2p_resolution.empty() && p2p_resolution != "lan") || p2p_fps >= 0 || p2p_bitrate_kbps >= 1500
+          || (!relay_resolution.empty() && relay_resolution != "lan") || relay_fps >= 0 || relay_bitrate_kbps >= 1500;
+    }
+
+    void resolve_launch_profile(int route, uint64_t host_mode, uint32_t mon_w, uint32_t mon_h,
+                                uint64_t plan, uint32_t &w, uint32_t &h, uint32_t &fps_x100,
+                                uint32_t &target_kbps) const noexcept {
+      resolve_post_connect_mode(route,host_mode,mon_w,mon_h,w,h,fps_x100);
+      // The path can change between StartSession and the first route sample.
+      // The plan contains the logical desktop size actually sent at startup.
+      const uint32_t sent_w = (plan >> 16) & 65535U, sent_h = (plan >> 32) & 65535U;
+      if (sent_w >= 320 && sent_h >= 240) { w = sent_w; h = sent_h; }
+      // Without a catalog override the requested ceiling stays authoritative.
+      // The transport consumes the initial ABR rate independently of this UI.
+      if (has_route_profiles())
+        target_kbps = uint32_t(effective_bitrate_for_tier(route_cost_to_tier(route)));
+    }
+
     void apply(nlohmann::json &j, bool hdr, bool mic, uint32_t monitor_w = 0, uint32_t monitor_h = 0) const {
       j["preferLocalCursorChannel"] = render_cursor;
       j["preferredCodec"] = codec;
@@ -153,9 +172,7 @@ namespace vibe::stage {
       j["stretchToFit"] = stretch;
       j["followHostResolution"] = resolution == "host";
       j["followHostFrameRate"] = follow_rate;
-      const bool any_tier_custom = (!p2p_resolution.empty() && p2p_resolution != "lan") || p2p_fps >= 0 || p2p_bitrate_kbps >= 1500
-        || (!relay_resolution.empty() && relay_resolution != "lan") || relay_fps >= 0 || relay_bitrate_kbps >= 1500;
-      if (any_tier_custom) {
+      if (has_route_profiles()) {
         j["lanProfile"] = build_route_tier_catalog_json(
           effective_resolution_for_tier(kRouteTierLan), effective_fps_for_tier(kRouteTierLan),
           effective_bitrate_for_tier(kRouteTierLan), monitor_w, monitor_h);

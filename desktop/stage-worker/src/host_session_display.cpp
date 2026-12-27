@@ -147,7 +147,7 @@ namespace vibe::host_daemon {
     };
 
     std::wstring display_name(const Target &target, bool *absent = nullptr, bool *sole = nullptr,
-                              bool *cloned = nullptr) {
+                              bool *cloned = nullptr, StreamViewport *observed = nullptr) {
       if (absent) *absent = false;
       if (sole) *sole = false;
       if (cloned) *cloned = false;
@@ -155,6 +155,16 @@ namespace vibe::host_daemon {
       if (!current.snapshot()) return {};
       for (const auto &route : current.paths) {
         if (!matches(route, target)) continue;
+        // The existing CCD snapshot already includes the active source mode.
+        // A GDI name can survive a mode change without an unplug/replug.
+        if (observed && route.sourceInfo.modeInfoIdx < current.modes.size()) {
+          const auto &mode = current.modes[route.sourceInfo.modeInfoIdx];
+          const auto &source = mode.sourceMode;
+          if (mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE && source.width && source.height &&
+              source.width <= INT_MAX && source.height <= INT_MAX) {
+            *observed = {source.position.x,source.position.y,int(source.width),int(source.height)};
+          }
+        }
         // Clones can share a GDI source while driving multiple physical targets.
         if (sole) *sole = current.paths.size() == 1;
         if (cloned) {
@@ -601,7 +611,8 @@ namespace vibe::host_daemon {
           return refit;
         }
         bool absent = false, sole = false;
-        auto name = display_name(driver_->target, &absent, &sole);
+        StreamViewport observed {};
+        auto name = display_name(driver_->target, &absent, &sole, nullptr, &observed);
         using Observation = VirtualDisplayGuard::Observation;
         using Action = VirtualDisplayGuard::Action;
         auto state = absent ? Observation::Absent :
@@ -614,7 +625,12 @@ namespace vibe::host_daemon {
             state = force_virtual && (!sole || monitors > 1)
                       ? Observation::IsolationFailed : Observation::Reconfiguring;
           } else if (name == device_ && !driver_->guard.suspended()) {
-            state = Observation::Present;
+            if (area_.needs_source_rebind(observed, driver_->isolated)) {
+              area = observed;
+              state = Observation::Renamed;
+            } else {
+              state = Observation::Present;
+            }
           } else if (display_mode(name.c_str(),area) &&
                      (driver_->isolated ? (!area.x && !area.y) : (area.x || area.y))) {
             // A game may have changed the mapped monitor's source size while
@@ -688,7 +704,7 @@ namespace vibe::host_daemon {
       return false;
     }
     area_.fit(int(w), int(h), stretch);
-    scale_ = std::make_unique<HostDisplayScale>(device_, is_virtual());
+    scale_ = std::make_unique<HostDisplayScale>(device_, is_virtual(), bool(still_active));
 #elif defined(__APPLE__)
     (void) preferred_guid;
     display_refresh_at_ = now + std::chrono::milliseconds(300);

@@ -78,6 +78,34 @@ static void check_toolbar_hover() {
   CHECK(!hover.shown());
 }
 
+static void check_scale_model() {
+  CHECK(panel::sheet_bounds(2560,1440,1.f).w==378);
+  CHECK(panel::sheet_bounds(3840,2160,1.5f).w==567);
+  CHECK(panel::sheet_bounds(720,720,2.f).w<=720*.86f+1);
+  const uint64_t flags=(1ULL<<31)|(1ULL<<30)|(225ULL<<20)|(125ULL<<10);
+  StageScaleSession session;
+  CHECK(!StageScale::unpack(0).output);
+  CHECK(!StageScale::unpack((1ULL<<32)|flags|250).output);
+  session.value=StageScale::unpack((1ULL<<32)|flags|100);
+  CHECK(session.value.adjacent(-1)==100 && session.value.adjacent(1)==125);
+  CHECK(session.restore_once(175)==175);
+  CHECK(session.restore_once(175)==0);
+  const auto previous=session.value;
+  session.invalidate();
+  session.value=StageScale::unpack((1ULL<<32)|flags|125);
+  CHECK(session.value.confirms(-1,previous));
+  CHECK(!session.value.confirms(150,previous));
+  CHECK(session.restore_once(175)==0);
+  const auto new_output=StageScale::unpack((2ULL<<32)|flags|225);
+  CHECK(new_output.adjacent(1)==225 && new_output.adjacent(-1)==200);
+  CHECK(!new_output.confirms(225,previous));
+  session.value=new_output;
+  CHECK(session.restore_once(250)==0);
+  session.invalidate(true);
+  session.value=previous;
+  CHECK(session.restore_once(0)==0);
+}
+
 static void check_menu(bool compact, const char *language) {
   vv::ui::set_language(language);
   ImGui::CreateContext();
@@ -95,20 +123,25 @@ static void check_menu(bool compact, const char *language) {
     apply_stitch_hud_style(hud,uint32_t(io.DisplaySize.x));
     ImGui::NewFrame();
     pane.draw(hud,{vv::ui::direct(),true},false,false,true,[](uint16_t,bool){},
-              [&](panel::Page value) { page=value; });
+              [&](panel::Page value) {
+                page=value;
+                if (page==panel::Page::Controls)
+                  panel::scale_card({125,100,225,5,true,true},125,false);
+              });
     ImGui::Render();
     CHECK(ImGui::GetDrawData()->TotalVtxCount > 0);
   };
   // Exercise the embedded subset without relying on CI system fonts, and
   // switch densities on the same context to catch stale font pointers.
-  for (float px : {27.f,36.f,18.f}) {
+  for (float px : {24.f,32.f,16.f}) {
     io.Fonts->Clear();
     auto *font = load_stage_ui_font(io,px);
     CHECK(font && io.Fonts->Build() && stage_ui_font_complete(*font));
-    hud.set_dpi_scale(px/18.f);
+    hud.set_dpi_scale(px/16.f);
     draw();
   }
-  CHECK(!pane.contains(0,0) && pane.contains(310,150));
+  const int right=int(io.DisplaySize.x);
+  CHECK(!pane.contains(0,0) && pane.contains(right-120,150));
   auto click = [&](int x,int y) {
     draw(x,y);
     draw(x,y,true);
@@ -116,15 +149,15 @@ static void check_menu(bool compact, const char *language) {
     draw();
   };
   CHECK(page == panel::Page::Controls);
-  if (compact) click(100,109); else click(656,215);
+  click(right-32,104);
   CHECK(page == panel::Page::Network);
-  if (compact) click(156,109); else click(656,296);
+  click(right-32,168);
   CHECK(page == panel::Page::Shortcuts);
   // The route sits beside Close on the right and opens the network page.
-  if (compact) click(318,44); else click(613,52);
+  click(right-140,25);
   CHECK(page == panel::Page::Network);
   pane.close(hud);
-  CHECK(!hud.is_expanded() && !pane.contains(310,150));
+  CHECK(!hud.is_expanded() && !pane.contains(right-120,150));
   // Exercise the rendered first and last buttons. Disconnect must open
   // the confirmation inside Controls and never close the session on press.
   auto toolbar = [&](int x=-1, bool down=false) {
@@ -138,13 +171,13 @@ static void check_menu(bool compact, const char *language) {
   };
   for (int i=0;i<3;++i) toolbar();
   auto press = [&](int x) { toolbar(x); toolbar(x,true); toolbar(x); };
-  press(compact ? 140 : 183);
+  press(compact ? 149 : 205);
   CHECK(hud.is_expanded() && !hud.teardown_requested());
   draw();
   CHECK(page==panel::Page::Controls);
   pane.close(hud);
   for (int i=0;i<3;++i) toolbar();
-  press(compact ? 294 : 558);
+  press(compact ? 281 : 535);
   CHECK(hud.is_expanded() && !hud.teardown_requested());
   draw();
   CHECK(page==panel::Page::Controls);
@@ -154,6 +187,7 @@ static void check_menu(bool compact, const char *language) {
 int main() {
   check_display_profiles();
   check_toolbar_hover();
+  check_scale_model();
   std::vector<int> events;
   panel::chord([&](uint16_t key,bool pressed) { events.push_back(pressed ? key : -int(key)); },{0xa2,0xa0,27});
   CHECK(events == std::vector<int>{0xa2,0xa0,27,-27,-0xa0,-0xa2});

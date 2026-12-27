@@ -91,7 +91,7 @@ namespace vibe::stage {
       style.Colors[ImGuiCol_Separator] = to_imvec4(theme.border);
       style.Colors[ImGuiCol_CheckMark] = tint(1);
       style.Colors[ImGuiCol_SliderGrab] = tint(.85f);
-      style.Colors[ImGuiCol_SliderGrabActive] = tint(1);
+      style.Colors[ImGuiCol_SliderGrabActive] = to_imvec4(theme.secondary);
       style.Colors[ImGuiCol_TextSelectedBg] = tint(.26f);
       style.Colors[ImGuiCol_ScrollbarBg] = to_imvec4(theme.control_bg);
       style.Colors[ImGuiCol_ScrollbarGrab] = to_imvec4(theme.border);

@@ -37,9 +37,9 @@ namespace vibe::stage {
       }
     }
 
-    void enqueue_upload(uint64_t client_handle, const char *utf8_path) noexcept {
-      if (client_handle == 0U || utf8_path == nullptr || *utf8_path == '\0') return;
-      (void) vibe_client_enqueue_upload_path(client_handle, utf8_path);
+    bool enqueue_upload(uint64_t client_handle, const char *utf8_path) noexcept {
+      if (client_handle == 0U || utf8_path == nullptr || *utf8_path == '\0') return false;
+      return vibe_client_enqueue_upload_path(client_handle, utf8_path)==0;
     }
 
   private:

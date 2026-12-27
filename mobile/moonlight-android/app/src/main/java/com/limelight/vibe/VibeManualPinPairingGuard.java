@@ -168,7 +168,7 @@ public final class VibeManualPinPairingGuard {
             String deviceUuid = identityManager.getOrCreateDeviceUuid();
             String returnedPubHex = transport.pairOnce(cleanEndpoint, idHandle, deviceUuid, oneShotSecret);
             if (returnedPubHex == null || !VibeEd25519IdentityManager.isValidHex64(returnedPubHex.trim())) {
-                throw new IllegalStateException("VSP/1 PAKE pairing failed or returned invalid host key");
+                throw EnrollmentFailure.fromNativeError(returnedPubHex);
             }
             String cleanServerHex = returnedPubHex.trim().toLowerCase(Locale.ROOT);
             if (prePinnedServerPubKeyHex != null && !prePinnedServerPubKeyHex.trim().isEmpty()) {

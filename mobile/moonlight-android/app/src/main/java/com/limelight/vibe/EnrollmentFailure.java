@@ -20,14 +20,30 @@ public final class EnrollmentFailure extends IllegalStateException {
             if (response.equalsIgnoreCase(expected)) return;
             throw new EnrollmentFailure(R.string.vv_pair_identity);
         }
+        throw fromNativeError(response);
+    }
+
+    static EnrollmentFailure fromNativeError(String response) {
+        if (response == null) return new EnrollmentFailure(R.string.vv_pair_local_error);
         switch (response) {
-            case "!busy": throw new EnrollmentFailure(R.string.vv_pair_busy);
-            case "!expired": throw new EnrollmentFailure(R.string.vv_pair_expired);
-            case "!unreachable": throw new EnrollmentFailure(R.string.vv_pair_unreachable);
-            case "!identity": throw new EnrollmentFailure(R.string.vv_pair_identity);
-            case "!denied": throw new EnrollmentFailure(R.string.vv_pair_denied);
-            default: throw new EnrollmentFailure(R.string.vv_pair_failed);
+            case "!busy": return new EnrollmentFailure(R.string.vv_pair_busy);
+            case "!expired": return new EnrollmentFailure(R.string.vv_pair_expired);
+            case "!unreachable": return new EnrollmentFailure(R.string.vv_pair_unreachable);
+            case "!identity": return new EnrollmentFailure(R.string.vv_pair_identity);
+            case "!denied": return new EnrollmentFailure(R.string.vv_pair_denied);
+            default: return new EnrollmentFailure(R.string.vv_pair_failed);
         }
+    }
+
+    @StringRes
+    public static int pinMessageFor(Exception error) {
+        int id = messageFor(error);
+        if (id == R.string.vv_pair_unreachable || id == R.string.vv_pair_local_error) return id;
+        if (id == R.string.vv_pair_busy) return R.string.vv_pin_busy;
+        if (id == R.string.vv_pair_expired) return R.string.vv_pin_expired;
+        if (id == R.string.vv_pair_identity || error instanceof SecurityException) return R.string.vv_pin_identity;
+        if (id == R.string.vv_pair_denied) return R.string.vv_pin_denied;
+        return R.string.vv_pin_failed;
     }
 
     public static int messageFor(Exception error) {

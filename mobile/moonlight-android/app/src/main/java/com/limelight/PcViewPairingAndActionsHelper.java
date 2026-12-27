@@ -2,7 +2,6 @@ package com.limelight;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.os.SystemClock;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -16,6 +15,7 @@ import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.nvstream.http.PairingManager.PairState;
 import com.limelight.nvstream.wol.WakeOnLanSender;
 import com.limelight.utils.ServerHelper;
+import com.limelight.vibe.EnrollmentFailure;
 import com.limelight.vibe.VibeEd25519IdentityManager;
 import com.limelight.vibe.VibeHostDiscoveryBridge;
 import com.limelight.vibe.VibeManualPinPairingGuard;
@@ -180,7 +180,6 @@ public final class PcViewPairingAndActionsHelper {
         new Thread(() -> {
             String errMsg = null;
             boolean success = false;
-            long startedMs = SystemClock.elapsedRealtime();
             try {
                 VibeEd25519IdentityManager idMgr = session.identity;
                 String preKnownFp = VibeHostDiscoveryBridge.probeLiveHostPubKey(vspEndpoint, 180);
@@ -207,15 +206,7 @@ public final class PcViewPairingAndActionsHelper {
                 (cur != null ? cur : pairBinder).upsertPairedVspComputer(computer);
                 success = true;
             } catch (Exception e) {
-                long elapsedMs = SystemClock.elapsedRealtime() - startedMs;
-                String raw = e.getMessage() != null ? e.getMessage() : "";
-                if (raw.contains("VSP/1 PAKE pairing failed")) {
-                    errMsg = activity.getString(elapsedMs < 800L
-                            ? R.string.vibe_pair_rejected_fast
-                            : R.string.vibe_pair_pin_mismatch_or_timeout);
-                } else {
-                    errMsg = !raw.isEmpty() ? raw : activity.getString(R.string.pair_fail);
-                }
+                errMsg = activity.getString(EnrollmentFailure.pinMessageFor(e));
             } finally {
                 session.identity.releaseNativeHandle();
                 ACTIVE_PIN_SESSION.compareAndSet(session, null);

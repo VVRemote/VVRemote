@@ -5,12 +5,14 @@
 #include "stage_clipboard.h"
 #include "stage_cursor.h"
 #include "stage_file_bridge.h"
+#include "stage_file_picker.h"
 #include "stage_peripheral_input.h"
 #include "stage_microphone.h"
 #include "stage_display_transition.h"
 #include "stage_remote_files.h"
 #include "stage_debug_log.h"
 #include "stage_preferences.h"
+#include "stage_scale_state.h"
 #include "imgui_stage_hud.h"
 #include "vsp_stream_transport.h"
 #include <functional>
@@ -23,13 +25,19 @@ namespace vibe::stage {
     StagePreferences prefs_;
     StageClipboard clipboard_;
     StageFileBridge files_;
+#if defined(_WIN32)
+    StageFilePicker picker_;
+#endif
     StageRemoteFiles remote_files_;
     StageDebugLog debug_log_;
     bool probe_started_ = false, started_ = false, debug_ = false, debug_pending_ = false, clipboard_pending_ = false;
     std::future<bool> debugging_;
     std::future<uint64_t> scaling_;
     std::future<int64_t> experiments_;
-    uint64_t scale_ = 0, host_mode_ = 0, frames_ = 0, requested_plan_ = 0;
+    uint64_t host_mode_ = 0, frames_ = 0, requested_plan_ = 0;
+    StageScaleSession scale_;
+    unsigned scale_revision_ = 0, scale_retries_ = 0;
+    bool manual_scale_ = false, scale_panel_open_ = false;
     int scale_target_ = 0;
     bool restart_ = false, awaiting_ = false, recovering_ = false;
     std::chrono::steady_clock::time_point restart_deadline_ {};
@@ -48,8 +56,10 @@ namespace vibe::stage {
     std::string notice_;
     int bitrate_ = 0, proposed_experiments_ = -1;
     bool local_muted_ = false;
+    bool mouse_tab_ = false;
     void toggle_probe(bool on);
-    void scale(int value, uint32_t output);
+    void scale(int value, uint32_t output, bool manual = false);
+    void poll_scale(std::chrono::steady_clock::time_point now, bool panel_visible);
   public:
     StagePeripheralInput input;
     StageMicrophone microphone;
@@ -93,12 +103,13 @@ namespace vibe::stage {
     void scale_menu();
     void audio_menu();
     void advanced();
-    void input_options();
+    bool input_options(bool locked);
     void transfer_options();
     void network_options();
     void draw_notice() const;
     bool muted() const { return local_muted_; }
     void toggle_mute() { local_muted_ = !local_muted_; }
+    void toggle_fit();
     double presented_fps() const { return presented_fps_; }
     int64_t network_sample() const { return network_sample_; }
     void draw_summary(int w, int h, bool allow_hint);

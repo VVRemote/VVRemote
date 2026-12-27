@@ -79,6 +79,15 @@ public final class StreamPortProfile {
         return clampPort(DEFAULT_VSP_QUIC_UDP_PORT + portDelta(baseHttpPort));
     }
 
+    /** Convert the actual QUIC port advertised in a beacon or invitation to an AddressTuple base. */
+    public static int baseHttpPortForVspQuic(int quicPort) {
+        int base = quicPort - DEFAULT_VSP_QUIC_UDP_PORT + DEFAULT_HTTP_PORT;
+        if (quicPort > 65535 || quicPort < 1 || base <= 0) {
+            throw new IllegalArgumentException("Invalid VSP port");
+        }
+        return base;
+    }
+
     public static int wolDynamicPort(int dynamicBasePort, int baseHttpPort) {
         return clampPort(dynamicBasePort + portDelta(baseHttpPort));
     }

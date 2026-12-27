@@ -15,7 +15,9 @@ namespace vibe::stage {
 
   inline int route_cost_to_tier(int route_cost) noexcept {
     if (route_cost >= 2) return kRouteTierRelay;
-    if (route_cost == 1) return kRouteTierP2p;
+    // ffi_abr uses the P2P offer while a tunnel peer is still resolving (-2).
+    // A missing connection (-1) keeps the ordinary LAN fallback.
+    if (route_cost == 1 || route_cost == -2) return kRouteTierP2p;
     return kRouteTierLan;
   }
 

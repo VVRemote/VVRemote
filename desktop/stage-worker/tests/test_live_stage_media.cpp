@@ -3,6 +3,7 @@
 #include "host_video_encoder.h"
 #include "host_session_display.h"
 #include "stage_display_pixels.h"
+#include "stage_controls.h"
 #include "stage_hud_style.h"
 #include "desktop_patch.h"
 #include "performance_features.h"
@@ -23,6 +24,7 @@ namespace {
     char *host_pub = nullptr, *client_pub = nullptr, *client_pkcs = nullptr;
     stage::VspStreamTransport transport;
     stage::StageFfmpegVideoDecoder decoder;
+    stage::StageLaunchConfig cfg;
 
     ~Session() {
       transport.teardown();
@@ -46,7 +48,6 @@ namespace {
           vibe_server_set_performance_options(server, capabilities ?
               video::experiment::all | (capabilities<<16) : video::experiment::multi_rect |
               video::experiment::move_rect | video::experiment::detail_refine) != 0) return false;
-      stage::StageLaunchConfig cfg;
       cfg.preferences.experiments = capabilities ? 255 : (8 | 32 | 64);
       cfg.target_endpoint = "127.0.0.1:" + std::to_string(port);
       cfg.client_ed25519_pubkey_hex = client_pub;
@@ -56,6 +57,8 @@ namespace {
       cfg.height = capabilities ? height : 720;
       cfg.fps_x100 = capabilities ? requested*100 : 6000;
       cfg.target_max_bitrate_kbps = capabilities ? rate : 30000;
+      cfg.preferences.lan_bitrate_kbps = int(cfg.target_max_bitrate_kbps);
+      cfg.preferences.lan_fps = int(cfg.fps_x100 / 100);
       if (resolution) {
         // A 4K host and a 1440p client. Only the loopback server metadata
         // changes, never the user's Windows display configuration.
@@ -78,22 +81,113 @@ namespace {
   };
 
   int check_display_negotiation() {
+    stage::StagePreferences profiles;
+    profiles.resolution = "native";
+    profiles.lan_fps = 144;
+    profiles.p2p_resolution = "1920x1080";
+    profiles.p2p_fps = 90;
+    profiles.p2p_bitrate_kbps = 32000;
+    profiles.relay_resolution = "1280x720";
+    profiles.relay_fps = 60;
+    profiles.relay_bitrate_kbps = 10000;
+    uint32_t w=0, h=0, fps=0, kbps=0;
+    for (int cost : {-2,1,2,3,0}) {
+      profiles.resolve_launch_profile(cost,0,2560,1440,0,w,h,fps,kbps);
+      if (cost==0 && (w!=2560 || h!=1440 || fps!=14400 || kbps!=80000)) return 67;
+      if (cost>=2 && (w!=1280 || h!=720 || fps!=6000 || kbps!=10000)) return 68;
+      if ((cost==-2 || cost==1) && (w!=1920 || h!=1080 || fps!=9000 || kbps!=32000)) return 69;
+    }
+    // The negotiated size is authoritative even if the path has just changed.
+    profiles.resolve_launch_profile(0,0,2560,1440,(1920ULL<<16)|(1080ULL<<32),w,h,fps,kbps);
+    if (w!=1920 || h!=1080) return 70;
     for (bool native : {false,true}) {
       Session s;
       if (!s.start(0,native ? "native" : "3840x2160")) return 60;
+      s.cfg.target_max_bitrate_kbps = s.transport.active_target_bitrate_kbps();
+      stage::StageControls controls(s.transport,s.cfg);
+      stage::HudTelemetryModel hud;
+      hud.width = s.transport.active_width();
+      hud.height = s.transport.active_height();
+      hud.fps_x100 = s.transport.active_fps_x100();
+      hud.bitrate_kbps = s.transport.active_target_bitrate_kbps();
+      if (controls.sync_route_tier_profile(hud,2560,1440) || s.cfg.target_max_bitrate_kbps!=30000) {
+        std::fprintf(stderr,"Spurious startup reconfigure: target=30000, cached=%u\n",s.cfg.target_max_bitrate_kbps);
+        return 66;
+      }
       const auto id = vibe_server_active_media_session_id(s.server);
       const auto mode = static_cast<host_daemon::DisplayMode>(vibe_server_display_mode(s.server,id) & 255);
       for (int pass=0; pass<(native ? 1 : 2); ++pass) {
         if (pass && s.transport.reconfigure_live_video(2560,1440,6000,30000,false)!=0) return 61;
         VibeCReconfigureEvent event {};
         if (vibe_server_pop_reconfigure_event(s.server,&event)<=0) return 62;
+        if (event.target_max_bitrate_kbps!=s.transport.active_target_bitrate_kbps()) return 71;
         const auto display = host_daemon::choose_display_mode(mode,3840,2160,int(event.width),int(event.height));
         if (s.transport.active_width()!=event.width || s.transport.active_height()!=event.height) return 63;
         if (native || pass) {
           if (event.width!=2560 || event.height!=1440 || display!=host_daemon::DisplayMode::Exclusive) return 64;
         } else if (event.width!=3840 || event.height!=2160 || display!=host_daemon::DisplayMode::Mirror) return 65;
       }
+      VibeCReconfigureEvent extra {};
+      if (vibe_server_pop_reconfigure_event(s.server,&extra)>0) return 72;
+      if (native) {
+        s.transport.drop_client_for_reconnect();
+        const auto retry=s.transport.start_async_reconnect(s.cfg,s.cfg.preferences,s.cfg.monitor).get();
+        if (!retry.client_handle) return 73;
+        s.transport.adopt_reconnected_client(retry);
+        if (vibe_server_pop_reconfigure_event(s.server,&extra)<=0 ||
+            extra.target_max_bitrate_kbps!=30000 || s.transport.active_target_bitrate_kbps()!=30000 ||
+            extra.width!=2560 || extra.height!=1440) return 74;
+      }
     }
+    return 0;
+  }
+
+  // Test the real display-scale control stream, with a simulated monitor.
+  // No display changes or clipboard subscriptions reach the test machine.
+  int check_scale_session() {
+    Session s;
+    if (!s.start(0,"native")) return 81;
+    s.cfg.preferences.virtual_scale=150;
+    s.cfg.preferences.physical_scale=0;
+    s.cfg.preferences.auto_clipboard=false;
+    stage::StageControls controls(s.transport,s.cfg);
+    const auto id=vibe_server_active_media_session_id(s.server);
+    struct Monitor {
+      int queries=0, writes=0;
+      uint32_t current=125, output=8;
+    } mock;
+    const auto apply=[](void *opaque,int32_t value,uint32_t target,VibeDisplayScaleInfo *state)->int32_t {
+      auto &m=*static_cast<Monitor*>(opaque);
+      if (value) {
+        if (target!=m.output || value!=150) return 0;
+        ++m.writes;
+        m.current=uint32_t(value);
+      } else ++m.queries;
+      *state={m.current,125,250,1,m.output};
+      return 1;
+    };
+    VibeCE2eDiagnostic diag{};
+    auto poll=[&](int queries,int writes) {
+      const auto end=Clock::now()+3s;
+      int settled=0;
+      while (Clock::now()<end) {
+        controls.tick(0,0,diag,true);
+        vibe_server_pump_display_scale(s.server,id,&mock,apply);
+        if (mock.queries>queries || mock.writes>writes) return false;
+        if (mock.queries==queries && mock.writes==writes && ++settled>12) return true;
+        std::this_thread::sleep_for(3ms);
+      }
+      return false;
+    };
+    if (!poll(1,1) || mock.current!=150) return 82;
+    controls.tick(0,0,diag,false);
+    mock.current=175; // The user changed the scale in Windows.
+    if (!poll(2,1) || mock.current!=175) return 83;
+    controls.output_changed();
+    if (!poll(3,1) || mock.current!=175) return 84;
+    ++mock.output;
+    controls.output_changed();
+    if (!poll(4,2) || mock.current!=150) return 85;
     return 0;
   }
 
@@ -296,6 +390,7 @@ namespace {
 
 int main(int argc,char **argv) {
   if (argc>1 && std::string_view(argv[1])=="--display") return check_display_negotiation();
+  if (argc>1 && std::string_view(argv[1])=="--scale") return check_scale_session();
   SDL_SetMainReady();
   stage::configure_stage_display();
   if (SDL_Init(SDL_INIT_VIDEO) < 0) return 77;

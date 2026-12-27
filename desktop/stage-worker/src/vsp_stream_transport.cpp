@@ -187,7 +187,6 @@ namespace vibe::stage {
       }
 #endif
 
-      uint32_t initial_kbps = cfg.target_max_bitrate_kbps;
       // Offer the optional LAN rectangle format only to an SDR session.
       auto catalog = nlohmann::json::parse(desktop_media_catalog(cfg.width, cfg.height, cfg.enable_hdr10));
       const auto local = cfg.monitor.valid() ? cfg.monitor : DisplayPixels{cfg.width, cfg.height};
@@ -198,7 +197,7 @@ namespace vibe::stage {
       client_handle_ = vibe_client_connect_and_launch_with_catalog(
         cfg.target_endpoint.c_str(), identity_handle_, cfg.pinned_server_ed25519_hex.c_str(),
         cfg.app_id, cfg.width, cfg.height, cfg.fps_x100, cfg.target_max_bitrate_kbps,
-        caps.c_str(), &initial_kbps
+        caps.c_str(), nullptr
       );
       const auto signed_handle = static_cast<int64_t>(client_handle_);
       if (signed_handle <= 0) {
@@ -210,24 +209,23 @@ namespace vibe::stage {
                        : (signed_handle < 0 ? static_cast<int>(signed_handle) : VIBE_ERR_EINVAL);
       }
       plan_ = vibe_client_performance_plan(client_handle_);
-      active_bitrate_kbps_ = initial_kbps;
     } else
 #endif
     {
       (void) live_network_connect;
-      active_bitrate_kbps_ = cfg.target_max_bitrate_kbps;
     }
 
     mode_ = TransportProtocolMode::Vsp1QuicNative;
     active_width_ = cfg.width;
     active_height_ = cfg.height;
     active_fps_x100_ = cfg.fps_x100;
+    active_bitrate_kbps_ = cfg.target_max_bitrate_kbps;
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
     const uint64_t host_mode = client_handle_ ? vibe_client_host_display_mode(client_handle_) : 0ULL;
     if (client_handle_) {
       const auto local = cfg.monitor.valid() ? cfg.monitor : DisplayPixels{cfg.width, cfg.height};
-      cfg.preferences.resolve_post_connect_mode(vibe_client_active_route_cost(client_handle_), host_mode,
-        local.width, local.height, active_width_, active_height_, active_fps_x100_);
+      cfg.preferences.resolve_launch_profile(vibe_client_active_route_cost(client_handle_), host_mode,
+        local.width, local.height, plan_, active_width_, active_height_, active_fps_x100_, active_bitrate_kbps_);
     }
     const bool host_pscreen = (host_mode & (1ULL << 48U)) != 0ULL;
 #else
@@ -457,14 +455,13 @@ namespace vibe::stage {
       ReconnectAttemptOutcome out {0U, 0U, req_kbps, req_w, req_h, req_fps, VIBE_ERR_EINVAL};
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
       if (id_handle == 0U || target_ep.empty() || pinned_hex.empty()) return out;
-      uint32_t initial_kbps = req_kbps;
       auto catalog = nlohmann::json::parse(desktop_media_catalog(req_w, req_h, req_hdr));
       live_prefs.apply(catalog, req_hdr, req_mic, monitor.width, monitor.height);
       if (allow_relay) catalog["allowSingleSessionRelay"] = true;
       const auto caps = catalog.dump();
       const uint64_t h = vibe_client_connect_and_launch_with_catalog(
         target_ep.c_str(), id_handle, pinned_hex.c_str(),
-        app_id, req_w, req_h, req_fps, req_kbps, caps.c_str(), &initial_kbps
+        app_id, req_w, req_h, req_fps, req_kbps, caps.c_str(), nullptr
       );
       const auto sh = static_cast<int64_t>(h);
       if (sh < 0) {
@@ -479,10 +476,9 @@ namespace vibe::stage {
       }
       out.client_handle = h;
       out.plan = vibe_client_performance_plan(h);
-      out.initial_bitrate_kbps = initial_kbps;
       out.err_code = 0;
-      live_prefs.resolve_post_connect_mode(vibe_client_active_route_cost(h), vibe_client_host_display_mode(h),
-        monitor.width, monitor.height, out.width, out.height, out.fps_x100);
+      live_prefs.resolve_launch_profile(vibe_client_active_route_cost(h), vibe_client_host_display_mode(h),
+        monitor.width, monitor.height, out.plan, out.width, out.height, out.fps_x100, out.target_bitrate_kbps);
 #else
       (void) id_handle; (void) live_prefs; (void) req_hdr; (void) req_mic; (void) app_id;
 #endif
@@ -497,7 +493,7 @@ namespace vibe::stage {
     active_width_ = outcome.width;
     active_height_ = outcome.height;
     active_fps_x100_ = outcome.fps_x100;
-    active_bitrate_kbps_ = outcome.initial_bitrate_kbps;
+    active_bitrate_kbps_ = outcome.target_bitrate_kbps;
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
     remote_privacy_screen_enabled_ = (vibe_client_host_display_mode(client_handle_) & (1ULL << 48U)) != 0ULL;
     if (remote_privacy_screen_enabled_) remote_privacy_curtain_enabled_ = true;

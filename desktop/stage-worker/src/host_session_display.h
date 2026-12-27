@@ -98,6 +98,10 @@ namespace vibe::host_daemon {
       return y + int(std::lround(std::clamp((v * out_h - top) / content_h, 0.f, 1.f) * (height - 1)));
     }
     bool operator==(const StreamViewport &) const = default;
+    constexpr bool needs_source_rebind(const StreamViewport &live, bool isolated) const noexcept {
+      if (live.width <= 0 || live.height <= 0 || isolated != (!live.x && !live.y)) return false;
+      return x != live.x || y != live.y || width != live.width || height != live.height;
+    }
   };
 
   class HostSessionDisplay {

@@ -249,22 +249,12 @@ public final class VibeHostDiscoveryBridge {
     }
 
     @Nullable
-    public static String probeLiveHostPubKey(@Nullable String vspEndpointOrHost, int timeoutMs) {
-        if (vspEndpointOrHost == null || vspEndpointOrHost.trim().isEmpty()) return null;
-        int explicit = VibeNetworkPolicy.parseExplicitPort(vspEndpointOrHost.trim());
-        int quicPort = explicit > 0 ? explicit : StreamPortProfile.DEFAULT_VSP_QUIC_UDP_PORT;
-        return probeLiveHostPubKey(vspEndpointOrHost, quicPort, timeoutMs);
-    }
-
-    @Nullable
-    public static String probeLiveHostPubKey(@Nullable String rawHost, int quicPort, int timeoutMs) {
+    public static String probeLiveHostPubKey(@Nullable String rawHost, int timeoutMs) {
         if (rawHost == null || rawHost.trim().isEmpty()) return null;
         String bare = VibeNetworkPolicy.extractBareHostFromEndpoint(rawHost.trim());
         if (bare.isEmpty()) return null;
-        int beaconPort = (quicPort <= 0 || quicPort == StreamPortProfile.DEFAULT_VSP_QUIC_UDP_PORT)
-                ? VSP_LAN_BEACON_PORT
-                : Math.max(1024, quicPort - 1);
-        LanHostAnnouncement ann = probeUnicastBeacon(bare, beaconPort, timeoutMs);
+        // LanBeaconResponder always listens on 47998, including custom QUIC ports.
+        LanHostAnnouncement ann = probeUnicastBeacon(bare, VSP_LAN_BEACON_PORT, timeoutMs);
         if (ann != null && VibeEd25519IdentityManager.isValidHex64(ann.ed25519PubkeyHex)) {
             return ann.ed25519PubkeyHex.trim().toLowerCase(Locale.ROOT);
         }
@@ -413,14 +403,14 @@ public final class VibeHostDiscoveryBridge {
         if (bareHost.isEmpty() || NetHelper.isLoopbackOrUnspecifiedOrMulticastHost(bareHost)) {
             return null;
         }
-        int baseHttpPort = resolveBaseHttpPortFromInputPort(address.port);
-        int quicPort = (address.port == StreamPortProfile.DEFAULT_VSP_QUIC_UDP_PORT
-                || address.port > 47990)
-                ? address.port
+        // Once a VSP device has been discovered its tuples hold HTTP bases,
+        // even when that base is above 47999. Only raw inputs use legacy parsing.
+        boolean storedVsp = existing != null && !TextUtils.isEmpty(existing.uuid)
+                && isVspNativeOnlyComputer(existing) && !existing.nvidiaServer;
+        int baseHttpPort = storedVsp ? address.port : resolveBaseHttpPortFromInputPort(address.port);
+        int quicPort = !storedVsp && address.port > 47990 ? address.port
                 : StreamPortProfile.deriveVspQuicUdpPort(baseHttpPort);
-        int beaconPort = (quicPort == StreamPortProfile.DEFAULT_VSP_QUIC_UDP_PORT)
-                ? VSP_LAN_BEACON_PORT
-                : Math.max(1024, quicPort - 1);
+        if (quicPort <= 0 || quicPort > 65535) return null;
 
         VibeEd25519IdentityManager idMgr = new VibeEd25519IdentityManager(context);
         String selfFp = idMgr.publicKeyForDiscovery();
@@ -431,9 +421,9 @@ public final class VibeHostDiscoveryBridge {
 
         LanHostAnnouncement ann = null;
         if (!isEasyTierTarget) {
-            ann = probeUnicastBeacon(bareHost, beaconPort, 110);
+            ann = probeUnicastBeacon(bareHost, VSP_LAN_BEACON_PORT, 110);
             if (ann == null) {
-                ann = probeUnicastBeacon(bareHost, beaconPort, 130);
+                ann = probeUnicastBeacon(bareHost, VSP_LAN_BEACON_PORT, 130);
             }
         }
         String probedFpHex = null;
@@ -443,7 +433,7 @@ public final class VibeHostDiscoveryBridge {
             }
             if (ann.quicPort >= 1024 && ann.quicPort <= 65534) {
                 quicPort = ann.quicPort;
-                baseHttpPort = resolveBaseHttpPortFromInputPort(quicPort);
+                baseHttpPort = StreamPortProfile.baseHttpPortForVspQuic(quicPort);
             }
         } else {
             String vspEp = VibeNetworkPolicy.formatSocketEndpoint(bareHost, quicPort);
@@ -600,7 +590,7 @@ public final class VibeHostDiscoveryBridge {
                     }
                     String fpLower = ann.ed25519PubkeyHex.toLowerCase(Locale.ROOT);
                     String uuid = deriveUuidFromEd25519Hex(fpLower);
-                    int baseHttpPort = resolveBaseHttpPortFromInputPort(ann.quicPort);
+                    int baseHttpPort = StreamPortProfile.baseHttpPortForVspQuic(ann.quicPort);
                     idMgr.removeStaleHostIpPin(srcHost, fpLower);
                     KNOWN_HOST_PUBKEYS.put(srcHost.toLowerCase(Locale.ROOT), fpLower);
                     KNOWN_HOST_PUBKEYS.put(uuid.toLowerCase(Locale.ROOT), fpLower);
@@ -639,7 +629,7 @@ public final class VibeHostDiscoveryBridge {
         String bareHost = VibeNetworkPolicy.extractBareHostFromEndpoint(parsed.hostAddress);
         int quicPort = VibePhysicalNicStunProber.parseExplicitPortOrDefault(
                 parsed.hostAddress, VibeProtocolConstants.DEFAULT_VSP_QUIC_UDP_PORT);
-        int baseHttpPort = resolveBaseHttpPortFromInputPort(quicPort);
+        int baseHttpPort = StreamPortProfile.baseHttpPortForVspQuic(quicPort);
 
         idMgr.pinHostPublicKey(uuid, parsed.pinnedServerPubKeyHex, VibeProtocolConstants.PERM_ALL_DEFAULT);
         idMgr.pinHostPublicKey(bareHost, parsed.pinnedServerPubKeyHex, VibeProtocolConstants.PERM_ALL_DEFAULT);

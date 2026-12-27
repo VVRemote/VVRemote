@@ -108,10 +108,10 @@ namespace vibe::stage {
       status_kind_ = StatusKind::None;
       saved_path_.clear();
     }
-    void show(uint64_t client, const std::string &dir) {
+    void show(uint64_t client, const std::string &dir, float button_width=0.f) {
       if (client_ != client) { reset(); client_ = client; save_dir_ = dir; }
       take_ready();
-      if (ImGui::Button(::vv::ui::get_files())) {
+      if (ImGui::Button(::vv::ui::get_files(),{button_width,0})) {
         ImGui::OpenPopup("###host_files");
         reopen();
       }

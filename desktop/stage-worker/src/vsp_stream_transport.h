@@ -171,7 +171,7 @@ namespace vibe::stage {
     struct ReconnectAttemptOutcome {
       uint64_t client_handle = 0;
       uint64_t plan = 0;
-      uint32_t initial_bitrate_kbps = 0;
+      uint32_t target_bitrate_kbps = 0;
       uint32_t width = 0;
       uint32_t height = 0;
       uint32_t fps_x100 = 0;

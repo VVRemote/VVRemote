@@ -8,6 +8,7 @@ import android.os.Looper;
 import androidx.appcompat.app.AlertDialog;
 
 import com.limelight.R;
+import com.limelight.nvstream.StreamPortProfile;
 import com.limelight.shadows.ShadowMoonBridge;
 
 import org.junit.Test;
@@ -26,6 +27,29 @@ import java.util.concurrent.TimeUnit;
 @Config(sdk = 33, shadows = ShadowMoonBridge.class)
 public class EnrollmentRecoveryTest {
     private static final String KEY = "c4".repeat(32);
+
+    @Test public void knownQuicPortsRoundTripWithoutApplyingTheDeltaTwice() {
+        for (int quic : new int[]{1024, 45000, 47989, 47998, 47999, 48000, 48009, 51000, 65534}) {
+            int base = StreamPortProfile.baseHttpPortForVspQuic(quic);
+            assertEquals(quic, StreamPortProfile.deriveVspQuicUdpPort(base));
+            assertEquals("192.0.2.20:" + quic, VibeNetworkPolicy.resolveVspQuicEndpoint("192.0.2.20", base, null));
+        }
+        assertEquals(47989, StreamPortProfile.baseHttpPortForVspQuic(47999));
+        assertThrows(IllegalArgumentException.class, () -> StreamPortProfile.baseHttpPortForVspQuic(0));
+        assertThrows(IllegalArgumentException.class, () -> StreamPortProfile.baseHttpPortForVspQuic(65536));
+    }
+
+    @Test public void pinFailuresUseNativeStatusInsteadOfTimingOrPeerText() {
+        String[] statuses = {null, "!busy", "!expired", "!identity", "!unreachable", "!denied", "!failed", "other"};
+        int[] messages = {R.string.vv_pair_local_error, R.string.vv_pin_busy, R.string.vv_pin_expired,
+                R.string.vv_pin_identity, R.string.vv_pair_unreachable, R.string.vv_pin_denied,
+                R.string.vv_pin_failed, R.string.vv_pin_failed};
+        for (int i = 0; i < statuses.length; ++i) {
+            assertEquals(messages[i], EnrollmentFailure.pinMessageFor(EnrollmentFailure.fromNativeError(statuses[i])));
+        }
+        assertEquals(R.string.vv_pin_identity, EnrollmentFailure.pinMessageFor(new SecurityException()));
+        assertEquals(R.string.vv_pin_failed, EnrollmentFailure.pinMessageFor(new IllegalStateException("other")));
+    }
 
     @Test public void cancelledWaitCannotSaveLateSuccessOrAffectASeparateAttempt() {
         var app = RuntimeEnvironment.getApplication();

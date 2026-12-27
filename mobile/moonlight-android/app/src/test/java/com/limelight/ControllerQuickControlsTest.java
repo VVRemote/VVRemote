@@ -154,17 +154,21 @@ public class ControllerQuickControlsTest {
         game.clipboardManager = clipboard;
         clipboard.setPrimaryClip(ClipData.newPlainText("test","pre-session"));
         LinkedBlockingQueue<byte[]> pushes = new LinkedBlockingQueue<>();
+        // Each transport has its own feed. A late EOF from the retired
+        // transport must not be consumed by the newly bound receiver.
+        LinkedBlockingQueue<byte[]> reboundPushes = new LinkedBlockingQueue<>();
         LinkedBlockingQueue<String> uploads = new LinkedBlockingQueue<>();
         AtomicInteger waits = new AtomicInteger();
         final byte[] stop = new byte[0];
         GameClipboardSyncHelper sync = new GameClipboardSyncHelper(game, (handle, action, text) -> {
+            LinkedBlockingQueue<byte[]> feed = handle == 3099L ? reboundPushes : pushes;
             if (action == GameClipboardSyncHelper.SEND) uploads.offer(new String(text,StandardCharsets.UTF_8));
             if (action == GameClipboardSyncHelper.WAIT) {
                 waits.incrementAndGet();
-                try { byte[] value = pushes.take(); return value == stop ? null : value; }
+                try { byte[] value = feed.take(); return value == stop ? null : value; }
                 catch (InterruptedException e) { return null; }
             }
-            if (action == GameClipboardSyncHelper.STOP) pushes.offer(stop);
+            if (action == GameClipboardSyncHelper.STOP) feed.offer(stop);
             return new byte[0];
         });
         try {
@@ -200,11 +204,14 @@ public class ControllerQuickControlsTest {
             await(() -> waits.get() == 4);
             game.vibeSessionCoordinator.bindActiveTransportHandle(3099L,null);
             sync.rebindIfNeeded();
-            pushes.offer(stop);
             await(() -> waits.get() == 5);
-            pushes.offer("after-rebind".getBytes(StandardCharsets.UTF_8));
+            pushes.offer(stop);
+            reboundPushes.offer("after-rebind".getBytes(StandardCharsets.UTF_8));
             await(() -> "after-rebind".contentEquals(clipboard.getPrimaryClip().getItemAt(0).getText()));
+            assertTrue(game.prefConfig.smartClipboardSync);
         } finally {
+            pushes.offer(stop);
+            reboundPushes.offer(stop);
             sync.close();
             game.vibeSessionCoordinator.destroy();
         }

@@ -1,6 +1,7 @@
 #pragma once
 #if defined(VIBE_HAS_DEAR_IMGUI)
 #include "stage_panel_widgets.h"
+#include "stage_sidebar_widgets.h"
 #include "stage_toolbar_hover.h"
 #include "stage_quick_keys.h"
 #include "stage_relay_consent.h"
@@ -11,13 +12,12 @@
 namespace vibe::stage {
   namespace panel {
     enum class Page { Controls, Network, Shortcuts };
-    struct Changes { bool fullscreen = false, capture = false, theme = false, mute = false; };
+    struct Changes { bool fullscreen = false, capture = false, theme = false, mute = false, fit = false; };
 
-    inline Bounds sheet_bounds(float w, float h, float unit) {
-      const float pad = std::min({unit, w*.025f, h*.025f});
-      const float width = std::min(34.f*unit, w-2*pad);
-      const float height = std::min(47.f*unit, h-2*pad);
-      return {w-pad-width,(h-height)*.5f,width,height};
+    inline Bounds sheet_bounds(float w, float h, float scale) {
+      const float budget=std::min(w,std::max(264.f*scale,std::round(w*.86f)));
+      const float width=std::min(378.f*scale,budget);
+      return {w-width,0,width,h};
     }
 
     struct Picture {
@@ -46,23 +46,21 @@ namespace vibe::stage {
     inline void host_privacy(ImGuiStageHud &hud, StageControls &controls, VspStreamTransport &transport,
                              HudTelemetryModel &tm) {
       namespace ui = ::vv::ui;
-      section(ui::session_protect());
       if (!controls.display_controls_available()) {
         ImGui::TextWrapped("%s",ui::privacy_unsupported());
         return;
       }
       bool screen=transport.remote_privacy_screen_enabled();
-      if (ImGui::Checkbox(ui::privacy(), &screen)) {
+      if (toggle(ui::privacy(), &screen)) {
         controls.save_privacy_screen(screen);
         tm.privacy_curtain_active=transport.remote_privacy_curtain_enabled();
         hud.update_telemetry(tm);
       }
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",ui::privacy_hint());
-      next_checkbox(ui::curtain());
       const bool locked=transport.remote_privacy_screen_enabled();
       bool curtain=locked || transport.remote_privacy_curtain_enabled();
       ImGui::BeginDisabled(locked);
-      if (ImGui::Checkbox(ui::curtain(), &curtain)) {
+      if (toggle(ui::curtain(), &curtain)) {
         controls.save_curtain(curtain);
         tm.privacy_curtain_active=transport.remote_privacy_curtain_enabled();
         hud.update_telemetry(tm);
@@ -86,6 +84,53 @@ namespace vibe::stage {
       sample(ui::session_target(),tm.fps_x100/100., "%.2f Hz");
       sample(ui::session_rate(),tm.bitrate_kbps/1000., "%.2f Mbps");
       sample(ui::session_decode(),image.decode_us ? image.decode_us/1000. : -1., "%.2f ms");
+    }
+
+    inline bool control_page(ImGuiStageHud &hud,StageControls &controls,VspStreamTransport &transport,
+                             HudTelemetryModel &tm,const Picture &picture,DisplayPixels monitor,
+                             bool locked,const std::function<void()> &applied) {
+      namespace ui=::vv::ui;
+      card("##profile",[&] {
+        if (action_heading(ui::session_profile(),ui::session_adjust(),!controls.experiments_busy()))
+          ImGui::OpenPopup("##stream_edit");
+        char value[64];
+        std::snprintf(value,sizeof(value),"%u × %u",tm.width,tm.height);
+        metric(ui::resolution(),value);
+        std::snprintf(value,sizeof(value),"%g Hz",tm.fps_x100/100.);
+        metric(ui::fps(),value);
+        std::snprintf(value,sizeof(value),"%g Mbps",tm.bitrate_kbps/1000.);
+        metric(ui::session_rate_short(),value);
+        if (picture.compressed) hint(ui::session_compressed());
+        controls.video_controls(tm,monitor.width,monitor.height,applied);
+      });
+      controls.scale_menu();
+      card("##session",[&] {
+        host_privacy(hud,controls,transport,tm);
+        ImGui::Separator();
+        controls.audio_menu();
+      });
+      section(ui::input_display());
+      bool capture=false;
+      card("##input",[&] { capture=controls.input_options(locked); });
+      section(ui::session_transfer());
+      card("##files",[&] { controls.transfer_options(); });
+      return capture;
+    }
+
+    inline void network_page(StageControls &controls, VspStreamTransport &transport,
+                             StageRelayConsent &choice, const Picture &picture,
+                             const HudTelemetryModel &tm, const char *decoder) {
+      card("##data",[&] {
+        stream_metrics(controls,picture,tm);
+        ImGui::Separator();
+        image_details(picture,decoder);
+      });
+      card("##diagnostics",[&] {
+        controls.network_options();
+        choice.draw_setting(transport,controls.preferences().effective_bitrate_for_tier(kRouteTierRelay));
+        ImGui::Separator();
+        controls.advanced();
+      });
     }
 #endif
 
@@ -114,10 +159,10 @@ namespace vibe::stage {
     template<class Send>
     void shortcuts(ImGuiStageHud &hud, Send send) {
       namespace ui = ::vv::ui;
-      ImGui::TextDisabled("%s",ui::session_shortcuts_hint());
-      ImGui::Checkbox(ui::session_pin_keys(),&keep_open_);
+      panel::card("##pin",[&] { panel::toggle(ui::session_pin_keys(),&keep_open_); });
+      panel::section(ui::session_hotkeys());
       const float f = ImGui::GetFontSize();
-      const int columns = ImGui::GetContentRegionAvail().x >= f*20 ? 2 : 1;
+      const int columns = ImGui::GetContentRegionAvail().x >= f*16 ? 2 : 1;
       if (!ImGui::BeginTable("##shortcuts",columns,ImGuiTableFlags_SizingStretchSame)) return;
       auto key = [&](const char *name, const char *combination, std::initializer_list<uint16_t> codes) {
         ImGui::TableNextColumn();
@@ -160,7 +205,7 @@ namespace vibe::stage {
       int n=0;
       auto tool=[&](Icon icon,const char *label,bool selected=false) {
         if (compact && n++) ImGui::SameLine();
-        return panel::tile(icon,label,width,theme,selected,compact,hud.theme_mode());
+        return panel::tile(icon,label,width,theme,selected,compact,hud.theme_mode(),true);
       };
       if (tool(Icon::Controls,ui::session_actions(),page_==Page::Controls)) page_=Page::Controls;
       if (tool(Icon::Signal,ui::session_network(),page_==Page::Network)) page_=Page::Network;
@@ -263,30 +308,52 @@ namespace vibe::stage {
 
     template<class Send, class Content>
     panel::Changes draw(ImGuiStageHud &hud, panel::RouteBadge route, bool fullscreen, bool locked,
-                        bool available, Send send, Content content, bool muted=false) {
+                        bool available, Send send, Content content, bool muted=false, bool stretch=false) {
       namespace ui = ::vv::ui;
       const auto theme=hud.calibrated_active_theme();
       panel::Changes change;
       const float f=ImGui::GetFontSize();
       const auto area=ImGui::GetIO().DisplaySize;
-      bounds_=panel::sheet_bounds(area.x,area.y,f);
-      const bool compact=bounds_.w < 29*f || bounds_.h < 36*f;
-      ImGui::SetNextWindowPos({bounds_.x,bounds_.y});
-      ImGui::SetNextWindowSize({bounds_.w,bounds_.h});
-      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{.8f*f,.7f*f});
-      ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{.45f*f,.5f*f});
-      if (ImGui::Begin("##stream_panel",nullptr,flags)) {
+      bounds_=panel::sheet_bounds(area.x,area.y,hud.dpi_scale());
+      const bool compact=bounds_.w<panel::dp(263) || area.y<panel::dp(335);
+      const float rail_w=compact ? 0.f : panel::dp(64);
+      const float body_w=bounds_.w-rail_w;
+      const bool dark=hud.resolved_theme()==HudThemeMode::Dark;
+      auto *background=ImGui::GetBackgroundDrawList();
+      background->AddRectFilled({0,0},{bounds_.x,area.y},dark?IM_COL32(3,6,12,84):IM_COL32(0,0,0,64));
+      ImGui::SetNextWindowPos({bounds_.x,0});
+      ImGui::SetNextWindowSize({bounds_.w,area.y});
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,0);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,0);
+      ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,1);
+      ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{panel::dp(7),panel::dp(5)});
+      ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{panel::dp(6),panel::dp(9)});
+      ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize,panel::dp(6));
+      ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding,0);
+      if (ImGui::Begin("##stream_panel",nullptr,flags|ImGuiWindowFlags_NoScrollWithMouse)) {
+        if (!compact) {
+          ImGui::SetCursorPos({body_w,0});
+          ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{panel::dp(4),panel::dp(12)});
+          ImGui::PushStyleColor(ImGuiCol_ChildBg,to_imvec4(theme.control_bg));
+          if (ImGui::BeginChild("##rail",{rail_w,area.y},ImGuiChildFlags_AlwaysUseWindowPadding))
+            rail(hud,theme,false,available,send,change);
+          ImGui::EndChild();
+          ImGui::PopStyleColor();
+          ImGui::PopStyleVar();
+        }
         const auto heading=page_==Page::Controls?ui::session_actions():page_==Page::Network?ui::session_network():ui::session_shortcuts();
+        const float pad=panel::dp(12);
+        ImGui::SetCursorPos({pad,panel::dp(6)});
         const auto pos=ImGui::GetCursorScreenPos();
         auto *dl=ImGui::GetWindowDrawList();
         const ImU32 accent=ImGui::GetColorU32(to_imvec4(theme.primary));
-        dl->AddLine({pos.x+.15f*f,pos.y+.67f*f},{pos.x+.7f*f,pos.y+1.72f*f},accent,.24f*f);
-        dl->AddLine({pos.x+.7f*f,pos.y+1.72f*f},{pos.x+1.25f*f,pos.y+.67f*f},accent,.24f*f);
-        dl->AddText({pos.x+1.95f*f,pos.y+.65f*f},
-                    ImGui::GetColorU32(ImGuiCol_Text),heading);
-        const float close_x=pos.x+ImGui::GetContentRegionAvail().x-2.35f*f;
-        const float right=close_x-.45f*f;
-        const float badge=route.width(right-pos.x-2.6f*f-ImGui::CalcTextSize(heading).x);
+        const ImVec2 logo[]={{pos.x,pos.y+.68f*f},{pos.x+.54f*f,pos.y+1.65f*f},{pos.x+1.08f*f,pos.y+.68f*f}};
+        dl->AddPolyline(logo,3,accent,0,.22f*f);
+        dl->AddText({pos.x+1.68f*f,pos.y+.67f*f},ImGui::GetColorU32(ImGuiCol_Text),heading);
+        const float close_x=bounds_.x+body_w-pad*.5f-2.35f*f;
+        const float right=close_x-.3f*f;
+        const float badge=route.width(right-pos.x-2.f*f-ImGui::CalcTextSize(heading).x);
         if (badge>0.f) {
           ImGui::SetCursorScreenPos({right-badge,pos.y});
           if (route.draw(theme,badge)) page_=Page::Network;
@@ -294,42 +361,36 @@ namespace vibe::stage {
         }
         ImGui::SetCursorScreenPos({close_x,pos.y});
         if (panel::tile(Icon::Close,ui::session_close_hint(),2.35f*f,theme,false,true)) close(hud);
-        ImGui::Separator();
         if (compact) rail(hud,theme,true,available,send,change);
-        const float rail_w=5.5f*f;
-        const float body_w=ImGui::GetContentRegionAvail().x-(compact ? 0 : rail_w+ImGui::GetStyle().ItemSpacing.x);
-        if (!compact) {
-          const auto start=ImGui::GetCursorScreenPos();
-          ImGui::SetCursorScreenPos({start.x+body_w+ImGui::GetStyle().ItemSpacing.x,start.y});
-          if (ImGui::BeginChild("##rail",{rail_w,0},ImGuiChildFlags_None))
-            rail(hud,theme,false,available,send,change);
-          ImGui::EndChild();
-          ImGui::SetCursorScreenPos(start);
-        }
+        ImGui::SetCursorPosX(0);
         ImGui::PushID(int(page_));
-        if (ImGui::BeginChild("##page",{std::max(1.f,body_w),0},ImGuiChildFlags_AlwaysUseWindowPadding)) {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{pad,panel::dp(6)});
+        ImGui::PushStyleColor(ImGuiCol_ChildBg,ImVec4(0,0,0,0));
+        const bool visible=ImGui::BeginChild("##page",{body_w,0},ImGuiChildFlags_AlwaysUseWindowPadding);
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+        if (visible) {
           if (page_==Page::Controls) {
             const float gap=ImGui::GetStyle().ItemSpacing.x;
-            const bool two_rows=ImGui::GetContentRegionAvail().x<19*f;
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-            const int cols=two_rows ? 2 : 4;
-#else
-            const int cols=3;
-            (void)muted;
-#endif
+            const bool rows=ImGui::GetContentRegionAvail().x<panel::dp(243);
+            const int cols=rows ? 2 : 4;
             const float w=std::max(1.f,(ImGui::GetContentRegionAvail().x-(cols-1)*gap)/cols);
+            if (panel::tile(Icon::Disconnect,ui::disconnect(),w,theme)) confirm_exit_=!confirm_exit_;
+            ImGui::SameLine();
             change.fullscreen=panel::tile(fullscreen?Icon::Restore:Icon::Expand,
-                fullscreen?ui::session_restore():ui::session_full(),w,theme,fullscreen);
-            ImGui::SameLine();
-            change.capture=panel::tile(locked?Icon::Unlock:Icon::Mouse,
-                locked?ui::session_unlock():ui::session_lock(),w,theme,locked);
+              fullscreen?ui::session_restore():ui::session_full(),w,theme,fullscreen);
+            if (!rows) ImGui::SameLine();
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
-            if (!two_rows) ImGui::SameLine();
-            change.mute=panel::tile(muted?Icon::Mute:Icon::Sound,
-                muted?ui::session_unmute():ui::session_mute(),w,theme,muted);
-#endif
+            change.fit=panel::tile(stretch?Icon::Stretch:Icon::Fit,stretch?ui::session_stretch():ui::session_fit(),w,theme,stretch);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",stretch?ui::session_stretch_hint():ui::session_fit_hint());
             ImGui::SameLine();
-            if (panel::tile(Icon::Disconnect,ui::disconnect(),w,theme)) confirm_exit_=true;
+            change.mute=panel::tile(muted?Icon::Mute:Icon::Sound,
+                muted?ui::session_silenced():ui::session_sound_on(),w,theme,!muted);
+            (void)locked;
+#else
+            (void)muted; (void)stretch;
+            change.capture=panel::tile(Icon::Controls,locked?ui::session_unlock():ui::session_lock(),w,theme,locked);
+#endif
             if (confirm_exit_) {
               if (ImGui::IsWindowAppearing()) ImGui::SetScrollHereY(.5f);
               if (ImGui::Button(ui::cancel())) confirm_exit_=false;
@@ -341,6 +402,7 @@ namespace vibe::stage {
           if (page_==Page::Shortcuts) shortcuts(hud,send);
           content(page_);
           ImGui::EndDisabled();
+          ImGui::Dummy({0,panel::dp(6)});
         }
         ImGui::EndChild();
         ImGui::PopID();
@@ -350,7 +412,7 @@ namespace vibe::stage {
         open_keys_=false;
       }
       ImGui::End();
-      ImGui::PopStyleVar(2);
+      ImGui::PopStyleVar(8);
       return change;
     }
   };

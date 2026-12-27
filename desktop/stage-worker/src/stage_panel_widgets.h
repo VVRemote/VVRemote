@@ -8,7 +8,7 @@
 
 namespace vibe::stage::panel {
   enum class Icon { Controls, Signal, Keys, Keyboard, Desktop, Windows, Sound, Mute,
-                    Expand, Restore, Mouse, Unlock, Theme, Close, Disconnect };
+                    Expand, Restore, Fit, Stretch, Theme, Close, Disconnect };
 
   // Single-color strokes in the same ImGui draw list as the image. No font
   // icons, extra textures, or second window on the video path.
@@ -72,10 +72,15 @@ namespace vibe::stage::panel {
           stroke({at(a+span*x,b),at(a,b),at(a,b+span*y)});
         }
         break;
-      case Icon::Mouse:
-      case Icon::Unlock:
-        rect(5,2,19,22,7); line(12,6,12,10);
-        if (icon==Icon::Unlock) line(3,3,21,21);
+      case Icon::Fit:
+      case Icon::Stretch:
+        rect(2,4,22,20);
+        if (icon==Icon::Fit) rect(7,7,17,17,1.f);
+        else {
+          line(6,12,18,12);
+          stroke({at(9,9),at(6,12),at(9,15)});
+          stroke({at(15,9),at(18,12),at(15,15)});
+        }
         break;
       case Icon::Theme: draw_theme_glyph(dl,mode,center,side*.86f,ink); break;
       case Icon::Close: line(6,6,18,18); line(18,6,6,18); break;
@@ -119,9 +124,10 @@ namespace vibe::stage::panel {
   };
 
   inline bool tile(Icon icon, const char *label, float width, const VibeHudTheme &theme,
-                   bool selected=false, bool compact=false, HudThemeMode mode=HudThemeMode::System) {
+                   bool selected=false, bool compact=false, HudThemeMode mode=HudThemeMode::System,
+                   bool rail=false) {
     const float f=ImGui::GetFontSize();
-    const float height=(compact ? 2.35f : 4.05f)*f;
+    const float height=(compact ? 2.35f : rail ? 3.45f : 3.8f)*f;
     const auto p=ImGui::GetCursorScreenPos();
     ImGui::PushID(int(icon));
     const bool clicked=ImGui::InvisibleButton("##action",{std::max(1.f,width),height});
@@ -136,20 +142,20 @@ namespace vibe::stage::panel {
     if (ImGui::IsItemActive()) bg=to_imvec4(theme.border);
     auto &draw=*ImGui::GetWindowDrawList();
     const ImVec2 end{p.x+width,p.y+height};
-    if (!compact || selected || hover)
+    if ((!compact && !rail) || selected || hover)
       draw.AddRectFilled(p,end,ImGui::GetColorU32(bg),f*.55f);
-    if (!compact && !selected) {
+    if (!compact && !selected && !rail) {
       auto border=to_imvec4(theme.border);
       border.w=.55f;
       draw.AddRect(p,end,ImGui::GetColorU32(border),f*.55f);
     }
     const auto ink=ImGui::GetColorU32(foreground);
-    glyph(icon,{p.x+width*.5f,p.y+(compact ? height*.5f : f*1.24f)},f*1.42f,ink,mode);
+    glyph(icon,{p.x+width*.5f,p.y+(compact ? height*.5f : f*1.12f)},f*1.36f,ink,mode);
     const auto size=ImGui::CalcTextSize(label);
     if (!compact) {
-      const float font=std::min(f,f*(width-.35f*f)/std::max(1.f,size.x));
-      if (font>=f*.66f) draw.AddText(ImGui::GetFont(),font,
-        {std::round(p.x+(width-size.x*font/f)*.5f),std::round(p.y+2.52f*f)},ink,label);
+      const float font=std::min(f,std::floor(f*(width-.25f*f)/std::max(1.f,size.x)));
+      if (font>=f*.62f) draw.AddText(ImGui::GetFont(),font,
+        {std::round(p.x+(width-size.x*font/f)*.5f),std::round(p.y+(rail ? 2.08f : 2.29f)*f)},ink,label);
     }
     if (hover) ImGui::SetTooltip("%s",label);
     ImGui::PopID();

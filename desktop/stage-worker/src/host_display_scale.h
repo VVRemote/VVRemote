@@ -35,9 +35,22 @@ namespace vibe::host_daemon {
     uint32_t current = 0, original = 0, maximum = 0, virtual_display = 0, output = 0;
   };
 
+  struct ScaleRecovery {
+    uint32_t original = 0, applied = 0;
+    enum class Action { Keep, Discard, Restore };
+
+    constexpr Action action(DisplayScaleRange live, bool same_physical_monitor) const noexcept {
+      if (!same_physical_monitor || !live.valid()) return Action::Keep;
+      // Do not undo a subsequent choice made in Windows Display Settings.
+      if (original == applied || applied != uint32_t(live.percent())) return Action::Discard;
+      int relative = 0;
+      return original <= 500 && live.relative(int(original), relative) ? Action::Restore : Action::Keep;
+    }
+  };
+
   class HostDisplayScale {
   public:
-    HostDisplayScale(const std::wstring &device, bool is_virtual);
+    HostDisplayScale(const std::wstring &device, bool is_virtual, bool recover = false);
     ~HostDisplayScale();
     HostDisplayScale(const HostDisplayScale &) = delete;
     HostDisplayScale &operator=(const HostDisplayScale &) = delete;

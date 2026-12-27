@@ -124,6 +124,34 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeDestro
     }));
 }
 
+fn enrollment_status(rc: i32) -> &'static str {
+    use vibe_quic_core::ffi::{PAIR_BUSY, PAIR_DENIED, PAIR_EXPIRED, PAIR_IDENTITY, PAIR_UNREACHABLE};
+    match rc {
+        PAIR_BUSY => "!busy",
+        PAIR_EXPIRED => "!expired",
+        PAIR_IDENTITY => "!identity",
+        PAIR_UNREACHABLE => "!unreachable",
+        PAIR_DENIED => "!denied",
+        _ => "!failed",
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn pin_and_qr_failures_export_only_fixed_statuses() {
+    use vibe_quic_core::ffi::{PAIR_BUSY, PAIR_DENIED, PAIR_EXPIRED, PAIR_IDENTITY, PAIR_UNREACHABLE};
+    for (rc, expected) in [
+        (PAIR_BUSY, "!busy"),
+        (PAIR_EXPIRED, "!expired"),
+        (PAIR_IDENTITY, "!identity"),
+        (PAIR_UNREACHABLE, "!unreachable"),
+        (PAIR_DENIED, "!denied"),
+        (i32::MIN, "!failed"),
+    ] {
+        assert_eq!(enrollment_status(rc), expected);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWithServer(
     mut env: JNIEnv,
@@ -161,7 +189,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWi
             if !out_ed.is_null() {
                 vibe_free_string(out_ed);
             }
-            return ptr::null_mut();
+            return env.new_string(enrollment_status(rc)).map(|v| v.into_raw()).unwrap_or(ptr::null_mut());
         }
         c_owned_to_jstring(&env, out_ed)
     }))
@@ -200,16 +228,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWi
             if !out_ed.is_null() {
                 vibe_free_string(out_ed);
             }
-            use vibe_quic_core::ffi::{PAIR_BUSY, PAIR_DENIED, PAIR_EXPIRED, PAIR_IDENTITY, PAIR_UNREACHABLE};
-            let status = match rc {
-                PAIR_BUSY => "!busy",
-                PAIR_EXPIRED => "!expired",
-                PAIR_IDENTITY => "!identity",
-                PAIR_UNREACHABLE => "!unreachable",
-                PAIR_DENIED => "!denied",
-                _ => "!failed",
-            };
-            return env.new_string(status).map(|v| v.into_raw()).unwrap_or(ptr::null_mut());
+            return env.new_string(enrollment_status(rc)).map(|v| v.into_raw()).unwrap_or(ptr::null_mut());
         }
         c_owned_to_jstring(&env, out_ed)
     }))
