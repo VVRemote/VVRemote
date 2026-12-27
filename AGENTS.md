@@ -10,7 +10,7 @@
 | 桌面串流 | [播放器和被控服务](desktop/stage-worker/src)，[会话和本地 IPC](server/Vibepollo/src) |
 | 安卓 | [Java 客户端](mobile/moonlight-android/app/src/main/java/com/limelight)，[JNI 桥接](core/easytier-v2.7.2/easytier-contrib/easytier-android-jni) |
 | 组网与媒体 | [VSP 传输](core/easytier-v2.7.2/easytier-contrib/vibe-quic-core)，[EasyTier](core/easytier-v2.7.2) |
-| 验证与打包 | [构建说明](docs/BUILD_VALIDATION.md)，[桌面 CI](.github/workflows/ci.yml)，[平台构建](.github/workflows/desktop-platform.yml)，[安卓 CI](.github/workflows/android-apk.yml) |
+| 验证与打包 | [构建说明](docs/BUILD_VALIDATION.md)，[桌面 CI](.github/workflows/ci.yml)，[平台构建](.github/workflows/desktop-platform.yml)，[安卓 CI](.github/workflows/android-apk.yml)，[苹果 CI](.github/workflows/apple.yml) |
 
 ## 架构与运行行为
 

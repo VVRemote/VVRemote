@@ -15,6 +15,8 @@ on:
       - 'desktop/ui-workspace/**'
       - '.github/ci/apple_*.sh'
       - '.github/ci/build_version.py'
+      - '.github/ci/verify_contracts.py'
+      - '.github/ci/verify_localization.py'
       - '.github/workflows/apple.yml'
       - 'LICENSE'
       - 'NOTICE'
@@ -22,9 +24,42 @@ on:
       - 'THIRD_PARTY.md'
 permissions:
   contents: read
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      should_build: ${{ steps.detect.outputs.should_build }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Validate layout and cross-platform contracts
+        run: |
+          python3 .github/ci/verify_contracts.py
+          python3 .github/ci/verify_localization.py
+      - name: Detect Apple-relevant changes
+        id: detect
+        env:
+          BEFORE_SHA: ${{ github.event.before || '' }}
+        run: |
+          should_build=true
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" != "tag" && -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            if ! git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(mobile/apple/|core/easytier-v2\.7\.2/|server/Vibepollo/|desktop/stage-worker/|desktop/src-tauri/|desktop/ui-workspace/|\.github/ci/(apple_|build_version\.py$|verify_contracts\.py$|verify_localization\.py$)|\.github/workflows/apple\.yml$|LICENSE$|NOTICE$|TRADEMARKS\.md$|THIRD_PARTY\.md$)'; then
+              should_build=false
+            fi
+          fi
+          echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
+
   apple:
     name: ${{ matrix.platform }} (Apple Silicon)
+    needs: changes
+    if: needs.changes.outputs.should_build == 'true'
     runs-on: macos-26
     concurrency:
       group: apple-${{ github.ref }}-macos26-${{ matrix.platform }}
@@ -39,7 +74,7 @@ jobs:
       CARGO_INCREMENTAL: '0'
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -53,7 +88,7 @@ jobs:
           python3 .github/ci/build_version.py
           echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
       - name: Restore VSP
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         id: core
         with:
           key: apple-v2-${{ matrix.platform }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('core/easytier-v2.7.2/**', '.github/ci/apple_core.sh') }}
@@ -68,7 +103,7 @@ jobs:
         run: bash .github/ci/apple_core.sh ${{ matrix.platform }}
       - name: Save VSP
         if: steps.core.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           key: ${{ steps.core.outputs.cache-primary-key }}
           path: |
@@ -98,7 +133,7 @@ jobs:
         run: |
           command -v xcodegen || brew install xcodegen
           bash .github/ci/apple_tablet.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: VVRemote-${{ matrix.platform }}-${{ github.run_number }}
           path: |
