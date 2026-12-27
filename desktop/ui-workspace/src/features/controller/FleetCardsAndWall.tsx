@@ -125,7 +125,7 @@ export function FleetCardsGrid({
   onRefresh?: () => void;
   onRequestPinPair: (device: FleetDeviceCard) => void;
   onRequestKeyPair: (device: FleetDeviceCard) => void;
-  onRemoveCustomHost?: (deviceId: string) => void;
+  onRemoveCustomHost?: (device: FleetDeviceCard) => void;
 }) {
   const remoteOnly = fleet.filter((d) => !d.is_self_host);
   if (remoteOnly.length === 0) {
@@ -235,9 +235,10 @@ export function FleetCardsGrid({
                   onRemoveCustomHost && (
                     <button
                       type="button"
+                      aria-haspopup="dialog"
                       aria-label={tr('devices.removeCustom', device.display_name)}
                       title={tr('devices.removeSaved')}
-                      onClick={() => onRemoveCustomHost(device.device_id)}
+                      onClick={() => onRemoveCustomHost(device)}
                       className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-vd-outline bg-vd-high text-vd-muted hover:bg-vd-highest hover:text-vd-error cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -263,9 +264,10 @@ export function FleetCardsGrid({
                 {device.device_id.startsWith('unpaired-') && onRemoveCustomHost && (
                   <button
                     type="button"
+                    aria-haspopup="dialog"
                     aria-label={tr('devices.removeUnpaired', device.display_name)}
                     title={tr('devices.remove')}
-                    onClick={() => onRemoveCustomHost(device.device_id)}
+                    onClick={() => onRemoveCustomHost(device)}
                     className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] border border-vd-outline bg-vd-high text-vd-muted hover:bg-vd-highest hover:text-vd-error cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />

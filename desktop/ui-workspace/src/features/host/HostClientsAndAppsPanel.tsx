@@ -1,13 +1,14 @@
 import { tr } from '@/i18n';
 import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { Button, Card, Input } from '@/components/ui/Primitives';
+import { Button, Card, Input, ModalDialog } from '@/components/ui/Primitives';
 import {
   VSP_PERM_CLIPBOARD,
   VSP_PERM_FILE,
   VSP_PERM_INPUT,
   VSP_PERM_MIC_UPLINK,
 } from '@/generated/vspConstants';
+import { type HostAppEntry, type PairedClientRecord } from '@/lib/tauriBridge';
 import { cn, formatEd25519Fingerprint } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { AuthorizedDeviceName, DeviceLastAccess } from './AuthorizedDeviceName';
@@ -18,6 +19,10 @@ const PERM_PILLS: Array<{ bit: number; readonly label: string }> = [
   { bit: VSP_PERM_FILE, get label() { return tr('transfer.heading'); } },
   { bit: VSP_PERM_MIC_UPLINK, get label() { return tr('access.voice'); } },
 ];
+
+type PendingHostAction =
+  | { kind: 'revokeClient'; client: PairedClientRecord }
+  | { kind: 'deleteApp'; app: HostAppEntry };
 
 export function HostClientsAndAppsPanel() {
   const pairedClients = useWorkbenchStore(s => s.pairedClients);
@@ -33,6 +38,43 @@ export function HostClientsAndAppsPanel() {
   const [newAppName, setNewAppName] = useState('');
   const [newAppCmd, setNewAppCmd] = useState('');
   const [showAppsLibrary, setShowAppsLibrary] = useState(false);
+  const [pendingAction, setPendingAction] = useState<PendingHostAction | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState(false);
+
+  const activeClient = pendingAction?.kind === 'revokeClient'
+    ? pairedClients.find((c) => c.ed25519_pubkey_hex === pendingAction.client.ed25519_pubkey_hex) ?? pendingAction.client
+    : null;
+  const activeApp = pendingAction?.kind === 'deleteApp'
+    ? hostApps.find((a) => a.id === pendingAction.app.id) ?? pendingAction.app
+    : null;
+
+  const openPendingAction = (action: PendingHostAction) => {
+    setConfirmError(false);
+    setPendingAction(action);
+  };
+  const closePendingAction = () => {
+    if (confirmBusy) return;
+    setPendingAction(null);
+    setConfirmError(false);
+  };
+  const runPendingAction = async () => {
+    if (!pendingAction || confirmBusy) return;
+    setConfirmBusy(true);
+    setConfirmError(false);
+    try {
+      if (pendingAction.kind === 'revokeClient') {
+        await revokePairedClient(pendingAction.client.ed25519_pubkey_hex);
+      } else {
+        await deleteHostApp(pendingAction.app.id);
+      }
+      setPendingAction(null);
+    } catch {
+      setConfirmError(true);
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
 
   return (
     <>
@@ -101,9 +143,10 @@ export function HostClientsAndAppsPanel() {
                 })}
                 <button
                   type="button"
+                  aria-haspopup="dialog"
                   aria-label={tr('access.revoke', client.display_name)}
                   title={tr('access.remove')}
-                  onClick={() => void revokePairedClient(client.ed25519_pubkey_hex)}
+                  onClick={() => openPendingAction({ kind: 'revokeClient', client })}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-vd-muted hover:bg-vd-error/15 hover:text-vd-error cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -146,8 +189,8 @@ export function HostClientsAndAppsPanel() {
                     </p>
                   </div>
                   {app.id !== 'desktop-main' && (
-                    <Button variant="ghost" size="xs" aria-label={tr('access.removeApp', app.name)}
-                      title={tr('access.removeApp', app.name)} onClick={() => void deleteHostApp(app.id)}>
+                    <Button variant="ghost" size="xs" aria-haspopup="dialog" aria-label={tr('access.removeApp', app.name)}
+                      title={tr('access.removeApp', app.name)} onClick={() => openPendingAction({ kind: 'deleteApp', app })}>
                       <Trash2 aria-hidden className="h-3.5 w-3.5 text-vd-error" />
                     </Button>
                   )}
@@ -193,6 +236,51 @@ export function HostClientsAndAppsPanel() {
           </>
         )}
       </Card>
+
+      <ModalDialog
+        open={Boolean(pendingAction)}
+        title={pendingAction?.kind === 'revokeClient' ? tr('access.revokeConfirmTitle') : tr('access.removeAppConfirmTitle')}
+        closeDisabled={confirmBusy}
+        onClose={closePendingAction}
+        footer={
+          <>
+            <Button variant="outline" size="sm" disabled={confirmBusy} onClick={closePendingAction}>
+              {tr('stream.cancel')}
+            </Button>
+            <Button variant="danger" size="sm" disabled={confirmBusy} onClick={() => void runPendingAction()}>
+              {pendingAction?.kind === 'revokeClient' ? tr('access.revokeConfirmAction') : tr('access.removeAppConfirmAction')}
+            </Button>
+          </>
+        }
+      >
+        {pendingAction?.kind === 'revokeClient' && activeClient && (
+          <>
+            <p className="break-words text-sm text-vd-fg">
+              {tr('access.revokeConfirmBody', activeClient.display_name)}
+            </p>
+            {activeClient.currently_connected && (
+              <p className="rounded-[6px] border border-vd-error/40 bg-vd-error-box px-3 py-2 text-xs text-vd-on-error-box">
+                {tr('access.revokeConnectedWarning')}
+              </p>
+            )}
+          </>
+        )}
+        {pendingAction?.kind === 'deleteApp' && activeApp && (
+          <>
+            <p className="break-words text-sm text-vd-fg">
+              {tr('access.removeAppConfirmBody', activeApp.name)}
+            </p>
+            {activeApp.cmd && (
+              <p className="break-all font-mono text-xs text-vd-muted">{activeApp.cmd}</p>
+            )}
+          </>
+        )}
+        {confirmError && pendingAction && (
+          <p role="alert" className="text-sm text-vd-error">
+            {pendingAction.kind === 'revokeClient' ? tr('access.revokeFailed') : tr('access.removeAppFailed')}
+          </p>
+        )}
+      </ModalDialog>
     </>
   );
 }

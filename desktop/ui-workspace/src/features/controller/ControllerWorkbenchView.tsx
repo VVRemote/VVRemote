@@ -73,6 +73,9 @@ export function ControllerWorkbenchView() {
   } | null>(null);
   const [pairStatusMsg, setPairStatusMsg] = useState<PairNotice | null>(null);
   const [manualSaveNotice, setManualSaveNotice] = useState<PairNotice | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<FleetDeviceCard | null>(null);
+  const [removingHost, setRemovingHost] = useState(false);
+  const [removeHostError, setRemoveHostError] = useState(false);
 
   const sameKey = (d: FleetDeviceCard) => Boolean(rejected?.ed25519_pubkey_hex)
     && d.ed25519_pubkey_hex.toLowerCase() === rejected?.ed25519_pubkey_hex.toLowerCase();
@@ -100,6 +103,28 @@ export function ControllerWorkbenchView() {
     setPairStatusMsg(null);
   };
   const closeRejection = () => { void dismissSecurityBanner(); };
+  const requestRemoveHost = (device: FleetDeviceCard) => {
+    setRemoveHostError(false);
+    setRemoveTarget(device);
+  };
+  const closeRemoveHost = () => {
+    if (removingHost) return;
+    setRemoveTarget(null);
+    setRemoveHostError(false);
+  };
+  const confirmRemoveHost = async () => {
+    if (!removeTarget || removingHost) return;
+    setRemovingHost(true);
+    setRemoveHostError(false);
+    try {
+      await removeRemoteHost(removeTarget.device_id);
+      setRemoveTarget(null);
+    } catch {
+      setRemoveHostError(true);
+    } finally {
+      setRemovingHost(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -235,7 +260,7 @@ export function ControllerWorkbenchView() {
             onConnect={(d) => void connectToRemoteDevice(d, 1)}
             onBuildShortcut={(d) => void buildShortcutCommand(d, 1)}
             onRefresh={() => void bootstrap()}
-            onRemoveCustomHost={(id) => void removeRemoteHost(id)}
+            onRemoveCustomHost={requestRemoveHost}
             onRequestPinPair={requestPin}
             onRequestKeyPair={requestKey}
           />
@@ -327,6 +352,29 @@ export function ControllerWorkbenchView() {
         />
         {hasMeshInvite(pairingKeyInput) && <p id="pair-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
         <LiveNotice id="pair-result" isError={pairStatusMsg?.isError}>{pairStatusMsg?.text}</LiveNotice>
+      </ModalDialog>
+
+      <ModalDialog
+        open={Boolean(removeTarget)}
+        title={tr('devices.removeConfirmTitle')}
+        closeDisabled={removingHost}
+        onClose={closeRemoveHost}
+        footer={
+          <>
+            <Button variant="outline" size="sm" disabled={removingHost} onClick={closeRemoveHost}>{tr('stream.cancel')}</Button>
+            <Button variant="danger" size="sm" disabled={removingHost} onClick={() => void confirmRemoveHost()}>{tr('devices.removeConfirmAction')}</Button>
+          </>
+        }
+      >
+        {removeTarget && (
+          <>
+            <p className="break-words text-sm text-vd-fg">
+              {tr(removeTarget.paired ? 'devices.removePairedBody' : 'devices.removeUnpairedBody', removeTarget.display_name)}
+            </p>
+            <p className="break-all font-mono text-xs text-vd-muted">{removeTarget.endpoint}</p>
+            {removeHostError && <p role="alert" className="text-sm text-vd-error">{tr('devices.removeFailed')}</p>}
+          </>
+        )}
       </ModalDialog>
     </div>
   );
