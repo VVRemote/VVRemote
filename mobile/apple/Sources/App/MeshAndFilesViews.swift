@@ -252,21 +252,50 @@ struct RemoteFilesSheet: View {
     @State private var currentPath = ""
     @State private var listing: VVRemoteDirectoryListing?
     @State private var loading = false
+    @State private var loadFailed = false
     @State private var statusMessage: String?
     @State private var downloadedURL: URL?
     @State private var importing = false
     @State private var newFolderPrompt = false
     @State private var newFolderName = ""
 
+    static func savedDownloadMessage(
+        for savedPath: String,
+        preference: String? = nil,
+        defaults: UserDefaults = .standard
+    ) -> String {
+        let trimmed = savedPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filename = URL(fileURLWithPath: trimmed).lastPathComponent
+        let display = (filename.isEmpty || filename == "/") ? trimmed : filename
+        return VVAppLocale.format("files.savedToDownloads", preference: preference, defaults: defaults, [display])
+    }
+
     var body: some View {
         NavigationStack {
             List {
+                if !inStream {
+                    Section {
+                        Label("files.readOnlyLobby", systemImage: "info.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 if let statusMessage {
                     Section {
                         HStack {
-                            Text(verbatim: statusMessage).font(.footnote)
+                            Text(verbatim: statusMessage)
+                                .font(.footnote)
+                                .foregroundStyle(loadFailed ? Color.red : Color.primary)
                             Spacer()
-                            if let downloadedURL {
+                            if loadFailed {
+                                Button("action.retry") {
+                                    Task { await load(currentPath) }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(loading)
+                            } else if let downloadedURL {
                                 ShareLink(item: downloadedURL) {
                                     Image(systemName: "square.and.arrow.up")
                                 }
@@ -292,31 +321,37 @@ struct RemoteFilesSheet: View {
                     }
 
                     if listing.mode == "roots" {
-                        if !listing.quickDirs.isEmpty {
-                            Section("files.quickDirs") {
-                                ForEach(listing.quickDirs) { dir in
-                                    Button {
-                                        Task { await load(dir.path) }
-                                    } label: {
-                                        Label {
-                                            Text(verbatim: dir.displayName)
-                                        } icon: {
-                                            Image(systemName: "folder.fill")
+                        if listing.quickDirs.isEmpty && listing.drives.isEmpty {
+                            Section {
+                                emptyFolderRow
+                            }
+                        } else {
+                            if !listing.quickDirs.isEmpty {
+                                Section("files.quickDirs") {
+                                    ForEach(listing.quickDirs) { dir in
+                                        Button {
+                                            Task { await load(dir.path) }
+                                        } label: {
+                                            Label {
+                                                Text(verbatim: dir.displayName)
+                                            } icon: {
+                                                Image(systemName: "folder.fill")
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                        if !listing.drives.isEmpty {
-                            Section("files.drives") {
-                                ForEach(listing.drives) { drive in
-                                    Button {
-                                        Task { await load(drive.path) }
-                                    } label: {
-                                        Label {
-                                            Text(verbatim: drive.label)
-                                        } icon: {
-                                            Image(systemName: "externaldrive.fill")
+                            if !listing.drives.isEmpty {
+                                Section("files.drives") {
+                                    ForEach(listing.drives) { drive in
+                                        Button {
+                                            Task { await load(drive.path) }
+                                        } label: {
+                                            Label {
+                                                Text(verbatim: drive.label)
+                                            } icon: {
+                                                Image(systemName: "externaldrive.fill")
+                                            }
                                         }
                                     }
                                 }
@@ -324,36 +359,33 @@ struct RemoteFilesSheet: View {
                         }
                     } else {
                         Section("files.items") {
-                            ForEach(listing.entries) { item in
-                                HStack {
-                                    Button {
-                                        if item.isDirectory {
-                                            Task { await load(item.fullPath) }
-                                        } else if inStream {
-                                            Task { await download(item) }
-                                        }
-                                    } label: {
-                                        HStack {
-                                            Image(systemName: item.isDirectory ? "folder.fill" : "doc")
-                                                .foregroundStyle(item.isDirectory ? Color.accentColor : Color.secondary)
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(verbatim: item.name).foregroundStyle(.primary)
-                                                if !item.isDirectory {
-                                                    Text(verbatim: ByteCountFormatter.string(
-                                                        fromByteCount: Int64(clamping: item.sizeBytes), countStyle: .file))
-                                                        .font(.caption).foregroundStyle(.secondary)
+                            if listing.entries.isEmpty {
+                                emptyFolderRow
+                            } else {
+                                ForEach(listing.entries) { item in
+                                    HStack {
+                                        if item.isDirectory || inStream {
+                                            Button {
+                                                if item.isDirectory {
+                                                    Task { await load(item.fullPath) }
+                                                } else if inStream {
+                                                    Task { await download(item) }
                                                 }
+                                            } label: {
+                                                fileItemLabel(item)
                                             }
+                                        } else {
+                                            fileItemLabel(item)
                                         }
-                                    }
-                                    Spacer()
-                                    if inStream {
-                                        Button {
-                                            Task { await download(item) }
-                                        } label: {
-                                            Image(systemName: "arrow.down.circle")
+                                        Spacer()
+                                        if inStream {
+                                            Button {
+                                                Task { await download(item) }
+                                            } label: {
+                                                Image(systemName: "arrow.down.circle")
+                                            }
+                                            .buttonStyle(.borderless)
                                         }
-                                        .buttonStyle(.borderless)
                                     }
                                 }
                             }
@@ -389,7 +421,9 @@ struct RemoteFilesSheet: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
                 switch result {
                 case .success(let url): Task { await upload(url) }
-                case .failure(let error): statusMessage = error.localizedDescription
+                case .failure(let error):
+                    loadFailed = false
+                    statusMessage = error.localizedDescription
                 }
             }
             .alert("files.newFolder", isPresented: $newFolderPrompt) {
@@ -402,6 +436,7 @@ struct RemoteFilesSheet: View {
                         if await session.createRemoteFolder(baseDir: currentPath, name: folder) {
                             await load(currentPath)
                         } else {
+                            loadFailed = false
                             statusMessage = VVSessionError.unavailable.localizedDescription
                         }
                     }
@@ -410,9 +445,30 @@ struct RemoteFilesSheet: View {
         }
     }
 
+    private var emptyFolderRow: some View {
+        Label("files.emptyFolder", systemImage: "folder")
+            .foregroundStyle(.secondary)
+    }
+
+    private func fileItemLabel(_ item: VVRemoteFileItem) -> some View {
+        HStack {
+            Image(systemName: item.isDirectory ? "folder.fill" : "doc")
+                .foregroundStyle(item.isDirectory ? Color.accentColor : Color.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: item.name).foregroundStyle(.primary)
+                if !item.isDirectory {
+                    Text(verbatim: ByteCountFormatter.string(
+                        fromByteCount: Int64(clamping: item.sizeBytes), countStyle: .file))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     @MainActor private func load(_ path: String) async {
         guard !loading else { return }
         loading = true
+        loadFailed = false
         defer { loading = false }
         do {
             let res: VVRemoteDirectoryListing
@@ -423,9 +479,11 @@ struct RemoteFilesSheet: View {
             }
             currentPath = res.mode == "roots" ? "" : res.currentPath
             listing = res
+            loadFailed = false
             statusMessage = nil
             downloadedURL = nil
         } catch {
+            loadFailed = true
             statusMessage = error.localizedDescription
         }
     }
@@ -433,12 +491,13 @@ struct RemoteFilesSheet: View {
     @MainActor private func download(_ item: VVRemoteFileItem) async {
         guard !loading else { return }
         downloadedURL = nil
+        loadFailed = false
         loading = true
         defer { loading = false }
         do {
             let saved = try await session.downloadRemoteItem(path: item.fullPath, isDirectory: item.isDirectory)
             downloadedURL = URL(fileURLWithPath: saved)
-            statusMessage = saved
+            statusMessage = Self.savedDownloadMessage(for: saved)
         } catch {
             statusMessage = error.localizedDescription
         }
@@ -447,6 +506,7 @@ struct RemoteFilesSheet: View {
     @MainActor private func upload(_ url: URL) async {
         guard !loading, let client = session.activeClient else { return }
         loading = true
+        loadFailed = false
         downloadedURL = nil
         defer { loading = false }
         do {

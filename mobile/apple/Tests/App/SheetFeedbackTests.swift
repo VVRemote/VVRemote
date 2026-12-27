@@ -1,0 +1,50 @@
+import XCTest
+@testable import VVRemote
+
+final class SheetFeedbackTests: XCTestCase {
+    func testDownloadStatusFormatsFilenameWithoutSandboxPath() {
+        let sandboxPath = "/var/mobile/Containers/Data/Application/12345678-ABCD/Documents/Downloads/report.pdf"
+        let english = RemoteFilesSheet.savedDownloadMessage(for: sandboxPath, preference: "en")
+        XCTAssertTrue(english.contains("report.pdf"), "Expected filename in status: \(english)")
+        XCTAssertFalse(english.contains("/var/mobile/"))
+        XCTAssertFalse(english.contains("/Documents/Downloads/"))
+        XCTAssertEqual(english, "Saved “report.pdf” to Downloads.")
+
+        let chinese = RemoteFilesSheet.savedDownloadMessage(for: sandboxPath, preference: "zh-Hans")
+        XCTAssertTrue(chinese.contains("report.pdf"), "Expected filename in status: \(chinese)")
+        XCTAssertFalse(chinese.contains("/var/mobile/"))
+        XCTAssertFalse(chinese.contains("/Documents/Downloads/"))
+        XCTAssertEqual(chinese, "已将“report.pdf”保存到下载。")
+
+        let folderPath = "/var/mobile/Containers/Data/Application/12345678-ABCD/Documents/Downloads/Project Assets/"
+        let folderMessage = RemoteFilesSheet.savedDownloadMessage(for: folderPath, preference: "en")
+        XCTAssertEqual(folderMessage, "Saved “Project Assets” to Downloads.")
+        XCTAssertFalse(folderMessage.contains("/var/mobile/"))
+    }
+
+    func testWakeOnLanFeedbackMapping() {
+        let sent = VVWakeFeedback.resolve(macAddress: "AA:BB:CC:DD:EE:FF", sent: true)
+        XCTAssertEqual(sent.messageKey, "devices.wakeSent")
+        XCTAssertFalse(sent.isError)
+
+        let invalid = VVWakeFeedback.resolve(macAddress: "invalid-mac", sent: false)
+        XCTAssertEqual(invalid.messageKey, "devices.invalidMAC")
+        XCTAssertTrue(invalid.isError)
+
+        let shortMac = VVWakeFeedback.resolve(macAddress: "AA:BB:CC", sent: false)
+        XCTAssertEqual(shortMac.messageKey, "devices.invalidMAC")
+        XCTAssertTrue(shortMac.isError)
+
+        let failedColon = VVWakeFeedback.resolve(macAddress: "AA:BB:CC:DD:EE:FF", sent: false)
+        XCTAssertEqual(failedColon.messageKey, "devices.wakeFailed")
+        XCTAssertTrue(failedColon.isError)
+
+        let failedDash = VVWakeFeedback.resolve(macAddress: "aa-bb-cc-dd-ee-ff", sent: false)
+        XCTAssertEqual(failedDash.messageKey, "devices.wakeFailed")
+        XCTAssertTrue(failedDash.isError)
+
+        let distinctA = VVWakeFeedback.resolve(macAddress: "AA:BB:CC:DD:EE:FF", sent: true)
+        let distinctB = VVWakeFeedback.resolve(macAddress: "AA:BB:CC:DD:EE:FF", sent: true)
+        XCTAssertNotEqual(distinctA.id, distinctB.id)
+    }
+}

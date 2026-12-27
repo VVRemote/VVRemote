@@ -203,3 +203,7 @@
 "keyboard.main" = "主键区";
 "keyboard.numbers" = "数字区与导航键";
 "keyboard.combo" = "组合键";
+"files.readOnlyLobby" = "仅可浏览文件。开始串流后可下载、上传或新建文件夹。";
+"files.emptyFolder" = "此文件夹为空。";
+"files.savedToDownloads" = "已将“%@”保存到下载。";
+"stream.applying" = "正在应用…";

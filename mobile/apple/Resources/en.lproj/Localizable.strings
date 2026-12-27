@@ -203,3 +203,7 @@
 "keyboard.main" = "Main keys";
 "keyboard.numbers" = "Numpad and navigation";
 "keyboard.combo" = "Combine keys";
+"files.readOnlyLobby" = "Read-only preview. Start a stream to download, upload, or create folders.";
+"files.emptyFolder" = "This folder is empty.";
+"files.savedToDownloads" = "Saved “%@” to Downloads.";
+"stream.applying" = "Applying…";

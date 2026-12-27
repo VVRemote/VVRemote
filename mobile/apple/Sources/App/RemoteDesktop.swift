@@ -153,6 +153,7 @@ struct RemoteDesktop: View {
         }
         .sheet(isPresented: $showFiles) {
             RemoteFilesSheet(session: connection.session, fallbackDevice: device, inStream: true)
+                .vvAppEnvironment(store)
         }
         .sheet(isPresented: $adjust) {
             VVLiveVideoEditor(options: options, tier: connection.metrics.routeTier) { edit in
@@ -248,6 +249,18 @@ struct RemoteDesktop: View {
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(connection.applying || connection.linkHealth != .healthy)
+            }
+            .overlay {
+                if connection.applying {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("stream.applying")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                }
             }
         }
         .padding(16)
