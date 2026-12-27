@@ -27,9 +27,10 @@ fn make_card(seed: u16, endpoint: &str, fp: &str, paired: bool) -> FleetDeviceCa
 }
 
 fn make_lan_hit(seed: u16, ip: &str, fp: &str) -> DiscoveredLanHost {
+    let source_ip: IpAddr = ip.parse().unwrap();
     DiscoveredLanHost {
-        source_ip: ip.parse().unwrap(),
-        endpoint: format!("{ip}:47999"),
+        source_ip,
+        endpoint: SocketAddr::new(source_ip, 47999).to_string(),
         rtt_ms: 2,
         announcement: LanHostAnnouncement {
             magic: "VSPD1".into(),
@@ -51,30 +52,47 @@ fn make_lan_hit(seed: u16, ip: &str, fp: &str) -> DiscoveredLanHost {
 fn assemble_fleet_filters_local_endpoints_without_udp_bind() {
     let controller_identity = VibeIdentity::generate("controller").unwrap();
     let local_host_fp = test_fp(0xF001);
-    let non_loopback_local_ip = NetworkInterface::show()
+    let local_ips: Vec<IpAddr> = NetworkInterface::show()
         .unwrap_or_default()
         .into_iter()
         .flat_map(|iface| iface.addr.into_iter().map(|a| a.ip()))
-        .find(|ip| !ip.is_loopback() && !ip.is_unspecified());
+        .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+        .collect();
+    let non_loopback_local_ips: Vec<IpAddr> = [
+        local_ips.iter().copied().find(IpAddr::is_ipv4),
+        local_ips.iter().copied().find(IpAddr::is_ipv6),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
 
     let mut saved = Vec::new();
     for i in 1..=25u16 {
         let ip = format!("198.51.100.{i}");
         saved.push(make_card(i, &format!("{ip}:47999"), &test_fp(i), true));
     }
-    if let Some(local_ip) = non_loopback_local_ip {
+    for (idx, &local_ip) in non_loopback_local_ips.iter().enumerate() {
         let local_ep = SocketAddr::new(local_ip, 47999).to_string();
-        saved.push(make_card(900, &local_ep, &test_fp(900), true));
+        saved.push(make_card(
+            900 + idx as u16,
+            &local_ep,
+            &test_fp(900 + idx as u16),
+            true,
+        ));
     }
-    saved.push(make_card(901, "127.0.0.1:47999", &test_fp(901), true));
+    saved.push(make_card(905, "127.0.0.1:47999", &test_fp(905), true));
 
     let mut lan_found = Vec::new();
     for i in 1..=25u16 {
         let ip = format!("203.0.113.{i}");
         lan_found.push(make_lan_hit(i + 100, &ip, &test_fp(i + 100)));
     }
-    if let Some(local_ip) = non_loopback_local_ip {
-        lan_found.push(make_lan_hit(902, &local_ip.to_string(), &test_fp(902)));
+    for (idx, &local_ip) in non_loopback_local_ips.iter().enumerate() {
+        lan_found.push(make_lan_hit(
+            910 + idx as u16,
+            &local_ip.to_string(),
+            &test_fp(910 + idx as u16),
+        ));
     }
 
     let cards = assemble_fleet(
@@ -87,7 +105,7 @@ fn assemble_fleet_filters_local_endpoints_without_udp_bind() {
 
     assert_eq!(cards.len(), 50);
     assert!(cards.iter().all(|c| c.endpoint != "127.0.0.1:47999"));
-    if let Some(local_ip) = non_loopback_local_ip {
+    for local_ip in non_loopback_local_ips {
         let local_ep = SocketAddr::new(local_ip, 47999).to_string();
         assert!(cards.iter().all(|c| c.endpoint != local_ep));
     }
