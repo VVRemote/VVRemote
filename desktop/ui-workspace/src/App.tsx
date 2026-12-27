@@ -4,6 +4,7 @@ import { WorkspaceSidebar } from '@/components/layout/WorkspaceSidebar';
 import { WorkspaceTopbar } from '@/components/layout/WorkspaceTopbar';
 import { ExitConfirmation } from '@/components/layout/ExitConfirmation';
 import { ControllerWorkbenchView } from '@/features/controller/ControllerWorkbenchView';
+import { StageStatusBanner } from '@/features/controller/StageStatusBanner';
 import { useDesktopFileDropRouter } from '@/features/host/useDesktopFileDropRouter';
 import { AppUpdateBanner } from '@/features/update/AppUpdateBanner';
 import { useRuntimeSync } from '@/store/useRuntimeSync';
@@ -117,6 +118,7 @@ export function App() {
       <WorkspaceSidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <WorkspaceTopbar />
+        <StageStatusBanner />
         <AppUpdateBanner />
         <main id="workspace-main" aria-labelledby="workspace-heading" ref={mainRef} tabIndex={0}
           className="vd-scroll flex-1 scroll-pb-16 overflow-y-auto p-4 pb-20 sm:p-6 sm:pb-20 md:scroll-pb-0 md:pb-6">

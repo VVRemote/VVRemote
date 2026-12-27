@@ -1,12 +1,11 @@
 import { tr } from '@/i18n';
 import { hasMeshInvite } from '@/lib/meshInvitation';
 import { useState } from 'react';
-import { VSP_ERR_CONNECTION_TIMED_OUT } from '@/generated/vspConstants';
 import {
   LayoutGrid,
   LayoutList,
+  Loader2,
   Play,
-  ShieldAlert,
   SlidersHorizontal,
   Zap,
 } from 'lucide-react';
@@ -45,8 +44,7 @@ export function ControllerWorkbenchView() {
   const fleetViewMode = useWorkbenchStore(s => s.fleetViewMode);
   const streamPreset = useWorkbenchStore(s => s.streamPreset);
   const shortcutPreview = useWorkbenchStore(s => s.shortcutPreview);
-  const securityAlert = useWorkbenchStore(s => s.stageStatus?.security_alert_banner);
-  const lastExitCode = useWorkbenchStore(s => s.stageStatus?.last_exit_code);
+  const launchingSession = useWorkbenchStore(s => s.launchingSession);
   const rejected = useWorkbenchStore(s => s.stageStatus?.phase === 'security_pin_rejected'
     ? s.stageStatus.pairing_target : null);
   const {
@@ -103,23 +101,6 @@ export function ControllerWorkbenchView() {
 
   return (
     <div className="flex flex-col gap-6">
-      {securityAlert && !target && (
-        <Card className="border-vd-error/45 bg-vd-error-box/40 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0 flex-1">
-              <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-vd-error" />
-              <div role="alert" className="min-w-0">
-                <p className="text-sm font-semibold text-vd-fg">
-                  {lastExitCode === VSP_ERR_CONNECTION_TIMED_OUT ? tr('connection.disconnected') : tr('connection.failed')}
-                </p>
-                <p className="mt-0.5 text-xs text-vd-muted">{securityAlert}</p>
-              </div>
-            </div>
-            <Button variant="danger" size="xs" onClick={() => void dismissSecurityBanner()}>{tr('connection.close')}</Button>
-          </div>
-        </Card>
-      )}
-
       <Card className="p-4 flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <Zap className="h-4 w-4 text-vd-primary" />
@@ -141,6 +122,7 @@ export function ControllerWorkbenchView() {
             }
             const existing = remoteHosts.find((d) => d.endpoint === target);
             if (existing && existing.paired) {
+              if (launchingSession) return;
               setQuickInput('');
               await connectToRemoteDevice(existing, 1);
               return;
@@ -167,8 +149,12 @@ export function ControllerWorkbenchView() {
             placeholder={tr('connection.addressHint')}
             className="font-mono text-xs flex-1 min-w-[240px]"
           />
-          <Button type="submit" variant="primary" disabled={!quickInput.trim()}>
-            <Play className="h-4 w-4" />{tr('connection.connect')}</Button>
+          <Button type="submit" variant="primary" disabled={!quickInput.trim() || Boolean(launchingSession)}>
+            {launchingSession ? (
+              <><Loader2 className="h-4 w-4 animate-spin" />{tr('connection.connecting')}</>
+            ) : (
+              <><Play className="h-4 w-4" />{tr('connection.connect')}</>
+            )}</Button>
         </form>
         {hasMeshInvite(quickInput) && <p id="address-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
         <LiveNotice id="address-result" isError={manualSaveNotice?.isError}>{manualSaveNotice?.text}</LiveNotice>
@@ -230,6 +216,8 @@ export function ControllerWorkbenchView() {
         {fleetViewMode === 'cards' ? (
           <FleetCardsGrid
             fleet={remoteHosts}
+            launchingDeviceId={launchingSession?.deviceId ?? null}
+            isLaunching={Boolean(launchingSession)}
             onOpenSubView={openDeviceSubView}
             onSettings={(d) => editControllerSettings(d.ed25519_pubkey_hex)}
             onConnect={(d) => void connectToRemoteDevice(d, 1)}
@@ -242,6 +230,8 @@ export function ControllerWorkbenchView() {
         ) : (
           <FleetScreenWallGrid
             hosts={pairedWallHosts}
+            launchingDeviceId={launchingSession?.deviceId ?? null}
+            isLaunching={Boolean(launchingSession)}
             onOpenApps={(id) => openDeviceSubView(id, 'apps')}
             onConnect={(h) => void connectToRemoteDevice(h, 1)}
           />

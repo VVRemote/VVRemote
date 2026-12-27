@@ -5,6 +5,7 @@ import {
   Code2,
   Film,
   Gamepad2,
+  Loader2,
   Monitor,
   Play,
   Plus,
@@ -187,6 +188,7 @@ export function DeviceAppListView() {
   const device = useWorkbenchStore(s => s.fleet.find(d => d.device_id === s.deviceSubView.deviceId));
   const customAppsByHost = useWorkbenchStore(s => s.customAppsByHost);
   const runningAppIds = useWorkbenchStore(s => s.runningAppIds);
+  const launchingSession = useWorkbenchStore(s => s.launchingSession);
   const { connectToRemoteDevice, addCustomRemoteApp, syncDeviceCatalog } = useWorkbenchStore.getState();
   const uiActive = useActiveVisibility();
   const deviceId = device?.device_id;
@@ -319,10 +321,17 @@ export function DeviceAppListView() {
                 variant={app.kind === 'desktop' ? 'primary' : 'secondary'}
                 aria-label={app.kind === 'desktop' ? undefined : tr('applications.launchNamed', app.title)}
                 size="sm"
+                disabled={Boolean(launchingSession)}
                 onClick={() => void connectToRemoteDevice(device, app.appId)}
               >
-                <Play className="h-3.5 w-3.5" />
-                {app.kind === 'desktop' ? tr('applications.enterDesktop') : tr('applications.launch')}
+                {launchingSession?.deviceId === device.device_id && launchingSession.appId === app.appId ? (
+                  <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tr('connection.connecting')}</>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5" />
+                    {app.kind === 'desktop' ? tr('applications.enterDesktop') : tr('applications.launch')}
+                  </>
+                )}
               </Button>
             </div>
           </Card>

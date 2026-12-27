@@ -219,7 +219,7 @@ text!(self_connection, "无法连接此电脑自身的被控服务（-409）。"
 text!(privacy_unsupported, "被控端不支持隐私模式，已停止连接。如允许本地显示画面，请关闭隐私屏和隐私幕布后重试。", "This host does not support privacy mode. To allow local display, turn off the privacy screen and curtain and try again.");
 text!(closed_by_host, "被控端已断开连接。", "The host disconnected.");
 text!(reconnect_timeout, "远端设备长时间无响应，自动重连超时，已断开连接。", "The host stopped responding. Reconnection timed out.");
-text!(player_exit(final_code), "串流舞台异常退出 (代码 {final_code})", "The player exited unexpectedly (code {final_code}).");
+text!(player_exit, "远程连接意外中断，请确认对方电脑在线且服务正常运行后重试。", "The remote session ended unexpectedly. Check that the host is online and try again.");
 text!(open_window, "打开主界面", "Open VV Remote");
 text!(tray_check_update, "检查更新", "Check for updates");
 text!(tray_update_ready(version), "发现新版本 v{version}（点击查看）", "Update available · v{version}");

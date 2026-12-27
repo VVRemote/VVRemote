@@ -536,9 +536,18 @@ pub mod tauri_commands {
             })
             .await;
 
-        let _ = open_or_focus_lobby_webview(&app);
-        crate::ui_events::emit_sync(&app, "bootstrap");
+        if outcome.should_reopen_lobby_webview() {
+            let _ = open_or_focus_lobby_webview(&app);
+            crate::ui_events::emit_sync(&app, "bootstrap");
+        }
         Ok(outcome)
+    }
+
+    #[tauri::command]
+    pub fn cancel_stage_launch(
+        state: State<'_, AppDaemonState>,
+    ) -> StageSupervisorStatus {
+        state.stage_sup.cancel_stage_launch()
     }
 
     #[tauri::command]

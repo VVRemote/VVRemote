@@ -6,6 +6,7 @@ import {
   Laptop,
   LayoutGrid,
   Link2,
+  Loader2,
   Monitor,
   QrCode,
   RefreshCw,
@@ -108,6 +109,8 @@ function DeviceOsIcon({ device }: { device: FleetDeviceCard }) {
 
 export function FleetCardsGrid({
   fleet,
+  launchingDeviceId = null,
+  isLaunching = false,
   onOpenSubView,
   onSettings,
   onConnect,
@@ -118,6 +121,8 @@ export function FleetCardsGrid({
   onRemoveCustomHost,
 }: {
   fleet: FleetDeviceCard[];
+  launchingDeviceId?: string | null;
+  isLaunching?: boolean;
   onSettings: (device: FleetDeviceCard) => void;
   onOpenSubView: (deviceId: string, mode: 'apps' | 'transfer') => void;
   onConnect: (device: FleetDeviceCard) => void;
@@ -252,8 +257,18 @@ export function FleetCardsGrid({
                 >
                   <Link2 className="h-3.5 w-3.5" />
                 </button>
-                <Button variant="primary" size="sm" disabled={!device.connectable || device.online === false} onClick={() => onConnect(device)}>
-                  <Monitor className="h-3.5 w-3.5" />{tr('nav.openDesktop')}</Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!device.connectable || device.online === false || isLaunching}
+                  onClick={() => onConnect(device)}
+                >
+                  {launchingDeviceId === device.device_id ? (
+                    <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tr('connection.connecting')}</>
+                  ) : (
+                    <><Monitor className="h-3.5 w-3.5" />{tr('nav.openDesktop')}</>
+                  )}
+                </Button>
               </div>
             </div>
           ) : (
@@ -288,10 +303,14 @@ export function FleetCardsGrid({
 
 export function FleetScreenWallGrid({
   hosts,
+  launchingDeviceId = null,
+  isLaunching = false,
   onOpenApps,
   onConnect,
 }: {
   hosts: FleetDeviceCard[];
+  launchingDeviceId?: string | null;
+  isLaunching?: boolean;
   onOpenApps: (deviceId: string) => void;
   onConnect: (host: FleetDeviceCard) => void;
 }) {
@@ -340,8 +359,19 @@ export function FleetScreenWallGrid({
             <div className="flex items-center justify-end gap-2">
               <Button variant="outline" size="xs" aria-description={host.display_name}
                 onClick={() => onOpenApps(host.device_id)}>{tr('nav.applications')}</Button>
-              <Button variant="primary" size="sm" aria-description={host.display_name} onClick={() => onConnect(host)}>
-                <Monitor className="h-3.5 w-3.5" />{tr('devices.takeControl')}</Button>
+              <Button
+                variant="primary"
+                size="sm"
+                aria-description={host.display_name}
+                disabled={isLaunching}
+                onClick={() => onConnect(host)}
+              >
+                {launchingDeviceId === host.device_id ? (
+                  <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tr('connection.connecting')}</>
+                ) : (
+                  <><Monitor className="h-3.5 w-3.5" />{tr('devices.takeControl')}</>
+                )}
+              </Button>
             </div>
           </Card>
         );

@@ -256,12 +256,14 @@ pub fn run_desktop_daemon() {
                         .get(&pinned_hex)
                         .unwrap_or(&profiles.defaults)
                         .apply(&mut req);
-                    let _ = st
+                    let outcome = st
                         .stage_sup
                         .launch_stage_session(req, &local_fp, false, || {})
                         .await;
-                    let _ = open_or_focus_lobby_webview(&handle_for_direct);
-                    ui_events::emit_sync(&handle_for_direct, "bootstrap");
+                    if outcome.should_reopen_lobby_webview() {
+                        let _ = open_or_focus_lobby_webview(&handle_for_direct);
+                        ui_events::emit_sync(&handle_for_direct, "bootstrap");
+                    }
                 });
             } else if !silent_autostart {
                 open_or_focus_lobby_webview(&handle)?;
@@ -301,6 +303,7 @@ pub fn run_desktop_daemon() {
             validate_easytier_uris,
             generate_direct_shortcut,
             launch_controller_stage,
+            cancel_stage_launch,
             pair_remote_host,
             send_remote_utf8_text,
             queue_remote_file_transfer,

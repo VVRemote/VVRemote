@@ -341,6 +341,9 @@ export function invokeMockDesktopCommand<T>(
       const path = current || 'C:\\Users\\Studio\\Downloads\\VVRemote';
       return { ok: true, cancelled: false, path } as T;
     }
+    case 'cancel_stage_launch':
+      mockMemory.stage_status = { phase: 'idle', active_worker_pid: null, last_exit_code: 0, security_alert_banner: null, webview_destroyed_for_zero_ram: false };
+      return structuredClone(mockMemory.stage_status) as T;
     case 'dismiss_stage_security_banner':
       mockMemory.stage_status.security_alert_banner = null;
       mockMemory.stage_status.phase = 'idle';
@@ -348,20 +351,14 @@ export function invokeMockDesktopCommand<T>(
     case 'hide_workbench_to_zero_ram_tray':
       mockMemory.stage_status.webview_destroyed_for_zero_ram = true;
       return { ok: true } as T;
-    case 'get_autostart_status':
-      return {
-        enabled: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-        service_registered: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-        user_logon_registered: Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true),
-      } as T;
+    case 'get_autostart_status': {
+      const enabled = Boolean(mockMemory.host_config.vsp_autostart_enabled ?? true);
+      return { enabled, service_registered: enabled, user_logon_registered: enabled } as T;
+    }
     case 'set_autostart_enabled': {
       const en = Boolean(args.enabled);
       mockMemory.host_config.vsp_autostart_enabled = en;
-      return {
-        enabled: en,
-        service_registered: en,
-        user_logon_registered: en,
-      } as T;
+      return { enabled: en, service_registered: en, user_logon_registered: en } as T;
     }
     case 'get_host_audio_driver_status':
       return structuredClone(

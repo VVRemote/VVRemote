@@ -105,6 +105,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   lastProbeLabel: tr('errors.notChecked'),
   natDiagnostics: null,
   stageStatus: null,
+  launchingSession: null,
+  lastFailedLaunch: null,
   autostartStatus: null,
   hostAudioDriver: null,
   pairingTicket: null,

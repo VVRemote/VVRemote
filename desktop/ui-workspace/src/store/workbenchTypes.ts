@@ -1,28 +1,25 @@
 import { DEFAULT_TARGET_MAX_BITRATE_KBPS } from '@/generated/vspConstants';
 import type { NetworkSnapshot } from '@/lib/networkPreferences';
 import {
-  type ArmedPairingTicket,
-  type AutostartStatus,
-  type EasyTierUriValidationReport,
-  type FileTransferDispatchResult,
-  type FleetDeviceCard,
   hasTauriInternals,
-  type HostAppEntry,
-  type HostAudioDriverInstallResult,
-  type HostAudioDriverStatus,
-  type HostDiagnosticsSnapshot,
-  type HostPinSubmitResult,
-  type HostStatusSnapshot,
-  type MeshNodeProbeMetric,
-  type MeshProbeResponse,
-  type NatDiagnosticsReport,
-  type PairedClientRecord,
-  type PickedFileEntry,
-  type RemoteAppTile,
-  type StageLaunchRequest,
-  type StageSupervisorStatus,
-  type WakeOnLanDispatchResult,
+  type ArmedPairingTicket, type AutostartStatus, type EasyTierUriValidationReport,
+  type FileTransferDispatchResult, type FleetDeviceCard, type HostAppEntry,
+  type HostAudioDriverInstallResult, type HostAudioDriverStatus, type HostDiagnosticsSnapshot,
+  type HostPinSubmitResult, type HostStatusSnapshot, type MeshNodeProbeMetric,
+  type MeshProbeResponse, type NatDiagnosticsReport, type PairedClientRecord,
+  type PickedFileEntry, type RemoteAppTile, type StageLaunchRequest,
+  type StageSupervisorStatus, type WakeOnLanDispatchResult,
 } from '@/lib/tauriBridge';
+
+export interface StageLaunchTarget {
+  kind: 'device' | 'manual';
+  deviceId: string | null;
+  displayName: string;
+  endpoint: string;
+  pinnedEd25519Hex: string;
+  appId: number;
+  device?: FleetDeviceCard;
+}
 
 export type WorkbenchSection = 'controller' | 'host' | 'network' | 'settings';
 export type FleetViewMode = 'cards' | 'wall';
@@ -123,6 +120,8 @@ export interface WorkbenchStore {
   lastProbeLabel: string;
   natDiagnostics: NatDiagnosticsReport | null;
   stageStatus: StageSupervisorStatus | null;
+  launchingSession: StageLaunchTarget | null;
+  lastFailedLaunch: StageLaunchTarget | null;
   autostartStatus: AutostartStatus | null;
   hostAudioDriver: HostAudioDriverStatus | null;
   pairingTicket: ArmedPairingTicket | null;
@@ -210,6 +209,8 @@ export interface WorkbenchStore {
   addCustomRemoteApp: (deviceId: string, endpoint: string, title: string, cmd: string) => Promise<void>;
   connectToRemoteDevice: (device: FleetDeviceCard, appId?: number) => Promise<void>;
   connectManualEndpoint: (endpoint: string, pinnedEd25519Hex: string) => Promise<void>;
+  cancelStageLaunch: () => Promise<void>;
+  retryLastStageLaunch: () => Promise<void>;
   buildShortcutCommand: (device: FleetDeviceCard, appId?: number) => Promise<void>;
   sendWakeOnLan: (macAddress: string) => Promise<WakeOnLanDispatchResult>;
   dismissSecurityBanner: () => Promise<void>;
