@@ -95,6 +95,8 @@ jobs:
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -106,7 +108,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ needs.plan.outputs.target }}
           PLAN_DIGEST: ${{ needs.plan.outputs.digest }}
-        run: python3 .github/ci/release.py publish
+          RELEASE_STAGE_DIR: ${{ runner.temp }}/release-assets
+        run: python3 .github/ci/release.py publish --stage-dir "$RELEASE_STAGE_DIR"
+      - name: Attest published installers and checksums
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release-assets/VVRemote-${{ env.RELEASE_TAG }}-*
+            ${{ runner.temp }}/release-assets/SHA256SUMS.txt
       # Releases made with GITHUB_TOKEN do not trigger a second workflow.
       - name: Keep the newest preview and archive the older ones
         if: needs.plan.outputs.channel == 'preview'

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -232,8 +233,10 @@ def format_notes(tag, changes, previous):
         lines.extend(["", "### " + previous["tag_name"], "", history])
     if not fresh and not old:
         lines.extend(["", f"[查看版本内容 · View changes](https://github.com/{REPO}/commits/{tag}/)"])
-    lines.extend([marker, "Windows 和安卓可覆盖安装。macOS 包采用临时签名，未经公证。iPad 安装包需自行重新签名。",
-                  "", "Windows and Android support in-place updates. The Mac app is ad hoc signed and has not been notarized. The iPad package requires your own signing identity."])
+    lines.extend([marker,
+                  f"Windows 和安卓可覆盖安装。macOS 包采用临时签名，未经公证。iPad 安装包需自行重新签名。下载后可用 `gh attestation verify <file> --repo {REPO}` 验证安装包或 `SHA256SUMS.txt` 的官方构建来源。",
+                  "",
+                  f"Windows and Android support in-place updates. The Mac app is ad hoc signed and has not been notarized. The iPad package requires your own signing identity. Verify any downloaded installer or `SHA256SUMS.txt` with `gh attestation verify <file> --repo {REPO}`."])
     result = "\n".join(lines).strip()
     require(len(result.encode()) < 120_000 and len(result) <= 100_000, "Release notes too long")
     return title, result
@@ -361,7 +364,11 @@ def output(**values):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["plan", "verify", "publish"])
+    parser.add_argument("--stage-dir", default=None,
+                        help="Empty directory to keep verified release assets after publish succeeds")
     args = parser.parse_args()
+    stage_arg = args.stage_dir or os.environ.get("RELEASE_STAGE_DIR") or None
+    stage_dir = Path(stage_arg) if stage_arg else None
     require(os.environ.get("GITHUB_REPOSITORY") == REPO, "Unexpected repository")
     tag = os.environ["RELEASE_TAG"]
     plan = generate_plan(tag, os.environ.get("SOURCE_SHA"), args.action == "verify")
@@ -384,6 +391,10 @@ def main():
     if args.action == "publish":
         require(os.environ["GITHUB_REF"] == "refs/heads/main", "Publisher must run on main")
         require(digest == os.environ["PLAN_DIGEST"], "Build set changed. Review a new plan.")
+        if stage_dir is not None:
+            require(not stage_dir.is_symlink(), "Stage directory must not be a symlink")
+            if stage_dir.exists():
+                require(stage_dir.is_dir() and not any(stage_dir.iterdir()), "Stage directory must be empty")
         if not plan["preview"]:
             require(approved(api(f"/actions/runs/{int(os.environ['GITHUB_RUN_ID'])}/approvals")),
                     "A human must approve the stable-release deployment")
@@ -394,6 +405,10 @@ def main():
             # Re-check all build IDs and input digests after the possibly long approval wait.
             require(fingerprint(generate_plan(tag, plan["sha"])) == digest, "Release inputs changed")
             publish(plan, root, files)
+            if stage_dir is not None:
+                stage_dir.mkdir(parents=True, exist_ok=True)
+                for name in sorted(files):
+                    shutil.move(str(root / name), str(stage_dir / name))
         else:
             for name, entry in plan.get("published_packages", {}).items():
                 verify_uploaded(entry, root/name, files[name])

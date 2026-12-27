@@ -157,6 +157,113 @@ class PublisherTests(unittest.TestCase):
                 self.assertEqual(calls, [dict(draft=False, prerelease=preview,
                                               make_latest="false" if preview else "true")])
 
+    def test_notes_document_bilingual_attestation_verification(self):
+        cmd = f"gh attestation verify <file> --repo {app.REPO}"
+        _, old = app.format_notes(TAG, [["第一项", "First change"]], None)
+        _, now = app.format_notes("v1.1.1", [["第一项", "First change"], ["第二项", "Second change"]],
+                                  dict(tag_name=TAG, body=old))
+        self.assertEqual(now.count(cmd), 2)
+        self.assertIn("验证安装包或 `SHA256SUMS.txt`", now)
+        self.assertIn("Verify any downloaded installer or `SHA256SUMS.txt`", now)
+
+    def test_main_stages_all_seven_files_only_after_publish_succeeds(self):
+        expected = {*(f"VVRemote-{TAG}-{suffix}" for _, suffix in app.ASSETS.values()), "SHA256SUMS.txt"}
+        plan = {"tag": TAG, "preview": True, "sha": SHA, "title": "Sample", "body": "notes"}
+
+        def fake_download(_plan, root):
+            staged = {}
+            for name in sorted(expected):
+                (root / name).write_bytes(f"payload:{name}".encode())
+                staged[name] = None if name == "SHA256SUMS.txt" else 10076
+            return staged
+
+        for use_env in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                stage = Path(tmp) / "release-assets"
+                env = dict(GITHUB_REPOSITORY=app.REPO, GITHUB_REF="refs/heads/main",
+                           RELEASE_TAG=TAG, PLAN_DIGEST="same")
+                argv = ["release.py", "publish"]
+                if use_env:
+                    env["RELEASE_STAGE_DIR"] = str(stage)
+                else:
+                    argv.extend(["--stage-dir", str(stage)])
+                with patch.dict(app.os.environ, env, clear=False), \
+                        patch("sys.argv", argv), \
+                        patch.object(app, "generate_plan", return_value=plan), \
+                        patch.object(app, "fingerprint", return_value="same"), \
+                        patch.object(app, "download", side_effect=fake_download), \
+                        patch.object(app, "publish") as publish:
+                    app.main()
+                    publish.assert_called_once()
+                self.assertEqual({p.name for p in stage.iterdir()}, expected)
+                for name in expected:
+                    self.assertEqual((stage / name).read_bytes(), f"payload:{name}".encode())
+
+    def test_main_does_not_stage_files_on_failed_checks_or_verify_dry_run(self):
+        expected = {*(f"VVRemote-{TAG}-{suffix}" for _, suffix in app.ASSETS.values()), "SHA256SUMS.txt"}
+        plan = {"tag": TAG, "preview": True, "sha": SHA, "title": "Sample", "body": "notes"}
+
+        def fake_download(_plan, root):
+            staged = {}
+            for name in sorted(expected):
+                (root / name).write_bytes(b"payload")
+                staged[name] = None if name == "SHA256SUMS.txt" else 10076
+            return staged
+
+        # 1. Verify dry run must never write to the staging directory.
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "verify-stage"
+            with patch.dict(app.os.environ, {"GITHUB_REPOSITORY": app.REPO, "RELEASE_TAG": TAG}, clear=False), \
+                    patch("sys.argv", ["release.py", "verify", "--stage-dir", str(stage)]), \
+                    patch.object(app, "generate_plan", return_value=plan), \
+                    patch.object(app, "fingerprint", return_value="same"), \
+                    patch.object(app, "download", side_effect=fake_download):
+                app.main()
+            self.assertFalse(stage.exists())
+
+        # 2. Failed post-download fingerprint re-check must leave staging directory untouched.
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "recheck-fail"
+            with patch.dict(app.os.environ, {"GITHUB_REPOSITORY": app.REPO, "GITHUB_REF": "refs/heads/main",
+                                             "RELEASE_TAG": TAG, "PLAN_DIGEST": "same"}, clear=False), \
+                    patch("sys.argv", ["release.py", "publish", "--stage-dir", str(stage)]), \
+                    patch.object(app, "generate_plan", return_value=plan), \
+                    patch.object(app, "fingerprint", side_effect=["same", "changed"]), \
+                    patch.object(app, "download", side_effect=fake_download), \
+                    patch.object(app, "publish") as publish:
+                with self.assertRaisesRegex(ValueError, "Release inputs changed"):
+                    app.main()
+                publish.assert_not_called()
+            self.assertFalse(stage.exists())
+
+        # 3. Failed publish() must leave staging directory untouched.
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "publish-fail"
+            with patch.dict(app.os.environ, {"GITHUB_REPOSITORY": app.REPO, "GITHUB_REF": "refs/heads/main",
+                                             "RELEASE_TAG": TAG, "PLAN_DIGEST": "same"}, clear=False), \
+                    patch("sys.argv", ["release.py", "publish", "--stage-dir", str(stage)]), \
+                    patch.object(app, "generate_plan", return_value=plan), \
+                    patch.object(app, "fingerprint", return_value="same"), \
+                    patch.object(app, "download", side_effect=fake_download), \
+                    patch.object(app, "publish", side_effect=ValueError("Tag moved before publishing")):
+                with self.assertRaisesRegex(ValueError, "Tag moved"):
+                    app.main()
+            self.assertFalse(stage.exists())
+
+        # 4. Non-empty staging directory must fail closed before downloading.
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            (stage / "stale.bin").write_bytes(b"stale")
+            with patch.dict(app.os.environ, {"GITHUB_REPOSITORY": app.REPO, "GITHUB_REF": "refs/heads/main",
+                                             "RELEASE_TAG": TAG, "PLAN_DIGEST": "same"}, clear=False), \
+                    patch("sys.argv", ["release.py", "publish", "--stage-dir", str(stage)]), \
+                    patch.object(app, "generate_plan", return_value=plan), \
+                    patch.object(app, "fingerprint", return_value="same"), \
+                    patch.object(app, "download") as download:
+                with self.assertRaisesRegex(ValueError, "empty"):
+                    app.main()
+                download.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
