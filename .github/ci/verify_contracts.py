@@ -2,7 +2,10 @@
 from pathlib import Path
 import re
 
+from quality_tokens import check_tokens
+
 root = Path(__file__).resolve().parents[2]
+check_tokens(root, staged=False)
 
 for p in sorted((root / "desktop/ui-workspace/src").rglob("*")):
     if p.is_file() and p.suffix in {".ts", ".tsx"}:
@@ -37,12 +40,6 @@ for p in (
 ):
     n = len(p.read_text(encoding="utf-8").splitlines())
     assert n < 1000, f"{p}: {n} lines (>= 1000)"
-
-pat_re = re.compile(r"github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,}")
-for folder in ["desktop", ".github"]:
-    for p in (root / folder).rglob("*"):
-        if p.is_file() and p.suffix in {".rs", ".ts", ".tsx", ".cpp", ".h", ".yml", ".json", ".toml"}:
-            assert not pat_re.search(p.read_text(encoding="utf-8", errors="ignore")), f"token in {p}"
 
 ts = (root / "desktop/ui-workspace/src/generated/vspConstants.ts").read_text(encoding="utf-8")
 cpp_ffi = (root / "server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h").read_text(encoding="utf-8")
@@ -200,9 +197,8 @@ for folder in ("Sources", "Tests", "Bridge", "Resources"):
         text = path.read_text(encoding="utf-8")
         limit = 500 if path.suffix == ".swift" else 600
         assert len(text.splitlines()) < limit, f"Too many lines in {path}"
-        assert not pat_re.search(text), f"token in {path}"
 for path in (apple_dir / "project.yml", apple_dir / "Info.plist"):
-    assert not pat_re.search(path.read_text(encoding="utf-8")), f"token in {path}"
+    assert path.is_file(), f"Missing Apple project input: {path}"
 assert "vv_mesh_seed.inc" in (apple_dir / "Bridge/VVBridge.cpp").read_text(encoding="utf-8")
 
 

@@ -11,32 +11,33 @@ if ($CompilerKey) {
 $FfiLib = "$env:GITHUB_WORKSPACE/core/easytier-v2.7.2/target/release/easytier_ffi.lib"
 if (-not (Test-Path $FfiLib)) { throw "Missing $FfiLib" }
 
-$SdkCache = "$env:GITHUB_WORKSPACE/.win-native-sdk"
-New-Item -ItemType Directory -Force -Path $SdkCache | Out-Null
+# Cache archives only. Recreate both SDKs from authenticated inputs for every job.
+$SdkCache = "$env:RUNNER_TEMP/vv-win-sdk-cache"
+$SdkRoot = "$env:RUNNER_TEMP/vv-win-sdk" -replace '\\', '/'
+& "$PSScriptRoot/expand_verified_sdk.ps1" -Cache $SdkCache -Destination "$SdkRoot/sdl2" `
+  -Uri "https://github.com/libsdl-org/SDL/releases/download/release-2.30.11/SDL2-devel-2.30.11-VC.zip" `
+  -Sha256 "6e524b5f0e3ecd9fe3b439336b5e7c3fe597e8823e8e62c8e3074d335e9ca7d9"
+$SdlRoot = "$SdkRoot/sdl2/SDL2-2.30.11"
 
-$SdlHeader = Get-ChildItem -Path $SdkCache -Recurse -Filter "SDL.h" -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $SdlHeader) {
-  $SdlZip = "$env:RUNNER_TEMP/sdl2-vc.zip"
-  Invoke-WebRequest -Uri "https://github.com/libsdl-org/SDL/releases/download/release-2.30.11/SDL2-devel-2.30.11-VC.zip" -OutFile $SdlZip
-  Expand-Archive -Path $SdlZip -DestinationPath "$SdkCache/sdl2" -Force
-  $SdlHeader = Get-ChildItem -Path "$SdkCache/sdl2" -Recurse -Filter "SDL.h" | Select-Object -First 1
+# FFmpeg-Builds retains month-end releases for two years. Pin the x64 GPL shared build.
+$FfmpegPackage = "ffmpeg-n8.1.3-1018-g945159fc5b-win64-gpl-shared-8.1"
+& "$PSScriptRoot/expand_verified_sdk.ps1" -Cache $SdkCache -Destination "$SdkRoot/ffmpeg" `
+  -Uri "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/$FfmpegPackage.zip" `
+  -Sha256 "c857d67074b27ebbe31f22aaffea840dbf471d199c141b7fa89f1f18c28c4022"
+$FfmpegRoot = "$SdkRoot/ffmpeg/$FfmpegPackage"
+$RuntimeDlls = @(
+  "$SdlRoot/lib/x64/SDL2.dll"
+  "$FfmpegRoot/bin/avcodec-62.dll"
+  "$FfmpegRoot/bin/avutil-60.dll"
+  "$FfmpegRoot/bin/swresample-6.dll"
+  "$FfmpegRoot/bin/swscale-9.dll"
+)
+foreach ($file in $RuntimeDlls + @(
+  "$SdlRoot/include/SDL.h", "$SdlRoot/lib/x64/SDL2.lib", "$FfmpegRoot/include/libavcodec/avcodec.h",
+  "$FfmpegRoot/lib/avcodec.lib", "$FfmpegRoot/lib/avutil.lib", "$FfmpegRoot/lib/swscale.lib"
+)) {
+  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing SDK input $file" }
 }
-if (-not $SdlHeader) { throw "Failed to locate SDL.h in $SdkCache" }
-$SdlRoot = ($SdlHeader.Directory.Parent.FullName -replace '\\', '/')
-
-$AvHeader = Get-ChildItem -Path $SdkCache -Recurse -Filter "avcodec.h" -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $AvHeader) {
-  $FfZip = "$env:RUNNER_TEMP/ffmpeg-win64-shared.zip"
-  try {
-    Invoke-WebRequest -Uri "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip" -OutFile $FfZip
-  } catch {
-    Invoke-WebRequest -Uri "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip" -OutFile $FfZip
-  }
-  Expand-Archive -Path $FfZip -DestinationPath "$SdkCache/ffmpeg" -Force
-  $AvHeader = Get-ChildItem -Path "$SdkCache/ffmpeg" -Recurse -Filter "avcodec.h" | Select-Object -First 1
-}
-if (-not $AvHeader) { throw "Failed to locate avcodec.h in $SdkCache" }
-$FfmpegRoot = ($AvHeader.Directory.Parent.Parent.FullName -replace '\\', '/')
 
 & "$VsPath\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
 cmake -S desktop/stage-worker -B desktop/stage-worker/build -G Ninja `
@@ -54,12 +55,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 cmake --build desktop/stage-worker/build --parallel
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Copy-Item "$SdlRoot/lib/x64/SDL2.dll" -Destination "desktop/stage-worker/build/" -Force
-Get-ChildItem "$FfmpegRoot/bin" -Filter "*.dll" | ForEach-Object {
-  if ($_.Name -match '^(avcodec|avutil|swscale|swresample)-.*\.dll$') {
-    Copy-Item $_.FullName -Destination "desktop/stage-worker/build/" -Force
-  }
-}
+Copy-Item -LiteralPath $RuntimeDlls -Destination "desktop/stage-worker/build/" -Force
 
 sccache --show-stats --stats-format=json > desktop/stage-worker/build/sccache.json
 sccache --stop-server
@@ -73,4 +69,4 @@ foreach ($BinName in @("vv-stage-worker.exe", "vv-host-daemon.exe", "vv-update-g
   if (-not (Test-Path $BinPath) -or (Get-Item $BinPath).Length -le 1024) { throw "Missing $BinPath" }
   Copy-Item $BinPath -Destination "_native/" -Force
 }
-Copy-Item "desktop/stage-worker/build/*.dll" -Destination "_native/" -Force
+Copy-Item -LiteralPath $RuntimeDlls -Destination "_native/" -Force

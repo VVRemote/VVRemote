@@ -39,12 +39,17 @@ option(VIBE_BUILD_VIBEPOLLO_IPC_AND_E2E_TESTS "Build Vibepollo L4 local IPC & VS
 option(VIBE_BUILD_HOST_DAEMON "Build standalone real L4 vv-host-daemon sidecar" ON)
 
 include(FetchContent)
+# CI restores only this directory, so URL_HASH runs before any cached source is unpacked.
+set(vv_archive_dir "${FETCHCONTENT_BASE_DIR}/archives")
 
 find_package(nlohmann_json QUIET)
 if(NOT nlohmann_json_FOUND)
     FetchContent_Declare(
         nlohmann_json
         URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+        URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
+        TLS_VERIFY TRUE
+        DOWNLOAD_DIR "${vv_archive_dir}"
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(nlohmann_json)
@@ -102,6 +107,8 @@ if(APPLE AND NOT DEFINED SDL2_ROOT)
     FetchContent_Declare(vv_sdl
         URL https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz
         URL_HASH SHA256=5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
+        TLS_VERIFY TRUE
+        DOWNLOAD_DIR "${vv_archive_dir}"
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_MakeAvailable(vv_sdl)
     set(VIBE_SDL2_FOUND TRUE)
@@ -127,6 +134,9 @@ if(VIBE_SDL2_FOUND)
     FetchContent_Declare(
         dear_imgui
         URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.8.tar.gz
+        URL_HASH SHA256=db3a2e02bfd6c269adf0968950573053d002f40bdfb9ef2e4a90bce804b0f286
+        TLS_VERIFY TRUE
+        DOWNLOAD_DIR "${vv_archive_dir}"
         SOURCE_SUBDIR __no_cmake_subdir__
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
@@ -567,7 +577,10 @@ if(VIBE_BUILD_HOST_DAEMON AND DEFINED EASYTIER_FFI_STATIC_LIB AND EXISTS "${EASY
         if(NOT TARGET ViGEmClient::ViGEmClient)
             FetchContent_Declare(vigemclient
                 URL "https://codeload.github.com/LizardByte/Virtual-Gamepad-Emulation-Client/tar.gz/8d71f6740ffff4671cdadbca255ce528e3cd3fef"
+                DOWNLOAD_NAME vigemclient.tar.gz
                 URL_HASH SHA256=27907cba8c017de220b66e036ed04a39f5eacb9182846700047420aef2f5cd0e
+                TLS_VERIFY TRUE
+                DOWNLOAD_DIR "${vv_archive_dir}"
                 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
             FetchContent_MakeAvailable(vigemclient)
         endif()
