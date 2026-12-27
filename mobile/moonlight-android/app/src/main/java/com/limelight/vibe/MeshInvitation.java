@@ -135,10 +135,17 @@ final class MeshInvitation {
 
     static VibeEd25519IdentityManager.ParsedEnrollmentUri enroll(
             Context context, String raw, VibeEd25519IdentityManager id) {
+        long started = android.os.SystemClock.elapsedRealtime();
         try {
             MeshInvitation invite = parse(raw);
-            return invite == null ? id.enrollWithUri(raw.trim(), VibeProtocolConstants.PERM_ALL_DEFAULT)
+            VibeEd25519IdentityManager.ParsedEnrollmentUri result =
+                    invite == null ? id.enrollWithUri(raw.trim(), VibeProtocolConstants.PERM_ALL_DEFAULT)
                     : invite.pair(context, id);
+            EnrollmentFailure.logResult("invitation", null, started);
+            return result;
+        } catch (RuntimeException failed) {
+            EnrollmentFailure.logResult("invitation", failed, started);
+            throw failed;
         } finally {
             id.releaseNativeHandle();
         }

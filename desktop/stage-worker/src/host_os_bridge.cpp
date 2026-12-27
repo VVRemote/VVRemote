@@ -14,6 +14,8 @@
   #include <winsock2.h>
   #include <ws2tcpip.h>
   #include <windows.h>
+  #include <iphlpapi.h>
+  #include "host_lan_selection.h"
   #include <shellapi.h>
   #include "host_win_session.h"
   #include "src/platform/windows/win32_input_builder.h"
@@ -180,6 +182,7 @@ namespace vibe::host_daemon {
 
   namespace {
 
+#if !defined(_WIN32)
     int score_candidate_lan_ipv4(uint8_t a, uint8_t b, uint8_t c, uint8_t d) noexcept {
       if (a == 0U || a == 127U || a >= 224U || d == 255U) return 0;
       if (a == 169U && b == 254U) return 0;
@@ -193,10 +196,52 @@ namespace vibe::host_daemon {
       if (a == 172U && b >= 16U && b <= 31U) return (b >= 17U && b <= 19U) ? 50 : 75;
       return 60;
     }
+#endif
 
   }  // namespace
 
   std::string HostOsBridge::detect_local_lan_ipv4() {
+#if defined(_WIN32)
+    // Use connected adapters and their actual local routes. Guessed gateway
+    // addresses can lead to a host-only switch, even with a wired LAN.
+    MIB_UNICASTIPADDRESS_TABLE *addresses = nullptr;
+    if (GetUnicastIpAddressTable(AF_INET, &addresses) != NO_ERROR) return "127.0.0.1";
+    MIB_IPFORWARD_TABLE2 *routes = nullptr;
+    if (GetIpForwardTable2(AF_INET, &routes) != NO_ERROR) routes = nullptr;
+    lan::Selection selection;
+    for (ULONG i = 0; i < addresses->NumEntries; ++i) {
+      const auto &addr = addresses->Table[i];
+      const auto ip = ntohl(addr.Address.Ipv4.sin_addr.s_addr);
+      if (!lan::eligible(ip) || addr.SkipAsSource || addr.DadState != IpDadStatePreferred) continue;
+      MIB_IF_ROW2 link {};
+      link.InterfaceLuid = addr.InterfaceLuid;
+      if (GetIfEntry2(&link) != NO_ERROR || link.OperStatus != IfOperStatusUp ||
+          link.MediaConnectState == MediaConnectStateDisconnected ||
+          link.Type == IF_TYPE_SOFTWARE_LOOPBACK || link.Type == IF_TYPE_TUNNEL) continue;
+      MIB_IPINTERFACE_ROW iface {};
+      iface.Family = AF_INET;
+      iface.InterfaceLuid = addr.InterfaceLuid;
+      if (GetIpInterfaceEntry(&iface) != NO_ERROR || !iface.Connected) continue;
+      lan::Candidate candidate{ip, link.InterfaceAndOperStatusFlags.HardwareInterface != 0,
+                               iface.Metric, addr.OnLinkPrefixLength};
+      if (routes && !iface.DisableDefaultRoutes) {
+        for (ULONG j = 0; j < routes->NumEntries; ++j) {
+          const auto &route = routes->Table[j];
+          if (route.InterfaceLuid.Value != addr.InterfaceLuid.Value ||
+              route.DestinationPrefix.PrefixLength || route.Loopback || !route.ValidLifetime) continue;
+          candidate.consider_gateway(ntohl(route.NextHop.Ipv4.sin_addr.s_addr), route.Metric);
+        }
+      }
+      selection.consider(candidate);
+    }
+    if (routes) FreeMibTable(routes);
+    FreeMibTable(addresses);
+    IN_ADDR chosen {};
+    chosen.s_addr = htonl(selection.address());
+    char text[INET_ADDRSTRLEN] {};
+    if (chosen.s_addr && InetNtopA(AF_INET, &chosen, text, sizeof(text))) return text;
+    return "127.0.0.1";
+#else
     std::string best_ip = "127.0.0.1";
     int best_score = 0;
 
@@ -218,46 +263,6 @@ namespace vibe::host_daemon {
       }
     };
 
-#if defined(_WIN32)
-    WSADATA wsa {};
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
-      return "127.0.0.1";
-    }
-    for (const char *probe_dst : {
-           "192.168.137.1", "192.168.43.1", "172.20.10.1", "192.168.1.1", "192.168.0.1", "10.0.0.1", "223.5.5.5"
-         }) {
-      SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-      if (s == INVALID_SOCKET) continue;
-      sockaddr_in dst {};
-      dst.sin_family = AF_INET;
-      dst.sin_port = htons(53);
-      inet_pton(AF_INET, probe_dst, &dst.sin_addr);
-      if (::connect(s, reinterpret_cast<const sockaddr *>(&dst), sizeof(dst)) == 0) {
-        sockaddr_in local {};
-        int namelen = sizeof(local);
-        if (::getsockname(s, reinterpret_cast<sockaddr *>(&local), &namelen) == 0) {
-          consider_sin(local, 12);
-        }
-      }
-      closesocket(s);
-    }
-    char host_buf[256] = {};
-    if (::gethostname(host_buf, sizeof(host_buf) - 1) == 0) {
-      addrinfo hints {};
-      hints.ai_family = AF_INET;
-      hints.ai_socktype = SOCK_DGRAM;
-      addrinfo *res = nullptr;
-      if (::getaddrinfo(host_buf, nullptr, &hints, &res) == 0 && res != nullptr) {
-        for (const addrinfo *p = res; p != nullptr; p = p->ai_next) {
-          if (p->ai_addr != nullptr && p->ai_family == AF_INET) {
-            consider_sin(*reinterpret_cast<const sockaddr_in *>(p->ai_addr), 0);
-          }
-        }
-        ::freeaddrinfo(res);
-      }
-    }
-    return best_ip;
-#else
     ifaddrs *ifa_list = nullptr;
     if (::getifaddrs(&ifa_list) == 0 && ifa_list != nullptr) {
       for (const ifaddrs *ifa = ifa_list; ifa != nullptr; ifa = ifa->ifa_next) {

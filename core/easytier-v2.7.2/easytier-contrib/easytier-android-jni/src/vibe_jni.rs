@@ -21,7 +21,7 @@ use vibe_quic_core::{
     CONNECT_ERR_SECURITY_PIN_REJECTED, CONNECT_ERR_SELF_LOOPBACK, VspTraversalPolicy,
     vibe_client_close, vibe_client_connect_and_launch_with_catalog,
     vibe_client_drop_abrupt, vibe_client_notify_path_handover_ex,
-    vibe_client_pair, vibe_client_pair_enrollment_uri,
+    vibe_client_pair_on_network, vibe_client_pair_enrollment_on_network,
     vibe_client_reconfigure_session_ex, vibe_client_set_audio_output_mode,
     vibe_client_set_privacy_curtain, vibe_client_set_privacy_screen, vibe_client_set_relay_policy,
     vibe_free_string,
@@ -160,6 +160,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWi
     identity_handle: jlong,
     device_uuid: JString,
     pin: JString,
+    network_handle: jlong,
 ) -> jstring {
     Lazy::force(&LOGGER_INIT);
     catch_unwind(AssertUnwindSafe(|| {
@@ -177,12 +178,13 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWi
         };
         let mut out_ed: *mut std::ffi::c_char = ptr::null_mut();
         let rc = unsafe {
-            vibe_client_pair(
+            vibe_client_pair_on_network(
                 sa.as_ptr(),
                 identity_handle as u64,
                 du.as_ptr(),
                 p.as_ptr(),
                 &mut out_ed,
+                Some(network_handle as u64),
             )
         };
         if rc != 0 {
@@ -203,6 +205,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWi
     enrollment_uri: JString,
     identity_handle: jlong,
     device_uuid: JString,
+    network_handle: jlong,
 ) -> jstring {
     Lazy::force(&LOGGER_INIT);
     catch_unwind(AssertUnwindSafe(|| {
@@ -217,11 +220,12 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWi
         };
         let mut out_ed: *mut std::ffi::c_char = ptr::null_mut();
         let rc = unsafe {
-            vibe_client_pair_enrollment_uri(
+            vibe_client_pair_enrollment_on_network(
                 uri.as_ptr(),
                 identity_handle as u64,
                 du.as_ptr(),
                 &mut out_ed,
+                Some(network_handle as u64),
             )
         };
         if rc != 0 {

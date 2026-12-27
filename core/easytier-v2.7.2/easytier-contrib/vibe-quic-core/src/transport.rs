@@ -138,10 +138,21 @@ impl VibeHybridUdpSocket {
         node_octet: u8,
         tunnel: Option<Arc<dyn InProcessTunnelEndpoint>>,
     ) -> io::Result<Arc<Self>> {
+        Self::bind_on_network(bind_addr, node_octet, tunnel, None)
+    }
+
+    pub(crate) fn bind_on_network(
+        bind_addr: SocketAddr,
+        node_octet: u8,
+        tunnel: Option<Arc<dyn InProcessTunnelEndpoint>>,
+        pairing_network: Option<u64>,
+    ) -> io::Result<Arc<Self>> {
         let io_runtime = tokio::runtime::Handle::try_current()
             .unwrap_or_else(|_| crate::vibe_runtime().handle().clone());
         let media_window = (node_octet==2 && tunnel.is_none()).then(crate::media_receive_window::ReceiveWindow::default);
-        let initial_os_bundle = DualOsUdpBundle::bind_on(&io_runtime, bind_addr, media_window.as_ref())?;
+        let initial_os_bundle = DualOsUdpBundle::bind_on_network(
+            &io_runtime, bind_addr, media_window.as_ref(), pairing_network,
+        )?;
         let os_local_addr = initial_os_bundle.primary_local_addr;
         let abstract_v6_local_addr = ensure_v6_socket_addr(os_local_addr);
         let ov_port = if os_local_addr.port() != 0 && node_octet == 1 {

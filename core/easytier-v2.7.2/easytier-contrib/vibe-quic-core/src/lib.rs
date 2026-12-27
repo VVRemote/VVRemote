@@ -106,6 +106,7 @@ pub mod transport_ula;
 pub mod tw_arrival_tracker;
 mod video_signal;
 mod pin_wait;
+mod host_pin;
 mod video_queue;
 pub mod playback;
 pub mod frame_diagnostics;
@@ -429,6 +430,21 @@ pub unsafe extern "C" fn vibe_client_pair(
     pin_str: *const c_char,
     out_server_ed25519_hex: *mut *mut c_char,
 ) -> c_int {
+    unsafe { vibe_client_pair_on_network(server_addr_str, client_identity_handle, device_uuid_str,
+                                         pin_str, out_server_ed25519_hex, None) }
+}
+
+/// The network selection is scoped to this call. No session is rebound.
+/// # Safety
+/// Same pointer and output ownership rules as `vibe_client_pair`.
+pub unsafe fn vibe_client_pair_on_network(
+    server_addr_str: *const c_char,
+    client_identity_handle: u64,
+    device_uuid_str: *const c_char,
+    pin_str: *const c_char,
+    out_server_ed25519_hex: *mut *mut c_char,
+    network: Option<u64>,
+) -> c_int {
     ffi_catch!(-1, || {
         let Some(sa) = cstr_to_string(server_addr_str)
             .and_then(|s| crate::phys_net::resolve_first_endpoint_addr(&s).ok())
@@ -453,7 +469,7 @@ pub unsafe extern "C" fn vibe_client_pair(
         };
         let dev_uuid = cstr_to_string(device_uuid_str).unwrap_or_else(|| "vvremote-client".into());
         let result = ffi_block_on(async {
-            let handshake = VibeQuicClient::pair_with_server(sa, &cid, &dev_uuid, "VV Remote", &pin);
+            let handshake = VibeQuicClient::pair_on_network(sa, &cid, &dev_uuid, "VV Remote", &pin, None, network);
             match wait {
                 Some(mut request) => tokio::select! {
                     biased;

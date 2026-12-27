@@ -113,7 +113,25 @@ export interface MeshProbeResponse {
   nodes: MeshNodeProbeMetric[];
 }
 
+export interface HostPinPairing {
+  attempt_id: string;
+  state: 'idle' | 'waiting' | 'verifying' | 'paired' | 'failed' | 'cancelled' | 'expired';
+}
+
+export interface HostPinSubmitResult {
+  ok: boolean;
+  attempt_id?: string;
+  reason?: 'not_waiting' | 'busy' | 'unavailable';
+  error?: string;
+}
+
+export function normalizeControllerPin(value: string): string | null {
+  const digits = value.replace(/[\s-]/g, '');
+  return /^[0-9]{0,6}$/.test(digits) ? digits : null;
+}
+
 export interface HostStatusSnapshot {
+  pin_pairing?: HostPinPairing;
   ipc_connected: boolean;
   os_family?: string;
   host_enabled: boolean;

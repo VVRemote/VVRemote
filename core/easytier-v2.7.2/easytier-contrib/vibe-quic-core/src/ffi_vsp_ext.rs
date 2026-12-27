@@ -239,6 +239,19 @@ pub unsafe extern "C" fn vibe_client_pair_enrollment_uri(
     device_uuid_str: *const c_char,
     out_server_ed25519_hex: *mut *mut c_char,
 ) -> c_int {
+    unsafe { vibe_client_pair_enrollment_on_network(enrollment_uri_str, client_identity_handle,
+        device_uuid_str, out_server_ed25519_hex, None) }
+}
+
+/// # Safety
+/// Same pointer and output ownership rules as `vibe_client_pair_enrollment_uri`.
+pub unsafe fn vibe_client_pair_enrollment_on_network(
+    enrollment_uri_str: *const c_char,
+    client_identity_handle: u64,
+    device_uuid_str: *const c_char,
+    out_server_ed25519_hex: *mut *mut c_char,
+    network: Option<u64>,
+) -> c_int {
     ffi_catch!(-1, || {
         let Some(uri) = cstr_to_string(enrollment_uri_str) else {
             return -1;
@@ -247,13 +260,14 @@ pub unsafe extern "C" fn vibe_client_pair_enrollment_uri(
             return -1;
         };
         let dev_uuid = cstr_to_string(device_uuid_str).unwrap_or_else(|| "vvremote-client".into());
-        match ffi_block_on(VibeQuicClient::pair_with_enrollment_uri(
+        match ffi_block_on(VibeQuicClient::pair_uri_on_network(
             &uri,
             &cid,
             &dev_uuid,
             "VV Remote",
+            network,
         )) {
-            Ok(ed_pub) => {
+            Ok((ed_pub, _)) => {
                 if !out_server_ed25519_hex.is_null() {
                     unsafe {
                         *out_server_ed25519_hex = string_to_c_ptr(&hex_encode(&ed_pub));

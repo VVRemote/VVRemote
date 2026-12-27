@@ -99,9 +99,14 @@ fn wrap_std_udp_socket(
     std_sock: std::net::UdpSocket,
     window: Option<&ReceiveWindow>,
     hops: &mut HopSampler,
+    pairing_network: Option<u64>,
 ) -> io::Result<(Arc<dyn AsyncUdpSocket>, SocketAddr)> {
     suppress_windows_udp_connreset(&std_sock);
-    crate::phys_net::bind_socket_to_android_active_network(&std_sock);
+    if let Some(network) = pairing_network {
+        crate::phys_net::bind_pairing_socket(&std_sock, network)?;
+    } else {
+        crate::phys_net::bind_socket_to_android_active_network(&std_sock);
+    }
     std_sock.set_nonblocking(true)?;
     let addr = std_sock.local_addr()?;
     if let Some(window) = window {
@@ -197,6 +202,15 @@ impl DualOsUdpBundle {
         bind_addr: SocketAddr,
         window: Option<&ReceiveWindow>,
     ) -> io::Result<Arc<Self>> {
+        Self::bind_on_network(io_runtime, bind_addr, window, None)
+    }
+
+    pub fn bind_on_network(
+        io_runtime: &tokio::runtime::Handle,
+        bind_addr: SocketAddr,
+        window: Option<&ReceiveWindow>,
+        pairing_network: Option<u64>,
+    ) -> io::Result<Arc<Self>> {
         let _rt_enter = io_runtime.enter();
         let mut hops = HopSampler::default();
         let runtime = default_runtime()
@@ -209,7 +223,7 @@ impl DualOsUdpBundle {
                 IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 req_port,
             ))
-            .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops));
+            .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops, pairing_network));
             let preferred_v6_port = match (&v4_res, req_port) {
                 (Ok((_, a4)), 0) => a4.port(),
                 _ => req_port,
@@ -222,7 +236,7 @@ impl DualOsUdpBundle {
                         Err(e)
                     }
                 })
-                .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops));
+                .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops, pairing_network));
             let (v4_sock, v6_sock) = match (v4_res, v6_res) {
                 (Ok(v4), Ok(v6)) => (Some(v4), Some(v6)),
                 (Ok(v4), Err(_)) if !bind_addr.is_ipv6() => (Some(v4), None),
@@ -239,7 +253,7 @@ impl DualOsUdpBundle {
         }
 
         let (wrapped, os_local_addr) =
-            wrap_std_udp_socket(runtime.as_ref(), std::net::UdpSocket::bind(bind_addr)?, window, &mut hops)?;
+            wrap_std_udp_socket(runtime.as_ref(), std::net::UdpSocket::bind(bind_addr)?, window, &mut hops, pairing_network)?;
         let (v4_sock, v6_sock) = if os_local_addr.is_ipv4() {
             (Some((wrapped, os_local_addr)), None)
         } else {
@@ -259,17 +273,17 @@ impl DualOsUdpBundle {
         let mut hops = HopSampler::default();
         let runtime = default_runtime()
             .ok_or_else(|| io::Error::other("no active tokio runtime for quinn"))?;
-        let (wrapped, adopted_addr) = wrap_std_udp_socket(runtime.as_ref(), std_sock, window, &mut hops)?;
+        let (wrapped, adopted_addr) = wrap_std_udp_socket(runtime.as_ref(), std_sock, window, &mut hops, None)?;
         let now = Instant::now();
         if adopted_addr.is_ipv4() {
             let sibling_v6 = bind_only_v6_udp_socket(0)
-                .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops))
+                .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops, None))
                 .ok();
             Ok(Self::new_bundle(Some((wrapped, adopted_addr)), sibling_v6, adopted_addr, now, hops))
         } else {
             let sibling_v4 =
                 std::net::UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
-                    .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops))
+                    .and_then(|s| wrap_std_udp_socket(runtime.as_ref(), s, window, &mut hops, None))
                     .ok();
             Ok(Self::new_bundle(sibling_v4, Some((wrapped, adopted_addr)), adopted_addr, now, hops))
         }

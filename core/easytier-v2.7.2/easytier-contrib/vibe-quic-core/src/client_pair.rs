@@ -49,6 +49,16 @@ impl VibeQuicClient {
         device_uuid: &str,
         device_name: &str,
     ) -> Result<([u8; 32], SocketAddr), String> {
+        Self::pair_uri_on_network(enrollment_uri, client_identity, device_uuid, device_name, None).await
+    }
+
+    pub(crate) async fn pair_uri_on_network(
+        enrollment_uri: &str,
+        client_identity: &VibeIdentity,
+        device_uuid: &str,
+        device_name: &str,
+        network: Option<u64>,
+    ) -> Result<([u8; 32], SocketAddr), String> {
         let parsed = EnrollmentUri::parse(enrollment_uri)?;
         let server_addr: SocketAddr =
             crate::phys_net::resolve_first_endpoint_addr(&parsed.host_addr)
@@ -64,13 +74,14 @@ impl VibeQuicClient {
         let primary_res = if !tun_peers.is_empty() {
             match tokio::time::timeout(
                 std::time::Duration::from_millis(1800),
-                Self::pair_with_server_ex(
+                Self::pair_on_network(
                     server_addr,
                     client_identity,
                     device_uuid,
                     device_name,
                     &parsed.secret_token,
                     Some(parsed.pinned_server_ed25519),
+                    network,
                 ),
             )
             .await
@@ -79,13 +90,14 @@ impl VibeQuicClient {
                 Err(_) => Err("QUIC direct pairing timed out before tunnel fallback".to_string()),
             }
         } else {
-            Self::pair_with_server_ex(
+            Self::pair_on_network(
                 server_addr,
                 client_identity,
                 device_uuid,
                 device_name,
                 &parsed.secret_token,
                 Some(parsed.pinned_server_ed25519),
+                network,
             )
             .await
         };
@@ -149,6 +161,19 @@ impl VibeQuicClient {
         token_or_pin: &str,
         expected_server_ed25519: Option<[u8; 32]>,
     ) -> Result<[u8; 32], String> {
+        Self::pair_on_network(server_addr, client_identity, device_uuid, device_name,
+                              token_or_pin, expected_server_ed25519, None).await
+    }
+
+    pub(crate) async fn pair_on_network(
+        server_addr: SocketAddr,
+        client_identity: &VibeIdentity,
+        device_uuid: &str,
+        device_name: &str,
+        token_or_pin: &str,
+        expected_server_ed25519: Option<[u8; 32]>,
+        network: Option<u64>,
+    ) -> Result<[u8; 32], String> {
         if expected_server_ed25519
             .is_some_and(|exp| constant_time_eq_32(&client_identity.ed25519_pubkey, &exp))
         {
@@ -177,10 +202,11 @@ impl VibeQuicClient {
         } else {
             "0.0.0.0:0".parse().unwrap()
         };
-        let hybrid_sock =
-            VibeHybridUdpSocket::bind_hybrid(bind_any, 2).map_err(|e| e.to_string())?;
+        let hybrid_sock = VibeHybridUdpSocket::bind_on_network(bind_any, 2, None, network)
+            .map_err(|e| format!("QUIC pairing endpoint unavailable: {e}"))?;
         hybrid_sock.set_client_canonical_remote(Some(server_addr));
-        let short_pin = token_or_pin.len() == 6 && token_or_pin.bytes().all(|b| b.is_ascii_digit());
+        let route_value = token_or_pin.strip_prefix("wait:").unwrap_or(token_or_pin);
+        let short_pin = route_value.len() == 6 && route_value.bytes().all(|b| b.is_ascii_digit());
         let (outbound, via_socks5) = crate::controller_route::ControllerRoute::current()?
             .socket(hybrid_sock, server_addr, short_pin).await?;
         let mtu_class = if via_socks5 {

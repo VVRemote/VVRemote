@@ -36,10 +36,9 @@ pub fn clear_android_active_network_handle_if_eq(expected: u64) {
 }
 
 #[cfg(target_os = "android")]
-fn bind_raw_fd_to_android_net_handle(fd: i32) {
-    let net_handle = ANDROID_ACTIVE_NET_HANDLE.load(Ordering::Acquire);
-    if net_handle == 0 || fd < 0 {
-        return;
+fn bind_raw_fd_to_android_net_handle(fd: i32, net_handle: u64) -> io::Result<()> {
+    if net_handle == 0 {
+        return Ok(());
     }
     unsafe {
         unsafe extern "C" {
@@ -63,8 +62,27 @@ fn bind_raw_fd_to_android_net_handle(fd: i32) {
         if raw_fn != 0 {
             type SetsocknetworkFn = unsafe extern "C" fn(u64, i32) -> i32;
             let func: SetsocknetworkFn = std::mem::transmute(raw_fn as usize);
-            let _ = func(net_handle, fd);
+            if func(net_handle, fd) == 0 {
+                return Ok(());
+            }
+            return Err(io::Error::last_os_error());
         }
+    }
+    Err(io::Error::new(io::ErrorKind::Unsupported, "Android network binding unavailable"))
+}
+
+/// Select a network for one socket. A zero handle uses Android's current
+/// system routing and never inherits an earlier streaming handover.
+pub(crate) fn bind_pairing_socket(sock: &UdpSocket, network: u64) -> io::Result<()> {
+    #[cfg(target_os = "android")]
+    {
+        use std::os::fd::AsRawFd;
+        bind_raw_fd_to_android_net_handle(sock.as_raw_fd(), network)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (sock, network);
+        Ok(())
     }
 }
 
@@ -73,7 +91,7 @@ pub fn bind_socket_to_android_active_network(sock: &UdpSocket) {
     #[cfg(target_os = "android")]
     {
         use std::os::fd::AsRawFd;
-        bind_raw_fd_to_android_net_handle(sock.as_raw_fd());
+        let _ = bind_raw_fd_to_android_net_handle(sock.as_raw_fd(), current_android_active_network_handle());
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -356,7 +374,7 @@ pub fn connect_physical_tcp_stream(
         // This synchronous DNS fallback can run in a Tokio context. Do not create a nested runtime.
         let socket = Socket::new(Domain::for_address(target), Type::STREAM, Some(Protocol::TCP))?;
         #[cfg(target_os = "android")]
-        bind_raw_fd_to_android_net_handle(socket.as_raw_fd());
+        let _ = bind_raw_fd_to_android_net_handle(socket.as_raw_fd(), current_android_active_network_handle());
         if let Err(e) = bind_physical_fd(socket.as_raw_fd(), if_idx, target.is_ipv6())
             && e.kind() == io::ErrorKind::InvalidInput
             && e.raw_os_error().is_none()

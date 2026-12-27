@@ -1,9 +1,59 @@
 #include "host_mesh_settings.h"
+#include "host_lan_selection.h"
+#include "host_pairing_status.h"
 #include "src/easytier/peer_pipe_config_ast.h"
+
+namespace {
+  using namespace vibe::host_daemon::lan;
+
+  // Synthetic connected adapters only. Neither local networking nor routes
+  // on the machine running the test participate.
+  constexpr bool chooses_lan_address() {
+    Candidate wired{0x0a141e09, true, 25, 24};
+    Candidate alias{0x0a141d09, true, 25, 24};
+    Candidate wifi{0xc0a80109, true, 20, 24};
+    Candidate host_only{0xc0a88901, false, 1, 24};
+    Candidate bridge{0xc0a80208, false, 5, 24};
+    wired.consider_gateway(0x0a141e01, 5);
+    alias.consider_gateway(0x0a141e01, 5);
+    wifi.consider_gateway(0xc0a80101, 20);
+    bridge.consider_gateway(0xc0a80201, 0);
+    Selection first, reversed;
+    for (auto c : {host_only, wifi, alias, wired, bridge}) first.consider(c);
+    for (auto c : {bridge, wired, alias, wifi, host_only}) reversed.consider(c);
+    if (first.address() != wired.address || reversed.address() != wired.address) return false;
+    Selection fallback;
+    for (uint32_t ip : {0x7f000001u,0xa9fe0102u,0x0a900109u,0x0a7e0109u,0xc6120001u,0x64400001u})
+      fallback.consider({ip, true, 1, 24});
+    if (fallback.address()) return false;
+    fallback.consider(host_only);
+    fallback.consider(bridge);
+    if (fallback.address()!=bridge.address) return false;
+    fallback.consider(alias);
+    return fallback.address()==alias.address;
+  }
+  static_assert(chooses_lan_address());
+}
 
 int main() {
   using namespace vibe::host_daemon;
   using nlohmann::json;
+  const uint64_t attempt = 100000000000001ULL;
+  if (controller_pin_status(0)["state"] != "idle" ||
+      controller_pin_status((attempt<<8)|1)["state"] != "waiting" ||
+      controller_pin_status((attempt<<8)|2)["state"] != "verifying" ||
+      controller_pin_status((attempt<<8)|3)["state"] != "paired" ||
+      controller_pin_status((attempt<<8)|4)["state"] != "failed" ||
+      controller_pin_status((attempt<<8)|5)["state"] != "cancelled" ||
+      controller_pin_status((attempt<<8)|6)["state"] != "expired" ||
+      controller_pin_status((attempt<<8)|3)["attempt_id"] != controller_pin_result(attempt)["attempt_id"] ||
+      controller_pin_result(0)["reason"] != "not_waiting" ||
+      controller_pin_result(-2)["reason"] != "busy" ||
+      controller_pin_result(-1)["reason"] != "unavailable") return 81;
+#if defined(_WIN32)
+  if (pairing_host("192.168.7.9",47999,"192.0.2.15:47999")!="192.168.7.9:47999" ||
+      pairing_host("127.0.0.1",47999,"192.0.2.15:47999")!="192.0.2.15:47999") return 82;
+#endif
   const std::string old = "tcp://public.easytier.top:11010";
   const std::string custom = "udp://node.example.com:12345";
   const std::string official(vibe::policy::kDefaultEasyTierBootstrapPeer);

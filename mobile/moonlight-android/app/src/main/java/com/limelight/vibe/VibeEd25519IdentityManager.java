@@ -97,6 +97,7 @@ public final class VibeEd25519IdentityManager {
     }
 
     private final SharedPreferences prefs;
+    private final Context appContext;
     private final Object lock = new Object();
     private final VibeManualPinPairingGuard manualPinPairingGuard = new VibeManualPinPairingGuard();
     @Nullable
@@ -106,8 +107,8 @@ public final class VibeEd25519IdentityManager {
     private String cachedPubKeyHex;
 
     public VibeEd25519IdentityManager(@NonNull Context context) {
-        this.prefs = context.getApplicationContext()
-                .getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE);
+        this.appContext = context.getApplicationContext();
+        this.prefs = appContext.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE);
     }
 
     @NonNull
@@ -133,6 +134,17 @@ public final class VibeEd25519IdentityManager {
             @NonNull VibeManualPinPairingGuard.ShortPinCredential credential,
             int defaultPermissionsMask
     ) {
+        return pairWithManualPinOnce(serverAddr, prePinnedServerPubKeyHex, credential, defaultPermissionsMask, 0L);
+    }
+
+    @NonNull
+    public String pairWithManualPinOnce(
+            @NonNull String serverAddr,
+            @Nullable String prePinnedServerPubKeyHex,
+            @NonNull VibeManualPinPairingGuard.ShortPinCredential credential,
+            int defaultPermissionsMask,
+            long networkHandle
+    ) {
         VibeManualPinPairingGuard.NativePairTransport override = this.pairTransportOverrideForTest;
         VibeManualPinPairingGuard.NativePairTransport transport = override != null
                 ? override
@@ -140,7 +152,7 @@ public final class VibeEd25519IdentityManager {
                     if (!VibeQuicNativeBridge.isNativeLoaded() || idHandle <= 0L) {
                         throw new IllegalStateException("VSP/1 native QUIC identity unavailable for PAKE pairing");
                     }
-                    return VibeQuicNativeBridge.nativePairWithServer(addr, idHandle, deviceUuid, secret);
+                    return VibeQuicNativeBridge.nativePairWithServer(addr, idHandle, deviceUuid, secret, networkHandle);
                 };
         return manualPinPairingGuard.executeSingleAttemptPair(
                 this,
@@ -191,7 +203,8 @@ public final class VibeEd25519IdentityManager {
         long idHandle = getActiveNativeIdentityHandle();
         if (idHandle <= 0L) throw new EnrollmentFailure(com.limelight.R.string.vv_pair_local_error);
         String result = VibeQuicNativeBridge.nativePairWithEnrollmentUri(
-                rawUri.trim(), idHandle, getOrCreateDeviceUuid());
+                rawUri.trim(), idHandle, getOrCreateDeviceUuid(),
+                LanPairingRoute.forHost(appContext, parsed.hostAddress).handle());
         EnrollmentFailure.requireVerified(result, parsed.pinnedServerPubKeyHex);
         pinHostPublicKey(parsed.hostAddress, parsed.pinnedServerPubKeyHex, defaultPermissionsMask);
         return parsed;

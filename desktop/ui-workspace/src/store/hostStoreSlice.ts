@@ -5,7 +5,9 @@ import {
   type ArmedPairingTicket,
   type AutostartStatus,
   type HostAudioDriverInstallResult,
+  type HostPinSubmitResult,
   invokeDesktopCommand,
+  normalizeControllerPin,
   validateEasyTierUrisLocal,
 } from '@/lib/tauriBridge';
 import type { WorkbenchStore } from '@/store/workbenchTypes';
@@ -121,7 +123,9 @@ export const createHostActionsSlice: StateCreator<
   armCpacePairing: async (highEntropyQr = true) => {
     const st = get();
     const port = st.hostStatus?.quic_bound_port || 47999;
-    const lanIp = st.hostDiagnostics?.lan_ip ?? '';
+    // On Windows the host resolves its current interface when arming a
+    // ticket. A cached diagnostics address may predate a network change.
+    const lanIp = st.hostStatus?.os_family === 'windows' ? '' : st.hostDiagnostics?.lan_ip ?? '';
     const hostHint =
       lanIp && lanIp !== '127.0.0.1'
         ? `${lanIp}:${port}`
@@ -136,11 +140,11 @@ export const createHostActionsSlice: StateCreator<
   },
 
   submitControllerPin: async (pin) => {
-    const cleaned = pin.replace(/\D+/g, '').slice(0, 6);
-    if (cleaned.length !== 6) {
+    const cleaned = normalizeControllerPin(pin);
+    if (cleaned?.length !== 6) {
       return { ok: false, error: tr('errors.pin') };
     }
-    const res = await invokeDesktopCommand<{ ok: boolean; error?: string }>(
+    const res = await invokeDesktopCommand<HostPinSubmitResult>(
       'host_submit_controller_pin',
       { pin: cleaned },
     );

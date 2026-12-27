@@ -177,9 +177,8 @@ export function invokeMockDesktopCommand<T>(
         ttl_seconds: 300,
       } as T;
     case 'host_submit_controller_pin': {
-      const digits = String(args.pin ?? '').replace(/\D+/g, '');
-      const ok = digits.length === 6;
-      return { ok, ttl_seconds: ok ? 300 : 0, error: ok ? undefined : tr('errors.pin') } as T;
+      const ok = /^[0-9]{6}$/.test(String(args.pin ?? ''));
+      return { ok, attempt_id: ok ? 'demo' : undefined, error: ok ? undefined : tr('errors.pin') } as T;
     }
     case 'host_update_client_permissions': {
       const fp = String(args.ed25519PubkeyHex ?? args.ed25519_pubkey_hex ?? '');

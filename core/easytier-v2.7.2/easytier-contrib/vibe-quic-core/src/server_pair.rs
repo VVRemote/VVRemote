@@ -31,6 +31,16 @@ pub const SHORT_PIN_TTL: Duration = Duration::from_secs(300);
 pub const CONTROLLER_PIN_WAIT_TIMEOUT: Duration = Duration::from_secs(90);
 pub const HIGH_ENTROPY_FAILED_COOLDOWN: Duration = Duration::from_millis(200);
 
+// finish() only queues the final bytes. Dropping the last connection handle
+// straight away could turn a specific rejection into an unrelated link error.
+async fn finish_rejection(send: &mut quinn::SendStream, response: &PairComplete) -> Result<(), String> {
+    write_control_frame(send, FRAME_PAIR_COMPLETE, response).await?;
+    if send.finish().is_ok() {
+        let _ = tokio::time::timeout(Duration::from_millis(500), send.stopped()).await;
+    }
+    Ok(())
+}
+
 impl VibeQuicServer {
     pub fn authorize_ed25519_pubkey(&self, pubkey: [u8; 32], permissions_mask: u32) {
         let effective_mask = if permissions_mask == 0 {
@@ -303,8 +313,7 @@ impl VibeQuicServer {
                 granted_permissions: 0,
                 error_message: "PIN pairing is restricted to physical LAN; use QR or pairing key".to_string(),
             };
-            write_control_frame(&mut send, FRAME_PAIR_COMPLETE, &fail_resp).await?;
-            let _ = send.finish();
+            finish_rejection(&mut send, &fail_resp).await?;
             return Err("PIN pairing rejected from non-LAN source".to_string());
         }
 
@@ -322,10 +331,13 @@ impl VibeQuicServer {
             st.active_pin.read().ok().and_then(|g| g.clone())
         };
 
+        let mut attempt = None;
+        let mut submitted = None;
         if req.wait_for_host_pin && !req.use_enrollment_token && read_fresh_short_pin(&state).is_none() {
             // Waiting for human input must not block a fresh QR invitation.
             // One bounded PIN wait and one active authentication exchange.
             let _waiting = acquire(&state.controller_pin_waiting, &conn)?;
+            let (incoming, mut from_ui) = state.host_pin.begin()?;
             drop(exchange);
             let wait_deadline = tokio::time::sleep(CONTROLLER_PIN_WAIT_TIMEOUT);
             tokio::pin!(wait_deadline);
@@ -335,24 +347,37 @@ impl VibeQuicServer {
                     break;
                 }
                 tokio::select! {
+                    biased;
+                    _ = conn.closed() => {
+                        return Err("controller cancelled waiting PIN pairing".to_string());
+                    }
+                    _ = &mut wait_deadline => {
+                        incoming.expire();
+                        break;
+                    }
+                    result = &mut from_ui => {
+                        submitted = Some(result.map_err(|_| "controller PIN wait ended")?);
+                        break;
+                    }
                     _ = notified => {
                         if read_fresh_short_pin(&state).is_some() {
                             break;
                         }
                     }
-                    _ = conn.closed() => {
-                        return Err("controller cancelled waiting PIN pairing".to_string());
-                    }
-                    _ = &mut wait_deadline => {
-                        break;
-                    }
                 }
+            }
+            if submitted.is_some() || read_fresh_short_pin(&state).is_some() {
+                incoming.verifying();
+                attempt = Some(incoming);
             }
             exchange = acquire(&state.pairing_in_flight, &conn)?;
         }
         let _flight_guard = exchange;
 
-        let selected_secret: Option<(String, bool)> = if req.use_enrollment_token {
+        let from_workbench = submitted.is_some();
+        let selected_secret: Option<(String, bool)> = if let Some(pin) = submitted {
+            Some((pin, false))
+        } else if req.use_enrollment_token {
             state
                 .active_enrollment_token
                 .read()
@@ -393,8 +418,7 @@ impl VibeQuicServer {
                     "被控端尚未输入 PIN 码或配对密钥已过期".to_string()
                 },
             };
-            write_control_frame(&mut send, FRAME_PAIR_COMPLETE, &fail_resp).await?;
-            let _ = send.finish();
+            finish_rejection(&mut send, &fail_resp).await?;
             return Err("token not armed".to_string());
         };
 
@@ -420,8 +444,7 @@ impl VibeQuicServer {
                     granted_permissions: 0,
                     error_message: "Enrollment token expired (5-minute TTL)".to_string(),
                 };
-                write_control_frame(&mut send, FRAME_PAIR_COMPLETE, &fail_resp).await?;
-                let _ = send.finish();
+                finish_rejection(&mut send, &fail_resp).await?;
                 return Err("enrollment token expired".to_string());
             }
             if in_cooldown {
@@ -431,8 +454,7 @@ impl VibeQuicServer {
                     granted_permissions: 0,
                     error_message: "Enrollment token retry cooldown active (200 ms)".to_string(),
                 };
-                write_control_frame(&mut send, FRAME_PAIR_COMPLETE, &fail_resp).await?;
-                let _ = send.finish();
+                finish_rejection(&mut send, &fail_resp).await?;
                 return Err("enrollment token retry cooldown".to_string());
             }
         }
@@ -448,8 +470,7 @@ impl VibeQuicServer {
                 granted_permissions: 0,
                 error_message: policy_err.to_string(),
             };
-            write_control_frame(&mut send, FRAME_PAIR_COMPLETE, &fail_resp).await?;
-            let _ = send.finish();
+            finish_rejection(&mut send, &fail_resp).await?;
             return Err(policy_err.to_string());
         }
 
@@ -478,7 +499,7 @@ impl VibeQuicServer {
 
         // `[P1-4]`: Short PINs (`len < 32`) burn atomically on the FIRST `PairConfirm` attempt
         // (success or failure); high-entropy tokens (`len >= 32`) burn ONLY on successful verify!
-        if !is_high_entropy_token
+        if !is_high_entropy_token && !from_workbench
             && let Ok(mut guard) = state.active_pin.write()
         {
             *guard = None;
@@ -503,8 +524,7 @@ impl VibeQuicServer {
                 granted_permissions: 0,
                 error_message: "Invalid CPace Ristretto255 public element".to_string(),
             };
-            write_control_frame(&mut send, FRAME_PAIR_COMPLETE, &fail_resp).await?;
-            let _ = send.finish();
+            finish_rejection(&mut send, &fail_resp).await?;
             return Err("invalid CPace element".to_string());
         };
 
@@ -525,8 +545,7 @@ impl VibeQuicServer {
                 granted_permissions: 0,
                 error_message: err_msg,
             };
-            write_control_frame(&mut send, FRAME_PAIR_COMPLETE, &fail_resp).await?;
-            let _ = send.finish();
+            finish_rejection(&mut send, &fail_resp).await?;
             return Err("CPace PAKE verification failed".to_string());
         }
 
@@ -570,6 +589,9 @@ impl VibeQuicServer {
         };
         write_control_frame(&mut send, FRAME_PAIR_COMPLETE, &ok_resp).await?;
         let _ = send.finish();
+        if let Some(request) = &attempt {
+            request.paired();
+        }
         let _ = send.stopped().await;
         Ok(())
     }

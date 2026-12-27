@@ -271,16 +271,18 @@ export function HostCenterView() {
                 <Input
                   aria-label={tr('host.controllerPin')}
                   disabled={submitting}
-                  maxLength={6}
+                  autoComplete="off"
+                  inputMode="numeric"
+                  spellCheck={false}
                   value={controllerPin}
-                  onChange={(e) => setControllerPin(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+                  onChange={(e) => setControllerPin(e.target.value)}
                   placeholder={tr('host.pinPlaceholder')}
                   className="font-mono text-xs tracking-wider tabular-nums flex-1 min-w-[160px]"
                 />
                 <Button type="submit" variant="secondary" size="sm" disabled={submitting || controllerPin.length !== 6}>{tr('host.confirm')}</Button>
               </form>
               {pinNotice && (
-                <p className={`text-xs ${pinNotice.isError ? 'text-vd-error' : 'text-vd-secondary'}`}>
+                <p role="status" className={`text-xs ${pinNotice.isError ? 'text-vd-error' : 'text-vd-secondary'}`}>
                   {pinNotice.text}
                 </p>
               )}

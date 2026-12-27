@@ -16,6 +16,7 @@ import com.limelight.nvstream.http.PairingManager.PairState;
 import com.limelight.nvstream.wol.WakeOnLanSender;
 import com.limelight.utils.ServerHelper;
 import com.limelight.vibe.EnrollmentFailure;
+import com.limelight.vibe.LanPairTarget;
 import com.limelight.vibe.VibeEd25519IdentityManager;
 import com.limelight.vibe.VibeHostDiscoveryBridge;
 import com.limelight.vibe.VibeManualPinPairingGuard;
@@ -177,17 +178,22 @@ public final class PcViewPairingAndActionsHelper {
         callbacks.stopUpdatesForPairing();
         showSixDigitPinWaitDialog(activity, session);
 
+        final String selectedUuid = computer.uuid;
         new Thread(() -> {
             String errMsg = null;
             boolean success = false;
+            final long started = android.os.SystemClock.elapsedRealtime();
             try {
                 VibeEd25519IdentityManager idMgr = session.identity;
-                String preKnownFp = VibeHostDiscoveryBridge.probeLiveHostPubKey(vspEndpoint, 180);
+                LanPairTarget target = LanPairTarget.resolve(activity, vspEndpoint, selectedUuid);
                 if (session.cancelled) return;
+                LimeLog.info("Pairing LAN start beacon=" + target.announced
+                        + " network=" + (target.network == 0 ? "system" : "selected")
+                        + " portChanged=" + !target.endpoint.equalsIgnoreCase(vspEndpoint));
                 VibeManualPinPairingGuard.ShortPinCredential cred =
                         VibeManualPinPairingGuard.ShortPinCredential.fromCharArray(("wait:" + pin6).toCharArray());
                 String verifiedFp = idMgr.pairWithManualPinOnce(
-                        vspEndpoint, preKnownFp, cred, VibeProtocolConstants.PERM_ALL_DEFAULT);
+                        target.endpoint, target.expected, cred, VibeProtocolConstants.PERM_ALL_DEFAULT, target.network);
 
                 if (session.cancelled) return;
                 String canonicalUuid = VibeHostDiscoveryBridge.deriveUuidFromEd25519Hex(verifiedFp);
@@ -195,6 +201,7 @@ public final class PcViewPairingAndActionsHelper {
                     idMgr.removePinnedHost(computer.uuid);
                 }
                 computer.uuid = canonicalUuid;
+                target.rememberVerifiedPort(computer, hostAddr);
                 computer.httpsPort = 0;
                 computer.pairState = PairState.PAIRED;
                 VibeHostDiscoveryBridge.applyVspVirtualDisplayCapabilities(computer, null);
@@ -207,7 +214,9 @@ public final class PcViewPairingAndActionsHelper {
                 success = true;
             } catch (Exception e) {
                 errMsg = activity.getString(EnrollmentFailure.pinMessageFor(e));
+                if (!session.cancelled) EnrollmentFailure.logResult("LAN", e, started);
             } finally {
+                if (success) EnrollmentFailure.logResult("LAN", null, started);
                 session.identity.releaseNativeHandle();
                 ACTIVE_PIN_SESSION.compareAndSet(session, null);
                 activity.runOnUiThread(() -> dismissPinDialog(session));

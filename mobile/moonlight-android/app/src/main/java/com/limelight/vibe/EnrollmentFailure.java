@@ -7,6 +7,20 @@ import com.limelight.R;
 /** Native enrollment returns a verified fingerprint or one fixed status.
  * Never display peer-supplied text, host addresses or invitation tokens. */
 public final class EnrollmentFailure extends IllegalStateException {
+    /** Only fixed result codes and elapsed time belong in pairing diagnostics. */
+    public static void logResult(String method, Exception failure, long started) {
+        final int id = failure == null ? 0 : messageFor(failure);
+        String code = failure == null ? "OK"
+                : id == R.string.vv_pair_busy ? "BUSY"
+                : id == R.string.vv_pair_expired ? "EXPIRED"
+                : id == R.string.vv_pair_identity || failure instanceof SecurityException ? "IDENTITY"
+                : id == R.string.vv_pair_unreachable ? "UNREACHABLE"
+                : id == R.string.vv_pair_local_error ? "LOCAL"
+                : id == R.string.vv_pair_denied ? "DENIED" : "FAILED";
+        com.limelight.LimeLog.info("Pairing " + method + " result=" + code
+                + " elapsedMs=" + (android.os.SystemClock.elapsedRealtime() - started));
+    }
+
     @StringRes final int message;
 
     EnrollmentFailure(@StringRes int message) {

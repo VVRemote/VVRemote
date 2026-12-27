@@ -121,8 +121,8 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         Map<String, String> expectedVsp = new HashMap<>();
         expectedVsp.put("nativeLoadOrGenerateEd25519Identity", "(String,String)->String");
         expectedVsp.put("nativeDestroyIdentity", "(long)->void");
-        expectedVsp.put("nativePairWithServer", "(String,long,String,String)->String");
-        expectedVsp.put("nativePairWithEnrollmentUri", "(String,long,String)->String");
+        expectedVsp.put("nativePairWithServer", "(String,long,String,String,long)->String");
+        expectedVsp.put("nativePairWithEnrollmentUri", "(String,long,String,long)->String");
         expectedVsp.put("nativeConnectAndLaunchWithCatalog", "(String,long,String,int,int,int,int,int,String)->long");
         expectedVsp.put("nativePerformancePlan", "(long)->long");
         expectedVsp.put("nativePatchPresented", "(long,int,int)->int");

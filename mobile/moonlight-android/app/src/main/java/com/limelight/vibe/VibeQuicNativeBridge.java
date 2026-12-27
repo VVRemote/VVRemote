@@ -502,10 +502,11 @@ public final class VibeQuicNativeBridge {
     public static native void nativeDestroyIdentity(long identityHandle);
 
     @Nullable public static native String nativePairWithServer(
-            @NonNull String serverAddr, long identityHandle, @NonNull String deviceUuid, @NonNull String pin);
+            @NonNull String serverAddr, long identityHandle, @NonNull String deviceUuid, @NonNull String pin,
+            long networkHandle);
 
     @Nullable public static native String nativePairWithEnrollmentUri(
-            @NonNull String enrollmentUri, long identityHandle, @NonNull String deviceUuid);
+            @NonNull String enrollmentUri, long identityHandle, @NonNull String deviceUuid, long networkHandle);
 
     // ---- Single-UDP-Port QUIC Session Lifecycle, Privacy Curtain, Direct STUN Probe & Relay Policy ----
 

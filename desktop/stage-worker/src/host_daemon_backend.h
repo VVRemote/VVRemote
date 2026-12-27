@@ -31,6 +31,7 @@
 #include "host_easytier_rpc.h"
 #include "host_mesh_settings.h"
 #include "host_network_debug.h"
+#include "host_pairing_status.h"
 #include "host_interaction.h"
 #include "src/easytier/easytier_runtime.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
@@ -205,7 +206,9 @@ namespace vibe::host_daemon {
 
       std::string active_name;
       std::string active_transport;
+      uint64_t pin_status = 0;
       if (auto rt = coord.current_runtime(); rt != nullptr) {
+        pin_status = vibe_server_controller_pin_status(rt->raw_server_handle());
         const auto cli = rt->query_active_client_ed25519();
         if (cli.connected && !cli.ed25519_pubkey_hex.empty()) {
           active_name = ::vv::ui::remote_device() + cli.ed25519_pubkey_hex.substr(0, 8);
@@ -225,6 +228,7 @@ namespace vibe::host_daemon {
         {"os_family", host_platform},
         {"host_enabled", host_enabled_},
         {"session_active_owner", session_network_owner_},
+        {"pin_pairing", controller_pin_status(pin_status)},
         {"quic_running", snap.quic_running},
         {"quic_bound_port", snap.quic_bound_port},
         {"host_ed25519_pubkey_hex", !live_fp.empty() ? live_fp : persisted_host_ed25519_hex_},
@@ -313,9 +317,7 @@ namespace vibe::host_daemon {
         : static_cast<uint16_t>(config_store_.value("vsp_quic_port", 47999));
       const std::string fp = coord.host_ed25519_pubkey_hex();
       const std::string lan_ip = HostOsBridge::detect_local_lan_ipv4();
-      const std::string effective_host = host_hint.empty()
-        ? (lan_ip + ":" + std::to_string(port))
-        : host_hint;
+      const auto effective_host = pairing_host(lan_ip, port, host_hint);
 
       const std::string pin = random_pin6();
       std::string uri;
@@ -539,7 +541,8 @@ namespace vibe::host_daemon {
         auto &coord = vibe::coordinator::VspHostCoordinator::instance();
         if (!coord.is_active() && host_enabled_) apply_runtime_configuration_locked(true);
         const auto rt = coord.current_runtime();
-        return nlohmann::json {{"ok", rt != nullptr && rt->arm_enrollment_token(pin)}, {"ttl_seconds", 300U}};
+        return controller_pin_result(rt && host_enabled_ && session_network_owner_
+            ? vibe_server_submit_controller_pin(rt->raw_server_handle(),pin.c_str()) : -1);
       }
       if (method == "host.get_clipboard") {
         return nlohmann::json {{"ok", true}, {"text", os_bridge_.read_clipboard_utf8()}};

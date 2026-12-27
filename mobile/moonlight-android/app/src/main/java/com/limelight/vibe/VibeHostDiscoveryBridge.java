@@ -249,16 +249,12 @@ public final class VibeHostDiscoveryBridge {
     }
 
     @Nullable
-    public static String probeLiveHostPubKey(@Nullable String rawHost, int timeoutMs) {
+    static LanHostAnnouncement probeForPairing(@Nullable String rawHost, int timeoutMs, @NonNull LanPairingRoute route) {
         if (rawHost == null || rawHost.trim().isEmpty()) return null;
         String bare = VibeNetworkPolicy.extractBareHostFromEndpoint(rawHost.trim());
         if (bare.isEmpty()) return null;
         // LanBeaconResponder always listens on 47998, including custom QUIC ports.
-        LanHostAnnouncement ann = probeUnicastBeacon(bare, VSP_LAN_BEACON_PORT, timeoutMs);
-        if (ann != null && VibeEd25519IdentityManager.isValidHex64(ann.ed25519PubkeyHex)) {
-            return ann.ed25519PubkeyHex.trim().toLowerCase(Locale.ROOT);
-        }
-        return null;
+        return probeUnicastBeacon(bare, VSP_LAN_BEACON_PORT, timeoutMs, route);
     }
 
     @Nullable
@@ -421,9 +417,10 @@ public final class VibeHostDiscoveryBridge {
 
         LanHostAnnouncement ann = null;
         if (!isEasyTierTarget) {
-            ann = probeUnicastBeacon(bareHost, VSP_LAN_BEACON_PORT, 110);
+            LanPairingRoute route = LanPairingRoute.forHost(context, bareHost);
+            ann = probeUnicastBeacon(bareHost, VSP_LAN_BEACON_PORT, 110, route);
             if (ann == null) {
-                ann = probeUnicastBeacon(bareHost, VSP_LAN_BEACON_PORT, 130);
+                ann = probeUnicastBeacon(bareHost, VSP_LAN_BEACON_PORT, 130, route);
             }
         }
         String probedFpHex = null;
@@ -640,7 +637,8 @@ public final class VibeHostDiscoveryBridge {
         boolean isEasyTierTarget = bareHost.startsWith("10.144.")
                 || bareHost.startsWith("10.126.")
                 || etCtrl.isActiveManagedTunnelHost(bareHost);
-        LanHostAnnouncement ann = isEasyTierTarget ? null : probeUnicastBeacon(bareHost, VSP_LAN_BEACON_PORT, 120);
+        LanHostAnnouncement ann = isEasyTierTarget ? null : probeUnicastBeacon(
+                bareHost, VSP_LAN_BEACON_PORT, 120, LanPairingRoute.forHost(context, bareHost));
         String etHostName = isEasyTierTarget ? etCtrl.lookupPeerHostname(bareHost) : null;
         ComputerDetails details = new ComputerDetails();
         details.state = ComputerDetails.State.ONLINE;
@@ -666,10 +664,12 @@ public final class VibeHostDiscoveryBridge {
     }
 
     @Nullable
-    private static LanHostAnnouncement probeUnicastBeacon(@NonNull String host, int port, int timeoutMs) {
+    private static LanHostAnnouncement probeUnicastBeacon(@NonNull String host, int port, int timeoutMs,
+                                                          @NonNull LanPairingRoute route) {
         try (DatagramSocket sock = new DatagramSocket()) {
             sock.setSoTimeout(Math.max(50, timeoutMs));
             InetSocketAddress target = new InetSocketAddress(host, port);
+            route.prepareUnicast(sock, target);
             DatagramPacket req = new DatagramPacket(
                     DISCOVER_MAGIC_BYTES, DISCOVER_MAGIC_BYTES.length, target);
             sock.send(req);

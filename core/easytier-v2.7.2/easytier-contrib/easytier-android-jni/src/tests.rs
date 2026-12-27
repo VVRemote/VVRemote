@@ -36,11 +36,11 @@ pub(crate) const DESCRIPTOR_CHECKS: &[(&str, &str)] = &[
     ("nativeDestroyIdentity", "(J)V"),
     (
         "nativePairWithServer",
-        "(Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+        "(Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;J)Ljava/lang/String;",
     ),
     (
         "nativePairWithEnrollmentUri",
-        "(Ljava/lang/String;JLjava/lang/String;)Ljava/lang/String;",
+        "(Ljava/lang/String;JLjava/lang/String;J)Ljava/lang/String;",
     ),
     (
         "nativeConnectAndLaunchWithCatalog",
@@ -158,8 +158,8 @@ fn test_static_jni_method_descriptor_table_exact_alignment() {
     let mut verified = 0usize;
     assert_jni_desc!(verified, "nativeLoadOrGenerateEd25519Identity", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeLoadOrGenerateEd25519Identity, (JString<'static>, JString<'static>) -> jstring, "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     assert_jni_desc!(verified, "nativeDestroyIdentity", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeDestroyIdentity, (jlong) -> (), "(J)V");
-    assert_jni_desc!(verified, "nativePairWithServer", Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWithServer, (JString<'static>, jlong, JString<'static>, JString<'static>) -> jstring, "(Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
-    assert_jni_desc!(verified, "nativePairWithEnrollmentUri", Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWithEnrollmentUri, (JString<'static>, jlong, JString<'static>) -> jstring, "(Ljava/lang/String;JLjava/lang/String;)Ljava/lang/String;");
+    assert_jni_desc!(verified, "nativePairWithServer", Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWithServer, (JString<'static>, jlong, JString<'static>, JString<'static>, jlong) -> jstring, "(Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;J)Ljava/lang/String;");
+    assert_jni_desc!(verified, "nativePairWithEnrollmentUri", Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWithEnrollmentUri, (JString<'static>, jlong, JString<'static>, jlong) -> jstring, "(Ljava/lang/String;JLjava/lang/String;J)Ljava/lang/String;");
     assert_jni_desc!(verified, "nativeConnectAndLaunchWithCatalog", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeConnectAndLaunchWithCatalog, (JString<'static>, jlong, JString<'static>, jint, jint, jint, jint, jint, JString<'static>) -> jlong, "(Ljava/lang/String;JLjava/lang/String;IIIIILjava/lang/String;)J");
     assert_jni_desc!(verified, "nativePatchPresented", Java_com_limelight_vibe_VibeQuicNativeBridge_nativePatchPresented, (jlong,jint,jint) -> jint, "(JII)I");
     assert_jni_desc!(verified, "nativePerformancePlan", Java_com_limelight_vibe_VibeQuicNativeBridge_nativePerformancePlan, (jlong) -> jlong, "(J)J");

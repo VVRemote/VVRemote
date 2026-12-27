@@ -11,6 +11,7 @@ import {
   type HostAudioDriverInstallResult,
   type HostAudioDriverStatus,
   type HostDiagnosticsSnapshot,
+  type HostPinSubmitResult,
   type HostStatusSnapshot,
   type MeshNodeProbeMetric,
   type MeshProbeResponse,
@@ -153,7 +154,7 @@ export interface WorkbenchStore {
   commitConfigPatch: () => Promise<void>;
   commitScopedConfigPatch: (patch: Record<string, unknown>) => Promise<void>;
   armCpacePairing: (highEntropyQr?: boolean) => Promise<void>;
-  submitControllerPin: (pin: string) => Promise<{ ok: boolean; error?: string }>;
+  submitControllerPin: (pin: string) => Promise<HostPinSubmitResult>;
   updateClientPermissions: (ed25519Hex: string, mask: number) => Promise<void>;
   revokePairedClient: (ed25519Hex: string) => Promise<void>;
   kickActiveRemoteClient: (reason?: string) => Promise<void>;

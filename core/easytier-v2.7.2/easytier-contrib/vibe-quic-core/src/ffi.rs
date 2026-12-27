@@ -31,6 +31,7 @@ pub use crate::ffi_server_io::*;
 pub use crate::ffi_touch_video::*;
 pub use crate::ffi_types::*;
 pub use crate::ffi_vsp_ext::*;
+pub use crate::host_pin::{vibe_server_controller_pin_status, vibe_server_submit_controller_pin};
 pub use crate::server_input::VibeCServerInputEvent;
 pub use crate::{
     vibe_client_close, vibe_client_connect_and_launch, vibe_client_pair,
