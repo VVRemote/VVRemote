@@ -1,5 +1,6 @@
 import { tr } from '@/i18n';
 import {
+  Eye,
   FolderSync,
   SlidersHorizontal,
   KeyRound,
@@ -7,13 +8,14 @@ import {
   LayoutGrid,
   Link2,
   Monitor,
+  Power,
   QrCode,
   RefreshCw,
   Server,
   Trash2,
 } from 'lucide-react';
 import { Badge, Button, Card } from '@/components/ui/Primitives';
-import { type FleetDeviceCard, type FleetRouteBadge, hasTauriInternals } from '@/lib/tauriBridge';
+import { type FleetDeviceCard, type FleetRouteBadge, type StageSessionEntry, hasTauriInternals } from '@/lib/tauriBridge';
 import { cn } from '@/lib/utils';
 
 export function isPhysicalLanDevice(device: FleetDeviceCard): boolean {
@@ -108,9 +110,12 @@ function DeviceOsIcon({ device }: { device: FleetDeviceCard }) {
 
 export function FleetCardsGrid({
   fleet,
+  activeSessions = [],
   onOpenSubView,
   onSettings,
   onConnect,
+  onFocusSession,
+  onDisconnectSession,
   onBuildShortcut,
   onRefresh,
   onRequestPinPair,
@@ -118,9 +123,12 @@ export function FleetCardsGrid({
   onRemoveCustomHost,
 }: {
   fleet: FleetDeviceCard[];
+  activeSessions?: StageSessionEntry[];
   onSettings: (device: FleetDeviceCard) => void;
   onOpenSubView: (deviceId: string, mode: 'apps' | 'transfer') => void;
   onConnect: (device: FleetDeviceCard) => void;
+  onFocusSession?: (sessionId: string) => void;
+  onDisconnectSession?: (sessionId: string) => void;
   onBuildShortcut: (device: FleetDeviceCard) => void;
   onRefresh?: () => void;
   onRequestPinPair: (device: FleetDeviceCard) => void;
@@ -128,6 +136,10 @@ export function FleetCardsGrid({
   onRemoveCustomHost?: (deviceId: string) => void;
 }) {
   const remoteOnly = fleet.filter((d) => !d.is_self_host);
+  const findActiveSession = (device: FleetDeviceCard) => activeSessions.find(
+    (s) => (device.ed25519_pubkey_hex && s.host_pubkey_hex.toLowerCase() === device.ed25519_pubkey_hex.toLowerCase())
+      || s.target_endpoint === device.endpoint,
+  );
   if (remoteOnly.length === 0) {
     return (
       <Card className="p-8 flex flex-col items-center justify-center gap-3 text-center">
@@ -143,13 +155,15 @@ export function FleetCardsGrid({
 
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3 items-stretch">
-      {remoteOnly.map((device) => (
+      {remoteOnly.map((device) => {
+        const activeSession = findActiveSession(device);
+        return (
         <Card
           key={device.device_id}
           role="article" aria-label={device.display_name}
           className={cn(
             'h-full p-4 flex flex-col justify-between gap-3.5',
-            device.paired ? 'hover:border-vd-primary/50' : 'hover:border-vd-tertiary/50',
+            activeSession ? 'border-vd-primary/60' : device.paired ? 'hover:border-vd-primary/50' : 'hover:border-vd-tertiary/50',
           )}
         >
           <div className="flex flex-col gap-3">
@@ -165,7 +179,10 @@ export function FleetCardsGrid({
                   </p>
                 </div>
               </div>
-              {renderRouteBadge(device.route_badge, device.paired)}
+              <div className="flex items-center gap-1.5">
+                {activeSession && <Badge tone="emerald">{tr('connection.streaming')}</Badge>}
+                {renderRouteBadge(device.route_badge, device.paired)}
+              </div>
             </div>
 
             <div className="grid grid-cols-3 gap-2 rounded-[6px] border border-vd-border/70 bg-vd-container p-3">
@@ -252,8 +269,17 @@ export function FleetCardsGrid({
                 >
                   <Link2 className="h-3.5 w-3.5" />
                 </button>
-                <Button variant="primary" size="sm" disabled={!device.connectable || device.online === false} onClick={() => onConnect(device)}>
-                  <Monitor className="h-3.5 w-3.5" />{tr('nav.openDesktop')}</Button>
+                {activeSession && onFocusSession && onDisconnectSession ? (
+                  <>
+                    <Button variant="secondary" size="sm" onClick={() => onFocusSession(activeSession.session_id)}>
+                      <Eye className="h-3.5 w-3.5" />{tr('connection.focusSession')}</Button>
+                    <Button variant="danger" size="sm" onClick={() => onDisconnectSession(activeSession.session_id)}>
+                      <Power className="h-3.5 w-3.5" />{tr('connection.disconnectSession')}</Button>
+                  </>
+                ) : (
+                  <Button variant="primary" size="sm" disabled={!device.connectable || device.online === false} onClick={() => onConnect(device)}>
+                    <Monitor className="h-3.5 w-3.5" />{tr('nav.openDesktop')}</Button>
+                )}
               </div>
             </div>
           ) : (
@@ -281,7 +307,8 @@ export function FleetCardsGrid({
             </div>
           )}
         </Card>
-      ))}
+        );
+      })}
     </div>
   );
 }

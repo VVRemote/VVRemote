@@ -85,6 +85,7 @@ if(NOT VIBE_FFMPEG_FOUND AND PkgConfig_FOUND)
     else()
         pkg_check_modules(AVCODEC QUIET IMPORTED_TARGET libavcodec libavutil)
     endif()
+    pkg_check_modules(AVFORMAT_PKG QUIET IMPORTED_TARGET libavformat)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -284,6 +285,7 @@ add_library(vibe_stage_core STATIC
     src/stage_appearance.cpp
     src/stage_ffmpeg_decoder.cpp
     src/stage_live_window.cpp
+    src/stage_local_capture.cpp
     src/stage_controls.cpp
     src/stage_ui_font.cpp
     src/clipboard_platform.cpp
@@ -331,6 +333,10 @@ endif()
 
 if(NOT VIBE_FFMPEG_FOUND AND TARGET PkgConfig::AVCODEC)
     target_link_libraries(vibe_stage_core PUBLIC PkgConfig::AVCODEC)
+endif()
+if(TARGET PkgConfig::AVFORMAT_PKG)
+    target_compile_definitions(vibe_stage_core PRIVATE VIBE_HAS_AVFORMAT=1)
+    target_link_libraries(vibe_stage_core PRIVATE PkgConfig::AVFORMAT_PKG)
 endif()
 
 if(VIBE_SDL2_FOUND)

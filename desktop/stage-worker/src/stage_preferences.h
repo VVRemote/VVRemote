@@ -24,6 +24,8 @@ namespace vibe::stage {
     bool follow_rate = false;
     bool secondary = false;
     bool stretch = false;
+    std::string viewport_mode = "fit";
+    int viewport_zoom_percent = 100;
     bool auto_clipboard = true;
     bool render_cursor = true;
     bool direct_touch = true;
@@ -72,6 +74,13 @@ namespace vibe::stage {
       p.follow_rate = p.lan_fps == 0;
       p.secondary = j.value("asSecondary", false);
       p.stretch = j.value("stretchToFit", false);
+      p.viewport_mode = j.value("viewportMode", std::string(p.stretch ? "stretch" : "fit"));
+      if (p.viewport_mode != "fit" && p.viewport_mode != "actual" &&
+          p.viewport_mode != "stretch" && p.viewport_mode != "custom") {
+        p.viewport_mode = p.stretch ? "stretch" : "fit";
+      }
+      if (p.viewport_mode == "stretch") p.stretch = true;
+      p.viewport_zoom_percent = std::clamp(j.value("viewportZoomPercent", 100), 50, 200);
       p.auto_clipboard = j.value("autoSyncClipboard", p.auto_clipboard);
       p.render_cursor = j.value("renderCursor", true);
       p.direct_touch = j.value("directTouch", true);

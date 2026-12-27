@@ -8,6 +8,8 @@
 #include "stage_controls.h"
 #include "stage_relay_consent.h"
 #include "stage_drawer_layout.h"
+#include "stage_minimap.h"
+#include "stage_local_capture.h"
 #include "stage_display_transition.h"
 
 #include <algorithm>
@@ -228,6 +230,15 @@ namespace vibe::stage {
     bool is_fullscreen = false;
 #if defined(VIBE_HAS_DEAR_IMGUI)
     StageSessionPanel menu;
+    StageMinimap minimap;
+    StageLocalCapture local_capture;
+    ViewportState viewport {
+      parse_viewport_mode(launch_cfg.preferences.viewport_mode, launch_cfg.preferences.stretch),
+      launch_cfg.preferences.viewport_zoom_percent, 0.5f, 0.5f
+    };
+    video_decoder.set_packet_tap([&](const uint8_t *d, size_t n, uint64_t pts, bool key) {
+      local_capture.enqueue_video_packet(d, n, pts, key);
+    });
     panel::Picture picture;
     bool resume_capture = false, menu_was_open = false;
     uint64_t presented_frames = 0;
@@ -248,12 +259,7 @@ namespace vibe::stage {
     float wheel_x = 0.f, wheel_y = 0.f;
 
     const auto video_rect = [&](int w, int h) {
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-      if (controls.stretch()) return SDL_Rect{0,0,w,h};
-#else
-      if (launch_cfg.preferences.stretch) return SDL_Rect{0,0,w,h};
-#endif
-      return compute_letterbox_rect(w,h,tex_w ? tex_w : hud_model.width, tex_h ? tex_h : hud_model.height);
+      return to_sdl_rect(compute_viewport_rect(w, h, tex_w ? tex_w : hud_model.width, tex_h ? tex_h : hud_model.height, viewport));
     };
 
     auto emit_key_edge = [&](uint16_t vk, bool is_down) {
@@ -469,10 +475,9 @@ namespace vibe::stage {
                 cum_wheel_v, cum_wheel_h, mouse_buttons, false, false, 0U, 0U
               );
             } else if (dst_rect.w > 0 && dst_rect.h > 0) {
-              const int rel_x = std::clamp(ev.motion.x - dst_rect.x, 0, dst_rect.w);
-              const int rel_y = std::clamp(ev.motion.y - dst_rect.y, 0, dst_rect.h);
-              last_abs_x = (rel_x * 65535) / std::max(1, dst_rect.w);
-              last_abs_y = (rel_y * 65535) / std::max(1, dst_rect.h);
+              uint16_t ax = 0, ay = 0;
+              map_window_to_remote_abs(ev.motion.x, ev.motion.y, from_sdl_rect(dst_rect), ax, ay);
+              last_abs_x = ax; last_abs_y = ay;
               (void) transport.send_pointer_key_wheel(
                 0U, input_seq++, last_abs_x, last_abs_y, 0x01U,
                 cum_wheel_v, cum_wheel_h, mouse_buttons, false, false, 0U, 0U
@@ -642,7 +647,8 @@ namespace vibe::stage {
         }
       }
 
-      bool local_overlay = reconnecting || link_stalled, switching_video = reconnecting;
+      bool local_overlay = reconnecting || link_stalled || local_capture.is_recording() ||
+                           needs_minimap(win_w, win_h, from_sdl_rect(dst_rect)), switching_video = reconnecting;
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
       if (ready && !reconnecting) {
         if (controls.update_experiments()) {
@@ -860,22 +866,24 @@ namespace vibe::stage {
                                  ready && awaiting_picture, first_frame_retries > 0, host_updating, display_phase);
         }
 
+        if (!relay_choice.visible() && !hud.is_expanded()) {
+          if (minimap.draw(win_w, win_h, from_sdl_rect(dst), viewport, hud.calibrated_active_theme(), hud.dpi_scale())) redraw = true;
+        }
         if (!relay_choice.visible() && (hud.is_expanded() || top_hover || pass.alert_badge_visible)) {
+          const bool stretch = viewport.mode == ViewportMode::Stretch;
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
           const panel::RouteBadge route{reconnecting ? ::vv::ui::resuming() : controls.route_label(),
                                         ready && !reconnecting && !link_stalled && controls.route_known()};
           const bool muted = controls.muted();
-          const bool stretch = controls.stretch();
 #else
           const panel::RouteBadge route{::vv::ui::direct(),ready && !reconnecting && !link_stalled};
           const bool muted = false;
-          const bool stretch = false;
 #endif
           panel::Changes changes;
           bool toggle_lock=false;
           if (!hud.is_expanded()) {
             menu.toolbar(hud,pass,route,picture.width ? picture.width : hud_model.width,
-                         picture.height ? picture.height : hud_model.height,is_fullscreen,changes,muted);
+                         picture.height ? picture.height : hud_model.height,is_fullscreen,changes,muted,local_capture.is_recording());
           } else {
             const auto fb = ImGui::GetIO().DisplayFramebufferScale;
             picture.output_width = uint32_t(std::round(dst.w*fb.x));
@@ -896,27 +904,31 @@ namespace vibe::stage {
                 panel::image_details(picture,video_decoder.active_decoder_label().c_str());
 #endif
               } else if (page == panel::Page::Shortcuts) {
-                if (ImGui::Button("Ctrl + Alt + Del",{-1,0})) {
-                  (void)hud.trigger_send_ctrl_alt_del();
-                  send_ctrl_alt_del_combo();
-                }
+                if (ImGui::Button("Ctrl + Alt + Del",{-1,0})) { (void)hud.trigger_send_ctrl_alt_del(); send_ctrl_alt_del_combo(); }
               }
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
               controls.draw_notice();
 #endif
-            },muted,stretch);
+            },muted,stretch,&viewport,local_capture.is_recording());
           }
+          if (changes.fit) { viewport.mode = viewport.mode == ViewportMode::Stretch ? ViewportMode::Fit : ViewportMode::Stretch; viewport.reset_pan(); redraw = true; }
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
           if (changes.mute) controls.toggle_mute();
           if (changes.fit) controls.toggle_fit();
+          if (changes.viewport) { controls.save_viewport(viewport_mode_name(viewport.mode), viewport.zoom_percent); redraw = true; }
+#else
+          if (changes.viewport) redraw = true;
 #endif
-          if (changes.theme) publish_appearance();
-          if (changes.fullscreen)
-            (void) SDL_SetWindowFullscreen(window,is_fullscreen ? 0U : Uint32(SDL_WINDOW_FULLSCREEN_DESKTOP));
-          if (changes.capture || toggle_lock) {
-            resume_capture = !(relative_mouse_locked || resume_capture);
-            menu.close(hud);
+          if (changes.screenshot && surface != nullptr) (void)local_capture.enqueue_screenshot(*surface, launch_cfg.preferences.download_dir);
+          if (changes.record) {
+            if (local_capture.is_recording()) local_capture.stop_recording();
+            else (void)local_capture.start_recording(launch_cfg.preferences.download_dir,
+              picture.width ? picture.width : hud_model.width, picture.height ? picture.height : hud_model.height,
+              std::max(1U, hud_model.fps_x100 / 100U), static_cast<CaptureVideoCodec>(video_decoder.active_codec_code()));
           }
+          if (changes.theme) publish_appearance();
+          if (changes.fullscreen) (void) SDL_SetWindowFullscreen(window,is_fullscreen ? 0U : Uint32(SDL_WINDOW_FULLSCREEN_DESKTOP));
+          if (changes.capture || toggle_lock) { resume_capture = !(relative_mouse_locked || resume_capture); menu.close(hud); }
         }
         ImGui::Render();
         output.draw_hud();

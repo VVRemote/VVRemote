@@ -31,6 +31,8 @@ pub struct ControllerSettings {
     pub audio_output_mode: String,
     pub as_secondary: bool,
     pub stretch_to_fit: bool,
+    pub viewport_mode: String,
+    pub viewport_zoom_percent: u32,
     pub privacy_curtain: bool,
     pub privacy_screen: bool,
     pub experiment_requests: i32,
@@ -49,7 +51,8 @@ impl Default for ControllerSettings {
             render_cursor: true, show_stats: false, display_mode: "virtual".into(),
             direct_touch: true, gamepad_input: true, stream_warnings: true,
             audio_output_mode: "controller".into(),
-            as_secondary: false, stretch_to_fit: false, privacy_curtain: false,
+            as_secondary: false, stretch_to_fit: false, viewport_mode: "fit".into(),
+            viewport_zoom_percent: 100, privacy_curtain: false,
             privacy_screen: false,
             virtual_scale: 0, physical_scale: 0, experiment_requests: 0,
         }
@@ -76,6 +79,8 @@ impl ControllerSettings {
             || !matches!(self.codec.as_str(), "auto"|"h264"|"hevc"|"av1")
             || !matches!(self.display_mode.as_str(), "virtual"|"physical"|"mirror")
             || !matches!(self.audio_output_mode.as_str(), "controller"|"host"|"both")
+            || !matches!(self.viewport_mode.as_str(), "fit"|"actual"|"stretch"|"custom")
+            || !(50..=200).contains(&self.viewport_zoom_percent)
             || [self.physical_scale, self.virtual_scale].iter().any(|s| *s != 0 &&
                 !matches!(s, 100|125|150|175|200|225|250|300|350|400|450|500))
         {
@@ -178,6 +183,8 @@ pub struct ControllerProfiles {
     // Workbench and native player share a single appearance, across hosts.
     pub theme: ThemeChoice,
     pub language: crate::ui_language::Language,
+    #[serde(default)]
+    pub keep_workbench_open: bool,
     pub defaults: ControllerSettings,
     // Keep resolved values for both the player and webview. An empty set means
     // follow all defaults. Only legacy snapshots have no entry for a device.
@@ -194,6 +201,8 @@ pub struct ControllerProfiles {
 struct StoredProfiles {
     theme: ThemeChoice,
     language: crate::ui_language::Language,
+    #[serde(default)]
+    keep_workbench_open: bool,
     defaults: ControllerSettings,
     devices: HashMap<String, Value>,
     overrides: HashMap<String, BTreeSet<String>>,
@@ -222,7 +231,8 @@ impl From<StoredProfiles> for ControllerProfiles {
             }
         }
         Self {
-            theme: stored.theme, language: stored.language, defaults, devices,
+            theme: stored.theme, language: stored.language,
+            keep_workbench_open: stored.keep_workbench_open, defaults, devices,
             overrides: stored.overrides, capabilities: stored.capabilities,
         }
     }
@@ -353,7 +363,8 @@ impl ControllerProfiles {
                 |"autoSyncClipboard"
                 |"renderCursor"|"showStats"|"privacyCurtain"|"privacyScreen"|"audioOutputMode"
                 |"physicalScale"|"virtualScale"|"experimentRequests"
-                |"directTouch"|"gamepadInput"|"streamWarnings"|"dragDropTransfer"|"stretchToFit") {
+                |"directTouch"|"gamepadInput"|"streamWarnings"|"dragDropTransfer"|"stretchToFit"
+                |"viewportMode"|"viewportZoomPercent") {
                 return Err(crate::ui_language::unsupported_settings().into());
             }
         }

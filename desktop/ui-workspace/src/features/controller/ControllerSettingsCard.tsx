@@ -297,6 +297,36 @@ export function ControllerSettingsCard() {
           })}
         </div>
       </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-vd-border/60 pt-3">
+        <div>
+          <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('stream.viewportMode')}</span>
+          <span id={`${id}-viewport`} className="text-xs text-vd-muted">{tr('stream.viewportModeHint')}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <SelectField
+            ariaLabel={tr('stream.viewportMode')}
+            value={current.viewportMode ?? (current.stretchToFit ? 'stretch' : 'fit')}
+            onChange={(val) => {
+              const mode = val as StreamPresetState['viewportMode'];
+              updateStreamPreset({ viewportMode: mode, stretchToFit: mode === 'stretch' });
+            }}
+            options={[
+              { value: 'fit', label: tr('stream.viewportFit') },
+              { value: 'actual', label: tr('stream.viewportActual') },
+              { value: 'stretch', label: tr('stream.viewportStretch') },
+              { value: 'custom', label: tr('stream.viewportCustom') },
+            ]}
+          />
+          {(current.viewportMode ?? 'fit') === 'custom' && (
+            <label className="inline-flex items-center gap-2 text-xs text-vd-muted font-mono tabular-nums">
+              <input type="range" min={50} max={200} step={5} aria-label={tr('stream.viewportZoom')}
+                value={current.viewportZoomPercent ?? 100}
+                onChange={e => updateStreamPreset({ viewportZoomPercent: Number(e.currentTarget.value), viewportMode: 'custom' })} />
+              <span>{current.viewportZoomPercent ?? 100}%</span>
+            </label>
+          )}
+        </div>
+      </div>
       <div className="grid gap-x-6 md:grid-cols-2">
         {toggle('privacyScreen', tr('stream.privacy'), limited ? (current.privacyScreen ? tr('stream.privacyNotAllowed') : tr('stream.notSupported')) :
           tr('stream.privacyDescription'), limited && !current.privacyScreen)}

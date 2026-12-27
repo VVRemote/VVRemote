@@ -39,15 +39,9 @@ export interface DeviceSubViewState {
   deviceId: string | null;
 }
 
-export type TierResolutionChoice =
-  | 'lan'
-  | '3840x2160'
-  | '2560x1440'
-  | '1920x1080'
-  | '1280x720'
-  | 'native'
-  | 'host';
+export type TierResolutionChoice = 'lan' | '3840x2160' | '2560x1440' | '1920x1080' | '1280x720' | 'native' | 'host';
 export type TierFpsChoice = -1 | 0 | 30 | 60 | 90 | 120 | 144 | 165 | 240;
+export type ViewportModeChoice = 'fit' | 'actual' | 'stretch' | 'custom';
 
 export interface StreamPresetState {
   resolution: '3840x2160' | '2560x1440' | '1920x1080' | '1280x720' | 'native' | 'host';
@@ -64,6 +58,8 @@ export interface StreamPresetState {
   audioOutputMode: 'controller' | 'host' | 'both';
   asSecondary: boolean;
   stretchToFit: boolean;
+  viewportMode: ViewportModeChoice;
+  viewportZoomPercent: number;
   renderCursor: boolean;
   directTouch: boolean;
   gamepadInput: boolean;
@@ -123,6 +119,7 @@ export interface WorkbenchStore {
   lastProbeLabel: string;
   natDiagnostics: NatDiagnosticsReport | null;
   stageStatus: StageSupervisorStatus | null;
+  keepWorkbenchOpen: boolean;
   autostartStatus: AutostartStatus | null;
   hostAudioDriver: HostAudioDriverStatus | null;
   pairingTicket: ArmedPairingTicket | null;
@@ -210,6 +207,9 @@ export interface WorkbenchStore {
   addCustomRemoteApp: (deviceId: string, endpoint: string, title: string, cmd: string) => Promise<void>;
   connectToRemoteDevice: (device: FleetDeviceCard, appId?: number) => Promise<void>;
   connectManualEndpoint: (endpoint: string, pinnedEd25519Hex: string) => Promise<void>;
+  setKeepWorkbenchOpen: (keep: boolean) => Promise<void>;
+  focusStageSession: (sessionId: string) => Promise<void>;
+  disconnectStageSession: (sessionId: string) => Promise<void>;
   buildShortcutCommand: (device: FleetDeviceCard, appId?: number) => Promise<void>;
   sendWakeOnLan: (macAddress: string) => Promise<WakeOnLanDispatchResult>;
   dismissSecurityBanner: () => Promise<void>;
@@ -232,6 +232,8 @@ export const DEFAULT_STREAM_PRESET: StreamPresetState = {
   audioOutputMode: 'controller',
   asSecondary: false,
   stretchToFit: false,
+  viewportMode: 'fit',
+  viewportZoomPercent: 100,
   renderCursor: true,
   directTouch: true,
   gamepadInput: true,

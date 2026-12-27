@@ -110,6 +110,7 @@ namespace vibe::stage {
     bool muted() const { return local_muted_; }
     void toggle_mute() { local_muted_ = !local_muted_; }
     void toggle_fit();
+    void save_viewport(const std::string &mode, int zoom_percent);
     double presented_fps() const { return presented_fps_; }
     int64_t network_sample() const { return network_sample_; }
     void draw_summary(int w, int h, bool allow_hint);

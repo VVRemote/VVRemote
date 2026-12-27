@@ -547,7 +547,19 @@ namespace vibe::stage {
 
   void StageControls::toggle_fit() {
     prefs_.stretch=!prefs_.stretch;
-    publish({{"stretchToFit", prefs_.stretch}});
+    prefs_.viewport_mode = prefs_.stretch ? "stretch" : "fit";
+    publish({{"stretchToFit", prefs_.stretch}, {"viewportMode", prefs_.viewport_mode}});
+  }
+
+  void StageControls::save_viewport(const std::string &mode, int zoom_percent) {
+    prefs_.viewport_mode = mode;
+    prefs_.viewport_zoom_percent = std::clamp(zoom_percent, 50, 200);
+    prefs_.stretch = (mode == "stretch");
+    publish({
+      {"viewportMode", prefs_.viewport_mode},
+      {"viewportZoomPercent", prefs_.viewport_zoom_percent},
+      {"stretchToFit", prefs_.stretch},
+    });
   }
 
   bool StageControls::input_options(bool locked) {

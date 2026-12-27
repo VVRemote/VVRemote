@@ -308,6 +308,15 @@ impl LocalDesktopStore {
         self.change_profiles(|p| { p.theme = choice; Ok(()) })
     }
 
+    pub fn keep_workbench_open(&self) -> bool {
+        self.fleet_data.lock().expect("fleet store mutex").controller_profiles.keep_workbench_open
+    }
+
+    pub fn save_keep_workbench_open(&self, enabled: bool) -> Result<(), String> {
+        if self.keep_workbench_open() == enabled { return Ok(()); }
+        self.change_profiles(|p| { p.keep_workbench_open = enabled; Ok(()) })
+    }
+
     pub fn updater_preferences(&self) -> crate::update_precheck::UpdaterPreferences {
         self.fleet_data.lock().expect("fleet store mutex").updater
     }

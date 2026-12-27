@@ -36,6 +36,9 @@ export type ControllerActionsSlice = Pick<
   | 'addCustomRemoteApp'
   | 'connectToRemoteDevice'
   | 'connectManualEndpoint'
+  | 'setKeepWorkbenchOpen'
+  | 'focusStageSession'
+  | 'disconnectStageSession'
   | 'buildShortcutCommand'
   | 'sendWakeOnLan'
   | 'dismissSecurityBanner'
@@ -44,11 +47,15 @@ export type ControllerActionsSlice = Pick<
 >;
 
 export function stageResult(stageStatus: StageSupervisorStatus, fleet: FleetDeviceCard[]): Partial<WorkbenchStore> {
+  const keepPatch = stageStatus.keep_workbench_open !== undefined
+    ? { keepWorkbenchOpen: Boolean(stageStatus.keep_workbench_open) }
+    : {};
   const target = stageStatus.phase === 'security_pin_rejected' ? stageStatus.pairing_target : null;
-  if (!target) return { stageStatus };
+  if (!target) return { stageStatus, ...keepPatch };
   const key = target.ed25519_pubkey_hex.toLowerCase();
   return {
     stageStatus,
+    ...keepPatch,
     activeSection: 'controller',
     settingsTarget: null,
     fleetViewMode: 'cards',
@@ -246,6 +253,28 @@ export const createControllerActionsSlice: StateCreator<
     const request = buildStageRequest(get().devicePresets[pinnedEd25519Hex.toLowerCase()] ?? get().streamPreset,
       endpoint, pinnedEd25519Hex, 1);
     const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('launch_controller_stage', { request });
+    set(state => stageResult(stageStatus, state.fleet));
+  },
+
+  setKeepWorkbenchOpen: async (keep) => {
+    set({ keepWorkbenchOpen: keep });
+    const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('set_keep_workbench_open', { enabled: keep });
+    set(state => stageResult(stageStatus, state.fleet));
+  },
+
+  focusStageSession: async (sessionId) => {
+    const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('focus_stage_session', {
+      sessionId,
+      session_id: sessionId,
+    });
+    set(state => stageResult(stageStatus, state.fleet));
+  },
+
+  disconnectStageSession: async (sessionId) => {
+    const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('disconnect_stage_session', {
+      sessionId,
+      session_id: sessionId,
+    });
     set(state => stageResult(stageStatus, state.fleet));
   },
 

@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -77,6 +78,9 @@ namespace vibe::stage {
 #endif
 
     /// 0 for an output frame matching this packet, 1 when pending, <0 on error.
+    using PacketTap = std::function<void(const uint8_t *, size_t, uint64_t, bool)>;
+    void set_packet_tap(PacketTap tap);
+    [[nodiscard]] uint8_t active_codec_code() const noexcept;
     int decode_annex_b_slice(const VibeCSliceView &slice);
     void restart_stream();
 

@@ -209,6 +209,8 @@ export const initialMockBootstrap: WorkbenchBootstrapPayload = {
     last_exit_code: 0,
     security_alert_banner: null,
     webview_destroyed_for_zero_ram: false,
+    active_sessions: [],
+    keep_workbench_open: false,
   },
   host_audio_driver: {
     supported_os: true,

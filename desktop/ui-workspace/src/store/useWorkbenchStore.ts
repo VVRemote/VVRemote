@@ -105,6 +105,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   lastProbeLabel: tr('errors.notChecked'),
   natDiagnostics: null,
   stageStatus: null,
+  keepWorkbenchOpen: false,
   autostartStatus: null,
   hostAudioDriver: null,
   pairingTicket: null,
@@ -310,6 +311,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
         autostartStatus: data.autostart_status ?? s.autostartStatus,
         hostAudioDriver: data.host_audio_driver ?? s.hostAudioDriver,
         uriReport: validateEasyTierUrisLocal(String(peersSource ?? '')),
+        keepWorkbenchOpen: Boolean(data.controller_profiles?.keep_workbench_open ?? data.stage_status?.keep_workbench_open ?? s.keepWorkbenchOpen),
         ...restoreProfiles(data, s, savedDir || s.streamPreset.downloadDir),
         ...stageResult(data.stage_status, baseFleet),
       };

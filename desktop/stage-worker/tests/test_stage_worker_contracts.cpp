@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -20,6 +21,8 @@
 #include "stage_preferences.h"
 #include "stage_peripheral_input.h"
 #include "stage_microphone.h"
+#include "stage_local_capture.h"
+#include "stage_viewport.h"
 
 #define VIBE_STAGE_CHECK(cond)                                                                       \
   do {                                                                                               \
@@ -336,6 +339,77 @@ int main() {
       {"pinned_server_ed25519_hex", "bad_short_hex"},
     });
     VIBE_STAGE_CHECK(out_pin.find("\"code\":-403") != std::string::npos);
+  }
+
+  // 6. Viewport Zoom (`Fit`, `1:1`, `Stretch`, `50%–200%`), Minimap Pan & Local PNG/Recording Capture
+  {
+    const auto r_fit = compute_viewport_rect(1280, 720, 1920, 1080, {ViewportMode::Fit, 100, 0.5f, 0.5f});
+    VIBE_STAGE_CHECK(r_fit.x == 0 && r_fit.y == 0 && r_fit.w == 1280 && r_fit.h == 720);
+    VIBE_STAGE_CHECK(!needs_minimap(1280, 720, r_fit));
+
+    const auto r_1to1 = compute_viewport_rect(1280, 720, 1920, 1080, {ViewportMode::Actual1to1, 100, 0.5f, 0.5f});
+    VIBE_STAGE_CHECK(r_1to1.w == 1920 && r_1to1.h == 1080 && r_1to1.x == -320 && r_1to1.y == -180);
+    VIBE_STAGE_CHECK(needs_minimap(1280, 720, r_1to1));
+
+    const auto r_stretch = compute_viewport_rect(1280, 800, 1920, 1080, {ViewportMode::Stretch, 100, 0.5f, 0.5f});
+    VIBE_STAGE_CHECK(r_stretch.x == 0 && r_stretch.y == 0 && r_stretch.w == 1280 && r_stretch.h == 800);
+
+    const auto r_zoom150 = compute_viewport_rect(1280, 720, 1920, 1080, {ViewportMode::Custom, 150, 0.0f, 1.0f});
+    VIBE_STAGE_CHECK(r_zoom150.w == 2880 && r_zoom150.h == 1620 && r_zoom150.x == 0 && r_zoom150.y == -900);
+
+    // Pointer inverse-mapping at window center under centered 1:1 should map to ~32768, 32768
+    uint16_t abs_x = 0, abs_y = 0;
+    map_window_to_remote_abs(640, 360, r_1to1, abs_x, abs_y);
+    VIBE_STAGE_CHECK(abs_x >= 32760U && abs_x <= 32775U && abs_y >= 32760U && abs_y <= 32775U);
+
+    // Clipped video rects when zoomed larger than window
+    ViewportRect c_src {}, c_dst {};
+    VIBE_STAGE_CHECK(clip_video_rects(1280, 720, 1920, 1080, r_1to1, c_src, c_dst));
+    VIBE_STAGE_CHECK(c_dst.x == 0 && c_dst.y == 0 && c_dst.w == 1280 && c_dst.h == 720);
+    VIBE_STAGE_CHECK(c_src.x == 320 && c_src.y == 180 && c_src.w == 1280 && c_src.h == 720);
+
+    // Minimap layout & click-to-pan
+    const auto mm = compute_minimap_layout(1280, 720, r_1to1, 1.0f);
+    VIBE_STAGE_CHECK(mm.box_w > 40.0f && mm.view_w > 10.0f && mm.view_w < mm.box_w);
+    float pan_x = 0.5f, pan_y = 0.5f;
+    minimap_click_to_pan(mm.box_x, mm.box_y, mm, pan_x, pan_y);
+    VIBE_STAGE_CHECK(pan_x <= 0.01f && pan_y <= 0.01f);
+    minimap_click_to_pan(mm.box_x + mm.box_w, mm.box_y + mm.box_h, mm, pan_x, pan_y);
+    VIBE_STAGE_CHECK(pan_x >= 0.99f && pan_y >= 0.99f);
+
+    // Off-thread local PNG screenshot + local video recording
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "vv_stage_capture_test";
+    std::filesystem::create_directories(tmp_dir);
+    const auto png_path = (tmp_dir / "shot_test.png").string();
+    std::filesystem::remove(png_path);
+
+    DecodedVideoSurface surf {};
+    surf.format = DecodedSurfaceFormat::Yuv420p;
+    surf.width = 64;
+    surf.height = 36;
+    surf.y_stride = 64;
+    surf.u_stride = 32;
+    surf.v_stride = 32;
+    surf.y_plane.assign(64 * 36, 180u);
+    surf.u_plane.assign(32 * 18, 96u);
+    surf.v_plane.assign(32 * 18, 160u);
+
+    StageLocalCapture cap;
+    VIBE_STAGE_CHECK(cap.enqueue_screenshot(surf, tmp_dir.string(), png_path));
+    VIBE_STAGE_CHECK(cap.start_recording(tmp_dir.string(), 64, 36, 60, CaptureVideoCodec::H264));
+    const std::vector<uint8_t> fake_idr = {0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21};
+    VIBE_STAGE_CHECK(cap.enqueue_video_packet(fake_idr.data(), fake_idr.size(), 1000, true));
+    cap.stop_recording();
+    cap.flush();
+
+    std::ifstream png_in(png_path, std::ios::binary);
+    VIBE_STAGE_CHECK(png_in.good());
+    std::vector<uint8_t> png_bytes((std::istreambuf_iterator<char>(png_in)), std::istreambuf_iterator<char>());
+    VIBE_STAGE_CHECK(png_bytes.size() > 64u);
+    VIBE_STAGE_CHECK(png_bytes[0] == 0x89u && png_bytes[1] == 'P' && png_bytes[2] == 'N' && png_bytes[3] == 'G');
+    const std::string rec_path = cap.last_recording_path();
+    VIBE_STAGE_CHECK(!rec_path.empty() && std::filesystem::exists(rec_path));
+    std::filesystem::remove_all(tmp_dir);
   }
 
   std::cout << "[PASS] test_stage_worker_contracts: all L3 Qt-free stage invariants verified.\n";

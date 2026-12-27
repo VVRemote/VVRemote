@@ -1,4 +1,5 @@
 #pragma once
+#include "stage_viewport.h"
 #include <algorithm>
 #include <cstdint>
 

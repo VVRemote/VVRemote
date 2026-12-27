@@ -6,13 +6,17 @@
 #include "stage_quick_keys.h"
 #include "stage_relay_consent.h"
 #include "stage_controls.h"
+#include "stage_viewport.h"
 #include <cstdio>
 #include <initializer_list>
 
 namespace vibe::stage {
   namespace panel {
     enum class Page { Controls, Network, Shortcuts };
-    struct Changes { bool fullscreen = false, capture = false, theme = false, mute = false, fit = false; };
+    struct Changes {
+      bool fullscreen = false, capture = false, theme = false, mute = false, fit = false;
+      bool screenshot = false, record = false, viewport = false;
+    };
 
     inline Bounds sheet_bounds(float w, float h, float scale) {
       const float budget=std::min(w,std::max(264.f*scale,std::round(w*.86f)));
@@ -228,6 +232,7 @@ namespace vibe::stage {
 
   public:
     bool contains(int x, int y) const { return bounds_.contains(x,y); }
+    panel::Bounds toolbar_bounds() const { return bar_; }
     bool toolbar_visible() const { return hover_.shown(); }
     bool capture_pointer(const SDL_Event &ev, const ImGuiStageHud &hud, int width,
                          bool allowed, bool remote_drag) {
@@ -240,7 +245,8 @@ namespace vibe::stage {
     }
 
     void toolbar(ImGuiStageHud &hud, const HudPassOutput &pass, panel::RouteBadge route,
-                 uint32_t width, uint32_t height, bool fullscreen, panel::Changes &change, bool muted) {
+                 uint32_t width, uint32_t height, bool fullscreen, panel::Changes &change,
+                 bool muted, bool recording = false) {
       namespace ui = ::vv::ui;
       const auto &theme=pass.calibrated_theme;
       const float f=ImGui::GetFontSize();
@@ -255,7 +261,7 @@ namespace vibe::stage {
         if (panel::tile(Icon::Controls,ui::controls(),2.4f*f,theme,false,true)) {
           page_=Page::Controls;hud.set_expanded(true,false);
         }
-        const float badge=route.width(window-(wide ? 23.f : 10.f)*f);
+        const float badge=route.width(window-(wide ? 29.f : 10.f)*f);
         if (wide && width && height) {
           char size_label[48];
           std::snprintf(size_label,sizeof(size_label),"%u × %u",width,height);
@@ -276,6 +282,15 @@ namespace vibe::stage {
           ImGui::SameLine();
           if (panel::tile(Icon::Keys,ui::session_shortcuts(),2.4f*f,theme,false,true)) {
             page_=Page::Shortcuts;hud.set_expanded(true,false);
+          }
+          ImGui::SameLine();
+          if (panel::tile(Icon::Screenshot,ui::session_local_screenshot(),2.4f*f,theme,false,true)) {
+            change.screenshot=true;
+          }
+          ImGui::SameLine();
+          if (panel::tile(Icon::Record,recording ? ui::session_record_stop() : ui::session_record_start(),
+                          2.4f*f,theme,recording,true)) {
+            change.record=true;
           }
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
           ImGui::SameLine();
@@ -308,7 +323,8 @@ namespace vibe::stage {
 
     template<class Send, class Content>
     panel::Changes draw(ImGuiStageHud &hud, panel::RouteBadge route, bool fullscreen, bool locked,
-                        bool available, Send send, Content content, bool muted=false, bool stretch=false) {
+                        bool available, Send send, Content content, bool muted=false, bool stretch=false,
+                        ViewportState *viewport=nullptr, bool recording=false) {
       namespace ui = ::vv::ui;
       const auto theme=hud.calibrated_active_theme();
       panel::Changes change;
@@ -396,6 +412,42 @@ namespace vibe::stage {
               if (ImGui::Button(ui::cancel())) confirm_exit_=false;
               ImGui::SameLine();
               if (ImGui::Button(ui::disconnect())) (void)hud.handle_hotkey(true,true,true,'Q');
+            }
+            if (viewport) {
+              panel::card("##viewport_zoom",[&] {
+                ImGui::TextUnformatted(ui::session_viewport());
+                const float bw=(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x*3)*.25f;
+                auto mode_btn=[&](ViewportMode m,const char *lbl) {
+                  const bool active=viewport->mode==m;
+                  if (active) ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+                  if (ImGui::Button(lbl,{bw,0})) {
+                    viewport->mode=m;
+                    viewport->reset_pan();
+                    change.viewport=true;
+                  }
+                  if (active) ImGui::PopStyleColor();
+                };
+                mode_btn(ViewportMode::Fit,ui::session_fit()); ImGui::SameLine();
+                mode_btn(ViewportMode::Actual1to1,ui::session_actual()); ImGui::SameLine();
+                mode_btn(ViewportMode::Stretch,ui::session_stretch()); ImGui::SameLine();
+                mode_btn(ViewportMode::Custom,ui::session_custom_zoom());
+                if (viewport->mode==ViewportMode::Custom) {
+                  ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-panel::dp(58));
+                  if (ImGui::SliderInt("##zoom_pct",&viewport->zoom_percent,50,200,"%d%%")) {
+                    viewport->clamp();
+                    change.viewport=true;
+                  }
+                  ImGui::SameLine();
+                  if (ImGui::Button(ui::session_reset_pan(),{panel::dp(52),0})) viewport->reset_pan();
+                } else if (viewport->mode==ViewportMode::Actual1to1) {
+                  if (ImGui::Button(ui::session_reset_pan(),{-1,0})) viewport->reset_pan();
+                }
+                const float cap_w=(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)*.5f;
+                if (ImGui::Button(ui::session_local_screenshot(),{cap_w,0})) change.screenshot=true;
+                ImGui::SameLine();
+                if (ImGui::Button(recording ? ui::session_record_stop() : ui::session_record_start(),{cap_w,0}))
+                  change.record=true;
+              });
             }
           } else confirm_exit_=false;
           ImGui::BeginDisabled(!available);

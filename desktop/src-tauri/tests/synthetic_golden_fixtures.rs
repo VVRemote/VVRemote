@@ -183,3 +183,101 @@ async fn ipc_range_clamping_and_loopback_guard() {
     assert_eq!(st.phase, StageLifecyclePhase::SelfLoopbackBlocked);
     assert_eq!(st.last_exit_code, -409);
 }
+
+#[tokio::test]
+async fn multi_session_concurrent_dry_run_and_keep_workbench_open_policy() {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let sup = Arc::new(StageSupervisor::new(Some(PathBuf::from(
+        "/nonexistent/vv-stage-worker-golden",
+    ))));
+    let local_fp = "99".repeat(32);
+    let host_a = "a1".repeat(32);
+    let host_b = "b2".repeat(32);
+    let req_for = |ep: &str, key: &str| StageLaunchRequest {
+        target_endpoint: ep.into(),
+        client_ed25519_pubkey_hex: "cc".repeat(32),
+        client_pkcs8_hex: "secret".into(),
+        pinned_server_ed25519_hex: key.into(),
+        app_id: 1,
+        width: 1920,
+        height: 1080,
+        fps_x100: 6000,
+        target_max_bitrate_kbps: 40000,
+        display_index: 0,
+        enable_hdr10: false,
+        enable_duplex_mic: false,
+        target_supports_vsp1: true,
+        easytier_pipe_json: String::new(),
+    };
+
+    let webview_closes = Arc::new(AtomicUsize::new(0));
+    let c1 = Arc::clone(&webview_closes);
+    let st1 = sup
+        .start_stage_session(
+            req_for("192.0.2.51:47999", &host_a),
+            &local_fp,
+            true,
+            true,
+            move |keep_open| {
+                if !keep_open {
+                    c1.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+            |_, _| {},
+        )
+        .await;
+    assert_eq!(st1.active_sessions.len(), 1);
+    assert_eq!(webview_closes.load(Ordering::SeqCst), 0);
+
+    let st2 = sup
+        .start_stage_session(
+            req_for("192.0.2.52:47999", &host_b),
+            &local_fp,
+            true,
+            true,
+            |_| {},
+            |_, _| {},
+        )
+        .await;
+    assert_eq!(st2.active_sessions.len(), 2);
+
+    // Duplicate host launch returns existing session set without adding a 3rd entry.
+    let st_dup = sup
+        .start_stage_session(
+            req_for("192.0.2.51:47999", &host_a),
+            &local_fp,
+            true,
+            true,
+            |_| {},
+            |_, _| {},
+        )
+        .await;
+    assert_eq!(st_dup.active_sessions.len(), 2);
+
+    // Teardown occurs only when keep_workbench_open is false.
+    let c2 = Arc::clone(&webview_closes);
+    let host_c = "c3".repeat(32);
+    let st3 = sup
+        .start_stage_session(
+            req_for("192.0.2.53:47999", &host_c),
+            &local_fp,
+            true,
+            false,
+            move |keep_open| {
+                if !keep_open {
+                    c2.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+            |_, _| {},
+        )
+        .await;
+    assert_eq!(st3.active_sessions.len(), 3);
+    assert_eq!(webview_closes.load(Ordering::SeqCst), 1);
+
+    assert_eq!(sup.disconnect_session(&host_a).active_sessions.len(), 2);
+    assert_eq!(sup.disconnect_session(&host_b).active_sessions.len(), 1);
+    assert!(sup.disconnect_session(&host_c).active_sessions.is_empty());
+}

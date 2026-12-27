@@ -528,17 +528,69 @@ pub mod tauri_commands {
             request.easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
         }
 
-        let app_for_close = app.clone();
+        let keep_open = state.store.keep_workbench_open();
+        let app_for_ready = app.clone();
+        let app_for_exit = app.clone();
         let outcome = state
             .stage_sup
-            .launch_stage_session(request, &local_fp, false, move || {
-                destroy_lobby_webview_to_zero_ram(&app_for_close);
-            })
+            .start_stage_session(
+                request,
+                &local_fp,
+                false,
+                keep_open,
+                move |keep_workbench_open| {
+                    if !keep_workbench_open {
+                        destroy_lobby_webview_to_zero_ram(&app_for_ready);
+                    } else {
+                        crate::ui_events::emit_sync(&app_for_ready, "bootstrap");
+                    }
+                },
+                move |is_last_session, _exit_code| {
+                    if is_last_session {
+                        let _ = open_or_focus_lobby_webview(&app_for_exit);
+                    }
+                    crate::ui_events::emit_sync(&app_for_exit, "bootstrap");
+                },
+            )
             .await;
 
-        let _ = open_or_focus_lobby_webview(&app);
         crate::ui_events::emit_sync(&app, "bootstrap");
         Ok(outcome)
+    }
+
+    #[tauri::command]
+    pub async fn set_keep_workbench_open(
+        enabled: bool,
+        app: AppHandle,
+        state: State<'_, AppDaemonState>,
+    ) -> Result<StageSupervisorStatus, String> {
+        state
+            .store
+            .write(move |s| s.save_keep_workbench_open(enabled))
+            .await??;
+        let status = state.stage_sup.set_keep_workbench_open(enabled);
+        crate::ui_events::emit_sync(&app, "bootstrap");
+        Ok(status)
+    }
+
+    #[tauri::command]
+    pub fn focus_stage_session(
+        session_id: String,
+        state: State<'_, AppDaemonState>,
+    ) -> StageSupervisorStatus {
+        let _ = state.stage_sup.focus_session(&session_id);
+        state.stage_sup.status()
+    }
+
+    #[tauri::command]
+    pub fn disconnect_stage_session(
+        session_id: String,
+        app: AppHandle,
+        state: State<'_, AppDaemonState>,
+    ) -> StageSupervisorStatus {
+        let status = state.stage_sup.disconnect_session(&session_id);
+        crate::ui_events::emit_sync(&app, "bootstrap");
+        status
     }
 
     #[tauri::command]

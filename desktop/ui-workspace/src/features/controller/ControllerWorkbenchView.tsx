@@ -11,13 +11,16 @@ import {
   Zap,
 } from 'lucide-react';
 import { Badge, Button, Card, Input, LiveNotice, ModalDialog } from '@/components/ui/Primitives';
+import { ActiveSessionsBar } from '@/features/controller/ActiveSessionsBar';
 import {
   FleetCardsGrid,
   isPhysicalLanDevice,
   FleetScreenWallGrid,
   formatResolutionShort,
 } from '@/features/controller/FleetCardsAndWall';
-import { type FleetDeviceCard } from '@/lib/tauriBridge';
+import { type FleetDeviceCard, type StageSessionEntry } from '@/lib/tauriBridge';
+
+const EMPTY_SESSIONS: StageSessionEntry[] = [];
 import { cn } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
@@ -47,6 +50,8 @@ export function ControllerWorkbenchView() {
   const shortcutPreview = useWorkbenchStore(s => s.shortcutPreview);
   const securityAlert = useWorkbenchStore(s => s.stageStatus?.security_alert_banner);
   const lastExitCode = useWorkbenchStore(s => s.stageStatus?.last_exit_code);
+  const activeSessions = useWorkbenchStore(s => s.stageStatus?.active_sessions ?? EMPTY_SESSIONS);
+  const keepWorkbenchOpen = useWorkbenchStore(s => s.keepWorkbenchOpen);
   const rejected = useWorkbenchStore(s => s.stageStatus?.phase === 'security_pin_rejected'
     ? s.stageStatus.pairing_target : null);
   const {
@@ -54,6 +59,9 @@ export function ControllerWorkbenchView() {
     openDeviceSubView,
     editControllerSettings,
     connectToRemoteDevice,
+    setKeepWorkbenchOpen,
+    focusStageSession,
+    disconnectStageSession,
     buildShortcutCommand,
     dismissSecurityBanner,
     setActiveSection,
@@ -181,6 +189,15 @@ export function ControllerWorkbenchView() {
         </Card>
       )}
 
+      <ActiveSessionsBar
+        sessions={activeSessions}
+        fleet={remoteHosts}
+        keepWorkbenchOpen={keepWorkbenchOpen}
+        onToggleKeepOpen={(keep) => void setKeepWorkbenchOpen(keep)}
+        onFocus={(id) => void focusStageSession(id)}
+        onDisconnect={(id) => void disconnectStageSession(id)}
+      />
+
       <section className="flex flex-col gap-3" aria-labelledby="devices-heading">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
@@ -230,9 +247,12 @@ export function ControllerWorkbenchView() {
         {fleetViewMode === 'cards' ? (
           <FleetCardsGrid
             fleet={remoteHosts}
+            activeSessions={activeSessions}
             onOpenSubView={openDeviceSubView}
             onSettings={(d) => editControllerSettings(d.ed25519_pubkey_hex)}
             onConnect={(d) => void connectToRemoteDevice(d, 1)}
+            onFocusSession={(id) => void focusStageSession(id)}
+            onDisconnectSession={(id) => void disconnectStageSession(id)}
             onBuildShortcut={(d) => void buildShortcutCommand(d, 1)}
             onRefresh={() => void bootstrap()}
             onRemoveCustomHost={(id) => void removeRemoteHost(id)}

@@ -73,6 +73,7 @@ namespace vibe::stage {
     std::array<InputTime, 64> inputs {};
     uint64_t decoded_count = 0;
     std::string label = "standby";
+    StageFfmpegVideoDecoder::PacketTap packet_tap;
 
 #if defined(VIBE_HAS_FFMPEG)
     AVCodecID active_codec_id = AV_CODEC_ID_NONE;
@@ -458,9 +459,25 @@ namespace vibe::stage {
     return impl_->label;
   }
 
+  void StageFfmpegVideoDecoder::set_packet_tap(PacketTap tap) {
+    impl_->packet_tap = std::move(tap);
+  }
+
+  uint8_t StageFfmpegVideoDecoder::active_codec_code() const noexcept {
+#if defined(VIBE_HAS_FFMPEG)
+    if (impl_->active_codec_id == AV_CODEC_ID_AV1) return 3U;
+    if (impl_->active_codec_id == AV_CODEC_ID_HEVC) return 2U;
+#endif
+    return 1U;
+  }
+
   int StageFfmpegVideoDecoder::decode_annex_b_slice(const VibeCSliceView &slice) {
     if (slice.data == nullptr || slice.len == 0U || slice.len > 4U * 1024U * 1024U) {
       return VIBE_ERR_EINVAL;
+    }
+    if (impl_->packet_tap) {
+      const bool keyframe = (slice.frame_flags & VSP_VIDEO_FLAG_KEYFRAME) != 0U;
+      impl_->packet_tap(slice.data, slice.len, now_steady_us(), keyframe);
     }
 #if defined(VIBE_HAS_FFMPEG)
     const uint64_t t0 = now_steady_us();
