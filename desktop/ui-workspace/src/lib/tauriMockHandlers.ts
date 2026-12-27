@@ -13,7 +13,7 @@ import type {
   FleetDeviceCard, HostAppEntry, MeshNodeProbeMetric, StageLaunchRequest, WorkbenchBootstrapPayload,
 } from '@/lib/tauriBridge';
 import { validateEasyTierUrisLocal } from '@/lib/tauriBridge';
-import { initialMockBootstrap, LOCAL_MOCK_HOST_FP } from '@/lib/tauriMockFixture';
+import { initialMockBootstrap, LOCAL_MOCK_HOST_FP, mockCapturableWindows } from '@/lib/tauriMockFixture';
 import { defaultNetworkPreferences, type NetworkPreferences, type NetworkSnapshot } from '@/lib/networkPreferences';
 
 let previewNetwork: NetworkSnapshot = {
@@ -226,13 +226,9 @@ export function invokeMockDesktopCommand<T>(
       mockMemory.host_status.vdd_phase = 1;
       return { ok: true, mode: String(args.mode ?? 'golden_snapshot') } as T;
     case 'host_capture_preview':
-      return {
-        ok: true,
-        width: 320,
-        height: 180,
-        backend: 'mock_preview',
-        data_uri: '',
-      } as T;
+      return { ok: true, width: 320, height: 180, backend: 'mock_preview', data_uri: '' } as T;
+    case 'host_list_windows':
+      return { ok: true, windows: structuredClone(mockCapturableWindows) } as T;
     case 'validate_easytier_uris':
       return validateEasyTierUrisLocal(String(args.rawUris ?? args.raw_uris ?? '')) as T;
     case 'generate_direct_shortcut':

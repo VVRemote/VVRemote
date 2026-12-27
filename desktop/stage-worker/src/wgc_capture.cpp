@@ -205,18 +205,22 @@ namespace vibe::host_daemon {
     return false;
   }
 
-  bool WgcCapture::open_test_window(ID3D11Device *device, HWND window, unsigned fps) {
+  bool WgcCapture::open_window(ID3D11Device *device, HWND window, unsigned fps, bool hdr, bool composite_cursor) {
     close();
 #if defined(VIBE_CPPWINRT)
     try {
       impl_ = std::make_unique<Impl>();
-      if (device && window && impl_->start(device, nullptr, window, fps, false, false)) return true;
+      if (device && window && impl_->start(device, nullptr, window, fps, hdr, composite_cursor)) return true;
     } catch (const winrt::hresult_error &) {}
 #else
-    (void)device; (void)window; (void)fps;
+    (void)device; (void)window; (void)fps; (void)hdr; (void)composite_cursor;
 #endif
     close();
     return false;
+  }
+
+  bool WgcCapture::open_test_window(ID3D11Device *device, HWND window, unsigned fps) {
+    return open_window(device, window, fps, false, false);
   }
 
   bool WgcCapture::active() const noexcept { return impl_ != nullptr; }

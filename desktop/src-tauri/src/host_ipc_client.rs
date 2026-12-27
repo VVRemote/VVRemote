@@ -126,6 +126,9 @@ impl Default for OfflineHostShadowState {
                 "dd_config_revert_on_disconnect": true,
                 "dd_virtual_display_scale": "100",
                 "capture": "auto",
+                "capture_target_mode": "monitor",
+                "capture_window_hwnd": 0,
+                "capture_window_title": "",
                 "encoder": "auto",
                 "hevc_mode": "3",
                 "av1_mode": "3",
@@ -463,6 +466,7 @@ impl HostIpcClient {
                 json!({ "enabled": st.privacy_curtain_active })
             }
             "host.list_apps" => json!({ "apps": st.apps }),
+            "host.list_windows" => json!({ "ok": true, "windows": [] }),
             "host.save_app" => {
                 let id = params.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("custom-app").to_string();
                 let entry = json!({
@@ -521,4 +525,33 @@ async fn runtime_queries_skip_optional_work_and_preserve_offline_fallback() {
     assert_eq!(full.status, basic.status);
     assert!(full.diagnostics.is_none());
     assert_eq!(full.telemetry.unwrap()["capture_dur_us"], 0);
+}
+
+#[tokio::test]
+async fn window_capture_config_and_list_windows_shadow_defaults() {
+    let ipc = HostIpcClient::new("/nonexistent/vvremote-test/ctrl.sock");
+    let listed = ipc.call_or_shadow("host.list_windows", json!({})).await;
+    assert_eq!(listed["ok"], true);
+    assert_eq!(listed["windows"], json!([]));
+
+    let cfg = ipc.call_or_shadow("host.get_config", json!({})).await;
+    assert_eq!(cfg["capture_target_mode"], "monitor");
+    assert_eq!(cfg["capture_window_hwnd"], 0);
+    assert_eq!(cfg["capture_window_title"], "");
+
+    let updated = ipc
+        .call_or_shadow(
+            "host.save_config",
+            json!({
+                "config": {
+                    "capture_target_mode": "window",
+                    "capture_window_hwnd": 4660,
+                    "capture_window_title": "Visual Studio Code",
+                }
+            }),
+        )
+        .await;
+    assert_eq!(updated["capture_target_mode"], "window");
+    assert_eq!(updated["capture_window_hwnd"], 4660);
+    assert_eq!(updated["capture_window_title"], "Visual Studio Code");
 }

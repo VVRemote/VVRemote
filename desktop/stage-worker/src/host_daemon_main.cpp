@@ -364,7 +364,11 @@ namespace {
       capture.may_coalesce = !s.need_anchor && !interacting && !s.cadence.motion() &&
                              s.cadence.may_coalesce(deadline.start);
       if (!s.capturer.capture_stream_frame(0, s.captured, capture)) {
-#if defined(__APPLE__)
+#if defined(_WIN32)
+        if (capture.target_mode == vibe::host_daemon::CaptureTargetMode::Window) {
+          backend.set_capture_backend_label(s.capturer.active_backend_name());
+        }
+#elif defined(__APPLE__)
         // Stop Sharing in macOS revokes the current session, including
         // remote input. Do not reopen ScreenCaptureKit behind that control.
         if (s.capturer.capture_stopped_by_user() && coord.current_runtime() == runtime &&
@@ -375,15 +379,25 @@ namespace {
       }
       s.copy_bytes_saved += s.captured.avoided_copy_bytes;
       s.reduced_full_damage += s.captured.reduced_full_damage;
+#if defined(_WIN32)
+      const bool use_capture_vp = s.captured.system_desktop ||
+        capture.target_mode == vibe::host_daemon::CaptureTargetMode::Window;
+      auto live_vp = use_capture_vp
+        ? s.capturer.active_capture_viewport()
+        : persistent_display.viewport();
+      if (live_vp.width > 0 && live_vp.height > 0) {
+        live_vp.fit(int(width), int(height), s.stretch);
+        if (s.captured.source_changed ||
+            capture.target_mode == vibe::host_daemon::CaptureTargetMode::Window) {
+          backend.os_bridge().set_stream_viewport(live_vp);
+        }
+      }
+#else
+      const auto live_vp = persistent_display.viewport();
+#endif
       if (s.captured.source_changed) {
         s.budget.source_changed(deadline);
-#if defined(_WIN32)
-        auto active_vp = s.captured.system_desktop
-          ? s.capturer.active_capture_viewport()
-          : persistent_display.viewport();
-        active_vp.fit(int(width), int(height), s.stretch);
-        backend.os_bridge().set_stream_viewport(active_vp);
-#elif defined(VIBE_HAS_X11)
+#if defined(VIBE_HAS_X11)
         // XRandR can change root geometry during a stream without changing
         // the requested output. Align subsequent input and cursor updates.
         vibe::host_daemon::StreamViewport current {0,0,int(s.captured.width),int(s.captured.height)};
@@ -449,8 +463,8 @@ namespace {
                           s.captured.changed_permille && s.patch.eligible(s.features);
       if ((update || detail) && vibe_server_desktop_patch_limit(srv, session) &&
           deadline.admits(Clock::now()) &&
-          (detail ? s.patch.prepare_detail(s.captured, persistent_display.viewport(), s.features)
-                  : s.patch.prepare(s.captured, persistent_display.viewport(), s.features)) &&
+          (detail ? s.patch.prepare_detail(s.captured, live_vp, s.features)
+                  : s.patch.prepare(s.captured, live_vp, s.features)) &&
           s.capturer.can_publish(s.captured, false)) {
         const auto now = Clock::now();
         const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(deadline.expires() - now);

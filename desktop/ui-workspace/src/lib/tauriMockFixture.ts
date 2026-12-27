@@ -10,6 +10,11 @@ import type { WorkbenchBootstrapPayload } from '@/lib/tauriBridge';
 
 export const LOCAL_MOCK_HOST_FP = '7f4e9c12a8b03561d4e72890ab12cd34ef560123456789abcdef0123456789ab';
 
+export const mockCapturableWindows = [
+  { hwnd: 4660, hwnd_hex: '0x1234', title: 'Visual Studio Code', class_name: 'Chrome_WidgetWin_1', process_name: 'Code.exe', pid: 4120, x: 120, y: 80, width: 1440, height: 900 },
+  { hwnd: 9024, hwnd_hex: '0x2340', title: 'Blender 4.3', class_name: 'GHOST_WindowClass', process_name: 'blender.exe', pid: 5892, x: 200, y: 120, width: 1280, height: 720 },
+];
+
 export const initialMockBootstrap: WorkbenchBootstrapPayload = {
   ipc_endpoint: '/run/user/1000/vibepollo/ctrl.sock',
   host_status: {
@@ -46,6 +51,9 @@ export const initialMockBootstrap: WorkbenchBootstrapPayload = {
     dd_config_revert_on_disconnect: true,
     dd_virtual_display_scale: '100',
     capture: 'auto',
+    capture_target_mode: 'monitor',
+    capture_window_hwnd: 0,
+    capture_window_title: '',
     encoder: 'nvenc',
     hevc_mode: '3',
     av1_mode: '3',

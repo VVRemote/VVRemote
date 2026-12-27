@@ -19,6 +19,7 @@ namespace vibe::host_daemon {
     enum class Result { Frame, Idle, Lost };
 
     bool open(ID3D11Device *device, HMONITOR monitor, unsigned fps, bool hdr = false, bool cursor = false);
+    bool open_window(ID3D11Device *device, HWND window, unsigned fps, bool hdr = false, bool cursor = false);
     bool open_test_window(ID3D11Device *device, HWND window, unsigned fps);
     [[nodiscard]] bool active() const noexcept;
     // Borrowed, manual-reset event. Only acquire() consumes the notification.

@@ -1,14 +1,17 @@
 import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { renderUiText, tr, useI18n, type UiText } from '@/i18n';
-import { useId, useMemo, useState } from 'react';
-import { RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { RefreshCw, RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
 import { Badge, Button, Card, Input, SelectField, Switch } from '@/components/ui/Primitives';
 import {
   getVibepolloDesktopSettingsCatalog,
   type DesktopSettingCategory,
   type DesktopSettingField,
+  type HostCapturableWindow,
+  type HostWindowListResponse,
 } from '@/features/host/vibepolloSettingsCatalog';
+import { invokeDesktopCommand } from '@/lib/tauriBridge';
 import { cn } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
@@ -46,9 +49,42 @@ export function HostAdvancedCatalogPanel() {
   const [searchQuery, setSearchQuery] = useState('');
   const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});
   const [rangeErrors, setRangeErrors] = useState<Record<string, UiText>>({});
+  const [capturableWindows, setCapturableWindows] = useState<HostCapturableWindow[]>([]);
+  const [loadingWindows, setLoadingWindows] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const effectiveValue = (key: string): unknown =>
     key in dirtyConfigPatch ? dirtyConfigPatch[key] : hostConfig[key];
+
+  const windowModeActive = String(effectiveValue('capture_target_mode') ?? 'monitor') === 'window';
+
+  const refreshCapturableWindows = useCallback(async () => {
+    if (!mountedRef.current) return;
+    setLoadingWindows(true);
+    try {
+      const res = await invokeDesktopCommand<HostWindowListResponse>('host_list_windows');
+      if (mountedRef.current) {
+        setCapturableWindows(Array.isArray(res?.windows) ? res.windows : []);
+      }
+    } catch {
+      if (mountedRef.current) setCapturableWindows([]);
+    } finally {
+      if (mountedRef.current) setLoadingWindows(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!mac && activeCatId === 'display' && windowModeActive) {
+      void refreshCapturableWindows();
+    }
+  }, [mac, activeCatId, windowModeActive, refreshCapturableWindows]);
 
   const dirtyCount = Object.keys(dirtyConfigPatch).length;
   const hasRangeError = Object.keys(rangeErrors).length > 0;
@@ -57,7 +93,13 @@ export function HostAdvancedCatalogPanel() {
     const q = searchQuery.trim().toLowerCase();
     if (!q) {
       const cat = catalog.find((c) => c.id === activeCatId);
-      return cat ? cat.groups : [];
+      if (!cat) return [];
+      if (windowModeActive) return cat.groups;
+      return cat.groups.map((grp) =>
+        grp.id === 'sec-display-window'
+          ? { ...grp, fields: grp.fields.filter((f) => f.key === 'capture_target_mode') }
+          : grp,
+      );
     }
     return catalog.flatMap((cat) =>
       cat.groups
@@ -73,7 +115,7 @@ export function HostAdvancedCatalogPanel() {
         }))
         .filter((grp) => grp.fields.length > 0),
     );
-  }, [catalog, activeCatId, searchQuery]);
+  }, [catalog, activeCatId, searchQuery, windowModeActive]);
 
   const handleNumberChange = (field: DesktopSettingField, raw: string) => {
     setNumberDrafts((prev) => ({ ...prev, [field.key]: raw }));
@@ -104,6 +146,51 @@ export function HostAdvancedCatalogPanel() {
     const hint = `${id}-hint-${field.key}`;
     if (field.key === 'easytier_peers') {
       return <Button variant="outline" size="sm" aria-describedby={hint} onClick={() => setMeshOpen(true)}>{tr('join.manageServers')}</Button>;
+    }
+    if (field.key === 'capture_window_hwnd') {
+      const currentHwnd = Number(val ?? 0) || 0;
+      const options = [
+        { value: '0', label: tr('display.windowMatchByTitle') },
+        ...capturableWindows.map((w) => ({
+          value: String(w.hwnd),
+          label: `${w.title}${w.process_name ? ` (${w.process_name})` : ''} · ${w.width}×${w.height}`,
+        })),
+      ];
+      if (currentHwnd > 0 && !capturableWindows.some((w) => w.hwnd === currentHwnd)) {
+        const title = String(effectiveValue('capture_window_title') ?? '').trim();
+        options.push({
+          value: String(currentHwnd),
+          label: title ? `${title} (0x${currentHwnd.toString(16).toUpperCase()})` : `0x${currentHwnd.toString(16).toUpperCase()}`,
+        });
+      }
+      return (
+        <div className="flex w-full sm:w-auto flex-wrap items-center justify-end gap-2">
+          <SelectField
+            ariaLabel={field.label}
+            aria-describedby={hint}
+            className="w-full sm:w-64"
+            value={String(currentHwnd)}
+            options={options}
+            onChange={(next) => {
+              const hwnd = Number(next) || 0;
+              stageConfigField('capture_window_hwnd', hwnd);
+              const matched = capturableWindows.find((w) => w.hwnd === hwnd);
+              if (matched) {
+                stageConfigField('capture_window_title', matched.title);
+              }
+            }}
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={loadingWindows}
+            onClick={() => void refreshCapturableWindows()}
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', loadingWindows && 'animate-spin')} />
+            {tr('display.windowRefresh')}
+          </Button>
+        </div>
+      );
     }
     switch (field.kind) {
       case 'boolean':

@@ -72,6 +72,7 @@ namespace vibe::local_ipc {
   inline constexpr std::string_view kMethodDeleteApp = "host.delete_app";
   inline constexpr std::string_view kMethodGetTelemetry = "host.get_telemetry";
   inline constexpr std::string_view kMethodRecoverVirtualDisplay = "host.recover_virtual_display";
+  inline constexpr std::string_view kMethodListWindows = "host.list_windows";
 
   [[nodiscard]] constexpr std::array<uint8_t, 4> encode_frame_length_le(uint32_t len) noexcept {
     return {

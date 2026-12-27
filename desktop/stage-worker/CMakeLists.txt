@@ -223,7 +223,9 @@ add_library(vibe_host_video STATIC
     src/d3d11_sdr.cpp
     src/desktop_patch.cpp
     src/video_engine_meter.cpp
+    src/host_capture_preview.cpp
     src/host_screen_capture.cpp
+    src/host_window_capture.cpp
     src/host_winlogon_capture.cpp
     src/wgc_capture.cpp
 )
@@ -237,7 +239,7 @@ if(TARGET PkgConfig::PULSE_AUDIO)
     target_link_libraries(vibe_host_video PRIVATE PkgConfig::PULSE_AUDIO)
 endif()
 if(WIN32)
-    target_link_libraries(vibe_host_video PRIVATE cfgmgr32 ole32 user32 gdi32 d3dcompiler wtsapi32)
+    target_link_libraries(vibe_host_video PRIVATE cfgmgr32 ole32 user32 gdi32 dwmapi d3dcompiler wtsapi32)
     # Keep shader compilation out of the first scroll's frame budget.
     set(scroll_hlsl "${CMAKE_CURRENT_SOURCE_DIR}/src/d3d11_scroll.hlsl")
     set(scroll_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
@@ -449,6 +451,9 @@ if(VIBE_STAGE_BUILD_TESTS)
     add_executable(test_experiment_policy tests/test_experiment_policy.cpp)
     target_link_libraries(test_experiment_policy PRIVATE vibe_host_video nlohmann_json::nlohmann_json)
     add_test(NAME test_experiment_policy COMMAND test_experiment_policy)
+    add_executable(test_window_capture tests/test_window_capture.cpp)
+    target_link_libraries(test_window_capture PRIVATE vibe_host_video)
+    add_test(NAME test_window_capture COMMAND test_window_capture)
     add_executable(test_desktop_moves tests/test_desktop_moves.cpp)
     target_link_libraries(test_desktop_moves PRIVATE vibe_host_video)
     add_test(NAME test_desktop_moves COMMAND test_desktop_moves)

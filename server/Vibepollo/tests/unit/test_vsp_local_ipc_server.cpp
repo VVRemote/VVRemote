@@ -361,6 +361,35 @@ int main() {
       {"jsonrpc", "2.0"}, {"id", 12}, {"method", "host.recover_virtual_display"}, {"params", {{"mode", "golden_snapshot"}}}
     });
     VIBE_IPC_CHECK(vdd_rec["result"]["recovered"] == true);
+
+    const auto win_list = send_ipc_rpc_roundtrip(endpoint, {
+      {"jsonrpc", "2.0"}, {"id", 13}, {"method", "host.list_windows"}, {"params", nlohmann::json::object()}
+    });
+    VIBE_IPC_CHECK(win_list["result"]["ok"] == true);
+    VIBE_IPC_CHECK(win_list["result"]["windows"].is_array());
+
+    const auto win_cfg = send_ipc_rpc_roundtrip(endpoint, {
+      {"jsonrpc", "2.0"},
+      {"id", 14},
+      {"method", "host.save_config"},
+      {"params", {
+        {"capture_target_mode", "window"},
+        {"capture_window_hwnd", 4660},
+        {"capture_window_title", "Visual Studio Code"}
+      }},
+    });
+    VIBE_IPC_CHECK(win_cfg["result"]["capture_target_mode"] == "window");
+    VIBE_IPC_CHECK(win_cfg["result"]["capture_window_hwnd"] == 4660);
+    VIBE_IPC_CHECK(win_cfg["result"]["capture_window_title"] == "Visual Studio Code");
+
+    const auto bad_mode_cfg = send_ipc_rpc_roundtrip(endpoint, {
+      {"jsonrpc", "2.0"},
+      {"id", 15},
+      {"method", "host.save_config"},
+      {"params", {{"capture_target_mode", "invalid_mode"}, {"capture_window_hwnd", -5}}},
+    });
+    VIBE_IPC_CHECK(bad_mode_cfg["result"]["capture_target_mode"] == "monitor");
+    VIBE_IPC_CHECK(bad_mode_cfg["result"]["capture_window_hwnd"] == 0);
   }
 
 #if defined(_WIN32)

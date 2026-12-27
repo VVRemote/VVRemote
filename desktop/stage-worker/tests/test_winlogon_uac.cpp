@@ -58,6 +58,14 @@ int main() {
 
     opts.allow_system = false;
     CHECK(policy.select(DesktopState::System, opts, t0) == CaptureSource::Blocked);
+
+    // Single-window mode must force WGC on Ordinary desktop and never leak via DDA/GDI fallback.
+    opts.target_mode = CaptureTargetMode::Window;
+    opts.preference = CapturePreference::Dda;
+    opts.allow_system = true;
+    policy.wgc_failed();
+    CHECK(policy.select(DesktopState::Ordinary, opts, t0) == CaptureSource::Wgc);
+    CHECK(policy.select(DesktopState::System, opts, t0) == CaptureSource::Dda);
   }
 
   // 3. WinlogonSharedCapturer initial/reset viewport & non-elevated broker fallback safety:
@@ -70,6 +78,14 @@ int main() {
     HostScreenCapturer capturer;
     const auto vp = capturer.active_capture_viewport();
     CHECK(vp.width == 0 && vp.height == 0);
+
+    // Missing/closed target window must return false with standby backend (no DDA/GDI fallback).
+    CapturedDesktopFrame frame {};
+    StreamCaptureOptions win_opts {};
+    win_opts.target_mode = CaptureTargetMode::Window;
+    win_opts.target_window_hwnd = 0xDEAD0001ULL;
+    CHECK(!capturer.capture_stream_frame(0, frame, win_opts));
+    CHECK(capturer.active_backend_name() == "standby" || capturer.active_backend_name() == "suspended");
   }
 
   // 4. Cross-session active-stream ownership & physical display recovery state round-trip:
