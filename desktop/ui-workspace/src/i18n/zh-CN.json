@@ -142,6 +142,7 @@
   "capture.method": "屏幕采集方式",
   "capture.section": "画面采集",
   "capture.wgc": "Windows 图形捕获 (WGC)",
+  "common.dismissNotice": "关闭提示",
   "common.loading": "正在加载...",
   "connection.addressHint": "输入设备地址或粘贴配对密钥",
   "connection.addressOrKey": "设备地址或配对密钥",

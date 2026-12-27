@@ -142,6 +142,7 @@
   "capture.method": "Screen capture",
   "capture.section": "Capture",
   "capture.wgc": "Windows Graphics Capture (WGC)",
+  "common.dismissNotice": "Dismiss notice",
   "common.loading": "Loading…",
   "connection.addressHint": "Enter a device address or paste a pairing key",
   "connection.addressOrKey": "Device address or pairing key",

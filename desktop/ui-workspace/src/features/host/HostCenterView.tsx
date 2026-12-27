@@ -2,7 +2,7 @@ import { tr } from '@/i18n';
 import { useEffect, useState } from 'react';
 import { useHostPinStatus } from './useHostPinStatus';
 import {
-  Camera, Check, EyeOff, KeyRound, PauseCircle, Power, QrCode, ShieldCheck, UserX,
+  Camera, Check, EyeOff, KeyRound, PauseCircle, Power, QrCode, ShieldCheck, UserX, X,
 } from 'lucide-react';
 import { Badge, Button, Card, Input, LiveNotice, Switch } from '@/components/ui/Primitives';
 import { HostClientsAndAppsPanel } from '@/features/host/HostClientsAndAppsPanel';
@@ -44,7 +44,16 @@ export function HostCenterView() {
 
   const uiActive = useActiveVisibility();
   const [shareMesh, setShareMesh] = useState(false);
-  const { controllerPin, setControllerPin, pinNotice, submit, submitting } = useHostPinStatus();
+  const { controllerPin, setControllerPin, pinNotice, dismissNotice, submit, submitting } = useHostPinStatus();
+  const handleDismissPinNotice = () => {
+    dismissNotice();
+    const pinInput = document.getElementById('controller-pin');
+    if (pinInput instanceof HTMLInputElement && pinInput.isConnected && !pinInput.disabled) {
+      pinInput.focus({ preventScroll: true });
+    } else {
+      document.getElementById('workspace-main')?.focus({ preventScroll: true });
+    }
+  };
   const [autoStartingDaemon, setAutoStartingDaemon] = useState(false);
   const mac = hostStatus?.os_family === 'macos';
   const linux = hostStatus?.os_family === 'linux';
@@ -239,7 +248,21 @@ export function HostCenterView() {
                 />
                 <Button type="submit" variant="secondary" size="sm" disabled={submitting || controllerPin.length !== 6}>{tr('host.confirm')}</Button>
               </form>
-              <LiveNotice id="controller-pin-status" isError={pinNotice?.isError}>{pinNotice?.text}</LiveNotice>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1 py-1">
+                  <LiveNotice id="controller-pin-status" isError={pinNotice?.isError}>{pinNotice?.text}</LiveNotice>
+                </div>
+                {pinNotice?.isError && (
+                  <button
+                    type="button"
+                    aria-label={tr('common.dismissNotice')}
+                    onClick={handleDismissPinNotice}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-vd-muted transition-colors duration-120 hover:bg-vd-high hover:text-vd-fg cursor-pointer"
+                  >
+                    <X aria-hidden="true" className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </Card>

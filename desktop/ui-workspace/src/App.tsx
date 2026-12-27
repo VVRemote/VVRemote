@@ -1,5 +1,6 @@
 import { tr, useI18n } from '@/i18n';
 import { lazy, Suspense, useEffect, useRef } from 'react';
+import { X } from 'lucide-react';
 import { WorkspaceSidebar } from '@/components/layout/WorkspaceSidebar';
 import { WorkspaceTopbar } from '@/components/layout/WorkspaceTopbar';
 import { ExitConfirmation } from '@/components/layout/ExitConfirmation';
@@ -42,9 +43,16 @@ export function App() {
   const { hydratePreferences, setSidebarCollapsed, bootstrap } = useWorkbenchStore.getState();
   const autoCollapsedRef = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
+  const bannerRef = useRef<HTMLDivElement>(null);
   const route = `${activeSection}/${deviceSubView.mode}/${deviceSubView.deviceId ?? ''}`;
   const previousRoute = useRef(route);
-  const { dragging, dragHint, banner } = useDesktopFileDropRouter();
+  const { dragging, dragHint, banner, dismissBanner } = useDesktopFileDropRouter();
+
+  const handleDismissBanner = () => {
+    const focusedInside = bannerRef.current?.contains(document.activeElement) ?? false;
+    dismissBanner();
+    if (focusedInside) mainRef.current?.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     if (previousRoute.current === route) return;
@@ -105,14 +113,33 @@ export function App() {
         </div>
       )}
       <div
-        role={banner?.isError ? 'alert' : 'status'}
-        className={`fixed bottom-4 right-4 z-50 max-w-[90vw] break-words rounded-[6px] border px-3.5 py-2 text-xs shadow-md empty:sr-only ${
-          banner?.isError
-            ? 'border-vd-error/45 bg-vd-high text-vd-error'
-            : 'border-vd-secondary/45 bg-vd-high text-vd-secondary'
-        }`}
+        ref={bannerRef}
+        className={banner
+          ? `fixed bottom-4 right-4 z-50 flex max-w-[90vw] items-start gap-2 rounded-[6px] border px-3.5 py-2 text-xs shadow-md ${
+            banner.isError
+              ? 'border-vd-error/45 bg-vd-high text-vd-error'
+              : 'border-vd-secondary/45 bg-vd-high text-vd-secondary'
+          }`
+          : 'sr-only'}
       >
-        {banner?.text}
+        <p role="status" className="min-w-0 flex-1 break-words py-1 empty:sr-only">
+          {banner && !banner.isError ? banner.text : null}
+        </p>
+        {banner?.isError && (
+          <p role="alert" className="min-w-0 flex-1 break-words py-1">
+            {banner.text}
+          </p>
+        )}
+        {banner && (
+          <button
+            type="button"
+            aria-label={tr('common.dismissNotice')}
+            onClick={handleDismissBanner}
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-vd-muted transition-colors duration-120 hover:bg-vd-highest hover:text-vd-fg cursor-pointer"
+          >
+            <X aria-hidden="true" className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
       <WorkspaceSidebar />
       <div className="flex min-w-0 flex-1 flex-col">
