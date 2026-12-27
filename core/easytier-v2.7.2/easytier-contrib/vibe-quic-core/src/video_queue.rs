@@ -16,6 +16,11 @@ type Queue = VecDeque<ReassembledVideoFrame>;
 const MAX_READY_BYTES: usize =
     (MAX_REORDER_HOLD_FRAMES + 1) * crate::dgram_video::MAX_STREAM_VIDEO_FRAME_BYTES as usize;
 
+// Maximum extra burst slots above DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP so a full
+// reorder recovery batch (1 predecessor + MAX_REORDER_HOLD_FRAMES held frames)
+// fits even when the ready queue is already at cap (9 + 33 = 42 frames).
+const MAX_BURST_CREDIT: usize = MAX_REORDER_HOLD_FRAMES + 1;
+
 pub(crate) struct QueueLimits {
     pub cap: AtomicUsize,
     pub depth: AtomicUsize,
@@ -55,42 +60,85 @@ impl QueueLimits {
         Duration::from_micros(u64::from(us.min(45_000)))
     }
 
-    // A single completed frame can unlock up to 32 held predictions. Only
-    // the predecessor counts against ordinary capacity. Never extend the
-    // lifetime, and retire one extra slot on each decoder pull.
+    // A single completed frame can unlock up to 32 held predictions (33 frames
+    // including the predecessor). Size burst credit using queued depth when a
+    // multi-frame batch arrives under the default cap, never extend lifetime,
+    // and retire one extra slot on each decoder pull.
     pub(crate) fn note_release(&self, queued: usize, released: usize) {
+        let cap = self.cap.load(Acquire);
+        if cap != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP {
+            self.burst.store(0, Relaxed);
+            return;
+        }
         let credit = self.burst.load(Relaxed);
-        let next = (credit.min(queued) + released.saturating_sub(1)).min(MAX_REORDER_HOLD_FRAMES);
+        let mut next = credit.min(queued);
+        if released > 1 {
+            let needed = (queued + released).saturating_sub(cap);
+            next = (next + released - 1)
+                .max(needed)
+                .min(MAX_BURST_CREDIT);
+        }
         if next != credit {
             self.burst.store(next, Relaxed);
         }
     }
 
-    fn stale(&self, q: &Queue, now: Instant) -> bool {
+    fn track_is_stale(&self, q: &Queue, track: u8, now: Instant) -> bool {
         let cap = self.cap.load(Acquire);
-        let overflow = q.len() > cap && (cap != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP
-            || q.len() > cap + self.burst.load(Relaxed)
-            || (q.len() > MAX_REORDER_HOLD_FRAMES + 1
-                && q.iter().map(|f| f.payload.len()).sum::<usize>() > MAX_READY_BYTES));
-        overflow
-            || q.front()
-                .and_then(|f| f.queued_at)
-                .is_some_and(|start| now.saturating_duration_since(start) >= self.lifetime())
+        let limit = self.lifetime();
+        let mut count = 0usize;
+        let mut bytes = 0usize;
+        let mut expired = false;
+        for f in q.iter().filter(|f| f.track_id == track) {
+            if count == 0
+                && f.queued_at
+                    .is_some_and(|start| now.saturating_duration_since(start) >= limit)
+            {
+                expired = true;
+            }
+            count += 1;
+            bytes = bytes.saturating_add(f.payload.len());
+        }
+        let overflow = count > cap
+            && (cap != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP
+                || count > cap + self.burst.load(Relaxed)
+                || (count > MAX_REORDER_HOLD_FRAMES + 1 && bytes > MAX_READY_BYTES));
+        overflow || expired
+    }
+
+    fn stale_track(&self, q: &Queue, now: Instant) -> Option<u8> {
+        let mut seen = [0u64; 4];
+        for f in q {
+            let word = (f.track_id / 64) as usize;
+            let bit = 1u64 << (f.track_id % 64);
+            if seen[word] & bit == 0 {
+                seen[word] |= bit;
+                if self.track_is_stale(q, f.track_id, now) {
+                    return Some(f.track_id);
+                }
+            }
+        }
+        None
+    }
+
+    fn stale(&self, q: &Queue, now: Instant) -> bool {
+        self.stale_track(q, now).is_some()
     }
 
     pub fn enforce(&self, q: &mut Queue, reasm: &mut VideoFrameReassembler, now: Instant) -> bool {
         let mut repair = false;
-        while self.stale(q, now) {
-            let Some(front) = q.front() else { break };
-            let track = front.track_id;
-            if let Some(start) = front.queued_at {
+        while let Some(track) = self.stale_track(q, now) {
+            let Some(first_idx) = q.iter().position(|f| f.track_id == track) else {
+                break;
+            };
+            if let Some(start) = q[first_idx].queued_at {
                 self.max_age_us.fetch_max(age_us(now, start), Relaxed);
             }
             let limit = self.lifetime();
             // A fresh IDR makes every older picture on *this* track
             // dispensable. An LTR repair can still reference a dropped slot.
             let anchor = q.iter().enumerate().rev().find_map(|(index, f)| {
-                (index != 0
+                (index > first_idx
                     && f.track_id == track
                     && f.flags & VIDEO_FLAG_KEYFRAME != 0
                     && f.queued_at
@@ -107,11 +155,36 @@ impl QueueLimits {
                 }
                 !discard
             });
+            self.skipped.fetch_add((before - q.len()) as u64, Relaxed);
             if anchor.is_none() {
                 repair = true;
                 self.repairs.fetch_add(1, Relaxed);
+            } else if self.cap.load(Acquire) == DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP {
+                // Trimming older frames landed on a fresh IDR at the head of
+                // this track. Keep it (and its trailing P-frames) within the
+                // burst ceiling and memory budget instead of evicting it on
+                // the next iteration.
+                let mut remaining = 0usize;
+                let mut bytes = 0usize;
+                let mut head_is_fresh_idr = false;
+                for f in q.iter().filter(|f| f.track_id == track) {
+                    if remaining == 0 {
+                        head_is_fresh_idr = f.flags & VIDEO_FLAG_KEYFRAME != 0
+                            && f.queued_at
+                                .is_some_and(|time| now.saturating_duration_since(time) < limit);
+                    }
+                    remaining += 1;
+                    bytes = bytes.saturating_add(f.payload.len());
+                }
+                let cap = DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP;
+                if head_is_fresh_idr
+                    && remaining > cap
+                    && remaining <= cap + MAX_BURST_CREDIT
+                    && (remaining <= MAX_REORDER_HOLD_FRAMES + 1 || bytes <= MAX_READY_BYTES)
+                {
+                    self.burst.fetch_max(remaining - cap, Relaxed);
+                }
             }
-            self.skipped.fetch_add((before - q.len()) as u64, Relaxed);
         }
         if q.is_empty() || self.cap.load(Relaxed) != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP {
             self.burst.store(0, Relaxed);

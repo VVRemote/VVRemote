@@ -552,3 +552,169 @@ fn a_newer_stream_anchor_may_overtake_a_datagram_without_replaying_old_content()
         assert!(!gate.needs_ltr_repair(0), "unexpected repair for {order:?}");
     }
 }
+
+#[test]
+fn recovered_batch_on_non_empty_queue_sizes_burst_with_queued_depth() {
+    use crate::reassembler::MAX_REORDER_HOLD_FRAMES;
+
+    let cap = DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP;
+    let t = Instant::now();
+
+    // Full queue (cap frames) + small recovered batch (2 frames) = cap + 2.
+    let limits = QueueLimits::default();
+    let mut gate = VideoFrameReassembler::new_for_client_queue();
+    let mut q: VecDeque<_> = (1..=cap as u32)
+        .map(|id| unit(id, 0, id == 1, t))
+        .collect();
+    limits.note_release(q.len(), 2);
+    for id in (cap as u32 + 1)..=(cap as u32 + 2) {
+        q.push_back(unit(id, 0, false, t));
+    }
+    assert!(!limits.enforce(&mut q, &mut gate, t));
+    assert_eq!(q.len(), cap + 2);
+    assert!(!gate.needs_ltr_repair(0));
+    assert_eq!(limits.skipped.load(Relaxed), 0);
+
+    // Full queue (cap frames) + maximum reorder recovery batch (33 frames) = 42 frames.
+    let limits = QueueLimits::default();
+    let mut gate = VideoFrameReassembler::new_for_client_queue();
+    let mut q: VecDeque<_> = (1..=cap as u32)
+        .map(|id| unit(id, 0, id == 1, t))
+        .collect();
+    let max_batch = MAX_REORDER_HOLD_FRAMES + 1;
+    limits.note_release(q.len(), max_batch);
+    for id in (cap as u32 + 1)..=(cap + max_batch) as u32 {
+        q.push_back(unit(id, 0, false, t));
+    }
+    assert!(!limits.enforce(&mut q, &mut gate, t));
+    assert_eq!(q.len(), cap + max_batch);
+    assert!(!gate.needs_ltr_repair(0));
+    assert_eq!(limits.skipped.load(Relaxed), 0);
+
+    // Single-frame arrival onto a full queue with burst == 0 still evicts and repairs.
+    let limits = QueueLimits::default();
+    let mut gate = VideoFrameReassembler::new_for_client_queue();
+    let mut q: VecDeque<_> = (1..=cap as u32)
+        .map(|id| unit(id, 0, id == 1, t))
+        .collect();
+    limits.note_release(q.len(), 1);
+    q.push_back(unit(cap as u32 + 1, 0, false, t));
+    assert!(limits.enforce(&mut q, &mut gate, t));
+    assert!(q.is_empty());
+    assert!(gate.needs_ltr_repair(0));
+
+    // Stale queued frames older than lifetime() are still evicted even when a
+    // recovered P-frame batch arrives, keeping playback latency bounded.
+    let limits = QueueLimits::default();
+    let ttl = limits.lifetime();
+    let mut gate = VideoFrameReassembler::new_for_client_queue();
+    let mut q: VecDeque<_> = (1..=cap as u32)
+        .map(|id| unit(id, 0, id == 1, t))
+        .collect();
+    limits.note_release(q.len(), 4);
+    for id in (cap as u32 + 1)..=(cap as u32 + 4) {
+        q.push_back(unit(id, 0, false, t + ttl));
+    }
+    assert!(limits.enforce(&mut q, &mut gate, t + ttl));
+    assert!(q.is_empty());
+    assert!(gate.needs_ltr_repair(0));
+}
+
+#[test]
+fn post_trim_fresh_idr_anchor_with_trailing_p_frames_survives() {
+    let cap = DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP;
+    let limits = QueueLimits::default();
+    let ttl = limits.lifetime();
+    let t = Instant::now();
+    let mut gate = VideoFrameReassembler::new_for_client_queue();
+
+    // 2 stale frames + 1 fresh IDR + (cap + 2) trailing fresh P-frames (12 frames from IDR).
+    let mut q = VecDeque::from([unit(1, 0, true, t), unit(2, 0, false, t)]);
+    q.push_back(unit(10, 0, true, t + ttl));
+    for offset in 1..=(cap as u32 + 2) {
+        q.push_back(unit(10 + offset, 0, false, t + ttl));
+    }
+
+    assert!(!limits.enforce(&mut q, &mut gate, t + ttl));
+    assert_eq!(q.len(), cap + 3);
+    assert_eq!(q.front().unwrap().frame_id, 10);
+    assert_ne!(q.front().unwrap().flags & VIDEO_FLAG_KEYFRAME, 0);
+    assert!(!gate.needs_ltr_repair(0));
+    assert_eq!(limits.skipped.load(Relaxed), 2);
+    assert_eq!(limits.repairs.load(Relaxed), 0);
+
+    // Custom lower cap does not allow post-trim burst expansion.
+    let custom = QueueLimits::default();
+    custom.cap.store(3, Relaxed);
+    let mut gate = VideoFrameReassembler::new_for_client_queue();
+    let mut q = VecDeque::from([
+        unit(1, 0, true, t),
+        unit(10, 0, true, t + ttl),
+        unit(11, 0, false, t + ttl),
+        unit(12, 0, false, t + ttl),
+        unit(13, 0, false, t + ttl),
+    ]);
+    assert!(custom.enforce(&mut q, &mut gate, t + ttl));
+    assert!(q.is_empty());
+    assert!(gate.needs_ltr_repair(0));
+}
+
+#[test]
+fn multi_track_queue_uses_per_track_depth_without_evicting_healthy_track() {
+    let cap = DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP;
+    let limits = QueueLimits::default();
+    let ttl = limits.lifetime();
+    let t = Instant::now();
+    let mut gate = VideoFrameReassembler::new_for_client_queue();
+
+    // Track 0 has 6 fresh frames (<= cap), Track 1 has 5 fresh frames (<= cap).
+    // Combined depth (11) exceeds cap (9), but neither track is stale.
+    let mut q = VecDeque::new();
+    for id in 1..=6u32 {
+        q.push_back(unit(id, 0, id == 1, t));
+    }
+    for id in 101..=105u32 {
+        q.push_back(unit(id, 1, id == 101, t));
+    }
+    assert!(!limits.enforce(&mut q, &mut gate, t));
+    assert_eq!(q.len(), 11);
+    assert!(!gate.needs_ltr_repair(0));
+    assert!(!gate.needs_ltr_repair(1));
+
+    // Overflow Track 1 to cap + 1 frames while Track 0 remains healthy at index 0.
+    // Only Track 1 should be evicted and request repair; Track 0 stays intact.
+    for id in 106..=(100 + cap as u32 + 1) {
+        q.push_back(unit(id, 1, false, t));
+    }
+    assert!(limits.enforce(&mut q, &mut gate, t));
+    assert_eq!(
+        q.iter().map(|f| (f.track_id, f.frame_id)).collect::<Vec<_>>(),
+        (1..=6u32).map(|id| (0, id)).collect::<Vec<_>>()
+    );
+    assert!(!gate.needs_ltr_repair(0));
+    assert!(gate.needs_ltr_repair(1));
+
+    // Track 1 behind healthy Track 0 trims stale prefix to a fresh IDR with > cap
+    // trailing P-frames without touching Track 0 or triggering repair.
+    let limits = QueueLimits::default();
+    let mut gate = VideoFrameReassembler::new_for_client_queue();
+    let mut q = VecDeque::from([
+        unit(1, 0, true, t + ttl),
+        unit(2, 0, false, t + ttl),
+        unit(200, 1, true, t),
+        unit(201, 1, false, t),
+        unit(210, 1, true, t + ttl),
+    ]);
+    for offset in 1..=(cap as u32 + 1) {
+        q.push_back(unit(210 + offset, 1, false, t + ttl));
+    }
+    assert!(!limits.enforce(&mut q, &mut gate, t + ttl));
+    assert_eq!(
+        q.iter().filter(|f| f.track_id == 0).map(|f| f.frame_id).collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    let track1_ids: Vec<u32> = q.iter().filter(|f| f.track_id == 1).map(|f| f.frame_id).collect();
+    assert_eq!(track1_ids, (210..=(210 + cap as u32 + 1)).collect::<Vec<_>>());
+    assert!(!gate.needs_ltr_repair(0));
+    assert!(!gate.needs_ltr_repair(1));
+}
