@@ -278,6 +278,12 @@ impl Default for ClipboardFeed {
     }
 }
 
+/// A lost acknowledgement must not trigger a second write via a different route.
+pub(crate) enum ClipboardFailure {
+    Connect(String),
+    Request(String),
+}
+
 impl VibeQuicClient {
     pub async fn write_clipboard_text(&self, text: &str) -> Result<()> {
         exchange(&self.connection, text_message(text)?)
@@ -334,8 +340,22 @@ impl VibeQuicClient {
         route: ControllerRoute,
         write: Option<&str>,
     ) -> Result<Option<String>> {
+        Self::transfer_clipboard_checked(address, id, peer, route, write)
+            .await
+            .map_err(|e| match e {
+                ClipboardFailure::Connect(s) | ClipboardFailure::Request(s) => s,
+            })
+    }
+
+    pub(crate) async fn transfer_clipboard_checked(
+        address: SocketAddr,
+        id: &VibeIdentity,
+        peer: [u8; 32],
+        route: ControllerRoute,
+        write: Option<&str>,
+    ) -> std::result::Result<Option<String>, ClipboardFailure> {
         let req = match write {
-            Some(text) => text_message(text)?,
+            Some(text) => text_message(text).map_err(ClipboardFailure::Request)?,
             None => control(READ),
         };
         let bind = if address.is_ipv6() {
@@ -344,7 +364,7 @@ impl VibeQuicClient {
             "0.0.0.0:0"
         };
         let socket = crate::transport::VibeHybridUdpSocket::bind_hybrid(bind.parse().unwrap(), 2)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| ClipboardFailure::Connect(e.to_string()))?;
         socket.set_client_canonical_remote(Some(address));
         let (_endpoint, conn, _, _) = Self::pinned_transport(
             socket,
@@ -355,12 +375,21 @@ impl VibeQuicClient {
             route,
             ALPN_VIBE_CLIPBOARD,
         )
-        .await?;
+        .await
+        .map_err(|e| {
+            if e.contains("(-403)") || e.contains("(-409)") {
+                ClipboardFailure::Request(e)
+            } else {
+                ClipboardFailure::Connect(e)
+            }
+        })?;
         let result = exchange(&conn, req).await;
         conn.close(VarInt::from_u32(0), b"clipboard-finished");
-        let (reply, _) = result?;
+        let (reply, _) = result.map_err(ClipboardFailure::Request)?;
         if write.is_none() {
-            decode_text(reply).map(Some)
+            decode_text(reply)
+                .map(Some)
+                .map_err(ClipboardFailure::Request)
         } else {
             Ok(None)
         }

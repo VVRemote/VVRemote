@@ -692,6 +692,7 @@
     <string name="summary_vsp_duplex_mic">Auto-negotiate hardware / automatic echo cancellation (AEC)</string>
     <string name="sidebar_vsp_duplex_mic">Use Local Microphone</string>
     <string name="sidebar_vsp_duplex_mic_desc">Auto-negotiate hardware / automatic echo cancellation (AEC)</string>
+    <string name="vsp_mic_unavailable">Microphone unavailable. Enable it in streaming settings, check the host permission and virtual microphone, then reconnect.</string>
     <string name="vsp_mic_permission_required">Grant Microphone permission in system settings to enable voice uplink</string>
     <string name="title_vsp_wire_e2e_timestamps">Wire-Level E2E Latency Timestamps</string>
     <string name="summary_vsp_wire_e2e_timestamps">Optional 32B standalone capture/encode/flight/decode probe (0 wire overhead when off)</string>

@@ -521,7 +521,8 @@ public final class VibeQuicNativeBridge {
     @Nullable public static native String nativeQueryApps(
             @NonNull String endpoint, long identityHandle, @NonNull String pinnedServerHex);
 
-    /** Physical width, height and FPS x 100 occupy bits 0–47. Bit 48 is the current privacy lock. */
+    /** Bits 0–47 contain FPS x 100, height and width. Bits 48–52 are lock, unsupported,
+     * curtain status known, visible and requested. See VibeProtocolConstants. */
     public static native long nativeHostDisplayMode(long clientHandle);
 
     /** High 32 bits are QUIC RTT in µs, low 32 bits are media jitter in µs.
@@ -543,6 +544,7 @@ public final class VibeQuicNativeBridge {
     public static native int nativeSetCursorMode(long clientHandle, boolean local);
     /** Session flags, codec and logical size. Bits 48..55 hold host capabilities
      *  only when bit 56 is set. Missing capability data is distinct from zero. */
+    public static native boolean nativeMicUplinkActive(long clientHandle);
     public static native long nativePerformancePlan(long clientHandle);
     public static native int nativePatchPresented(long clientHandle, int base, int serial);
     /** Read (0), restore (-1), or set Windows DPI on the identified active output. */

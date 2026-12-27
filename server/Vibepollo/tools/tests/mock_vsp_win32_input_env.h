@@ -130,6 +130,8 @@ struct MockPushedCursorShape {
 };
 
 inline std::deque<MockMicQueueItem> g_mock_mic_q;
+inline uint64_t g_mock_mic_session = 0;
+inline bool g_mock_mic_switch_on_pop = false;
 inline std::deque<VibeCServerInputEvent> g_mock_input_q;
 inline std::deque<VibeCServerGamepadEvent> g_mock_gamepad_q;
 inline std::deque<VibeCReconfigureEvent> g_mock_reconf_q;
@@ -344,6 +346,10 @@ extern "C" {
   inline int vibe_server_send_video_shard(uint64_t, uint32_t, uint16_t, uint16_t, uint8_t, uint8_t, const uint8_t *, std::size_t) { return 0; }
   inline int vibe_server_send_video_shard_timed(uint64_t, uint32_t, uint16_t, uint16_t, uint8_t, uint8_t, uint32_t, uint32_t, uint32_t, uint32_t, const uint8_t *, std::size_t) { return 0; }
   inline int64_t vibe_server_send_audio_spatial(uint64_t, uint16_t, uint16_t, uint32_t, int16_t, int16_t, uint8_t, const uint8_t *, std::size_t) { return 1; }
+  inline uint64_t vibe_server_mic_uplink_session(uint64_t server) {
+    if (!server || g_mock_force_client_disconnected || !(g_mock_active_client_perms & VSP_PERM_MIC_UPLINK)) return 0;
+    return g_mock_mic_session;
+  }
   inline int vibe_server_pop_uplink_mic(uint64_t, VibeCUplinkMicInfo *out_info, uint8_t *out_buf, std::size_t cap) {
     if (g_mock_mic_q.empty()) return 0;
     const auto &front = g_mock_mic_q.front();
@@ -351,6 +357,10 @@ extern "C" {
     *out_info = front.info; out_info->opus_len = static_cast<uint32_t>(front.opus.size());
     if (!front.opus.empty()) std::memcpy(out_buf, front.opus.data(), front.opus.size());
     g_mock_mic_q.pop_front();
+    if (g_mock_mic_switch_on_pop) {
+      ++g_mock_mic_session;
+      g_mock_mic_switch_on_pop = false;
+    }
     return 1;
   }
   inline int vibe_server_pop_ime_event(uint64_t, VibeCImeEvent *out_meta, char **out_utf8) {
@@ -360,7 +370,6 @@ extern "C" {
     g_mock_ime_q.pop_front();
     return 1;
   }
-  inline int vibe_server_pop_ime_utf8(uint64_t, char **) { return 0; }
   inline int vibe_server_poll_abr_decision(uint64_t, VibeCAbrDecision *d) {
     *d = {}; d->target_max_bitrate_kbps = 50000; d->recommended_encoder_bitrate_kbps = g_mock_abr_bitrate_kbps;
     d->recommended_fec_pct = g_mock_abr_fec_pct; d->recovery_kind = g_mock_abr_request_idr ? 2U : 0U;

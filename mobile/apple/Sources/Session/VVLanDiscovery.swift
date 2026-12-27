@@ -7,8 +7,15 @@ struct VVLanHost: Identifiable, Equatable {
     let ip: String
     let quicPort: UInt16
     let virtualDisplayCapable: Bool
+    // Elapsed time to the first VSPD1 response in this discovery round. No
+    // separate ping or new destination. This includes host response time.
+    var responseUs: UInt64?
 
     var endpoint: String { "\(ip):\(quicPort)" }
+
+    func sameRoute(as other: Self) -> Bool {
+        id == other.id && ip == other.ip && quicPort == other.quicPort
+    }
 }
 
 /// Discovers VSP/1 hosts on the physical LAN via UDP `47998` (`VSPD1_DISCOVER` -> `VSPD1` JSON)
@@ -101,6 +108,7 @@ enum VVLanDiscovery {
         var targets = Set<String>([multicastIPv4, "255.255.255.255"])
         targets.formUnion(interfaceTargets(paired: paired))
 
+        let firstSendNs = DispatchTime.now().uptimeNanoseconds
         var sent = false
         for target in targets {
             if sendUDP(fd: fd, host: target, port: beaconPort, bytes: discoverMagic) { sent = true }
@@ -133,10 +141,18 @@ enum VVLanDiscovery {
                 }
             }
             if n <= 0 { break }
+            let elapsedUs = (DispatchTime.now().uptimeNanoseconds - firstSendNs) / 1000
             var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
             guard inet_ntop(AF_INET, &peer.sin_addr, &ipBuf, socklen_t(INET_ADDRSTRLEN)) != nil else { continue }
             let sender = String(cString: ipBuf)
-            if let host = parseAnnouncement(Data(buf[0..<n]), senderIP: sender) {
+            if var host = parseAnnouncement(Data(buf[0..<n]), senderIP: sender) {
+                // Preserve existing candidate selection when the same computer
+                // answers from several interfaces, ignoring duplicate timings.
+                if let previous = found[host.id], previous.sameRoute(as: host) {
+                    host.responseUs = previous.responseUs
+                } else {
+                    host.responseUs = elapsedUs
+                }
                 found[host.id] = host
             }
         }

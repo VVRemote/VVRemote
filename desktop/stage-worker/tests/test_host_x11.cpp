@@ -2,6 +2,9 @@
 #include "clipboard_platform.h"
 #include "host_os_bridge.h"
 #include "host_screen_capture.h"
+#include "host_x11_capture.h"
+#include "desktop_patch.h"
+#include "performance_features.h"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -23,39 +26,27 @@ template<class F> static bool until(F test) {
   return false;
 }
 
+#include "test_host_x11_capture.h"
+
+#include "test_host_x11_safety.h"
+
 int main() {
   const auto *allow = std::getenv("VIBE_TEST_X11");
   CHECK(allow && std::string_view(allow) == "1");
+  CHECK(setenv("XDG_SESSION_TYPE", "x11", 1) == 0 && unsetenv("WAYLAND_DISPLAY") == 0);
   CHECK(XInitThreads());
   auto *display = XOpenDisplay(nullptr);
   CHECK(display);
   const auto root = DefaultRootWindow(display);
   auto mode = HostSessionDisplay::physical_mode();
   CHECK(mode[0] == 640 && mode[1] == 480);
-  HostScreenCapturer capture;
-  CapturedDesktopFrame frame;
-  auto paint = [&](unsigned long color) {
-    XSetWindowBackground(display,root,color);
-    XClearWindow(display,root);
-    XSync(display,False);
-  };
-  paint(0x00b597);
-  CHECK(capture.capture_stream_frame(0,frame,{}));
-  CHECK(frame.source_changed && frame.width == 640 && frame.height == 480 && !frame.is_duplicate_idle);
-  CHECK(frame.bgra_pixels[0] == 0x97 && frame.bgra_pixels[1] == 0xb5 && frame.bgra_pixels[2] == 0);
-  capture.committed();
-  CHECK(capture.capture_stream_frame(0,frame,{}) && frame.is_duplicate_idle);
-  paint(0xca7031);
-  CHECK(capture.capture_stream_frame(0,frame,{}) && !frame.is_duplicate_idle);
-  // The first copy exceeded its deadline. An unchanged X11 screen must be retried.
-  CHECK(capture.capture_stream_frame(0,frame,{}) && !frame.is_duplicate_idle);
-  capture.committed();
-  CHECK(capture.capture_stream_frame(0,frame,{}) && frame.is_duplicate_idle);
-  StreamCaptureOptions with_cursor {};
-  with_cursor.composite_cursor = true;
-  CHECK(capture.capture_stream_frame(0,frame,with_cursor) && !frame.is_duplicate_idle);
-  capture.committed();
-  CHECK(capture.capture_stream_frame(0,frame,with_cursor) && frame.is_duplicate_idle);
+  const bool fallback = std::getenv("VIBE_TEST_X11_FALLBACK") != nullptr;
+  CHECK(test_capture(display, root, fallback) == 0);
+  if (fallback) {
+    XCloseDisplay(display);
+    std::puts("[PASS] Linux capture without XDamage and MIT-SHM");
+    return 0;
+  }
 
   HostOsBridge bridge;
   auto sinks = bridge.make_live_input_sinks({});
@@ -72,6 +63,14 @@ int main() {
     return XQueryPointer(display,root,&r,&child,&px,&py,&wx,&wy,&mask) &&
         std::abs(px-x)<=1 && std::abs(py-y)<=1 && bool(mask & Button1Mask)==down;
   };
+  StreamViewport offset {230, 105, 400, 300};
+  offset.fit(1280, 720);
+  bridge.set_stream_viewport(offset);
+  bridge.inject_absolute_mouse(0, 0);
+  CHECK(until([&]{ return pointer(230, 105, false); }));
+  bridge.inject_absolute_mouse(65535, 65535);
+  CHECK(until([&]{ return pointer(629, 404, false); }));
+  bridge.set_stream_viewport(view);
   vibe::quic::TouchFramePacket touch {};
   VibeCTouchContact finger {};
   finger.pointer_id = 118;
@@ -119,6 +118,8 @@ int main() {
   CHECK(std::system("test \"$(xclip -selection clipboard -out)\" = remote") == 0);
   CHECK(!vibe::clipboard::read_text(true).has_value() && changes.load()==count);
   CHECK(vibe::clipboard::read_text(false).value_or("") == "remote");
+  CHECK(test_x11_input(display, root, bridge, view) == 0);
+  CHECK(test_x11_selection(display, root) == 0);
   XCloseDisplay(display);
   std::puts("[PASS] Linux capture, retry, cursor, viewport, touch cancellation, keyboard, wheel and clipboard");
 }

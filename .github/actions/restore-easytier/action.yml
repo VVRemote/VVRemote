@@ -1,0 +1,43 @@
+name: Restore EasyTier libraries
+description: Restore the upstream Cargo graph without reusing VV objects
+inputs:
+  lane:
+    description: Build target and purpose
+    required: true
+  recipe:
+    description: Compiler settings and native build variant
+    required: true
+outputs:
+  key:
+    value: ${{ steps.plan.outputs.key }}
+    description: Exact EasyTier input key
+  hit:
+    value: ${{ steps.restore.outputs.cache-hit }}
+    description: Whether the upstream build graph was restored
+runs:
+  using: composite
+  steps:
+    - name: Identify the EasyTier sources, target SDK and Rust toolchain
+      id: plan
+      shell: bash
+      env:
+        ET_LANE: ${{ inputs.lane }}
+        ET_BUILD_RECIPE: ${{ inputs.recipe }}
+      run: |
+        if [[ "$RUNNER_OS" == Windows ]]; then PY=python; else PY=python3; fi
+        "$PY" .github/ci/easytier_cache.py key "$ET_LANE"
+    - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      id: restore
+      with:
+        path: .vv-et-cache
+        key: ${{ steps.plan.outputs.key }}
+    - name: Restore verified Cargo inputs
+      if: steps.restore.outputs.cache-hit == 'true'
+      shell: bash
+      env:
+        ET_LANE: ${{ inputs.lane }}
+        ET_BUILD_RECIPE: ${{ inputs.recipe }}
+        ET_CACHE_KEY: ${{ steps.plan.outputs.key }}
+      run: |
+        if [[ "$RUNNER_OS" == Windows ]]; then PY=python; else PY=python3; fi
+        "$PY" .github/ci/easytier_cache.py restore "$ET_LANE"

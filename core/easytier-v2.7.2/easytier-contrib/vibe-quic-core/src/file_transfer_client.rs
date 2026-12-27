@@ -630,6 +630,19 @@ mod tests {
             .collect();
         assert!(notices.iter().any(|n| n.kind == NOTICE_KIND_COMPLETED));
 
+        // A folder is created in the selected remote directory and is visible
+        // on refresh, without disturbing the already connected stream.
+        let selected = host_src.to_string_lossy();
+        client_mkdir_remote(&session.connection, &selected, "测试 1").await.unwrap();
+        assert!(host_src.join("测试 1").is_dir());
+        assert!(!host_recv.join("测试 1").exists());
+        let refreshed = client_list_dir_json(&session.connection, &selected).await.unwrap();
+        let listing: serde_json::Value = serde_json::from_str(&refreshed).unwrap();
+        assert!(listing["entries"].as_array().unwrap().iter().any(|item|
+            item["name"] == "测试 1" && item["is_dir"] == true));
+        assert!(client_mkdir_remote(&session.connection, &selected, "../outside").await.is_err());
+        assert!(!tmp.join("outside").exists());
+
         // Standalone streams also honor grants changed after the connection opened.
         server.authorize_ed25519_pubkey(
             client_id.ed25519_pubkey, PERM_ALL_DEFAULT & !crate::protocol::PERM_FILE,
@@ -638,6 +651,9 @@ mod tests {
             &session.connection, session.pacing.clone(), &spec_1, sample_data.len() as i64,
         ).await;
         assert!(matches!(denied, Err(e) if e.starts_with("ERR:2:")));
+        let denied = client_mkdir_remote(&session.connection, &selected, "denied").await;
+        assert!(matches!(denied, Err(e) if e.starts_with("ERR:2:")));
+        assert!(!host_src.join("denied").exists());
         let _ = stream_client.send_graceful_teardown().await;
         session.close();
         let _ = fs::remove_dir_all(&tmp);

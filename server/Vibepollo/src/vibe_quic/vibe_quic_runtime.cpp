@@ -490,12 +490,15 @@ namespace vibe::quic {
 
   std::optional<UplinkMicPacket> VspServerRuntime::pop_uplink_mic_unlocked(uint64_t srv) noexcept {
     if (srv == 0) return std::nullopt;
+    const auto session = vibe_server_mic_uplink_session(srv);
+    if (!session) return std::nullopt;
     VibeCUplinkMicInfo info {};
     std::array<uint8_t, 2048> stack_opus {};
     int rc = vibe_server_pop_uplink_mic(srv, &info, stack_opus.data(), stack_opus.size());
     if (rc > 0) {
       const std::size_t actual_len = (std::min)(static_cast<std::size_t>(info.opus_len), stack_opus.size());
-      UplinkMicPacket out {info, {}};
+      if (session != vibe_server_mic_uplink_session(srv)) return std::nullopt;
+      UplinkMicPacket out {info, {}, session};
       out.info.opus_len = static_cast<uint32_t>(actual_len);
       out.opus_payload.assign(stack_opus.data(), stack_opus.data() + actual_len);
       return out;
@@ -505,7 +508,8 @@ namespace vibe::quic {
       if (vibe_server_pop_uplink_mic(srv, &info, large_buf.data(), large_buf.size()) > 0) {
         const std::size_t actual_len = (std::min)(static_cast<std::size_t>(info.opus_len), large_buf.size());
         large_buf.resize(actual_len);
-        UplinkMicPacket out {info, std::move(large_buf)};
+        if (session != vibe_server_mic_uplink_session(srv)) return std::nullopt;
+        UplinkMicPacket out {info, std::move(large_buf), session};
         out.info.opus_len = static_cast<uint32_t>(actual_len);
         return out;
       }
