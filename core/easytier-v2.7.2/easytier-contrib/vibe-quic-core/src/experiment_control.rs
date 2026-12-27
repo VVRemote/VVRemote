@@ -59,6 +59,7 @@ impl Offer {
         Self {
             request: StartSessionRequest {
                 app_id: req.app_id,
+                codec: req.codec,
                 enable_hdr10: req.enable_hdr10,
                 client_media_catalog,
                 ..Default::default()
@@ -74,6 +75,7 @@ impl Offer {
         requests: u32,
         current: u64,
     ) -> Option<(u64, bool)> {
+        let boot = state.bootstrap.read().ok()?;
         let host = state.performance_options.load(Ordering::Acquire);
         let policy = opt::requested_policy(host, requests);
         let publish = |flags, codec, w, h| {
@@ -91,6 +93,11 @@ impl Offer {
             return None;
         }
         if requests & opt::RESTART == 0 {
+            if host & crate::desktop_media::DESKTOP != 0 && !boot.capabilities.media_catalog.as_ref()
+                .is_some_and(|cat| crate::desktop_media::supports(cat, codec, w, h, boot.active_fps_x100))
+            {
+                return None;
+            }
             let active = opt::negotiate(policy, peer, self.patches) & opt::LIVE;
             return Some((
                 publish((old & !opt::LIVE) | active, codec, w, h),
@@ -100,9 +107,16 @@ impl Offer {
         let mut req = self.request.clone();
         req.width = w;
         req.height = h;
-        req.fps_x100 = state.bootstrap.read().ok()?.active_fps_x100;
+        req.fps_x100 = boot.active_fps_x100;
         req.target_max_bitrate_kbps = state.latest_abr.read().ok()?.target_max_bitrate_kbps;
-        let chosen = opt::choose_codec(policy, &req);
+        let (next, accelerated) = if host & crate::desktop_media::DESKTOP != 0 {
+            crate::desktop_media::choose(&boot.capabilities, policy, &req)?
+        } else {
+            let chosen = opt::choose_codec(policy, &req);
+            let fallback = if old & opt::CODEC != 0 { CODEC_H264 } else { codec };
+            (chosen.unwrap_or(fallback), chosen.is_some())
+        };
+        drop(boot);
         let center = opt::center_allowed(policy, peer, &req);
         let patches = !center
             && !req.enable_hdr10
@@ -111,25 +125,11 @@ impl Offer {
         if center {
             flags |= opt::CENTER;
         }
-        if chosen.is_some() {
+        if accelerated {
             flags |= opt::CODEC;
         }
-        let next = chosen.unwrap_or(if old & opt::CODEC != 0 {
-            CODEC_H264
-        } else {
-            codec
-        });
         if next != codec
-            && !catalog.is_some_and(|c| {
-                c.video_profiles.iter().any(|p| {
-                    p.codec == next
-                        && p.bit_depth == 8
-                        && p.chroma_subsampling == crate::media_caps::CHROMA_420
-                        && p.max_width >= w
-                        && p.max_height >= h
-                        && p.max_fps_x100 >= req.fps_x100
-                })
-            })
+            && !catalog.is_some_and(|c| crate::desktop_media::supports(c, next, w, h, req.fps_x100))
         {
             return None;
         }
@@ -150,6 +150,13 @@ pub(crate) struct HostExperiments {
 }
 
 impl HostExperiments {
+    pub(crate) fn supports_desktop_format(&self, codec: u32, w: u32, h: u32, fps: u32) -> bool {
+        let offer = self.offer.lock().unwrap();
+        offer.request.client_media_catalog.as_ref().is_none_or(|cat| {
+            cat.video_profiles.is_empty() || crate::desktop_media::supports(cat, codec, w, h, fps)
+        })
+    }
+
     pub(crate) fn begin(&self, mut offer: Offer, response: &StartSessionResponse) {
         offer.session = response.session_id;
         offer.patches = response.desktop_patches;
