@@ -525,13 +525,18 @@ pub(crate) fn stage_installer_with_progress(
     // One private cache slot per package format. Never enumerate the system temp directory.
     let extension = Path::new(&report.asset_name).extension().ok_or_else(err)?;
     let path = dir.join("VVRemote-update").with_extension(extension);
-    let part = dir.join("pending.part");
+    // A cancelled reader can still be unwinding when its replacement starts.
+    static NEXT_PART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = NEXT_PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let part = dir.join(format!("pending-{}-{serial}.part", std::process::id()));
+    let cancelled = || cancel.is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire));
+    if cancelled() { return Err(None); }
     if let Ok(meta) = path.symlink_metadata() {
         if !meta.is_file() { return Err(err()); }
         if compute_file_sha256_hex(&path).map_err(Some)? == expected { return Ok(path); }
+        if cancelled() { return Err(None); }
         std::fs::remove_file(&path).map_err(|_| err())?;
     }
-    let _ = std::fs::remove_file(&part);
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)
         .map_err(|_| err())?;
     let result = (|| {
@@ -551,12 +556,11 @@ pub(crate) fn stage_installer_with_progress(
         file.sync_all().map_err(|_| err())?;
         drop(file);
         on_verifying();
-        if cancel.is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire)) {
-            return Err(None);
-        }
+        if cancelled() { return Err(None); }
         if compute_file_sha256_hex(&part).map_err(Some)? != expected {
             return Err(Some(crate::ui_language::update_sha256_mismatch().to_string()));
         }
+        if cancelled() { return Err(None); }
         std::fs::rename(&part, &path).map_err(|_| err())?;
         Ok(path)
     })();
@@ -967,7 +971,17 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  VVRemote-v1.1.
         let from_bytes = |data: &'static [u8]| Ok(Box::new(data) as Box<dyn std::io::Read>);
         assert!(stage_installer(&cache,&r,hash,||from_bytes(b"bad")).is_err());
         assert!(stage_installer(&cache,&r,hash,||from_bytes(b"abcd")).is_err());
-        assert!(!cache.join("updates/pending.part").exists());
+        assert_eq!(std::fs::read_dir(cache.join("updates")).unwrap().count(), 0);
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let interrupted = stage_installer_with_progress(&cache, &r, hash, Some(&cancelled),
+            || from_bytes(b"abc"), |_, _, _| {}, || {
+                cancelled.store(true, std::sync::atomic::Ordering::Release);
+                let retry = stage_installer(&cache, &r, hash, || from_bytes(b"abc")).unwrap();
+                assert_eq!(std::fs::read(retry).unwrap(), b"abc");
+                assert_eq!(std::fs::read_dir(cache.join("updates")).unwrap().count(), 2);
+            });
+        assert_eq!(interrupted, Err(None));
+        assert_eq!(std::fs::read_dir(cache.join("updates")).unwrap().count(), 1);
         let file = stage_installer(&cache,&r,hash,||from_bytes(b"abc")).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"abc");
         assert_eq!(stage_installer(&cache,&r,hash,||panic!("use verified cache")).unwrap(),file);

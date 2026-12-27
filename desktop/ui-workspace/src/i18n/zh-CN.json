@@ -804,6 +804,7 @@
   "update.downloading": "正在下载并校验…",
   "update.downloadingPct": "正在下载… {0}%",
   "update.verifying": "正在校验 SHA-256…",
+  "update.launching": "正在打开安装程序…",
   "update.cancelDownload": "取消",
   "update.cancelled": "已取消下载更新",
   "update.ignore": "忽略此版本",

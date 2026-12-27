@@ -804,6 +804,7 @@
   "update.downloading": "Downloading and verifying…",
   "update.downloadingPct": "Downloading… {0}%",
   "update.verifying": "Verifying SHA-256…",
+  "update.launching": "Opening installer…",
   "update.cancelDownload": "Cancel",
   "update.cancelled": "Update download cancelled.",
   "update.ignore": "Skip this version",

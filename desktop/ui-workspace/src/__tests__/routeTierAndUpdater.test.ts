@@ -10,6 +10,21 @@ import {
 const SAMPLE_PUBKEY = '7f4e9c12a8b03561d4e72890ab12cd34ef560123456789abcdef0123456789ab';
 
 describe('Three-tier route stream profiles and desktop updater store', () => {
+  it('ignores delayed cancellation and progress notifications after a retry', () => {
+    const snapshot = {
+      revision: 3, active: true, phase: 'downloading', version: '1.0.3', build: 10027,
+      asset_name: 'test.exe', downloaded_bytes: 30, total_bytes: 100, percent: 30,
+      message: '', is_error: false,
+    };
+    const { applyDownloadSnapshot } = useAppUpdaterStore.getState();
+    applyDownloadSnapshot(snapshot);
+    applyDownloadSnapshot({ ...snapshot, revision: 2, active: false, phase: 'cancelled' });
+    expect(useAppUpdaterStore.getState().installing).toBe(true);
+    applyDownloadSnapshot({ ...snapshot, revision: 4, active: false, phase: 'cancelled' });
+    applyDownloadSnapshot(snapshot);
+    expect(useAppUpdaterStore.getState().installing).toBe(false);
+  });
+
   it('inherits LAN bitrate/resolution/FPS on P2P and Relay when set to follow LAN', () => {
     const preset = {
       ...DEFAULT_STREAM_PRESET,

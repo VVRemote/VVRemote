@@ -8,6 +8,7 @@
 Var VVUpdatePid
 Var VVInPlace
 Var VVInteractiveUpdate
+Var VVPreviousUserDir
 
 !macro NSIS_HOOK_PREFINISHPAGE
   LangString VVUpdateTitle 2052 "更新 VV远程"
@@ -188,45 +189,40 @@ vv_prepared:
   Pop $0
 !macroend
 
-!macro VV_CLEANUP_STALE_HKCU_DUPLICATE
+; Tauri's shortcut helpers overwrite $0 through $3. Keep the original
+; installation path in a named variable and only retarget matching links.
+!macro VV_REPOINT_USER_LINK LinkFile
+  !insertmacro IsShortcutTarget "${LinkFile}" "$VVPreviousUserDir\${MAINBINARYNAME}.exe"
+  Pop $0
+  ${If} $0 = 1
+    !insertmacro SetShortcutTarget "${LinkFile}" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro VV_REFRESH_SHORTCUT "${LinkFile}"
+  ${EndIf}
+!macroend
+
+!macro VV_MIGRATE_USER_SHORTCUTS
   Push $0
   Push $1
   Push $2
+  Push $3
   ReadRegStr $0 HKCU "${UNINSTKEY}" "Publisher"
   ${If} $0 == "${MANUFACTURER}"
-    ReadRegStr $1 HKCU "${UNINSTKEY}" "InstallLocation"
-    StrCpy $0 $1 1
+    ReadRegStr $VVPreviousUserDir HKCU "${UNINSTKEY}" "InstallLocation"
+    StrCpy $0 $VVPreviousUserDir 1
     ${If} $0 == '"'
-      StrCpy $1 $1 -1 1
+      StrCpy $VVPreviousUserDir $VVPreviousUserDir -1 1
     ${EndIf}
-    ${If} $1 != ""
-    ${AndIf} $1 != "$INSTDIR"
-      IfFileExists "$1\${MAINBINARYNAME}.exe" 0 _vv_hkcu_clean_reg
-      IfFileExists "$1\uninstall.exe" 0 _vv_hkcu_clean_reg
+    ReadRegStr $0 HKCU "${UNINSTKEY}" "UninstallString"
+    ${If} $VVPreviousUserDir != ""
+    ${AndIf} $VVPreviousUserDir != "$INSTDIR"
+    ${AndIf} $0 == '"$VVPreviousUserDir\uninstall.exe"'
       SetShellVarContext current
-      StrCpy $2 "0"
-      !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$1\${MAINBINARYNAME}.exe"
-      Pop $0
-      ${If} $0 = 1
-        Delete "$DESKTOP\${PRODUCTNAME}.lnk"
-        StrCpy $2 "1"
-      ${EndIf}
-      !insertmacro IsShortcutTarget "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$1\${MAINBINARYNAME}.exe"
-      Pop $0
-      ${If} $0 = 1
-        Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
-      ${EndIf}
+      !insertmacro VV_REPOINT_USER_LINK "$DESKTOP\${PRODUCTNAME}.lnk"
+      !insertmacro VV_REPOINT_USER_LINK "$SMPROGRAMS\${PRODUCTNAME}.lnk"
       SetShellVarContext all
-      Call CreateOrUpdateStartMenuShortcut
-      ${If} $2 == "1"
-        Call CreateOrUpdateDesktopShortcut
-      ${EndIf}
-      RMDir /r "$1"
-    _vv_hkcu_clean_reg:
-      SetShellVarContext all
-      DeleteRegKey HKCU "${UNINSTKEY}"
     ${EndIf}
   ${EndIf}
+  Pop $3
   Pop $2
   Pop $1
   Pop $0
@@ -254,7 +250,7 @@ _vd_post_write_run:
 _vd_post_hklm_ok:
   StrCpy $2 "1"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "VVRemote"
-  !insertmacro VV_CLEANUP_STALE_HKCU_DUPLICATE
+  !insertmacro VV_MIGRATE_USER_SHORTCUTS
 _vd_post_reg_done:
   ; Install MIT-licensed SudoVDA virtual display adapter when elevated (64-bit PowerShell required for DISM/PnP).
   StrCmp $2 "1" 0 _vd_skip_sudovda

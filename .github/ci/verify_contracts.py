@@ -140,6 +140,21 @@ post = hooks.split("!macro NSIS_HOOK_POSTINSTALL", 1)[1].split("!macroend", 1)[0
 assert post.index("sc.exe start") < post.index("finish $VVUpdatePid")
 assert not re.search(r"(?i)uninstall\.exe|sc\.exe\s+delete|DeleteRegKey", pre)
 
+# Per-machine upgrades may move a user's shortcut but never remove their
+# previous installation, its uninstaller, or unrelated files in that folder.
+def installer_macro(name):
+    return hooks.split(f"!macro {name}", 1)[1].split("!macroend", 1)[0]
+
+
+migrate = installer_macro("VV_MIGRATE_USER_SHORTCUTS")
+repoint = installer_macro("VV_REPOINT_USER_LINK")
+assert "!insertmacro VV_MIGRATE_USER_SHORTCUTS" in post
+assert 'ReadRegStr $VVPreviousUserDir HKCU' in migrate and '"UninstallString"' in migrate
+assert migrate.count("!insertmacro VV_REPOINT_USER_LINK") == 2
+assert r'IsShortcutTarget "${LinkFile}" "$VVPreviousUserDir\${MAINBINARYNAME}.exe"' in repoint
+assert repoint.index("IsShortcutTarget") < repoint.index("SetShortcutTarget")
+assert not re.search(r"(?im)^\s*(?:RMDir|DeleteRegKey|Delete)\s", post + migrate + repoint)
+
 # Verify bundled MIT SudoVDA virtual display driver completeness & zero bundled Valve proprietary binaries.
 sudovda_dir = root / "server/Vibepollo/src_assets/windows/drivers/sudovda"
 for fname in ["SudoVDA.inf", "SudoVDA.dll", "SudoVDA.cat", "SudoVDA.cer", "nefconc.exe", "install.ps1"]:

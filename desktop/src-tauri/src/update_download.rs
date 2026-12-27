@@ -1,5 +1,4 @@
-//! Background desktop update downloader with live byte/percent progress, instant cancellation,
-//! and tray/window-reopen state persistence (`< 240` lines).
+//! Background desktop updates with per-download progress, cancellation and tray state.
 
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppUpdateDownloadStatus {
+    pub revision: u64,
     pub active: bool,
     pub phase: String,
     pub version: String,
@@ -24,6 +24,7 @@ pub struct AppUpdateDownloadStatus {
 impl Default for AppUpdateDownloadStatus {
     fn default() -> Self {
         Self {
+            revision: 0,
             active: false,
             phase: "idle".into(),
             version: String::new(),
@@ -97,16 +98,21 @@ pub fn copy_stream_with_progress_and_cancel(
 }
 
 #[derive(Default)]
+struct DownloadState {
+    status: AppUpdateDownloadStatus,
+    owner: Option<Arc<AtomicBool>>,
+}
+
+#[derive(Default)]
 pub struct UpdaterDownloadTracker {
-    status: Mutex<AppUpdateDownloadStatus>,
-    cancel_flag: Mutex<Option<Arc<AtomicBool>>>,
+    state: Mutex<DownloadState>,
 }
 
 impl UpdaterDownloadTracker {
     pub fn snapshot(&self) -> AppUpdateDownloadStatus {
-        self.status
+        self.state
             .lock()
-            .map(|g| g.clone())
+            .map(|g| g.status.clone())
             .unwrap_or_default()
     }
 
@@ -116,13 +122,14 @@ impl UpdaterDownloadTracker {
         build: u32,
         asset_name: &str,
     ) -> Result<Arc<AtomicBool>, AppUpdateDownloadStatus> {
-        let mut guard = self.status.lock().expect("updater status mutex");
-        if guard.active {
-            return Err(guard.clone());
+        let mut guard = self.state.lock().expect("updater status mutex");
+        if guard.status.active {
+            return Err(guard.status.clone());
         }
         let flag = Arc::new(AtomicBool::new(false));
-        *self.cancel_flag.lock().expect("updater cancel mutex") = Some(flag.clone());
-        *guard = AppUpdateDownloadStatus {
+        guard.owner = Some(flag.clone());
+        guard.status = AppUpdateDownloadStatus {
+            revision: guard.status.revision + 1,
             active: true,
             phase: "downloading".into(),
             version: version.to_string(),
@@ -137,53 +144,64 @@ impl UpdaterDownloadTracker {
         Ok(flag)
     }
 
-    pub fn update_progress(&self, downloaded: u64, total: u64, percent: u8) {
-        if let Ok(mut guard) = self.status.lock()
-            && guard.active
-        {
-            guard.phase = "downloading".into();
-            guard.downloaded_bytes = downloaded;
-            guard.total_bytes = total;
-            guard.percent = percent;
+    // A retry can have the exact same asset and build as the cancelled request.
+    // The worker keeps its own Arc alive, so its identity cannot be reused.
+    fn change(&self, owner: &Arc<AtomicBool>, f: impl FnOnce(&mut AppUpdateDownloadStatus)) -> bool {
+        let mut state = self.state.lock().expect("updater status mutex");
+        if !state.owner.as_ref().is_some_and(|active| Arc::ptr_eq(active, owner)) {
+            return false;
         }
+        state.status.revision += 1;
+        f(&mut state.status);
+        if !state.status.active {
+            state.owner = None;
+        }
+        true
     }
 
-    pub fn set_verifying(&self) {
-        if let Ok(mut guard) = self.status.lock()
-            && guard.active
-        {
-            guard.phase = "verifying".into();
-            guard.percent = 99;
-        }
+    fn update_progress(&self, owner: &Arc<AtomicBool>, downloaded: u64, total: u64, percent: u8) -> bool {
+        self.change(owner, |s| {
+            s.downloaded_bytes = downloaded;
+            s.total_bytes = total;
+            s.percent = percent;
+        })
+    }
+
+    fn set_verifying(&self, owner: &Arc<AtomicBool>) -> bool {
+        self.change(owner, |s| {
+            s.phase = "verifying".into();
+            s.percent = 99;
+        })
+    }
+
+    fn claim_launch(&self, owner: &Arc<AtomicBool>) -> bool {
+        self.change(owner, |s| s.phase = "launching".into())
     }
 
     pub fn cancel(&self) -> AppUpdateDownloadStatus {
-        if let Ok(mut cg) = self.cancel_flag.lock()
-            && let Some(flag) = cg.take()
+        let mut state = self.state.lock().expect("updater status mutex");
+        if state.status.phase != "launching"
+            && let Some(flag) = state.owner.take()
         {
             flag.store(true, Ordering::Release);
+            state.status.revision += 1;
+            state.status.active = false;
+            state.status.phase = "cancelled".into();
+            state.status.percent = 0;
+            state.status.message = crate::ui_language::update_cancelled().into();
+            state.status.is_error = false;
         }
-        let mut guard = self.status.lock().expect("updater status mutex");
-        if guard.active {
-            guard.active = false;
-            guard.phase = "cancelled".into();
-            guard.message = crate::ui_language::update_cancelled().into();
-            guard.is_error = false;
-        }
-        guard.clone()
+        state.status.clone()
     }
 
-    pub fn finish(&self, phase: &str, percent: u8, message: String, is_error: bool) {
-        if let Ok(mut cg) = self.cancel_flag.lock() {
-            *cg = None;
-        }
-        if let Ok(mut guard) = self.status.lock() {
-            guard.active = false;
-            guard.phase = phase.to_string();
-            guard.percent = percent;
-            guard.message = message;
-            guard.is_error = is_error;
-        }
+    fn finish(&self, owner: &Arc<AtomicBool>, phase: &str, message: String) -> bool {
+        self.change(owner, |s| {
+            s.active = false;
+            s.phase = phase.into();
+            s.percent = if phase == "launched" { 100 } else { 0 };
+            s.message = message;
+            s.is_error = phase == "failed";
+        })
     }
 }
 
@@ -203,7 +221,7 @@ fn download_and_launch_background(
     build: u32,
     previews: bool,
     route: crate::network_settings::WebRoute,
-    cancel: &AtomicBool,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<String, BgUpdateOutcomeErr> {
     use tauri::Manager;
     let map_msg = BgUpdateOutcomeErr::Message;
@@ -238,12 +256,14 @@ fn download_and_launch_background(
             Ok(Box::new(response))
         },
         |dl, tot, pct| {
-            st.update_download.update_progress(dl, tot, pct);
-            crate::ui_events::emit_download_status(app, &st.update_download.snapshot());
+            if st.update_download.update_progress(cancel, dl, tot, pct) {
+                crate::ui_events::emit_download_status(app, &st.update_download.snapshot());
+            }
         },
         || {
-            st.update_download.set_verifying();
-            crate::ui_events::emit_download_status(app, &st.update_download.snapshot());
+            if st.update_download.set_verifying(cancel) {
+                crate::ui_events::emit_download_status(app, &st.update_download.snapshot());
+            }
         },
     )
     .map_err(|opt| opt.map_or(BgUpdateOutcomeErr::Cancelled, BgUpdateOutcomeErr::Message))?;
@@ -253,6 +273,10 @@ fn download_and_launch_background(
     if st.stage_sup.status().active_worker_pid.is_some() {
         return Err(map_msg(crate::ui_language::update_busy().into()));
     }
+    if !st.update_download.claim_launch(cancel) {
+        return Err(BgUpdateOutcomeErr::Cancelled);
+    }
+    crate::ui_events::emit_download_status(app, &st.update_download.snapshot());
     crate::app_updater::launch_verified_installer(&path).map_err(map_msg)?;
     Ok(crate::ui_language::update_launched(name))
 }
@@ -305,7 +329,7 @@ pub mod commands {
             Ok(dir) => dir,
             Err(_) => {
                 let msg = crate::ui_language::update_download_failed().to_string();
-                state.update_download.finish("failed", 0, msg.clone(), true);
+                state.update_download.finish(&cancel_flag, "failed", msg.clone());
                 return Err(msg);
             }
         };
@@ -314,6 +338,7 @@ pub mod commands {
         let app_bg = app.clone();
         tauri::async_runtime::spawn(async move {
             let app_inner = app_bg.clone();
+            let worker_flag = Arc::clone(&cancel_flag);
             let outcome = tokio::task::spawn_blocking(move || {
                 download_and_launch_background(
                     &app_inner,
@@ -323,30 +348,20 @@ pub mod commands {
                     build,
                     previews,
                     route,
-                    &cancel_flag,
+                    &worker_flag,
                 )
             })
             .await;
             let st = app_bg.state::<AppDaemonState>();
-            match outcome {
-                Ok(Ok(msg)) => st.update_download.finish("launched", 100, msg, false),
-                Ok(Err(BgUpdateOutcomeErr::Cancelled)) => {
-                    st.update_download.finish(
-                        "cancelled",
-                        0,
-                        crate::ui_language::update_cancelled().into(),
-                        false,
-                    );
-                }
-                Ok(Err(BgUpdateOutcomeErr::Message(err))) => {
-                    st.update_download.finish("failed", 0, err, true);
-                }
-                Err(join_err) => {
-                    st.update_download
-                        .finish("failed", 0, join_err.to_string(), true);
-                }
+            let (phase, message) = match outcome {
+                Ok(Ok(msg)) => ("launched", msg),
+                Ok(Err(BgUpdateOutcomeErr::Cancelled)) => ("cancelled", crate::ui_language::update_cancelled().into()),
+                Ok(Err(BgUpdateOutcomeErr::Message(err))) => ("failed", err),
+                Err(join_err) => ("failed", join_err.to_string()),
+            };
+            if st.update_download.finish(&cancel_flag, phase, message) {
+                crate::ui_events::emit_download_status(&app_bg, &st.update_download.snapshot());
             }
-            crate::ui_events::emit_download_status(&app_bg, &st.update_download.snapshot());
         });
         Ok(initial)
     }
@@ -355,6 +370,40 @@ pub mod commands {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn immediate_retry_owns_its_progress_and_cancel_flag() {
+        let t = UpdaterDownloadTracker::default();
+        let first = t.begin_or_existing("1.0.3", 10027, "test.exe").unwrap();
+        let stopped = t.cancel();
+        assert_eq!(stopped.phase, "cancelled");
+        assert!(first.load(Ordering::Acquire));
+        let retry = t.begin_or_existing("1.0.3", 10027, "test.exe").unwrap();
+        assert!(t.snapshot().revision > stopped.revision);
+        assert!(t.update_progress(&retry, 20, 100, 20));
+        assert!(!t.update_progress(&first, 99, 100, 99));
+        assert!(!t.set_verifying(&first));
+        assert!(!t.claim_launch(&first));
+        assert!(!t.finish(&first, "cancelled", "stale".into()));
+        assert_eq!(t.snapshot().phase, "downloading");
+        assert_eq!(t.snapshot().percent, 20);
+        assert_eq!(t.cancel().phase, "cancelled");
+        assert!(retry.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn installer_handoff_has_a_single_owner() {
+        let t = UpdaterDownloadTracker::default();
+        let owner = t.begin_or_existing("1.0.3", 10027, "test.exe").unwrap();
+        assert!(t.set_verifying(&owner));
+        assert!(t.claim_launch(&owner));
+        assert_eq!(t.cancel().phase, "launching");
+        assert!(!owner.load(Ordering::Acquire));
+        assert!(t.begin_or_existing("1.0.3", 10027, "test.exe").is_err());
+        assert!(t.finish(&owner, "launched", "ok".into()));
+        assert_eq!(t.snapshot().percent, 100);
+        assert!(!t.snapshot().active);
+    }
 
     #[test]
     fn chunked_copy_reports_monotonic_progress_and_aborts_immediately_on_cancel() {

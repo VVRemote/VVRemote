@@ -85,6 +85,7 @@ export function formatInstallProgressLabel(
   percent: number | null,
 ): string {
   if (!installing) return tr('update.downloadInstall');
+  if (phase === 'launching') return tr('update.launching');
   if (phase === 'verifying') return tr('update.verifying');
   if (percent !== null && percent > 0) return tr('update.downloadingPct', String(percent));
   return tr('update.downloading');
@@ -121,7 +122,11 @@ interface AppUpdaterState {
 }
 
 export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
+  let downloadRevision = -1;
   const applyStatusSnapshot = (snap: AppUpdateDownloadStatus) => {
+    // Native events can reach the window before a previous poll or command resolves.
+    if (snap.revision <= downloadRevision) return get().installing;
+    downloadRevision = snap.revision;
     if (snap.active) {
       set({
         installing: true,
@@ -340,7 +345,7 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
     },
 
     cancelInstall: async () => {
-      stopProgressPolling();
+      if (get().downloadPhase === 'launching') return;
       if (!hasTauriInternals()) {
         set({ installing: false, downloadPhase: 'idle', downloadPercent: null });
         return;
@@ -349,9 +354,9 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
         const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>(
           'cancel_app_update_download',
         );
-        applyStatusSnapshot(snap);
+        if (applyStatusSnapshot(snap)) ensureProgressPolling();
       } catch {
-        set({ installing: false, downloadPhase: 'idle', downloadPercent: null });
+        ensureProgressPolling();
       }
     },
 

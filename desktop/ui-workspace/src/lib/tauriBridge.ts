@@ -245,6 +245,7 @@ export interface AppUpdateInstallResult {
 }
 
 export interface AppUpdateDownloadStatus {
+  revision: number;
   active: boolean;
   phase: string;
   version: string;

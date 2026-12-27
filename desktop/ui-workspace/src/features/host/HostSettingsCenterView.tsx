@@ -205,7 +205,7 @@ export function HostSettingsCenterView() {
                   >
                     {formatInstallProgressLabel(installingUpdate, downloadPhase, downloadPercent)}
                   </Button>
-                  {installingUpdate && (
+                  {installingUpdate && downloadPhase !== 'launching' && (
                     <Button variant="secondary" size="sm" onClick={() => void cancelInstall()}>
                       {tr('update.cancelDownload')}
                     </Button>

@@ -257,7 +257,16 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      - name: Test the full release suite and package all requested APKs
+      - name: Cache Robolectric Android runtimes
+        uses: actions/cache@v5
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-v1-${{ hashFiles('.github/ci/android_robolectric.sha512') }}
+
+      - name: Verify and fill the Robolectric cache
+        run: python3 .github/ci/android_robolectric.py
+
+      - name: Test debug and release and package all requested APKs
         working-directory: mobile/moonlight-android
         shell: bash
         env:
@@ -275,6 +284,7 @@ jobs:
             -PvvBuildNumber="$VV_BUILD_NUMBER" \
             -PgitShortSha="${GITHUB_SHA:0:8}" \
             -PabiFilter="$ABI_LIST" \
+            :app:testNonRoot_gameDebugUnitTest \
             :app:testNonRoot_gameReleaseUnitTest \
             :app:packageNonRoot_gameRelease
           sccache -s || true

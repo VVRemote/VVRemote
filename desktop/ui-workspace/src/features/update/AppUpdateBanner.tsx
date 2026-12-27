@@ -72,7 +72,7 @@ export function AppUpdateBanner() {
               {formatInstallProgressLabel(installing, downloadPhase, downloadPercent)}
             </Button>
           )}
-          {installing && (
+          {installing && downloadPhase !== 'launching' && (
             <Button variant="secondary" size="sm" onClick={() => void cancelInstall()}>
               {tr('update.cancelDownload')}
             </Button>
