@@ -284,10 +284,9 @@ mod tests {
     use std::time::Duration;
 
     use crate::file_transfer::{
-        ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_UPLOAD_CHUNK,
-        ACTION_UPLOAD_COMMIT, FILE_CHUNK_BYTES, NOTICE_KIND_COMPLETED, NOTICE_KIND_FAILED,
-        NOTICE_KIND_PROGRESS, compute_file_fingerprint,
-        pull_host_offer_to_local_dir, upload_local_path_resumable,
+        ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_UPLOAD_CHUNK, ACTION_UPLOAD_COMMIT,
+        FILE_CHUNK_BYTES, NOTICE_KIND_COMPLETED, NOTICE_KIND_FAILED, NOTICE_KIND_PROGRESS,
+        compute_file_fingerprint, pull_host_offer_to_local_dir, upload_local_path_resumable,
     };
     use crate::file_transfer_fs::now_unix_ms;
     use crate::protocol::PERM_ALL_DEFAULT;
@@ -324,14 +323,10 @@ mod tests {
         let addr = server.local_addr();
 
         // 1. Standalone non-evicting ALPN_VIBE_FILE session: roots + walk_dir
-        let session = StandaloneFileSession::connect(
-            addr,
-            &client_id,
-            server_pub,
-            ControllerRoute::System,
-        )
-        .await
-        .unwrap();
+        let session =
+            StandaloneFileSession::connect(addr, &client_id, server_pub, ControllerRoute::System)
+                .await
+                .unwrap();
 
         let roots_js = client_list_dir_json(&session.connection, "").await.unwrap();
         let roots_v: serde_json::Value = serde_json::from_str(&roots_js).unwrap();
@@ -339,16 +334,31 @@ mod tests {
         assert!(!roots_v["drives"].as_array().unwrap().is_empty());
         let downloads = tmp.join("picked");
         let folder = crate::file_transfer::download_remote_item(
-            &session.connection, server_pub, &host_src.join("FolderA").to_string_lossy(),
-            true, &downloads, Default::default(),
-        ).await.unwrap();
-        assert_eq!(fs::read(folder.join("SubB/payload.bin")).unwrap(), sample_data);
+            &session.connection,
+            server_pub,
+            &host_src.join("FolderA").to_string_lossy(),
+            true,
+            &downloads,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fs::read(folder.join("SubB/payload.bin")).unwrap(),
+            sample_data
+        );
         assert!(folder.join("EmptyDir").is_dir());
         fs::write(downloads.join("payload.bin"), b"local").unwrap();
         let received = crate::file_transfer::download_remote_item(
-            &session.connection, server_pub, &src_file.to_string_lossy(), false,
-            &downloads, Default::default(),
-        ).await.unwrap();
+            &session.connection,
+            server_pub,
+            &src_file.to_string_lossy(),
+            false,
+            &downloads,
+            Default::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(fs::read(downloads.join("payload.bin")).unwrap(), b"local");
         assert_eq!(fs::read(received).unwrap(), sample_data);
 
@@ -371,9 +381,9 @@ mod tests {
 
         // 2. Breakpoint Resumable Upload (50 KB -> drop -> resume from 50 KB)
         let invalid = json!({"rel_path": "../invalid.bin"}).to_string();
-        let rejected = client_open_upload_stream(
-            &session.connection, session.pacing.clone(), &invalid, 8,
-        ).await;
+        let rejected =
+            client_open_upload_stream(&session.connection, session.pacing.clone(), &invalid, 8)
+                .await;
         assert!(matches!(rejected, Err(e) if e.starts_with("ERR:1:")));
         assert!(!tmp.join("invalid.bin").exists());
         let fp_hex = "11".repeat(32);
@@ -412,7 +422,9 @@ mod tests {
             )
             .await
             .unwrap();
-            close_uncommitted_upload(tx, rx, transfer_id, false).await.unwrap();
+            close_uncommitted_upload(tx, rx, transfer_id, false)
+                .await
+                .unwrap();
         }
         drop(up1);
 
@@ -479,24 +491,52 @@ mod tests {
         assert!(saw_completed_notice);
 
         let canceled = client_open_upload_stream(
-            &session.connection, session.pacing.clone(), &spec_1, sample_data.len() as i64,
-        ).await.unwrap();
-        let ActiveClientFileStream::Upload { mut tx, mut rx, transfer_id, .. } = canceled else {
+            &session.connection,
+            session.pacing.clone(),
+            &spec_1,
+            sample_data.len() as i64,
+        )
+        .await
+        .unwrap();
+        let ActiveClientFileStream::Upload {
+            mut tx,
+            mut rx,
+            transfer_id,
+            ..
+        } = canceled
+        else {
             panic!("expected upload");
         };
-        send_file_msg(&mut tx, &FileTransferMessage {
-            transfer_id,
-            action: ACTION_UPLOAD_CHUNK,
-            chunk_bytes: vec![5; 42],
-            ..Default::default()
-        }).await.unwrap();
-        close_uncommitted_upload(&mut tx, &mut rx, transfer_id, true).await.unwrap();
+        send_file_msg(
+            &mut tx,
+            &FileTransferMessage {
+                transfer_id,
+                action: ACTION_UPLOAD_CHUNK,
+                chunk_bytes: vec![5; 42],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        close_uncommitted_upload(&mut tx, &mut rx, transfer_id, true)
+            .await
+            .unwrap();
         let progress = server.pop_file_notice().unwrap();
-        assert_eq!((progress.kind, progress.done_bytes), (NOTICE_KIND_PROGRESS, 42));
+        assert_eq!(
+            (progress.kind, progress.done_bytes),
+            (NOTICE_KIND_PROGRESS, 42)
+        );
         assert_eq!(server.pop_file_notice().unwrap().kind, NOTICE_KIND_FAILED);
-        assert_eq!(fs::read(host_recv.join("UploadedFolder/Nested/data.bin")).unwrap(), sample_data);
+        assert_eq!(
+            fs::read(host_recv.join("UploadedFolder/Nested/data.bin")).unwrap(),
+            sample_data
+        );
         assert!(fs::read_dir(&host_recv).unwrap().all(|entry| {
-            !entry.unwrap().file_name().to_string_lossy().starts_with(".vsp_part_")
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".vsp_part_")
         }));
 
         // 3. Resumable Download + Source Modified Reset + Source Deleted Detection
@@ -506,14 +546,10 @@ mod tests {
             "resume_offset": 70_000u64,
         })
         .to_string();
-        let dl1 = client_open_download_stream(
-            &session.connection,
-            &dl_req_resume,
-            orig_sz,
-            &orig_fp,
-        )
-        .await
-        .unwrap();
+        let dl1 =
+            client_open_download_stream(&session.connection, &dl_req_resume, orig_sz, &orig_fp)
+                .await
+                .unwrap();
         if let ActiveClientFileStream::Download {
             mut rx,
             effective_offset,
@@ -541,14 +577,10 @@ mod tests {
         let mut mutated = sample_data.clone();
         mutated[10] ^= 0xFF;
         fs::write(&src_file, &mutated).unwrap();
-        let dl_mod = client_open_download_stream(
-            &session.connection,
-            &dl_req_resume,
-            orig_sz,
-            &orig_fp,
-        )
-        .await
-        .unwrap();
+        let dl_mod =
+            client_open_download_stream(&session.connection, &dl_req_resume, orig_sz, &orig_fp)
+                .await
+                .unwrap();
         if let ActiveClientFileStream::Download {
             mut rx,
             effective_offset,
@@ -601,10 +633,11 @@ mod tests {
             .await
             .unwrap();
         assert!(offer_id > 0);
-        let other = json!({"offer_id": offer_id, "path": host_recv.join("UploadedFolder/Nested/data.bin")});
-        let denied = client_open_download_stream(
-            &stream_client.connection, &other.to_string(), 0, &[],
-        ).await;
+        let other =
+            json!({"offer_id": offer_id, "path": host_recv.join("UploadedFolder/Nested/data.bin")});
+        let denied =
+            client_open_download_stream(&stream_client.connection, &other.to_string(), 0, &[])
+                .await;
         assert!(matches!(denied, Err(e) if e.starts_with("ERR:2:")));
         let mut offer_js = None;
         for _ in 0..40 {
@@ -639,19 +672,30 @@ mod tests {
 
         // Standalone streams also honor grants changed after the connection opened.
         server.authorize_ed25519_pubkey(
-            client_id.ed25519_pubkey, PERM_ALL_DEFAULT & !crate::protocol::PERM_FILE,
+            client_id.ed25519_pubkey,
+            PERM_ALL_DEFAULT & !crate::protocol::PERM_FILE,
         );
         let denied = client_open_upload_stream(
-            &session.connection, session.pacing.clone(), &spec_1, sample_data.len() as i64,
-        ).await;
+            &session.connection,
+            session.pacing.clone(),
+            &spec_1,
+            sample_data.len() as i64,
+        )
+        .await;
         assert!(matches!(denied, Err(e) if e.starts_with("ERR:2:")));
         let _ = stream_client.send_graceful_teardown().await;
         session.close();
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    struct DelayStats {
+        total_delay_us: AtomicU64,
+        packets: AtomicU64,
+    }
+
     struct UdpDelayProxy {
         local_addr: SocketAddr,
+        stats: Arc<DelayStats>,
         _stop: tokio::sync::oneshot::Sender<()>,
     }
 
@@ -671,33 +715,57 @@ mod tests {
             );
             server_facing.connect(server_addr).await.unwrap();
 
-            let (c2s_tx, mut c2s_rx) =
-                tokio::sync::mpsc::unbounded_channel::<(tokio::time::Instant, Vec<u8>)>();
-            let (s2c_tx, mut s2c_rx) =
-                tokio::sync::mpsc::unbounded_channel::<(tokio::time::Instant, Vec<u8>)>();
+            let (c2s_tx, mut c2s_rx) = tokio::sync::mpsc::unbounded_channel::<(
+                tokio::time::Instant,
+                tokio::time::Instant,
+                Vec<u8>,
+            )>();
+            let (s2c_tx, mut s2c_rx) = tokio::sync::mpsc::unbounded_channel::<(
+                tokio::time::Instant,
+                tokio::time::Instant,
+                Vec<u8>,
+            )>();
             let client_peer: Arc<std::sync::Mutex<Option<SocketAddr>>> =
                 Arc::new(std::sync::Mutex::new(None));
+            let stats = Arc::new(DelayStats {
+                total_delay_us: AtomicU64::new(0),
+                packets: AtomicU64::new(0),
+            });
             let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
 
             let sf_send = server_facing.clone();
+            let c2s_stats = stats.clone();
             let c2s_fwd = tokio::spawn(async move {
-                while let Some((due, buf)) = c2s_rx.recv().await {
+                while let Some((enqueued, due, buf)) = c2s_rx.recv().await {
                     let now = tokio::time::Instant::now();
                     if due > now {
                         tokio::time::sleep_until(due).await;
                     }
+                    let actual_delay =
+                        tokio::time::Instant::now().saturating_duration_since(enqueued);
+                    c2s_stats
+                        .total_delay_us
+                        .fetch_add(actual_delay.as_micros() as u64, Ordering::Relaxed);
+                    c2s_stats.packets.fetch_add(1, Ordering::Relaxed);
                     let _ = sf_send.send(&buf).await;
                 }
             });
 
             let cf_send = client_facing.clone();
             let peer_for_s2c = client_peer.clone();
+            let s2c_stats = stats.clone();
             let s2c_fwd = tokio::spawn(async move {
-                while let Some((due, buf)) = s2c_rx.recv().await {
+                while let Some((enqueued, due, buf)) = s2c_rx.recv().await {
                     let now = tokio::time::Instant::now();
                     if due > now {
                         tokio::time::sleep_until(due).await;
                     }
+                    let actual_delay =
+                        tokio::time::Instant::now().saturating_duration_since(enqueued);
+                    s2c_stats
+                        .total_delay_us
+                        .fetch_add(actual_delay.as_micros() as u64, Ordering::Relaxed);
+                    s2c_stats.packets.fetch_add(1, Ordering::Relaxed);
                     let target = *peer_for_s2c.lock().unwrap();
                     if let Some(addr) = target {
                         let _ = cf_send.send_to(&buf, addr).await;
@@ -714,16 +782,20 @@ mod tests {
                         res = client_facing.recv_from(&mut c_buf) => {
                             if let Ok((n, src)) = res {
                                 *client_peer.lock().unwrap() = Some(src);
+                                let enqueued = tokio::time::Instant::now();
                                 let _ = c2s_tx.send((
-                                    tokio::time::Instant::now() + one_way,
+                                    enqueued,
+                                    enqueued + one_way,
                                     c_buf[..n].to_vec(),
                                 ));
                             }
                         }
                         res = server_facing.recv(&mut s_buf) => {
                             if let Ok(n) = res {
+                                let enqueued = tokio::time::Instant::now();
                                 let _ = s2c_tx.send((
-                                    tokio::time::Instant::now() + one_way,
+                                    enqueued,
+                                    enqueued + one_way,
                                     s_buf[..n].to_vec(),
                                 ));
                             }
@@ -736,12 +808,22 @@ mod tests {
 
             Self {
                 local_addr,
+                stats,
                 _stop: stop_tx,
             }
         }
 
         fn addr(&self) -> SocketAddr {
             self.local_addr
+        }
+
+        fn measured_rtt(&self) -> Duration {
+            let packets = self.stats.packets.load(Ordering::Relaxed);
+            if packets == 0 {
+                return Duration::ZERO;
+            }
+            let avg_one_way_us = self.stats.total_delay_us.load(Ordering::Relaxed) / packets;
+            Duration::from_micros(avg_one_way_us.saturating_mul(2))
         }
     }
 
@@ -786,7 +868,8 @@ mod tests {
             .unwrap();
             server.authorize_ed25519_pubkey(client_id.ed25519_pubkey, PERM_ALL_DEFAULT);
             server.set_file_transfer_dir(Some(host_recv.clone()));
-            let proxy = UdpDelayProxy::start(server.local_addr(), Duration::from_millis(rtt_ms)).await;
+            let proxy =
+                UdpDelayProxy::start(server.local_addr(), Duration::from_millis(rtt_ms)).await;
 
             let session = StandaloneFileSession::connect(
                 proxy.addr(),
@@ -877,9 +960,12 @@ mod tests {
 
     #[tokio::test]
     async fn batch_transfer_concurrency_outperforms_serial_by_at_least_4x() {
-        let rtt = Duration::from_millis(30);
-        let file_count = 100usize;
-        let empty_dir_count = 20usize;
+        // Use a 100 ms RTT (50 ms one-way, well above Windows's 15.625 ms timer tick)
+        // with 32 files and 8 empty dirs so network RTT dominates over fixed NTFS /
+        // Windows Defender per-file overhead while keeping total test wall time ~2 s.
+        let rtt = Duration::from_millis(100);
+        let file_count = 32usize;
+        let empty_dir_count = 8usize;
         let tmp = std::env::temp_dir().join(format!(
             "vsp_ft_conc_{}_{}",
             std::process::id(),
@@ -923,14 +1009,10 @@ mod tests {
         .unwrap();
 
         let t0 = std::time::Instant::now();
-        let (up_bytes, up_files, _) = upload_local_path_resumable(
-            &session.connection,
-            session.pacing.clone(),
-            &src_dir,
-            "",
-        )
-        .await
-        .unwrap();
+        let (up_bytes, up_files, _) =
+            upload_local_path_resumable(&session.connection, session.pacing.clone(), &src_dir, "")
+                .await
+                .unwrap();
         assert_eq!(up_bytes, (file_count * payload.len()) as u64);
         assert_eq!(up_files, file_count as u32);
 
@@ -947,7 +1029,11 @@ mod tests {
         let total_elapsed = t0.elapsed();
 
         for d in 0..empty_dir_count {
-            assert!(host_recv.join(format!("batch_root/empty_dir_{d:02}")).is_dir());
+            assert!(
+                host_recv
+                    .join(format!("batch_root/empty_dir_{d:02}"))
+                    .is_dir()
+            );
             assert!(saved_dir.join(format!("empty_dir_{d:02}")).is_dir());
         }
         for f in 0..file_count {
@@ -961,13 +1047,29 @@ mod tests {
             );
         }
 
-        // Serial floor: (20 mkdir * 1 RTT + 100 uploads * 2 RTT + 100 downloads * 1 RTT) * 30 ms = 9,600 ms.
-        let serial_floor = rtt * (empty_dir_count as u32 + 2 * file_count as u32 + file_count as u32);
+        // Serial floor uses the actual effective RTT measured through UdpDelayProxy
+        // (immune to Windows 15.625 ms timer quantization):
+        // (8 mkdir * 1 RTT + 32 uploads * 2 RTT + 32 downloads * 1 RTT) = 104 RTTs.
+        let effective_rtt = proxy.measured_rtt().max(rtt);
+        let serial_floor =
+            effective_rtt * (empty_dir_count as u32 + 2 * file_count as u32 + file_count as u32);
+        let speedup = serial_floor.as_secs_f64() / total_elapsed.as_secs_f64();
+        println!(
+            "[batch_concurrency] nominal_rtt={:?} effective_rtt={:?} quinn_rtt={:?} serial_floor={:?} elapsed={:?} speedup={:.2}x",
+            rtt,
+            effective_rtt,
+            session.connection.rtt(),
+            serial_floor,
+            total_elapsed,
+            speedup,
+        );
         assert!(
             total_elapsed * 4 < serial_floor,
-            "expected >= 4x speedup over serial floor {:?}, got {:?}",
+            "expected >= 4x speedup over serial floor {:?} (effective_rtt {:?}), got {:?} ({:.2}x)",
             serial_floor,
-            total_elapsed
+            effective_rtt,
+            total_elapsed,
+            speedup
         );
 
         session.close();
@@ -1058,14 +1160,10 @@ mod tests {
             completed_count
         });
 
-        let (sent_bytes, sent_files, _) = upload_local_path_resumable(
-            &session.connection,
-            session.pacing.clone(),
-            &src_dir,
-            "",
-        )
-        .await
-        .unwrap();
+        let (sent_bytes, sent_files, _) =
+            upload_local_path_resumable(&session.connection, session.pacing.clone(), &src_dir, "")
+                .await
+                .unwrap();
         stop_poll.store(true, Ordering::Release);
         let mut completed_count = monitor.await.unwrap();
         while let Some(notice) = server.pop_file_notice() {
@@ -1077,7 +1175,10 @@ mod tests {
 
         assert_eq!(sent_files, 21);
         assert_eq!(sent_bytes, (large_data.len() + 20 * tiny_data.len()) as u64);
-        assert_eq!(completed_count, 1, "expected exactly one host completion notice");
+        assert_eq!(
+            completed_count, 1,
+            "expected exactly one host completion notice"
+        );
         assert_eq!(fs::read(&large_dst).unwrap(), large_data);
 
         session.close();
@@ -1156,10 +1257,22 @@ mod tests {
         );
 
         let drained: Vec<_> = notices.lock().unwrap().drain(..).collect();
-        let failed_count = drained.iter().filter(|n| n.kind == NOTICE_KIND_FAILED).count();
-        let completed_count = drained.iter().filter(|n| n.kind == NOTICE_KIND_COMPLETED).count();
-        assert_eq!(failed_count, 1, "expected exactly one NOTICE_KIND_FAILED, got {failed_count}");
-        assert_eq!(completed_count, 0, "must not emit NOTICE_KIND_COMPLETED on failure");
+        let failed_count = drained
+            .iter()
+            .filter(|n| n.kind == NOTICE_KIND_FAILED)
+            .count();
+        let completed_count = drained
+            .iter()
+            .filter(|n| n.kind == NOTICE_KIND_COMPLETED)
+            .count();
+        assert_eq!(
+            failed_count, 1,
+            "expected exactly one NOTICE_KIND_FAILED, got {failed_count}"
+        );
+        assert_eq!(
+            completed_count, 0,
+            "must not emit NOTICE_KIND_COMPLETED on failure"
+        );
 
         let leftover_staging: Vec<_> = fs::read_dir(&ctrl_recv)
             .unwrap()
