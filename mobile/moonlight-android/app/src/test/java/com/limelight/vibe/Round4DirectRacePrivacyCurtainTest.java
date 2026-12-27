@@ -209,7 +209,7 @@ public class Round4DirectRacePrivacyCurtainTest {
     @Test
     public void testLivePrivacyCurtainDefaultOffAndOneTapToggleMidStream() throws Exception {
         assertEquals(7, VibeProtocolConstants.NOTICE_SET_PRIVACY_CURTAIN);
-        assertEquals(7, VibeQuicNativeBridge.NOTICE_SET_PRIVACY_CURTAIN);
+        assertEquals(7, VibeProtocolConstants.NOTICE_SET_PRIVACY_CURTAIN);
         assertEquals(-409L, VibeProtocolConstants.CONNECT_ERR_SELF_LOOPBACK);
 
         List<String> calls = Collections.synchronizedList(new ArrayList<>());
@@ -381,15 +381,15 @@ public class Round4DirectRacePrivacyCurtainTest {
         }
 
         byte[] txId = new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
-        byte[] req = VibeDirectRaceCoordinator.buildStunBindingRequest20B(txId);
+        byte[] req = VibePhysicalNicStunProber.buildStunBindingRequest20B(txId);
         assertEquals(20, req.length);
         byte[] validResp = Arrays.copyOf(req, 20);
         validResp[0] = 0x01;
         validResp[1] = 0x01;
-        assertTrue(VibeDirectRaceCoordinator.isValidStunBindingSuccessResponse(validResp, 20, txId));
+        assertTrue(VibePhysicalNicStunProber.isValidStunBindingSuccessResponse(validResp, 20, txId));
         byte[] wrongTxResp = Arrays.copyOf(validResp, 20);
         wrongTxResp[19] ^= 0x55;
-        assertFalse(VibeDirectRaceCoordinator.isValidStunBindingSuccessResponse(wrongTxResp, 20, txId));
+        assertFalse(VibePhysicalNicStunProber.isValidStunBindingSuccessResponse(wrongTxResp, 20, txId));
 
         // 3. Staggered 0 ms / 25 ms Happy-Eyeballs direct race & winning-route cache promotion
         VibeDirectRaceCoordinator racer = new VibeDirectRaceCoordinator(null);

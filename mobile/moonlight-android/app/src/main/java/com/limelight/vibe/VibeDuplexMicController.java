@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *         prior to {@code 3:1} decimation ({@code 48 kHz -> 16 kHz});</li>
  *     <li>Continuous {@code firHistory46} persistence across consecutive 480-sample 10 ms frames,
  *         resetting ONLY on session start/restart or after an explicit VAD silence gap;</li>
- *     <li>Explicit {@link #MIC_FLAG_CODEC_G711_VM} ({@code 0x10}) wire codec discriminator sent via
+ *     <li>Explicit {@link VibeProtocolConstants#MIC_FLAG_CODEC_G711_VM} ({@code 0x10}) wire codec discriminator sent via
  *         {@link VibeQuicNativeBridge#sendUplinkMicWithFlags} on {@code "VM"} 164 B G.711
  *         mu-law envelopes (and {@code 0} on real Opus bitstreams).</li>
  * </ul>
@@ -57,12 +57,6 @@ public final class VibeDuplexMicController {
     public static final int FIR_TAP_COUNT = FIR_TAPS;
     public static final int FIR_HISTORY_LEN = FIR_TAPS - 1; // 46 history samples
     private static final int FIR_CENTER_INDEX = FIR_HISTORY_LEN / 2; // 23
-
-    public static final int MIC_FLAG_CLIENT_HW_AEC_ACTIVE = VibeProtocolConstants.MIC_FLAG_CLIENT_HW_AEC_ACTIVE;
-    public static final int MIC_FLAG_VAD_SPEECH = VibeProtocolConstants.MIC_FLAG_VAD_SPEECH;
-    public static final int MIC_FLAG_OPUS_INBAND_FEC = VibeProtocolConstants.MIC_FLAG_OPUS_INBAND_FEC;
-    public static final int MIC_FLAG_STEREO = VibeProtocolConstants.MIC_FLAG_STEREO;
-    public static final int MIC_FLAG_CODEC_G711_VM = VibeProtocolConstants.MIC_FLAG_CODEC_G711_VM;
 
     // 47-tap Type-I symmetric Blackman-Harris windowed-sinc Q15 low-pass FIR (fc = 6025 Hz @ 48 kHz):
     // exact unity DC gain sum(FIR_Q15_TAPS) == 32768 (0.000 dB), < 0.21 dB ripple across 0..4.5 kHz,
@@ -228,19 +222,19 @@ public final class VibeDuplexMicController {
     ) {
         int flags = 0;
         if (clientHwAecActive) {
-            flags |= MIC_FLAG_CLIENT_HW_AEC_ACTIVE;
+            flags |= VibeProtocolConstants.MIC_FLAG_CLIENT_HW_AEC_ACTIVE;
         }
         if (vadSpeech) {
-            flags |= MIC_FLAG_VAD_SPEECH;
+            flags |= VibeProtocolConstants.MIC_FLAG_VAD_SPEECH;
         }
         if (opusInbandFec && !g711VmEnvelope) {
-            flags |= MIC_FLAG_OPUS_INBAND_FEC;
+            flags |= VibeProtocolConstants.MIC_FLAG_OPUS_INBAND_FEC;
         }
         if (stereo) {
-            flags |= MIC_FLAG_STEREO;
+            flags |= VibeProtocolConstants.MIC_FLAG_STEREO;
         }
         if (g711VmEnvelope) {
-            flags |= MIC_FLAG_CODEC_G711_VM;
+            flags |= VibeProtocolConstants.MIC_FLAG_CODEC_G711_VM;
         }
         return flags;
     }
@@ -319,14 +313,14 @@ public final class VibeDuplexMicController {
 
     /**
      * Dispatches a 164-byte {@code "VM"} G.711 mu-law speech envelope with explicit
-     * {@link #MIC_FLAG_CODEC_G711_VM} ({@code 0x10}) set.
+     * {@link VibeProtocolConstants#MIC_FLAG_CODEC_G711_VM} ({@code 0x10}) set.
      */
     public int sendAssembledG711VmFrame(@NonNull byte[] encoded164) {
         return dispatchUplinkPayload(encoded164, true, false, false, true);
     }
 
     /**
-     * Dispatches a real Opus microphone bitstream with {@link #MIC_FLAG_CODEC_G711_VM} cleared
+     * Dispatches a real Opus microphone bitstream with {@link VibeProtocolConstants#MIC_FLAG_CODEC_G711_VM} cleared
      * ({@code 0}), even if the Opus TOC/frame header happens to begin with {@code 0x56 0x4D}.
      */
     public int sendOpusUplinkFrame(

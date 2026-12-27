@@ -23,18 +23,6 @@ import androidx.annotation.Nullable;
  */
 public final class VibeLocalCursorOverlayView extends View {
 
-    public static final int CURSOR_KIND_ARROW = VibeProtocolConstants.CURSOR_KIND_ARROW;
-    public static final int CURSOR_KIND_IBEAM = VibeProtocolConstants.CURSOR_KIND_IBEAM;
-    public static final int CURSOR_KIND_HAND = VibeProtocolConstants.CURSOR_KIND_HAND;
-    public static final int CURSOR_KIND_CROSSHAIR = VibeProtocolConstants.CURSOR_KIND_CROSSHAIR;
-    public static final int CURSOR_KIND_RESIZE_EW = VibeProtocolConstants.CURSOR_KIND_RESIZE_EW;
-    public static final int CURSOR_KIND_RESIZE_NS = VibeProtocolConstants.CURSOR_KIND_RESIZE_NS;
-    public static final int CURSOR_KIND_RESIZE_NWSE = VibeProtocolConstants.CURSOR_KIND_RESIZE_NWSE;
-    public static final int CURSOR_KIND_RESIZE_NESW = VibeProtocolConstants.CURSOR_KIND_RESIZE_NESW;
-    public static final int CURSOR_KIND_WAIT = VibeProtocolConstants.CURSOR_KIND_WAIT;
-    public static final int CURSOR_KIND_HIDDEN = VibeProtocolConstants.CURSOR_KIND_HIDDEN;
-    public static final int CURSOR_KIND_CUSTOM_RGBA = VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA;
-
     public static final int MAX_CURSOR_CACHE_BYTES = 4 * 1024 * 1024; // 4 MiB exact RGBA ceiling
 
     // A single transparent view can hold the largest wire shape at 1:1.
@@ -63,7 +51,7 @@ public final class VibeLocalCursorOverlayView extends View {
     }
 
     private static final class TrackCursorState {
-        int cursorKind = CURSOR_KIND_ARROW;
+        int cursorKind = VibeProtocolConstants.CURSOR_KIND_ARROW;
         float hotspotX = -1f;
         float hotspotY = -1f;
         int glyphExtent;
@@ -93,7 +81,7 @@ public final class VibeLocalCursorOverlayView extends View {
     private final int boxPx;
 
     private int activeTrackId = 0;
-    private int currentCursorKind = CURSOR_KIND_ARROW;
+    private int currentCursorKind = VibeProtocolConstants.CURSOR_KIND_ARROW;
     private float hotspotX = 0f;
     private float hotspotY = 0f;
     private float pointerX = -1f;
@@ -128,7 +116,7 @@ public final class VibeLocalCursorOverlayView extends View {
         setTranslationZ(density);
 
         glyph.resize(Math.min(boxPx, Math.max(20, Math.round(32f * density))));
-        setDefaultHotspotForKind(CURSOR_KIND_ARROW);
+        setDefaultHotspotForKind(VibeProtocolConstants.CURSOR_KIND_ARROW);
         TrackCursorState primary = getOrCreateTrackState(0);
         primary.hotspotX = this.hotspotX;
         primary.hotspotY = this.hotspotY;
@@ -140,13 +128,13 @@ public final class VibeLocalCursorOverlayView extends View {
      * directly onto the cross-repo SSOT {@code CURSOR_KIND_*} ({@code 1..11}) domain.
      */
     public static int normalizeWireCursorKind(int standardKind, boolean visible) {
-        if (!visible || standardKind == CURSOR_KIND_HIDDEN) {
-            return CURSOR_KIND_HIDDEN;
+        if (!visible || standardKind == VibeProtocolConstants.CURSOR_KIND_HIDDEN) {
+            return VibeProtocolConstants.CURSOR_KIND_HIDDEN;
         }
-        if (standardKind >= CURSOR_KIND_ARROW && standardKind <= CURSOR_KIND_CUSTOM_RGBA) {
+        if (standardKind >= VibeProtocolConstants.CURSOR_KIND_ARROW && standardKind <= VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA) {
             return standardKind;
         }
-        return CURSOR_KIND_ARROW;
+        return VibeProtocolConstants.CURSOR_KIND_ARROW;
     }
 
     public static int computeRawRgbaByteCount(int width, int height) {
@@ -190,7 +178,7 @@ public final class VibeLocalCursorOverlayView extends View {
         TrackCursorState state = perTrackStates.get(normalizedTrackId);
         if (state == null) {
             state = new TrackCursorState();
-            float[] defaults = resolveDefaultHotspot(CURSOR_KIND_ARROW);
+            float[] defaults = resolveDefaultHotspot(VibeProtocolConstants.CURSOR_KIND_ARROW);
             state.hotspotX = defaults[0];
             state.hotspotY = defaults[1];
             perTrackStates.put(normalizedTrackId, state);
@@ -236,7 +224,7 @@ public final class VibeLocalCursorOverlayView extends View {
         scaledSourceBitmap = null;
         scaledTargetW = scaledTargetH = 0;
         glyphExtent = 0;
-        currentCursorKind = CURSOR_KIND_ARROW;
+        currentCursorKind = VibeProtocolConstants.CURSOR_KIND_ARROW;
         setDefaultHotspotForKind(currentCursorKind);
         applyScale();
         syncVisibility();
@@ -266,7 +254,7 @@ public final class VibeLocalCursorOverlayView extends View {
 
     private void applyScale() {
         float scale = 1f;
-        if (currentCursorKind == CURSOR_KIND_CUSTOM_RGBA && activeCustomBitmap != null && !activeCustomBitmap.isRecycled()) {
+        if (currentCursorKind == VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA && activeCustomBitmap != null && !activeCustomBitmap.isRecycled()) {
             int bw = activeCustomBitmap.getWidth(), bh = activeCustomBitmap.getHeight();
             int physW = Math.max(1, Math.round(bw * videoScale));
             int physH = Math.max(1, Math.round(bh * videoScale));
@@ -315,8 +303,8 @@ public final class VibeLocalCursorOverlayView extends View {
         }
         // Keep a corner-anchored virtual arrow visible at the far edges.
         // A text caret or a centred resize cursor retains its orientation.
-        boolean corner = virtualPosition && (currentCursorKind == CURSOR_KIND_ARROW ||
-                (currentCursorKind == CURSOR_KIND_CUSTOM_RGBA && hotspotX <= 1 && hotspotY <= 1));
+        boolean corner = virtualPosition && (currentCursorKind == VibeProtocolConstants.CURSOR_KIND_ARROW ||
+                (currentCursorKind == VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA && hotspotX <= 1 && hotspotY <= 1));
         float sx = corner && pointerX + 14 * density > virtualRight ? -scale : scale;
         float sy = corner && pointerY + 22 * density > virtualBottom ? -scale : scale;
         if (getScaleX() != sx) setScaleX(sx);
@@ -403,29 +391,29 @@ public final class VibeLocalCursorOverlayView extends View {
             return;
         }
         int kind = normalizeWireCursorKind(standardKind, visible);
-        if (kind == CURSOR_KIND_HIDDEN) {
-            applyServerCursorShape(trackId, CURSOR_KIND_HIDDEN, 0f, 0f, 0L, null);
+        if (kind == VibeProtocolConstants.CURSOR_KIND_HIDDEN) {
+            applyServerCursorShape(trackId, VibeProtocolConstants.CURSOR_KIND_HIDDEN, 0f, 0f, 0L, null);
             return;
         }
-        if (kind == CURSOR_KIND_CUSTOM_RGBA) {
+        if (kind == VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA) {
             CachedCursor hit = shapeHash == 0 ? null : shapeLruCache.get(shapeHash);
             boolean reusable = hit != null && hit.width == width && hit.height == height && !hit.bitmap.isRecycled();
             Bitmap decoded = (!reusable && pixelsRgba != null && pixelsRgba.length > 0)
                     ? decodeRgbaBytesToBitmap(width, height, pixelsRgba)
                     : null;
             applyServerCursorShape(
-                    trackId, CURSOR_KIND_CUSTOM_RGBA, Math.max(0, hotspotX), Math.max(0, hotspotY), shapeHash, decoded);
+                    trackId, VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA, Math.max(0, hotspotX), Math.max(0, hotspotY), shapeHash, decoded);
             return;
         }
         if ((ResizeCursor.supports(kind) || PointerGlyph.supports(kind)) &&
                 width > 0 && height > 0 && Math.max(width, height) <= CURSOR_BOX_PX) {
             // Keep the click point fixed when a DPI/zoom change rebuilds the path.
-            float anchorX = kind == CURSOR_KIND_ARROW ? 2f : boxPx / 2f;
-            float anchorY = kind == CURSOR_KIND_HAND ? boxPx / 8f : anchorX;
+            float anchorX = kind == VibeProtocolConstants.CURSOR_KIND_ARROW ? 2f : boxPx / 2f;
+            float anchorY = kind == VibeProtocolConstants.CURSOR_KIND_HAND ? boxPx / 8f : anchorX;
             applyServerCursorShape(trackId, kind, anchorX, anchorY, shapeHash, null, Math.max(width, height));
             return;
         }
-        boolean hasExplicitHotspot = (kind != CURSOR_KIND_ARROW && width > 0 && height > 0 && hotspotX >= 0 && hotspotY >= 0)
+        boolean hasExplicitHotspot = (kind != VibeProtocolConstants.CURSOR_KIND_ARROW && width > 0 && height > 0 && hotspotX >= 0 && hotspotY >= 0)
                 || hotspotX > 0 || hotspotY > 0;
         applyServerCursorShape(
                 trackId,
@@ -469,31 +457,31 @@ public final class VibeLocalCursorOverlayView extends View {
             if (entry.rawRgbaByteCount <= MAX_CURSOR_CACHE_BYTES) {
                 shapeLruCache.put(shapeHash, entry);
             }
-            trackState.cursorKind = CURSOR_KIND_CUSTOM_RGBA;
+            trackState.cursorKind = VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA;
             trackState.customShapeHash = shapeHash;
             trackState.activeCustomBitmap = customBitmap;
             trackState.hotspotX = hotX;
             trackState.hotspotY = hotY;
-        } else if (cursorKind == CURSOR_KIND_CUSTOM_RGBA) {
+        } else if (cursorKind == VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA) {
             CachedCursor cached = shapeLruCache.get(shapeHash);
             if (cached != null) {
-                trackState.cursorKind = CURSOR_KIND_CUSTOM_RGBA;
+                trackState.cursorKind = VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA;
                 trackState.customShapeHash = shapeHash;
                 trackState.activeCustomBitmap = cached.bitmap;
                 trackState.hotspotX = hotX;
                 trackState.hotspotY = hotY;
             } else {
-                trackState.cursorKind = CURSOR_KIND_ARROW;
+                trackState.cursorKind = VibeProtocolConstants.CURSOR_KIND_ARROW;
                 trackState.customShapeHash = 0L;
                 trackState.activeCustomBitmap = null;
-                float[] defaults = resolveDefaultHotspot(CURSOR_KIND_ARROW);
+                float[] defaults = resolveDefaultHotspot(VibeProtocolConstants.CURSOR_KIND_ARROW);
                 trackState.hotspotX = defaults[0];
                 trackState.hotspotY = defaults[1];
             }
         } else {
-            int safeKind = (cursorKind >= CURSOR_KIND_ARROW && cursorKind <= CURSOR_KIND_HIDDEN)
+            int safeKind = (cursorKind >= VibeProtocolConstants.CURSOR_KIND_ARROW && cursorKind <= VibeProtocolConstants.CURSOR_KIND_HIDDEN)
                     ? cursorKind
-                    : CURSOR_KIND_ARROW;
+                    : VibeProtocolConstants.CURSOR_KIND_ARROW;
             trackState.cursorKind = safeKind;
             trackState.customShapeHash = 0L;
             trackState.activeCustomBitmap = null;
@@ -514,7 +502,7 @@ public final class VibeLocalCursorOverlayView extends View {
 
     private void applyTrackStateToActiveRender(@NonNull TrackCursorState trackState) {
         glyphExtent = trackState.glyphExtent;
-        if (trackState.cursorKind == CURSOR_KIND_CUSTOM_RGBA) {
+        if (trackState.cursorKind == VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA) {
             CachedCursor cached = trackState.customShapeHash != 0L
                     ? shapeLruCache.get(trackState.customShapeHash)
                     : null;
@@ -522,14 +510,14 @@ public final class VibeLocalCursorOverlayView extends View {
             if (bmp != null && !bmp.isRecycled()) {
                 this.activeCustomBitmap = bmp;
                 this.activeCustomShapeHash = trackState.customShapeHash;
-                this.currentCursorKind = CURSOR_KIND_CUSTOM_RGBA;
+                this.currentCursorKind = VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA;
                 this.rawHotspotX = trackState.hotspotX;
                 this.rawHotspotY = trackState.hotspotY;
             } else {
                 this.activeCustomBitmap = null;
                 this.activeCustomShapeHash = 0L;
-                this.currentCursorKind = CURSOR_KIND_ARROW;
-                setDefaultHotspotForKind(CURSOR_KIND_ARROW);
+                this.currentCursorKind = VibeProtocolConstants.CURSOR_KIND_ARROW;
+                setDefaultHotspotForKind(VibeProtocolConstants.CURSOR_KIND_ARROW);
             }
         } else {
             this.activeCustomBitmap = null;
@@ -552,17 +540,17 @@ public final class VibeLocalCursorOverlayView extends View {
     private float[] resolveDefaultHotspot(int cursorKind) {
         float s = density;
         switch (cursorKind) {
-            case CURSOR_KIND_IBEAM:
-            case CURSOR_KIND_CROSSHAIR:
-            case CURSOR_KIND_RESIZE_EW:
-            case CURSOR_KIND_RESIZE_NS:
-            case CURSOR_KIND_RESIZE_NWSE:
-            case CURSOR_KIND_RESIZE_NESW:
-            case CURSOR_KIND_WAIT:
+            case VibeProtocolConstants.CURSOR_KIND_IBEAM:
+            case VibeProtocolConstants.CURSOR_KIND_CROSSHAIR:
+            case VibeProtocolConstants.CURSOR_KIND_RESIZE_EW:
+            case VibeProtocolConstants.CURSOR_KIND_RESIZE_NS:
+            case VibeProtocolConstants.CURSOR_KIND_RESIZE_NWSE:
+            case VibeProtocolConstants.CURSOR_KIND_RESIZE_NESW:
+            case VibeProtocolConstants.CURSOR_KIND_WAIT:
                 return new float[]{12f * s, 12f * s};
-            case CURSOR_KIND_HAND:
+            case VibeProtocolConstants.CURSOR_KIND_HAND:
                 return new float[]{8f * s, 3f * s};
-            case CURSOR_KIND_ARROW:
+            case VibeProtocolConstants.CURSOR_KIND_ARROW:
             default:
                 return new float[]{2f * s, 2f * s};
         }
@@ -587,7 +575,7 @@ public final class VibeLocalCursorOverlayView extends View {
     }
 
     private void syncVisibility() {
-        boolean shouldShow = userEnabled && !suppressed && currentCursorKind != CURSOR_KIND_HIDDEN && pointerX >= 0f && pointerY >= 0f;
+        boolean shouldShow = userEnabled && !suppressed && currentCursorKind != VibeProtocolConstants.CURSOR_KIND_HIDDEN && pointerX >= 0f && pointerY >= 0f;
         int target = shouldShow ? VISIBLE : GONE;
         if (getVisibility() != target) {
             setVisibility(target);
@@ -597,10 +585,10 @@ public final class VibeLocalCursorOverlayView extends View {
 
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
-        if (!userEnabled || currentCursorKind == CURSOR_KIND_HIDDEN) {
+        if (!userEnabled || currentCursorKind == VibeProtocolConstants.CURSOR_KIND_HIDDEN) {
             return;
         }
-        if (currentCursorKind == CURSOR_KIND_CUSTOM_RGBA && activeCustomBitmap != null && !activeCustomBitmap.isRecycled()) {
+        if (currentCursorKind == VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA && activeCustomBitmap != null && !activeCustomBitmap.isRecycled()) {
             Bitmap toDraw = (scaledCustomBitmap != null && !scaledCustomBitmap.isRecycled())
                     ? scaledCustomBitmap : activeCustomBitmap;
             canvas.drawBitmap(toDraw, null, bitmapBounds, bitmapPaint);

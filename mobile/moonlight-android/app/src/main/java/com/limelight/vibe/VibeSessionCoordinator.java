@@ -24,7 +24,6 @@ import java.util.function.Consumer;
 /** Owns a pinned VSP session. Only standalone sessions drive the decoder. */
 public final class VibeSessionCoordinator {
     public static final int REQ_RECORD_AUDIO_PERMISSION = 4799;
-    public static final int DEFAULT_RELAY_MAX_BITRATE_KBPS = VibeProtocolConstants.DEFAULT_RELAY_MAX_BITRATE_KBPS;
     public static final int SIDECAR_ATTACH_APP_ID = 0;
 
     public enum SessionAttachMode { NONE, VSP_PRIMARY_STANDALONE, NV_PRIMARY_SIDECAR_ENHANCEMENT }
@@ -600,7 +599,7 @@ public final class VibeSessionCoordinator {
     public int setSingleSessionRelayAllowed(boolean allowRelay, int maxRelayBitrateKbps, boolean anyDirectOrEasyTierP2pAlive) {
         boolean permitted = VibeNetworkPolicy.isRelayPathPermitted(anyDirectOrEasyTierP2pAlive,
                 allowRelay, VibeProtocolConstants.ROUTE_COST_RELAY_MIN) && VibeDirectPathBootstrapper.relayEligible(activity);
-        int cap = maxRelayBitrateKbps > 0 ? maxRelayBitrateKbps : DEFAULT_RELAY_MAX_BITRATE_KBPS;
+        int cap = maxRelayBitrateKbps > 0 ? maxRelayBitrateKbps : VibeProtocolConstants.DEFAULT_RELAY_MAX_BITRATE_KBPS;
         long handle = activeVspClientHandle;
         int accepted = (handle > 0L && VibeQuicNativeBridge.isNativeLoaded())
                 ? VibeQuicNativeBridge.nativeSetRelayPolicy(handle, permitted, cap) : (permitted ? cap : 0);

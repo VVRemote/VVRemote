@@ -153,7 +153,7 @@ public class NetworkHandoverEpochMigrationTest {
         assertEquals(80L, VibeProtocolConstants.DEFAULT_HANDOVER_DEBOUNCE_MS);
         assertEquals(376, VibeProtocolConstants.WEAK_NET_MIGRATION_PROBE_BYTES);
         assertEquals(32, VibeProtocolConstants.STANDALONE_TIMING_PROBE_BYTES);
-        assertEquals(32, VibeObservabilityController.STANDALONE_PROBE_DATAGRAM_BYTES);
+        assertEquals(32, VibeProtocolConstants.STANDALONE_TIMING_PROBE_BYTES);
         assertEquals(32, VibeProtocolConstants.MAX_UNCONFIRMED_EPOCH_ADVANCE);
 
         assertEquals(0L, VibeNetworkPolicy.canonicalizeRawNetworkHandle(0L));

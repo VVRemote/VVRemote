@@ -147,7 +147,7 @@ public class Round11ZeroDefectGateTest {
     public void testAll70VspNamedWireAndFfiConstantsMatchRustAndVibepollo() {
         // Error sentinels (4)
         assertEquals(-22, VibeProtocolConstants.VIBE_ERR_EINVAL);
-        assertEquals(-22, VibeQuicNativeBridge.VIBE_ERR_EINVAL);
+        assertEquals(-22, VibeProtocolConstants.VIBE_ERR_EINVAL);
         assertEquals(-28, VibeProtocolConstants.VIBE_ERR_ENOSPC);
         assertEquals(-403L, VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED);
         assertEquals(-409L, VibeProtocolConstants.CONNECT_ERR_SELF_LOOPBACK);
@@ -184,9 +184,9 @@ public class Round11ZeroDefectGateTest {
         // Pointer & key-edge masks (3 + 7 = 10)
         assertEquals(0x00, VibeProtocolConstants.POINTER_MODE_CUMULATIVE_REL);
         assertEquals(0x01, VibeProtocolConstants.POINTER_MODE_ABSOLUTE);
-        assertEquals(0x01, VibeQuicNativeBridge.POINTER_MODE_ABSOLUTE);
+        assertEquals(0x01, VibeProtocolConstants.POINTER_MODE_ABSOLUTE);
         assertEquals(0x02, VibeProtocolConstants.POINTER_HAS_WHEEL_RX_RY);
-        assertEquals(0x02, VibeQuicNativeBridge.POINTER_HAS_WHEEL_RX_RY);
+        assertEquals(0x02, VibeProtocolConstants.POINTER_HAS_WHEEL_RX_RY);
         assertEquals(0x00FF, VibeProtocolConstants.KEY_EDGE_VK_MASK);
         assertEquals(0x0100, VibeProtocolConstants.KEY_EDGE_EXTENDED_E0);
         assertEquals(0x0200, VibeProtocolConstants.KEY_EDGE_PAUSE_E1);

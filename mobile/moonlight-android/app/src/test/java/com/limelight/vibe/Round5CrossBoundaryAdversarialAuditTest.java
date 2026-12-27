@@ -236,8 +236,8 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         v4Pkt.putShort((short) 4);
         v4Pkt.putInt(fp4);
 
-        assertTrue(VibeDirectRaceCoordinator.isValidStunBindingSuccessResponse(v4Bytes, 40, txId));
-        InetSocketAddress mappedV4 = VibeDirectRaceCoordinator.decodeStunMappedEndpoint(v4Bytes, 40, txId);
+        assertTrue(VibePhysicalNicStunProber.isValidStunBindingSuccessResponse(v4Bytes, 40, txId));
+        InetSocketAddress mappedV4 = VibePhysicalNicStunProber.decodeStunMappedEndpoint(v4Bytes, 40, txId);
         assertNotNull(mappedV4);
         assertEquals("192.168.31.88", mappedV4.getAddress().getHostAddress());
         assertEquals(47999, mappedV4.getPort());
@@ -245,8 +245,8 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         // Flip 1 bit in FINGERPRINT -> must reject!
         byte[] corruptedFp = Arrays.copyOf(v4Bytes, 40);
         corruptedFp[39] ^= 0x01;
-        assertFalse(VibeDirectRaceCoordinator.isValidStunBindingSuccessResponse(corruptedFp, 40, txId));
-        assertNull(VibeDirectRaceCoordinator.decodeStunMappedEndpoint(corruptedFp, 40, txId));
+        assertFalse(VibePhysicalNicStunProber.isValidStunBindingSuccessResponse(corruptedFp, 40, txId));
+        assertNull(VibePhysicalNicStunProber.decodeStunMappedEndpoint(corruptedFp, 40, txId));
 
         // 2. Build stun_mux.rs-exact IPv6 XOR-MAPPED-ADDRESS (24 B TLV) + FINGERPRINT (8 B TLV) -> msg_len = 32
         byte[] rawV6 = InetAddress.getByName("240e:3b0:1234::88").getAddress();
@@ -274,7 +274,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         v6Pkt.putShort((short) 4);
         v6Pkt.putInt(((int) crc6.getValue()) ^ VibeProtocolConstants.STUN_FINGERPRINT_XOR);
 
-        InetSocketAddress mappedV6 = VibeDirectRaceCoordinator.decodeStunMappedEndpoint(v6Bytes, 52, txId);
+        InetSocketAddress mappedV6 = VibePhysicalNicStunProber.decodeStunMappedEndpoint(v6Bytes, 52, txId);
         assertNotNull(mappedV6);
         assertEquals(InetAddress.getByName("240e:3b0:1234::88"), mappedV6.getAddress());
         assertEquals(47999, mappedV6.getPort());
