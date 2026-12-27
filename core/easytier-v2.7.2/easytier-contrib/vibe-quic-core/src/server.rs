@@ -152,7 +152,7 @@ pub(crate) struct ServerClient {
     pub performance_plan: AtomicU64,
     pub experiments: crate::experiment_control::HostExperiments,
     pub scale_requests: crate::display_scale::ScaleRequests,
-    pub(crate) clipboard_events: tokio::sync::broadcast::Sender<ClipboardMessage>,
+    pub(crate) clipboard_events: tokio::sync::broadcast::Sender<Arc<crate::clipboard_sync::ClipboardPayload>>,
     pub curtain_enabled: AtomicBool,
     pub media_sequence: crate::packetizer::MediaSequence,
     pub input_timing: Arc<crate::input_timing::InputHistory>,

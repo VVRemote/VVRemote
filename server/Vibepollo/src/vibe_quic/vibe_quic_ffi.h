@@ -628,7 +628,21 @@ extern "C" {
   int vibe_server_pop_clipboard_utf8(uint64_t server_handle, char **out_utf8);
   using VibeClipboardRead = std::ptrdiff_t (*)(uint8_t *, std::size_t, int32_t);
   using VibeClipboardWrite = int32_t (*)(const uint8_t *, std::size_t);
+  struct VibeClipboardPayload {
+    char *mime_type;
+    uint8_t *data;
+    std::size_t len;
+  };
+  using VibeClipboardPayloadRead = std::ptrdiff_t (*)(
+    char *mime_buf, std::size_t mime_cap, uint8_t *data_buf, std::size_t data_cap, int32_t automatic
+  );
+  using VibeClipboardPayloadWrite = int32_t (*)(
+    const char *mime_type, const uint8_t *data, std::size_t len
+  );
   int32_t vibe_server_bind_clipboard_io(uint64_t server_handle, VibeClipboardRead read, VibeClipboardWrite write);
+  int32_t vibe_server_bind_clipboard_payload_io(
+    uint64_t server_handle, VibeClipboardPayloadRead read, VibeClipboardPayloadWrite write
+  );
   int32_t vibe_server_clipboard_changed(uint64_t server_handle);
   int vibe_server_push_clipboard_utf8(uint64_t server_handle, const char *utf8_text);
   std::ptrdiff_t vibe_server_pop_file_chunk(
@@ -667,9 +681,16 @@ extern "C" {
   );
   int vibe_client_pop_clipboard_utf8(uint64_t client_handle, char **out_utf8);
   int vibe_client_send_clipboard_utf8(uint64_t client_handle, const char *utf8_text);
+  int vibe_client_send_clipboard_payload(
+    uint64_t client_handle, const char *mime_type, const uint8_t *data, std::size_t len
+  );
   int32_t vibe_client_clipboard_subscribe(uint64_t client_handle, int32_t enable);
   // wait=0 is a one-time read. wait=1 blocks for an event until unsubscribed.
   char *vibe_client_receive_clipboard(uint64_t client_handle, int32_t wait);
+  int32_t vibe_client_receive_clipboard_payload(
+    uint64_t client_handle, int32_t wait, VibeClipboardPayload *out_payload
+  );
+  void vibe_free_clipboard_payload(VibeClipboardPayload *payload);
   int vibe_client_send_gamepad_state(
     uint64_t client_handle, uint8_t controller_id, uint32_t seq, uint32_t button_flags,
     uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, int16_t rx, int16_t ry
