@@ -213,3 +213,71 @@ async fn binding_waiter_requires_response_from_the_expected_server() {
     let _=try_handle_inbound_stun_packet(&data[..n],endpoint,&limiter,&filter,&mut reply);
     assert_eq!(rx.try_recv().unwrap(),mapped);
 }
+
+#[test]
+fn connect_error_kind_classifies_direct_only_timeout_and_resets_on_take() {
+    use crate::ffi_abr::{
+        CONNECT_ERR_KIND_DIRECT_ONLY_FAILED, CONNECT_ERR_KIND_NONE, CONNECT_ERR_KIND_OTHER,
+        CONNECT_ERR_KIND_PRIVACY_UNAVAILABLE, CONNECT_ERR_KIND_REFUSED_OR_UNREACHABLE,
+        CONNECT_ERR_KIND_SECURITY_REJECTED, CONNECT_ERR_KIND_SELF_LOOPBACK,
+        CONNECT_ERR_KIND_TIMEOUT, classify_connect_error_kind, set_last_connect_error_kind,
+        vibe_take_last_connect_error_kind,
+    };
+    assert_eq!(classify_connect_error_kind(""), CONNECT_ERR_KIND_NONE);
+    assert_eq!(
+        classify_connect_error_kind("P2P direct connection unavailable"),
+        CONNECT_ERR_KIND_DIRECT_ONLY_FAILED
+    );
+    assert_eq!(
+        classify_connect_error_kind("QUIC handshake timed out after 5s"),
+        CONNECT_ERR_KIND_TIMEOUT
+    );
+    assert_eq!(
+        classify_connect_error_kind("UDP socket network unreachable"),
+        CONNECT_ERR_KIND_REFUSED_OR_UNREACHABLE
+    );
+    assert_eq!(
+        classify_connect_error_kind("mTLS certificate Ed25519 mismatch"),
+        CONNECT_ERR_KIND_SECURITY_REJECTED
+    );
+    assert_eq!(
+        classify_connect_error_kind("self-loopback rejected (-409)"),
+        CONNECT_ERR_KIND_SELF_LOOPBACK
+    );
+    assert_eq!(
+        classify_connect_error_kind(crate::protocol::PRIVACY_UNAVAILABLE),
+        CONNECT_ERR_KIND_PRIVACY_UNAVAILABLE
+    );
+    assert_eq!(
+        classify_connect_error_kind("unexpected bootstrap failure"),
+        CONNECT_ERR_KIND_OTHER
+    );
+
+    set_last_connect_error_kind(CONNECT_ERR_KIND_DIRECT_ONLY_FAILED);
+    // SAFETY: FFI helper accesses only thread-local Cell<i32>.
+    let first = unsafe { vibe_take_last_connect_error_kind() };
+    let second = unsafe { vibe_take_last_connect_error_kind() };
+    assert_eq!(first, CONNECT_ERR_KIND_DIRECT_ONLY_FAILED);
+    assert_eq!(second, CONNECT_ERR_KIND_NONE);
+}
+
+#[test]
+fn p2p_startup_failed_and_udp_blocked_serialize_cleanly() {
+    let failed = crate::peer_rendezvous::Startup {
+        outcome: crate::peer_rendezvous::telemetry::FAILED,
+        race_us: 1_450_000,
+        prepare_us: None,
+        stun_us: Some(400_000),
+        mapped_rpc_us: None,
+        remote_candidates: Some(0),
+        mapping_source: Some(0),
+        handshake_us: None,
+        warmed: false,
+        network_retry: false,
+    };
+    let val = serde_json::to_value(failed).unwrap();
+    assert_eq!(val["outcome"], 5);
+    assert_eq!(val["mapping_source"], 0);
+    assert_eq!(val["stun_us"], 400_000);
+    assert!(val["handshake_us"].is_null());
+}

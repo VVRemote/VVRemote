@@ -36,6 +36,8 @@ extern "C" {
   __attribute__((weak)) int vibe_server_pop_privacy_curtain_event(uint64_t, uint8_t *);
   __attribute__((weak)) int vibe_server_active_client_ed25519_hex(uint64_t, char *, uint8_t *);
   __attribute__((weak)) int vibe_server_start_gateway_port_mapper(uint16_t, uint32_t);
+  __attribute__((weak)) int vibe_server_stop_gateway_port_mapper();
+  __attribute__((weak)) int vibe_server_set_manual_wan_endpoint(const char *, uint16_t, uint16_t);
   __attribute__((weak)) int vibe_server_query_mapped_wan_endpoint(char *, std::size_t);
   __attribute__((weak)) int vibe_probe_direct_stun_endpoint(const char *, int, uint32_t, char *, std::size_t);
   __attribute__((weak)) int vibe_server_push_cursor_shape(
@@ -157,6 +159,8 @@ namespace vibe::quic {
       using FnPopPrivacyCurtain = int (*)(uint64_t, uint8_t *);
       using FnActiveClientEd25519 = int (*)(uint64_t, char *, uint8_t *);
       using FnStartGatewayPortMapper = int (*)(uint16_t, uint32_t);
+      using FnStopGatewayPortMapper = int (*)();
+      using FnSetManualWanEndpoint = int (*)(const char *, uint16_t, uint16_t);
       using FnQueryMappedWanEndpoint = int (*)(char *, std::size_t);
       using FnProbeDirectStunEndpoint = int (*)(const char *, int, uint32_t, char *, std::size_t);
       using FnPushCursor = int (*)(
@@ -171,6 +175,8 @@ namespace vibe::quic {
       FnPopPrivacyCurtain pop_privacy_curtain = nullptr;
       FnActiveClientEd25519 active_client_ed25519_hex = nullptr;
       FnStartGatewayPortMapper start_gateway_port_mapper = nullptr;
+      FnStopGatewayPortMapper stop_gateway_port_mapper = nullptr;
+      FnSetManualWanEndpoint set_manual_wan_endpoint = nullptr;
       FnQueryMappedWanEndpoint query_mapped_wan_endpoint = nullptr;
       FnProbeDirectStunEndpoint probe_direct_stun_endpoint = nullptr;
       FnPushCursor push_cursor_shape = nullptr;
@@ -200,6 +206,12 @@ namespace vibe::quic {
           out.start_gateway_port_mapper = resolve_dynamic_ffi_symbol<FnStartGatewayPortMapper>(
             "vibe_server_start_gateway_port_mapper", &vibe_server_start_gateway_port_mapper
           );
+          out.stop_gateway_port_mapper = resolve_dynamic_ffi_symbol<FnStopGatewayPortMapper>(
+            "vibe_server_stop_gateway_port_mapper", &vibe_server_stop_gateway_port_mapper
+          );
+          out.set_manual_wan_endpoint = resolve_dynamic_ffi_symbol<FnSetManualWanEndpoint>(
+            "vibe_server_set_manual_wan_endpoint", &vibe_server_set_manual_wan_endpoint
+          );
           out.query_mapped_wan_endpoint = resolve_dynamic_ffi_symbol<FnQueryMappedWanEndpoint>(
             "vibe_server_query_mapped_wan_endpoint", &vibe_server_query_mapped_wan_endpoint
           );
@@ -225,6 +237,10 @@ namespace vibe::quic {
             resolve_dynamic_ffi_symbol<FnActiveClientEd25519>("vibe_server_active_client_ed25519_hex");
           out.start_gateway_port_mapper =
             resolve_dynamic_ffi_symbol<FnStartGatewayPortMapper>("vibe_server_start_gateway_port_mapper");
+          out.stop_gateway_port_mapper =
+            resolve_dynamic_ffi_symbol<FnStopGatewayPortMapper>("vibe_server_stop_gateway_port_mapper");
+          out.set_manual_wan_endpoint =
+            resolve_dynamic_ffi_symbol<FnSetManualWanEndpoint>("vibe_server_set_manual_wan_endpoint");
           out.query_mapped_wan_endpoint =
             resolve_dynamic_ffi_symbol<FnQueryMappedWanEndpoint>("vibe_server_query_mapped_wan_endpoint");
           out.probe_direct_stun_endpoint =

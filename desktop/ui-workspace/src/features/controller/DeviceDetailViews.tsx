@@ -1,17 +1,7 @@
 import { tr, useI18n } from '@/i18n';
 import { useEffect, useMemo, useState } from 'react';
-import {
-  Box,
-  Code2,
-  Film,
-  Gamepad2,
-  Monitor,
-  Play,
-  Plus,
-  Search,
-  Terminal,
-} from 'lucide-react';
-import { Button, Card, Input, ModalDialog } from '@/components/ui/Primitives';
+import { Box, Code2, Film, Gamepad2, Loader2, Monitor, Play, Plus, Search, Terminal } from 'lucide-react';
+import { Button, Card, Input, LiveNotice, ModalDialog } from '@/components/ui/Primitives';
 import { hasTauriInternals, invokeDesktopCommand, type RemoteAppTile } from '@/lib/tauriBridge';
 import { useActiveVisibility } from '@/store/useRuntimeSync';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
@@ -25,7 +15,7 @@ function readApps(deviceId: string, pin: string, endpoint: string) {
   const key = JSON.stringify([deviceId, pin, endpoint]);
   const pending = loading.get(key);
   if (pending) return pending;
-  const result = invokeDesktopCommand<AppCatalog>('refresh_device_apps', { deviceId, device_id: deviceId })
+  const result = invokeDesktopCommand<AppCatalog>('refresh_device_apps', { deviceId })
     .finally(() => loading.delete(key));
   loading.set(key, result);
   return result;
@@ -147,7 +137,7 @@ function mapTileToCard(
   return {
     appId: tile.app_id,
     title: tile.title,
-    subtitle: tr('applications.remoteApps'),
+    subtitle: tile.cmd?.trim() || tr('applications.remoteApps'),
     statusNote: isRunning ? tr('applications.running') : tr('applications.ready'),
     activeRunning: isRunning,
     kind,
@@ -187,6 +177,7 @@ export function DeviceAppListView() {
   const device = useWorkbenchStore(s => s.fleet.find(d => d.device_id === s.deviceSubView.deviceId));
   const customAppsByHost = useWorkbenchStore(s => s.customAppsByHost);
   const runningAppIds = useWorkbenchStore(s => s.runningAppIds);
+  const launchingSession = useWorkbenchStore(s => s.launchingSession);
   const { connectToRemoteDevice, addCustomRemoteApp, syncDeviceCatalog } = useWorkbenchStore.getState();
   const uiActive = useActiveVisibility();
   const deviceId = device?.device_id;
@@ -219,6 +210,8 @@ export function DeviceAppListView() {
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customDesc, setCustomDesc] = useState('');
+  const [customSubmitting, setCustomSubmitting] = useState(false);
+  const [customError, setCustomError] = useState<string | null>(null);
 
   const allApps = useMemo(() => {
     if (!device) return [];
@@ -273,7 +266,7 @@ export function DeviceAppListView() {
             className="pl-9"
           />
         </label>
-        <Button variant="secondary" size="md" onClick={() => setCustomModalOpen(true)}>
+        <Button variant="secondary" size="md" onClick={() => { setCustomError(null); setCustomModalOpen(true); }}>
           <Plus className="h-4 w-4" />{tr('applications.addCustom')}</Button>
       </div>
 
@@ -284,10 +277,15 @@ export function DeviceAppListView() {
         {allApps.map((app) => (
           <Card
             key={`${app.appId}-${app.title}`}
+            surfaceClass={
+              app.kind === 'desktop'
+                ? 'border-vd-primary/45 bg-vd-low text-vd-fg'
+                : 'border-vd-border bg-vd-low text-vd-fg'
+            }
             className={
               app.kind === 'desktop'
-                ? 'border-vd-primary/45 p-4 flex flex-col justify-between gap-4 hover:border-vd-primary transition-colors'
-                : 'p-4 flex flex-col justify-between gap-4 hover:border-vd-outline transition-colors'
+                ? 'p-4 flex flex-col justify-between gap-4 hover:border-vd-primary'
+                : 'p-4 flex flex-col justify-between gap-4 hover:border-vd-outline'
             }
           >
             <div className="flex items-start justify-between gap-3">
@@ -319,10 +317,17 @@ export function DeviceAppListView() {
                 variant={app.kind === 'desktop' ? 'primary' : 'secondary'}
                 aria-label={app.kind === 'desktop' ? undefined : tr('applications.launchNamed', app.title)}
                 size="sm"
+                disabled={Boolean(launchingSession)}
                 onClick={() => void connectToRemoteDevice(device, app.appId)}
               >
-                <Play className="h-3.5 w-3.5" />
-                {app.kind === 'desktop' ? tr('applications.enterDesktop') : tr('applications.launch')}
+                {launchingSession?.deviceId === device.device_id && launchingSession.appId === app.appId ? (
+                  <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tr('connection.connecting')}</>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5" />
+                    {app.kind === 'desktop' ? tr('applications.enterDesktop') : tr('applications.launch')}
+                  </>
+                )}
               </Button>
             </div>
           </Card>
@@ -332,26 +337,30 @@ export function DeviceAppListView() {
       <ModalDialog
         open={customModalOpen}
         title={tr('applications.addRemote')}
-        onClose={() => setCustomModalOpen(false)}
+        onClose={() => { setCustomError(null); setCustomModalOpen(false); }}
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setCustomModalOpen(false)}>{tr('stream.cancel')}</Button>
+            <Button variant="outline" size="sm" disabled={customSubmitting} onClick={() => { setCustomError(null); setCustomModalOpen(false); }}>{tr('stream.cancel')}</Button>
             <Button
               variant="primary"
               size="sm"
-              disabled={!customName.trim()}
-              onClick={() => {
-                void addCustomRemoteApp(
-                  device.device_id,
-                  device.endpoint,
-                  customName.trim(),
-                  customDesc.trim(),
-                );
-                setCustomName('');
-                setCustomDesc('');
-                setCustomModalOpen(false);
+              disabled={!customName.trim() || customSubmitting}
+              onClick={async () => {
+                if (!customName.trim() || customSubmitting) return;
+                setCustomError(null);
+                setCustomSubmitting(true);
+                try {
+                  await addCustomRemoteApp(device.device_id, device.ed25519_pubkey_hex, customName.trim(), customDesc.trim());
+                  setCustomName('');
+                  setCustomDesc('');
+                  setCustomModalOpen(false);
+                } catch {
+                  setCustomError(tr('stream.saveFailure', tr('errors.network')));
+                } finally {
+                  setCustomSubmitting(false);
+                }
               }}
-            >{tr('applications.add')}</Button>
+            >{customSubmitting ? tr('network.saving') : tr('applications.add')}</Button>
           </>
         }
       >
@@ -370,9 +379,11 @@ export function DeviceAppListView() {
             value={customDesc}
             onChange={(e) => setCustomDesc(e.target.value)}
             placeholder={cmdPlaceholder}
-            className="font-mono text-xs"
+            textSize="xs"
+            className="font-mono"
           />
         </label>
+        <LiveNotice isError>{customError ?? undefined}</LiveNotice>
       </ModalDialog>
     </div>
   );

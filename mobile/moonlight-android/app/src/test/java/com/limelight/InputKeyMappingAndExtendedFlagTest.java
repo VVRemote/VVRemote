@@ -29,6 +29,7 @@ import com.limelight.utils.KeyConfigHelper;
 import com.limelight.utils.KeyMapper;
 import com.limelight.utils.LinuxScancodeToVkTable;
 import com.limelight.utils.WindowsVkConstants;
+import com.limelight.vibe.VibeProtocolConstants;
 import com.limelight.vibe.VibeQuicNativeBridge;
 
 import org.junit.Before;
@@ -64,7 +65,7 @@ public class InputKeyMappingAndExtendedFlagTest {
     @Test
     public void testNumpadEnterPrintScreenSlashPauseBreakAndNumLockOffDotMappings() {
         assertEquals((byte) 0x02, MoonBridge.SS_KBE_FLAG_EXTENDED);
-        assertEquals(0x0100, VibeQuicNativeBridge.KEY_EDGE_EXTENDED_E0);
+        assertEquals(0x0100, VibeProtocolConstants.KEY_EDGE_EXTENDED_E0);
         assertEquals(0x010D, VibeQuicNativeBridge.packEdgeVkCode(WindowsVkConstants.VK_RETURN, true));
         assertEquals(0x000D, VibeQuicNativeBridge.packEdgeVkCode(WindowsVkConstants.VK_RETURN, false));
         assertEquals((short) 0x010D, KeyConfigHelper.parseVkKeyCode("VK_NUMPAD_ENTER"));
@@ -254,7 +255,7 @@ public class InputKeyMappingAndExtendedFlagTest {
                     1,
                     16,
                     -8,
-                    VibeQuicNativeBridge.POINTER_MODE_CUMULATIVE_REL,
+                    VibeProtocolConstants.POINTER_MODE_CUMULATIVE_REL,
                     120,
                     -120,
                     1,
@@ -268,7 +269,7 @@ public class InputKeyMappingAndExtendedFlagTest {
                     2,
                     32,
                     -16,
-                    VibeQuicNativeBridge.POINTER_MODE_CUMULATIVE_REL,
+                    VibeProtocolConstants.POINTER_MODE_CUMULATIVE_REL,
                     120,
                     0,
                     0,

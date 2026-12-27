@@ -96,18 +96,30 @@ namespace vibe::host_daemon::win_audio {
            low.find(L"vvremote") != std::wstring::npos;
   }
 
-  inline std::wstring read_endpoint_friendly_name(IMMDevice *dev) {
+  inline std::wstring endpoint_text(IMMDevice *dev, const PROPERTYKEY &property) {
     if (dev == nullptr) return {};
     ComPtr<IPropertyStore> props;
     if (FAILED(dev->OpenPropertyStore(STGM_READ, &props)) || !props) return {};
     PROPVARIANT pv {};
     PropVariantInit(&pv);
     std::wstring name;
-    if (SUCCEEDED(props->GetValue(kPkeyDeviceFriendlyName, &pv)) && pv.vt == VT_LPWSTR && pv.pwszVal != nullptr) {
+    if (SUCCEEDED(props->GetValue(property, &pv)) && pv.vt == VT_LPWSTR && pv.pwszVal != nullptr) {
       name = pv.pwszVal;
     }
     PropVariantClear(&pv);
     return name;
+  }
+
+  inline std::wstring read_endpoint_friendly_name(IMMDevice *dev) {
+    return endpoint_text(dev, kPkeyDeviceFriendlyName);
+  }
+
+  // A user-renamable endpoint label alone must never authorize voice output.
+  inline bool is_microphone_cable(IMMDevice *dev) {
+    constexpr PROPERTYKEY interface_name {
+      {0x026e516e, 0xb814, 0x414b, {0x83, 0xcd, 0x85, 0x6d, 0x6f, 0xef, 0x48, 0x22}}, 2
+    };
+    return to_lower_wide(endpoint_text(dev, interface_name)) == L"vb-audio virtual cable";
   }
 
   inline std::wstring read_endpoint_id(IMMDevice *dev) {
@@ -321,6 +333,7 @@ namespace vibe::host_daemon::win_audio {
       ComPtr<IMMDevice> dev;
       if (!preferred_id.empty()) (void) enumerator->GetDevice(preferred_id.c_str(), &dev);
       if (!dev && FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &dev))) return false;
+      if (!dev || is_microphone_cable(dev.Get())) return false;
       bound_endpoint_id = read_endpoint_id(dev.Get());
       if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void **>(client.GetAddressOf())))) {
         close();
@@ -409,7 +422,8 @@ namespace vibe::host_daemon::win_audio {
       std::size_t phys = 0U;
       for (UINT i = 0; i < count; ++i) {
         ComPtr<IMMDevice> dev;
-        if (SUCCEEDED(coll->Item(i, &dev)) && dev && !is_virtual_sink_name(read_endpoint_friendly_name(dev.Get()))) {
+        if (SUCCEEDED(coll->Item(i, &dev)) && dev && !is_microphone_cable(dev.Get()) &&
+            !is_virtual_sink_name(read_endpoint_friendly_name(dev.Get()))) {
           ++phys;
         }
       }
@@ -441,7 +455,7 @@ namespace vibe::host_daemon::win_audio {
         if (FAILED(coll->Item(i, &dev)) || !dev) continue;
         bool is_steam = false;
         const std::wstring fname = read_endpoint_friendly_name(dev.Get());
-        if (!is_virtual_sink_name(fname, &is_steam)) continue;
+        if (!is_virtual_sink_name(fname, &is_steam) || is_microphone_cable(dev.Get())) continue;
         DWORD st = 0;
         (void) dev->GetState(&st);
         const std::wstring id = read_endpoint_id(dev.Get());
@@ -496,7 +510,7 @@ namespace vibe::host_daemon::win_audio {
         ComPtr<IMMDevice> dev;
         if (SUCCEEDED(enumerator_->GetDefaultAudioEndpoint(eRender, roles[i], &dev)) && dev) {
           const std::wstring fname = read_endpoint_friendly_name(dev.Get());
-          if (!is_virtual_sink_name(fname)) {
+          if (!is_microphone_cable(dev.Get())) {
             saved_roles_[i].id = read_endpoint_id(dev.Get());
             saved_roles_[i].friendly = fname;
           }
@@ -528,8 +542,8 @@ namespace vibe::host_daemon::win_audio {
           ComPtr<IMMDevice> cur;
           const std::wstring cur_id = (SUCCEEDED(enumerator_->GetDefaultAudioEndpoint(eRender, role, &cur)) && cur)
             ? read_endpoint_id(cur.Get()) : std::wstring {};
-          if (cur_id != vs_id) {
-            (void) policy_->SetDefaultEndpoint(vs_id.c_str(), role);
+          if (cur && is_microphone_cable(cur.Get())) continue;
+          if (cur_id != vs_id && SUCCEEDED(policy_->SetDefaultEndpoint(vs_id.c_str(), role))) {
             redirected_roles_ = true;
             journal_dirty = true;
           }
@@ -544,7 +558,7 @@ namespace vibe::host_daemon::win_audio {
         for (UINT i = 0; i < count; ++i) {
           ComPtr<IMMDevice> dev;
           if (FAILED(coll->Item(i, &dev)) || !dev) continue;
-          if (is_virtual_sink_name(read_endpoint_friendly_name(dev.Get()))) continue;
+          if (is_microphone_cable(dev.Get()) || is_virtual_sink_name(read_endpoint_friendly_name(dev.Get()))) continue;
           const std::wstring id = read_endpoint_id(dev.Get());
           if (id.empty()) continue;
 
@@ -573,16 +587,19 @@ namespace vibe::host_daemon::win_audio {
 
     void unmute_tracked_endpoints() {
       if (!enumerator_) return;
-      for (const auto &[id, _] : muted_by_us_) {
+      for (auto it = muted_by_us_.begin(); it != muted_by_us_.end();) {
         ComPtr<IMMDevice> dev;
-        if (SUCCEEDED(enumerator_->GetDevice(id.c_str(), &dev)) && dev) {
+        if (SUCCEEDED(enumerator_->GetDevice(it->first.c_str(), &dev)) && dev) {
           ComPtr<IAudioEndpointVolume> vol;
-          if (SUCCEEDED(dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, reinterpret_cast<void **>(vol.GetAddressOf()))) && vol) {
-            (void) vol->SetMute(FALSE, &kVibeAudioMuteEventGuid);
+          if (SUCCEEDED(dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr,
+                                      reinterpret_cast<void **>(vol.GetAddressOf()))) && vol &&
+              SUCCEEDED(vol->SetMute(FALSE, &kVibeAudioMuteEventGuid))) {
+            it = muted_by_us_.erase(it);
+            continue;
           }
         }
+        ++it;
       }
-      muted_by_us_.clear();
     }
 
     std::wstring resolve_active_restore_endpoint(const SavedRole &saved) const {
@@ -616,7 +633,7 @@ namespace vibe::host_daemon::win_audio {
       unmute_tracked_endpoints();
       mute_or_redirect_active_ = false;
       active_virtual_sink_id_.clear();
-      if (redirected_roles_ || !unhidden_steam_id_.empty()) {
+      if (redirected_roles_ || !unhidden_steam_id_.empty() || !muted_by_us_.empty()) {
         pending_role_restore_ = true;
         restore_deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(8);
         complete_role_restore_attempt(false);
@@ -633,21 +650,28 @@ namespace vibe::host_daemon::win_audio {
     }
 
     void complete_role_restore_attempt(bool force_finalize) {
-      bool all_restored = true;
+      if (!pending_role_restore_) return;
+      unmute_tracked_endpoints();
+      bool all_restored = muted_by_us_.empty() && (!redirected_roles_ || policy_);
       if (redirected_roles_ && policy_) {
         const ERole roles[3] = {eConsole, eMultimedia, eCommunications};
         for (int i = 0; i < 3; ++i) {
           if (saved_roles_[i].id.empty() && saved_roles_[i].friendly.empty()) continue;
           const std::wstring target_id = resolve_active_restore_endpoint(saved_roles_[i]);
-          if (!target_id.empty()) {
-            (void) policy_->SetDefaultEndpoint(target_id.c_str(), roles[i]);
+          if (!target_id.empty() && SUCCEEDED(policy_->SetDefaultEndpoint(target_id.c_str(), roles[i]))) {
             saved_roles_[i] = {};
           } else {
             all_restored = false;
           }
         }
       }
-      if (all_restored || force_finalize) {
+      if (!all_restored && force_finalize) {
+        // A monitor may still be reconnecting its HDMI endpoints. Preserve
+        // unresolved entries for the next owner instead of losing the journal.
+        write_journal();
+        pending_role_restore_ = false;
+      }
+      if (all_restored) {
         std::size_t phys_count = 0U;
         (void) count_active_endpoints(&phys_count);
         if (!unhidden_steam_id_.empty() && policy_ && phys_count > 0U) {
@@ -768,7 +792,7 @@ namespace vibe::host_daemon::win_audio {
               if (FAILED(all_coll->Item(i, &dev)) || !dev) continue;
               bool is_steam = false;
               const std::wstring fname = read_endpoint_friendly_name(dev.Get());
-              if (!is_virtual_sink_name(fname, &is_steam)) continue;
+              if (!is_virtual_sink_name(fname, &is_steam) || is_microphone_cable(dev.Get())) continue;
               out_virtual_installed = true;
               if (is_steam) {
                 out_virtual_name = wide_to_utf8(fname);

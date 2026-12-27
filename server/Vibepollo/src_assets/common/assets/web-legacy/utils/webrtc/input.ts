@@ -17,6 +17,7 @@ interface InputCaptureOptions {
   onMetrics?: (metrics: InputCaptureMetrics) => void;
   gamepad?: boolean;
   shouldDrop?: (payload: InputMessage) => boolean;
+  onReleaseFocus?: () => void;
 }
 
 const WHEEL_STEP_PIXELS = 120;
@@ -532,6 +533,8 @@ export function attachInputCapture(
   const onMetrics = options.onMetrics;
   const gamepadEnabled = options.gamepad ?? true;
   const shouldDrop = options.shouldDrop;
+  const onReleaseFocus = options.onReleaseFocus;
+  let focusReleaseEscapeSuppressed = false;
   let queuedMove: InputMessage | null = null;
   let queuedMoveAt = 0;
   let rafId = 0;
@@ -818,6 +821,21 @@ export function attachInputCapture(
       if (typeof document !== 'undefined' && document.activeElement !== element) return;
       if (isEditableTarget(event.target)) return;
     }
+    if (event.code === 'Escape' && event.ctrlKey && event.altKey && event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      focusReleaseEscapeSuppressed = true;
+      releaseAllKeys();
+      releaseKeyboardLockForCapture();
+      try {
+        element.blur();
+      } catch {
+        /* ignore */
+      }
+      onReleaseFocus?.();
+      return;
+    }
+    focusReleaseEscapeSuppressed = false;
     releaseStaleModifierKeys(event);
     releaseStaleChordedKeys(event);
     requestKeyboardLockForCapture();
@@ -859,6 +877,12 @@ export function attachInputCapture(
   };
 
   const onKeyUp = (event: KeyboardEvent) => {
+    if (focusReleaseEscapeSuppressed && event.code === 'Escape') {
+      focusReleaseEscapeSuppressed = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const fullscreen = isFullscreenElement(element);
     if (!fullscreen) {
       if (typeof document !== 'undefined' && document.activeElement !== element) return;

@@ -30,6 +30,7 @@ pub(crate) struct Source {
 pub(crate) enum SendFailure {
     Source(u64),
     Stream(String),
+    Stopped { discard: bool },
 }
 
 impl Source {
@@ -127,6 +128,7 @@ impl Source {
         action: u32,
         transfer_id: u64,
         start: u64,
+        progress: &(dyn Fn(u64) -> i32 + Sync),
     ) -> Result<(), SendFailure> {
         if start > self.size {
             return Err(SendFailure::Source(ERR_CODE_SOURCE_MODIFIED));
@@ -142,6 +144,10 @@ impl Source {
         ];
         let mut offset = start;
         while offset < self.size {
+            let stop = progress(offset);
+            if stop != 0 {
+                return Err(SendFailure::Stopped { discard: stop == 1 });
+            }
             (self, frames) = self
                 .next_batch(offset, offset == start, frames)
                 .await
@@ -155,7 +161,12 @@ impl Source {
             }
         }
         drop(frames);
-        self.verify().await.map_err(SendFailure::Source)
+        self.verify().await.map_err(SendFailure::Source)?;
+        let stop = progress(offset);
+        if stop != 0 {
+            return Err(SendFailure::Stopped { discard: stop == 1 });
+        }
+        Ok(())
     }
 }
 

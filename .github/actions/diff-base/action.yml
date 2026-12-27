@@ -1,0 +1,18 @@
+name: Ensure previous push is available
+description: Fetch only the missing baseline of a multi-commit push to the public main branch
+runs:
+  using: composite
+  steps:
+    - name: Make a shallow push comparison possible
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      shell: bash
+      env:
+        BASE_COMMIT: ${{ github.event.before }}
+        GIT_TERMINAL_PROMPT: '0'
+      run: |
+        if [[ "$BASE_COMMIT" =~ ^[0-9a-f]{40}$ && ! "$BASE_COMMIT" =~ ^0+$ ]] &&
+            ! git cat-file -e "$BASE_COMMIT^{commit}" 2>/dev/null; then
+          if ! git -c credential.helper= fetch --no-write-fetch-head --no-tags --depth=1 origin "$BASE_COMMIT"; then
+            echo "::notice::Earlier commit unavailable. Building all affected platforms conservatively."
+          fi
+        fi

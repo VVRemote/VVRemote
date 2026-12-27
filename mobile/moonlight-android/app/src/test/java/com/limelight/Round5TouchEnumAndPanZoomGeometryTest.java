@@ -33,6 +33,7 @@ import com.limelight.ui.StreamContainer;
 import com.limelight.utils.PanZoomHandler;
 import com.limelight.utils.WindowsVkConstants;
 import com.limelight.vibe.VibeDuplexMicController;
+import com.limelight.vibe.VibeProtocolConstants;
 import com.limelight.vibe.VibeQuicNativeBridge;
 import com.limelight.vibe.VibeSessionCoordinator;
 import com.limelight.vibe.VibeTouchPacketEncoder;
@@ -123,26 +124,24 @@ public class Round5TouchEnumAndPanZoomGeometryTest {
 
     @Test
     public void testR501CrossRepoSsotTouchEnumsAndDownMoveUpStylusWireEncoding() {
-        // 1. Exact SSOT tool constants (1..3) and aliases
-        assertEquals(1, VibeTouchPacketEncoder.TOOL_FINGER);
-        assertEquals(2, VibeTouchPacketEncoder.TOOL_PEN_STYLUS);
-        assertEquals(2, VibeTouchPacketEncoder.TOOL_PEN);
-        assertEquals(3, VibeTouchPacketEncoder.TOOL_PEN_ERASER);
-        assertEquals(3, VibeTouchPacketEncoder.TOOL_ERASER);
+        // 1. Exact SSOT tool constants (1..3)
+        assertEquals(1, VibeProtocolConstants.TOUCH_TOOL_FINGER);
+        assertEquals(2, VibeProtocolConstants.TOUCH_TOOL_PEN_STYLUS);
+        assertEquals(3, VibeProtocolConstants.TOUCH_TOOL_PEN_ERASER);
 
         assertEquals(1, VibeTouchPacketEncoder.mapMotionToolType(MotionEvent.TOOL_TYPE_FINGER));
         assertEquals(2, VibeTouchPacketEncoder.mapMotionToolType(MotionEvent.TOOL_TYPE_STYLUS));
         assertEquals(3, VibeTouchPacketEncoder.mapMotionToolType(MotionEvent.TOOL_TYPE_ERASER));
 
         // 2. Exact SSOT phase constants (1..8) and bijective LI_TOUCH_EVENT_* -> PHASE_* mapping
-        assertEquals(1, VibeTouchPacketEncoder.PHASE_DOWN);
-        assertEquals(2, VibeTouchPacketEncoder.PHASE_MOVE);
-        assertEquals(3, VibeTouchPacketEncoder.PHASE_UP);
-        assertEquals(4, VibeTouchPacketEncoder.PHASE_HOVER);
-        assertEquals(5, VibeTouchPacketEncoder.PHASE_CANCEL);
-        assertEquals(6, VibeTouchPacketEncoder.PHASE_BUTTON_ONLY);
-        assertEquals(7, VibeTouchPacketEncoder.PHASE_HOVER_LEAVE);
-        assertEquals(8, VibeTouchPacketEncoder.PHASE_CANCEL_ALL);
+        assertEquals(1, VibeProtocolConstants.TOUCH_PHASE_DOWN);
+        assertEquals(2, VibeProtocolConstants.TOUCH_PHASE_MOVE);
+        assertEquals(3, VibeProtocolConstants.TOUCH_PHASE_UP);
+        assertEquals(4, VibeProtocolConstants.TOUCH_PHASE_HOVER);
+        assertEquals(5, VibeProtocolConstants.TOUCH_PHASE_CANCEL);
+        assertEquals(6, VibeProtocolConstants.TOUCH_PHASE_BUTTON_ONLY);
+        assertEquals(7, VibeProtocolConstants.TOUCH_PHASE_HOVER_LEAVE);
+        assertEquals(8, VibeProtocolConstants.TOUCH_PHASE_CANCEL_ALL);
 
         assertEquals(1, VibeTouchPacketEncoder.mapLiTouchEventToVspPhase(MoonBridge.LI_TOUCH_EVENT_DOWN));
         assertEquals(2, VibeTouchPacketEncoder.mapLiTouchEventToVspPhase(MoonBridge.LI_TOUCH_EVENT_MOVE));
@@ -190,10 +189,10 @@ public class Round5TouchEnumAndPanZoomGeometryTest {
         assertEquals(3, wireFrames.size());
         int c0 = VibeTouchPacketEncoder.contactOffset(0);
         // Finger DOWN (tool=1, phase=1), MOVE (tool=1, phase=2), UP (tool=1, phase=3)
-        assertEquals(VibeTouchPacketEncoder.TOOL_FINGER, VibeTouchPacketEncoder.readIntLe(wireFrames.get(0), c0 + 4));
-        assertEquals(VibeTouchPacketEncoder.PHASE_DOWN, VibeTouchPacketEncoder.readIntLe(wireFrames.get(0), c0 + 8));
-        assertEquals(VibeTouchPacketEncoder.PHASE_MOVE, VibeTouchPacketEncoder.readIntLe(wireFrames.get(1), c0 + 8));
-        assertEquals(VibeTouchPacketEncoder.PHASE_UP, VibeTouchPacketEncoder.readIntLe(wireFrames.get(2), c0 + 8));
+        assertEquals(VibeProtocolConstants.TOUCH_TOOL_FINGER, VibeTouchPacketEncoder.readIntLe(wireFrames.get(0), c0 + 4));
+        assertEquals(VibeProtocolConstants.TOUCH_PHASE_DOWN, VibeTouchPacketEncoder.readIntLe(wireFrames.get(0), c0 + 8));
+        assertEquals(VibeProtocolConstants.TOUCH_PHASE_MOVE, VibeTouchPacketEncoder.readIntLe(wireFrames.get(1), c0 + 8));
+        assertEquals(VibeProtocolConstants.TOUCH_PHASE_UP, VibeTouchPacketEncoder.readIntLe(wireFrames.get(2), c0 + 8));
 
         // Eraser HOVER_MOVE -> tool=3 (TOOL_PEN_ERASER), phase=4 (PHASE_HOVER)
         MotionEvent.PointerProperties[] penProps = new MotionEvent.PointerProperties[]{new MotionEvent.PointerProperties()};
@@ -209,8 +208,8 @@ public class Round5TouchEnumAndPanZoomGeometryTest {
         eraserHover.recycle();
 
         byte[] eraserWire = wireFrames.get(3);
-        assertEquals(VibeTouchPacketEncoder.TOOL_PEN_ERASER, VibeTouchPacketEncoder.readIntLe(eraserWire, c0 + 4));
-        assertEquals(VibeTouchPacketEncoder.PHASE_HOVER, VibeTouchPacketEncoder.readIntLe(eraserWire, c0 + 8));
+        assertEquals(VibeProtocolConstants.TOUCH_TOOL_PEN_ERASER, VibeTouchPacketEncoder.readIntLe(eraserWire, c0 + 4));
+        assertEquals(VibeProtocolConstants.TOUCH_PHASE_HOVER, VibeTouchPacketEncoder.readIntLe(eraserWire, c0 + 8));
         assertEquals(0.25f, VibeTouchPacketEncoder.readFloatLe(eraserWire, c0 + 12), 1e-4f);
         assertEquals(0.25f, VibeTouchPacketEncoder.readFloatLe(eraserWire, c0 + 16), 1e-4f);
         vsp.destroy();
@@ -438,8 +437,8 @@ public class Round5TouchEnumAndPanZoomGeometryTest {
         for (byte[] cf : cancelFrames) {
             assertEquals(64, cf.length);
             assertEquals(0, VibeTouchPacketEncoder.readIntLe(cf, cOff));
-            assertEquals(VibeTouchPacketEncoder.TOOL_FINGER, VibeTouchPacketEncoder.readIntLe(cf, cOff + 4));
-            assertEquals(VibeTouchPacketEncoder.PHASE_CANCEL_ALL, VibeTouchPacketEncoder.readIntLe(cf, cOff + 8));
+            assertEquals(VibeProtocolConstants.TOUCH_TOOL_FINGER, VibeTouchPacketEncoder.readIntLe(cf, cOff + 4));
+            assertEquals(VibeProtocolConstants.TOUCH_PHASE_CANCEL_ALL, VibeTouchPacketEncoder.readIntLe(cf, cOff + 8));
         }
 
         // 3. [R5-05] Standalone VSP mode (game.conn == null, vspHandle != 0L) + view == null stylus hover!
@@ -462,8 +461,8 @@ public class Round5TouchEnumAndPanZoomGeometryTest {
         stylusHoverNullView.recycle();
 
         assertEquals(1, cancelFrames.size());
-        assertEquals(VibeTouchPacketEncoder.TOOL_PEN_STYLUS, VibeTouchPacketEncoder.readIntLe(cancelFrames.get(0), cOff + 4));
-        assertEquals(VibeTouchPacketEncoder.PHASE_HOVER, VibeTouchPacketEncoder.readIntLe(cancelFrames.get(0), cOff + 8));
+        assertEquals(VibeProtocolConstants.TOUCH_TOOL_PEN_STYLUS, VibeTouchPacketEncoder.readIntLe(cancelFrames.get(0), cOff + 4));
+        assertEquals(VibeProtocolConstants.TOUCH_PHASE_HOVER, VibeTouchPacketEncoder.readIntLe(cancelFrames.get(0), cOff + 8));
         assertEquals(0.5f, VibeTouchPacketEncoder.readFloatLe(cancelFrames.get(0), cOff + 12), 1e-4f);
         assertEquals(0.5f, VibeTouchPacketEncoder.readFloatLe(cancelFrames.get(0), cOff + 16), 1e-4f);
 
@@ -475,7 +474,7 @@ public class Round5TouchEnumAndPanZoomGeometryTest {
     @Test
     public void testR506AdaptiveEnospcVideoPullR507MicOddByteGuardAnd800LineCeiling() throws Exception {
         // 1. [R5-06] VIBE_ERR_ENOSPC (-28) single-resize adaptive video frame reader & outMeta4 contract
-        assertEquals(-28, VibeQuicNativeBridge.VIBE_ERR_ENOSPC);
+        assertEquals(-28, VibeProtocolConstants.VIBE_ERR_ENOSPC);
         byte[] expectedAu = new byte[12_345];
         for (int i = 0; i < expectedAu.length; i++) {
             expectedAu[i] = (byte) ((i * 31 + 7) & 0xFF);
@@ -485,7 +484,7 @@ public class Round5TouchEnumAndPanZoomGeometryTest {
             popAttempts.incrementAndGet();
             if (outBuf.length < expectedAu.length) {
                 outMeta4[VibeQuicNativeBridge.VIDEO_META_IDX_REQUIRED_BYTES] = expectedAu.length;
-                return VibeQuicNativeBridge.VIBE_ERR_ENOSPC;
+                return VibeProtocolConstants.VIBE_ERR_ENOSPC;
             }
             System.arraycopy(expectedAu, 0, outBuf, 0, expectedAu.length);
             outMeta4[VibeQuicNativeBridge.VIDEO_META_IDX_TRACK_ID] = 1;

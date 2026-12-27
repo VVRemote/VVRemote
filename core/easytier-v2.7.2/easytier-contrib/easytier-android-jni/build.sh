@@ -12,7 +12,9 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-REPO_ROOT=$(git rev-parse --show-toplevel)
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+WORKSPACE_ROOT=$(cd ../.. && pwd -P)
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$WORKSPACE_ROOT/target}"
 
 echo -e "${GREEN}EasyTier Android JNI 构建脚本 (使用 cargo-ndk)${NC}"
 echo "=============================================="
@@ -75,17 +77,17 @@ build_for_target() {
     
     # 首先构建 easytier-ffi
     echo -e "${YELLOW}构建 easytier-ffi for $android_target${NC}"
-    (cd $REPO_ROOT/easytier-contrib/easytier-ffi && cargo ndk -t $android_target build --release)
+    cargo ndk -t "$android_target" build --release -p easytier-ffi
     
-    # 构建 JNI 库
-    cargo ndk -t $android_target build --release
+    # 独立 Kotlin SDK 使用 VPN 接口。VVRemote 的构建保持默认功能。
+    cargo ndk -t "$android_target" build --release -p easytier-android-jni --features kotlin-vpn
     
     # 复制库文件到输出目录
     # cargo-ndk 使用 Rust target 名称作为目录名，而不是 Android 架构名称
     rust_target="${TARGET_MAP[$android_target]}"
     mkdir -p "$OUTPUT_DIR/$android_target"
-    cp "$REPO_ROOT/target/$rust_target/release/libeasytier_android_jni.so" "$OUTPUT_DIR/$android_target/"
-    cp "$REPO_ROOT/target/$rust_target/release/libeasytier_ffi.so" "$OUTPUT_DIR/$android_target/"
+    cp "$CARGO_TARGET_DIR/$rust_target/release/libeasytier_android_jni.so" "$OUTPUT_DIR/$android_target/"
+    cp "$CARGO_TARGET_DIR/$rust_target/release/libeasytier_ffi.so" "$OUTPUT_DIR/$android_target/"
     echo -e "${GREEN}库文件已复制到: $OUTPUT_DIR/$android_target/${NC}"
 }
 
@@ -122,7 +124,7 @@ ls -la "$OUTPUT_DIR"/*/
 echo ""
 echo -e "${YELLOW}使用说明:${NC}"
 echo "1. 将生成的 .so 文件复制到您的 Android 项目的 src/main/jniLibs/ 目录下"
-echo "2. 将 java/com/easytier/jni/EasyTierJNI.java 复制到您的 Android 项目中"
+echo "2. 将 kotlin/com/easytier/jni/EasyTierJNI.kt 复制到您的 Android 项目中"
 echo "3. 在您的 Android 代码中调用 EasyTierJNI 类的方法"
 echo ""
 echo -e "${GREEN}注意: 此脚本使用 cargo-ndk 工具，无需手动设置复杂的环境变量${NC}"

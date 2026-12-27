@@ -63,6 +63,9 @@ namespace vibe::host_daemon {
           ? HostAudioRoutingTarget::ActiveControllerOnly
           : HostAudioRoutingTarget::HoldHostMuteOnly;
       }
+      if (active_audio_output_mode < 0 || active_audio_output_mode > 2) {
+        return HostAudioRoutingTarget::StandbyRestore;
+      }
       if (!stream_audio_enabled || active_audio_output_mode == 1) {
         return HostAudioRoutingTarget::ActiveHostOnly;
       }
@@ -72,7 +75,7 @@ namespace vibe::host_daemon {
       return HostAudioRoutingTarget::ActiveControllerOnly;
     }
     if (retain_display_across_disconnect &&
-        (privacy_screen_locked || retained_audio_output_mode == 0)) {
+        (privacy_screen_locked || (stream_audio_enabled && retained_audio_output_mode == 0))) {
       return HostAudioRoutingTarget::HoldHostMuteOnly;
     }
     return HostAudioRoutingTarget::StandbyRestore;
@@ -150,6 +153,8 @@ namespace vibe::host_daemon {
     );
 
     void reset() noexcept;
+    /// Zero when the platform lacks a capture backend or a working stereo Opus encoder.
+    [[nodiscard]] static uint32_t probe_frame_duration_us();
     [[nodiscard]] uint32_t frame_samples() const noexcept;
 
   private:
@@ -172,9 +177,9 @@ namespace vibe::host_daemon {
     void set_target(
       HostAudioRoutingTarget target,
       uint64_t session = 0,
+      bool owner = true,
       uint16_t channels_mask = kAudioMaskStereo
     ) noexcept;
-    [[nodiscard]] HostAudioRoutingTarget current_target() const noexcept;
     void stop_and_restore() noexcept;
 
   private:
