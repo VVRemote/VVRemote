@@ -960,12 +960,13 @@ mod tests {
 
     #[tokio::test]
     async fn batch_transfer_concurrency_outperforms_serial_by_at_least_4x() {
-        // Use a 100 ms RTT (50 ms one-way, well above Windows's 15.625 ms timer tick)
-        // with 32 files and 8 empty dirs so network RTT dominates over fixed NTFS /
-        // Windows Defender per-file overhead while keeping total test wall time ~2 s.
-        let rtt = Duration::from_millis(100);
-        let file_count = 32usize;
-        let empty_dir_count = 8usize;
+        // Use a 200 ms RTT (100 ms one-way, well above Windows's 15.625 ms timer tick)
+        // with 24 files and 24 empty dirs (96 serial RTTs vs 15 concurrent RTT waves)
+        // so network RTT cleanly dominates even under ~25-30 ms/file Windows NTFS and
+        // Windows Defender overhead while keeping total test wall time ~3-4.7 s.
+        let rtt = Duration::from_millis(200);
+        let file_count = 24usize;
+        let empty_dir_count = 24usize;
         let tmp = std::env::temp_dir().join(format!(
             "vsp_ft_conc_{}_{}",
             std::process::id(),
@@ -1049,7 +1050,7 @@ mod tests {
 
         // Serial floor uses the actual effective RTT measured through UdpDelayProxy
         // (immune to Windows 15.625 ms timer quantization):
-        // (8 mkdir * 1 RTT + 32 uploads * 2 RTT + 32 downloads * 1 RTT) = 104 RTTs.
+        // (24 mkdir * 1 RTT + 24 uploads * 2 RTT + 24 downloads * 1 RTT) = 96 RTTs.
         let effective_rtt = proxy.measured_rtt().max(rtt);
         let serial_floor =
             effective_rtt * (empty_dir_count as u32 + 2 * file_count as u32 + file_count as u32);

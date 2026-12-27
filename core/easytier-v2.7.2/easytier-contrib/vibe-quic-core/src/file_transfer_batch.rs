@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use quinn::Connection;
 use serde_json::json;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
 use crate::channels::FileTransferMessage;
@@ -19,11 +19,11 @@ use crate::crypto_pair::{hex_decode_32, hex_encode};
 use crate::file_transfer::source::{SendFailure, Source};
 use crate::file_transfer::staging::StagedFile;
 use crate::file_transfer::{
-    ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_ERROR, ACTION_OK,
-    ACTION_UPLOAD_CHUNK, ACTION_UPLOAD_COMMIT, ActiveClientFileStream, ERR_CODE_SOURCE_DELETED,
-    ERR_CODE_SOURCE_MODIFIED, NOTICE_KIND_COMPLETED, NOTICE_KIND_FAILED,
-    NOTICE_KIND_PROGRESS, client_mkdir_remote, client_open_download_stream,
-    client_open_upload_stream, client_walk_dir_json, close_uncommitted_upload, recv_file_msg, send_file_msg,
+    ACTION_DOWNLOAD_CHUNK, ACTION_DOWNLOAD_EOF, ACTION_ERROR, ACTION_OK, ACTION_UPLOAD_CHUNK,
+    ACTION_UPLOAD_COMMIT, ActiveClientFileStream, ERR_CODE_SOURCE_DELETED,
+    ERR_CODE_SOURCE_MODIFIED, NOTICE_KIND_COMPLETED, NOTICE_KIND_FAILED, NOTICE_KIND_PROGRESS,
+    client_mkdir_remote, client_open_download_stream, client_open_upload_stream,
+    client_walk_dir_json, close_uncommitted_upload, recv_file_msg, send_file_msg,
 };
 use crate::file_transfer_client::next_client_transfer_id;
 use crate::file_transfer_fs::{
@@ -91,6 +91,7 @@ pub async fn upload_local_path_resumable(
         .map_err(|e| e.to_string())??;
 
     let sem = Arc::new(Semaphore::new(BATCH_STREAM_CONCURRENCY));
+    let (mkdir_cancel_tx, mkdir_cancel_rx) = watch::channel(false);
     let mut mkdir_tasks: JoinSet<Result<(), String>> = JoinSet::new();
     for empty_rel in dirs {
         let permit = loop {
@@ -100,12 +101,12 @@ pub async fn upload_local_path_resumable(
                     match joined {
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => {
-                            mkdir_tasks.abort_all();
+                            let _ = mkdir_cancel_tx.send(true);
                             while mkdir_tasks.join_next().await.is_some() {}
                             return Err(e);
                         }
                         Err(e) => {
-                            mkdir_tasks.abort_all();
+                            let _ = mkdir_cancel_tx.send(true);
                             while mkdir_tasks.join_next().await.is_some() {}
                             return Err(e.to_string());
                         }
@@ -118,21 +119,29 @@ pub async fn upload_local_path_resumable(
         };
         let conn = conn.clone();
         let base_dir = remote_base_dir.to_string();
+        let mut cancel_rx = mkdir_cancel_rx.clone();
         mkdir_tasks.spawn(async move {
             let _permit = permit;
-            client_mkdir_remote(&conn, &base_dir, &empty_rel).await
+            if *cancel_rx.borrow() {
+                return Ok(());
+            }
+            tokio::select! {
+                biased;
+                _ = wait_cancel(&mut cancel_rx) => Ok(()),
+                res = client_mkdir_remote(&conn, &base_dir, &empty_rel) => res,
+            }
         });
     }
     while let Some(joined) = mkdir_tasks.join_next().await {
         match joined {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
-                mkdir_tasks.abort_all();
+                let _ = mkdir_cancel_tx.send(true);
                 while mkdir_tasks.join_next().await.is_some() {}
                 return Err(e);
             }
             Err(e) => {
-                mkdir_tasks.abort_all();
+                let _ = mkdir_cancel_tx.send(true);
                 while mkdir_tasks.join_next().await.is_some() {}
                 return Err(e.to_string());
             }
@@ -149,7 +158,8 @@ pub async fn upload_local_path_resumable(
     let (head_files, last_slice) = files.split_at(files.len() - 1);
     let last_item = &last_slice[0];
 
-    let mut upload_tasks: JoinSet<Result<String, String>> = JoinSet::new();
+    let (upload_cancel_tx, upload_cancel_rx) = watch::channel(false);
+    let mut upload_tasks: JoinSet<Result<Option<String>, String>> = JoinSet::new();
     for (idx, item) in head_files.iter().enumerate() {
         let permit = loop {
             tokio::select! {
@@ -158,12 +168,12 @@ pub async fn upload_local_path_resumable(
                     match joined {
                         Ok(Ok(_)) => {}
                         Ok(Err(e)) => {
-                            upload_tasks.abort_all();
+                            let _ = upload_cancel_tx.send(true);
                             while upload_tasks.join_next().await.is_some() {}
                             return Err(e);
                         }
                         Err(e) => {
-                            upload_tasks.abort_all();
+                            let _ = upload_cancel_tx.send(true);
                             while upload_tasks.join_next().await.is_some() {}
                             return Err(e.to_string());
                         }
@@ -182,6 +192,7 @@ pub async fn upload_local_path_resumable(
         let title_c = title.clone();
         let done_bytes = batch_done_bytes.clone();
         let batch_idx = (idx as u32) + 1;
+        let mut cancel_rx = upload_cancel_rx.clone();
         upload_tasks.spawn(async move {
             let _permit = permit;
             upload_single_file(
@@ -197,6 +208,7 @@ pub async fn upload_local_path_resumable(
                 batch_total,
                 &done_bytes,
                 batch_total_bytes,
+                &mut cancel_rx,
             )
             .await
         });
@@ -205,12 +217,12 @@ pub async fn upload_local_path_resumable(
         match joined {
             Ok(Ok(_)) => {}
             Ok(Err(e)) => {
-                upload_tasks.abort_all();
+                let _ = upload_cancel_tx.send(true);
                 while upload_tasks.join_next().await.is_some() {}
                 return Err(e);
             }
             Err(e) => {
-                upload_tasks.abort_all();
+                let _ = upload_cancel_tx.send(true);
                 while upload_tasks.join_next().await.is_some() {}
                 return Err(e.to_string());
             }
@@ -221,6 +233,7 @@ pub async fn upload_local_path_resumable(
     // files have committed, preserving host completion detection in handle_upload_stream.
     let last_rel = last_item["rel"].as_str().unwrap_or("file.bin").to_string();
     let last_src = PathBuf::from(last_item["path"].as_str().unwrap_or(""));
+    let mut last_cancel_rx = upload_cancel_rx.clone();
     let last_saved_path = upload_single_file(
         conn,
         pacing,
@@ -234,10 +247,16 @@ pub async fn upload_local_path_resumable(
         batch_total,
         &batch_done_bytes,
         batch_total_bytes,
+        &mut last_cancel_rx,
     )
-    .await?;
+    .await?
+    .unwrap_or_default();
 
-    Ok((batch_done_bytes.load(Ordering::Acquire), batch_total, last_saved_path))
+    Ok((
+        batch_done_bytes.load(Ordering::Acquire),
+        batch_total,
+        last_saved_path,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -254,9 +273,13 @@ async fn upload_single_file(
     batch_total: u32,
     batch_done_bytes: &AtomicU64,
     batch_total_bytes: u64,
-) -> Result<String, String> {
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Result<Option<String>, String> {
     let mut attempt = 0u8;
     loop {
+        if *cancel_rx.borrow() {
+            return Ok(None);
+        }
         attempt += 1;
         let source = Source::open(src.clone()).await.map_err(|code| {
             if code == ERR_CODE_SOURCE_DELETED {
@@ -265,6 +288,10 @@ async fn upload_single_file(
                 format!("读取本地源文件 '{}' 失败", src.display())
             }
         })?;
+        if *cancel_rx.borrow() {
+            drop(source);
+            return Ok(None);
+        }
         let cur_size = source.size;
 
         let spec = json!({
@@ -280,8 +307,14 @@ async fn upload_single_file(
         })
         .to_string();
 
-        let stream =
-            client_open_upload_stream(conn, pacing.clone(), &spec, cur_size as i64).await?;
+        let stream = tokio::select! {
+            biased;
+            _ = wait_cancel(cancel_rx) => {
+                drop(source);
+                return Ok(None);
+            }
+            res = client_open_upload_stream(conn, pacing.clone(), &spec, cur_size as i64) => res?,
+        };
         let ActiveClientFileStream::Upload {
             mut tx,
             mut rx,
@@ -293,54 +326,68 @@ async fn upload_single_file(
             return Err("unexpected download stream state".into());
         };
 
-        if let Err(failure) = source
-            .send(
+        match source
+            .send_cancellable(
                 &mut tx,
                 &pacing,
                 ACTION_UPLOAD_CHUNK,
                 transfer_id,
                 accepted_offset,
+                cancel_rx,
             )
             .await
         {
-            let code = match failure {
-                // A transport interruption keeps the partial file for resume.
-                SendFailure::Stream(message) => return Err(message),
-                SendFailure::Source(code) => code,
-            };
-            close_uncommitted_upload(&mut tx, &mut rx, transfer_id, true).await?;
-            if code == ERR_CODE_SOURCE_DELETED {
-                return Err(format!("本地源文件 '{}' 在传输过程中被删除", src.display()));
+            Ok(true) => {}
+            Ok(false) => return Ok(None),
+            Err(failure) => {
+                let code = match failure {
+                    // A transport interruption keeps the partial file for resume.
+                    SendFailure::Stream(message) => return Err(message),
+                    SendFailure::Source(code) => code,
+                };
+                tokio::select! {
+                    biased;
+                    _ = wait_cancel(cancel_rx) => return Ok(None),
+                    res = close_uncommitted_upload(&mut tx, &mut rx, transfer_id, true) => res?,
+                }
+                if code == ERR_CODE_SOURCE_DELETED {
+                    return Err(format!("本地源文件 '{}' 在传输过程中被删除", src.display()));
+                }
+                if code != ERR_CODE_SOURCE_MODIFIED {
+                    return Err(format!("读取本地源文件 '{}' 失败", src.display()));
+                }
+                if attempt >= 2 {
+                    return Err(format!(
+                        "本地源文件 '{}' 在传输期间持续被修改，已中止传输",
+                        src.display()
+                    ));
+                }
+                continue;
             }
-            if code != ERR_CODE_SOURCE_MODIFIED {
-                return Err(format!("读取本地源文件 '{}' 失败", src.display()));
-            }
-            if attempt >= 2 {
-                return Err(format!(
-                    "本地源文件 '{}' 在传输期间持续被修改，已中止传输",
-                    src.display()
-                ));
-            }
-            continue;
         }
 
-        send_file_msg(
-            &mut tx,
-            &FileTransferMessage {
-                transfer_id,
-                action: ACTION_UPLOAD_COMMIT,
-                total_bytes: cur_size,
-                ..Default::default()
-            },
-        )
-        .await?;
+        let commit_msg = FileTransferMessage {
+            transfer_id,
+            action: ACTION_UPLOAD_COMMIT,
+            total_bytes: cur_size,
+            ..Default::default()
+        };
+        tokio::select! {
+            biased;
+            _ = wait_cancel(cancel_rx) => return Ok(None),
+            res = send_file_msg(&mut tx, &commit_msg) => res?,
+        }
         let _ = tx.finish();
-        let resp = recv_file_msg(&mut rx).await?;
+        let resp = tokio::select! {
+            biased;
+            _ = wait_cancel(cancel_rx) => return Ok(None),
+            res = recv_file_msg(&mut rx) => res?,
+        };
         if resp.action != ACTION_OK {
             return Err(format!("远端写入失败: {}", resp.file_name));
         }
         batch_done_bytes.fetch_add(cur_size, Ordering::AcqRel);
-        return Ok(resp.file_name);
+        return Ok(Some(resp.file_name));
     }
 }
 
@@ -364,7 +411,16 @@ pub async fn pull_host_offer_to_local_dir(
     let walk_raw = client_walk_dir_json(conn, &format!("offer:{offer_id}")).await?;
     let walk: serde_json::Value =
         serde_json::from_str(&walk_raw).map_err(|e| format!("invalid offer walk: {e}"))?;
-    save_manifest(conn, save_dir, notices, walk, offer_id, fallback_title, [0xA5u8; 32]).await
+    save_manifest(
+        conn,
+        save_dir,
+        notices,
+        walk,
+        offer_id,
+        fallback_title,
+        [0xA5u8; 32],
+    )
+    .await
 }
 
 fn download_dir(dir: PathBuf) -> PathBuf {
@@ -391,7 +447,11 @@ async fn select_download_target(
         };
         let (stem, ext) = name.split_at(split);
         for n in 0..=10000 {
-            let leaf = if n == 0 { name.clone() } else { format!("{stem} ({n}){ext}") };
+            let leaf = if n == 0 {
+                name.clone()
+            } else {
+                format!("{stem} ({n}){ext}")
+            };
             match fs::symlink_metadata(base.join(&leaf)) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((base, leaf)),
                 Err(e) => return Err(e.to_string()),
@@ -407,14 +467,24 @@ async fn select_download_target(
 /// Fetch a selected item via the authenticated file channel. The local target
 /// is always rooted in the controller's receive directory.
 pub async fn download_remote_item(
-    conn: &Connection, peer: [u8;32], remote: &str, directory: bool, save_dir: &Path,
+    conn: &Connection,
+    peer: [u8; 32],
+    remote: &str,
+    directory: bool,
+    save_dir: &Path,
     notices: Arc<Mutex<VecDeque<HostFileNotice>>>,
-) -> Result<PathBuf,String> {
-    let name = remote.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("");
+) -> Result<PathBuf, String> {
+    let name = remote
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("");
     let valid = sanitize_relative_transfer_path(name).ok_or("无效的远端文件名")?;
-    if remote.starts_with("offer:") || valid.components().count() != 1 { return Err("无效的文件选择".into()); }
+    if remote.starts_with("offer:") || valid.components().count() != 1 {
+        return Err("无效的文件选择".into());
+    }
     let mut walk = if directory {
-        let json = client_walk_dir_json(conn,remote).await?;
+        let json = client_walk_dir_json(conn, remote).await?;
         serde_json::from_str::<serde_json::Value>(&json).map_err(|e| e.to_string())?
     } else {
         json!({"ok":true,"is_folder":false,"root_name":name,
@@ -423,26 +493,44 @@ pub async fn download_remote_item(
     if walk["ok"] != true || walk["root_name"] != name || !walk["files"].is_array() {
         return Err("远端目录已变更，请刷新后重试".into());
     }
-    let (base, root) = select_download_target(save_dir.to_owned(), name.to_owned(), directory).await?;
-    let remap = |value: &mut serde_json::Value| -> Result<(),String> {
+    let (base, root) =
+        select_download_target(save_dir.to_owned(), name.to_owned(), directory).await?;
+    let remap = |value: &mut serde_json::Value| -> Result<(), String> {
         let raw = value.as_str().ok_or("缺少相对路径")?;
         let checked = sanitize_relative_transfer_path(raw).ok_or("无效的目录项")?;
-        let tail = checked.strip_prefix(&valid).map_err(|_|"目录项超出所选目录")?;
-        if !directory && !tail.as_os_str().is_empty() { return Err("无效的文件路径".into()); }
-        let mapped = if tail.as_os_str().is_empty() { PathBuf::from(&root) } else { Path::new(&root).join(tail) };
+        let tail = checked
+            .strip_prefix(&valid)
+            .map_err(|_| "目录项超出所选目录")?;
+        if !directory && !tail.as_os_str().is_empty() {
+            return Err("无效的文件路径".into());
+        }
+        let mapped = if tail.as_os_str().is_empty() {
+            PathBuf::from(&root)
+        } else {
+            Path::new(&root).join(tail)
+        };
         *value = json!(mapped.to_string_lossy());
         Ok(())
     };
-    for dir in walk["dirs"].as_array_mut().ok_or("缺少目录清单")? { remap(dir)?; }
-    for file in walk["files"].as_array_mut().ok_or("缺少文件清单")? { remap(&mut file["rel"])?; }
-    walk["root_name"]=json!(root);
+    for dir in walk["dirs"].as_array_mut().ok_or("缺少目录清单")? {
+        remap(dir)?;
+    }
+    for file in walk["files"].as_array_mut().ok_or("缺少文件清单")? {
+        remap(&mut file["rel"])?;
+    }
+    walk["root_name"] = json!(root);
     save_manifest(conn, &base, notices, walk, 0, root, peer).await
 }
 
 async fn save_manifest(
-    conn:&Connection, save_dir:&Path, notices:Arc<Mutex<VecDeque<HostFileNotice>>>,
-    walk:serde_json::Value, offer_id:u64, fallback_title:String, peer_tag:[u8;32],
-) -> Result<PathBuf,String> {
+    conn: &Connection,
+    save_dir: &Path,
+    notices: Arc<Mutex<VecDeque<HostFileNotice>>>,
+    walk: serde_json::Value,
+    offer_id: u64,
+    fallback_title: String,
+    peer_tag: [u8; 32],
+) -> Result<PathBuf, String> {
     let title = walk["root_name"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -491,14 +579,29 @@ async fn save_manifest(
     let done_files_agg = Arc::new(AtomicU32::new(0));
     let progress_gate = Arc::new(Mutex::new((Instant::now(), 0u64)));
     let sem = Arc::new(Semaphore::new(BATCH_STREAM_CONCURRENCY));
-    let mut dl_tasks: JoinSet<Result<(usize, PathBuf), DownloadWorkerError>> = JoinSet::new();
+    let (cancel_tx, cancel_rx) = watch::channel(DownloadCancel::None);
+    let mut dl_tasks: JoinSet<Result<DownloadWorkerOutcome, DownloadWorkerError>> = JoinSet::new();
     let mut active_staging: HashMap<usize, (PathBuf, PathBuf)> = HashMap::new();
     let mut first_committed: Option<(usize, PathBuf)> = None;
 
     macro_rules! abort_and_fail {
         ($err:expr, $failed_title:expr, $is_source_deleted:expr) => {{
-            dl_tasks.abort_all();
-            while dl_tasks.join_next().await.is_some() {}
+            // Signal cooperative cancellation and drain all workers WITHOUT calling
+            // `abort_all()`. Aborting a Tokio task does not wait for an in-flight
+            // `spawn_blocking` closure inside `StagedFile` to finish and close its
+            // `std::fs::File` handle, which causes `ERROR_SHARING_VIOLATION` on
+            // Windows when cleaning up `.part`/`.meta` files.
+            let cancel_mode = if $is_source_deleted {
+                DownloadCancel::SourceDeleted
+            } else {
+                DownloadCancel::Abort
+            };
+            let _ = cancel_tx.send(cancel_mode);
+            while let Some(joined) = dl_tasks.join_next().await {
+                if let Ok(Ok(DownloadWorkerOutcome::Committed(done_idx, _))) = joined {
+                    active_staging.remove(&done_idx);
+                }
+            }
             if $is_source_deleted {
                 let to_clean: Vec<(PathBuf, PathBuf)> = active_staging.into_values().collect();
                 let _ = tokio::task::spawn_blocking(move || {
@@ -543,12 +646,13 @@ async fn save_manifest(
                 biased;
                 Some(joined) = dl_tasks.join_next(), if !dl_tasks.is_empty() => {
                     match joined {
-                        Ok(Ok((done_idx, committed))) => {
+                        Ok(Ok(DownloadWorkerOutcome::Committed(done_idx, committed))) => {
                             active_staging.remove(&done_idx);
                             if first_committed.as_ref().is_none_or(|(prev, _)| done_idx < *prev) {
                                 first_committed = Some((done_idx, committed));
                             }
                         }
+                        Ok(Ok(DownloadWorkerOutcome::Cancelled)) => {}
                         Ok(Err(werr)) => {
                             abort_and_fail!(werr.err, werr.failed_title, werr.is_source_deleted);
                         }
@@ -571,11 +675,15 @@ async fn save_manifest(
         let done_bytes_c = done_bytes_agg.clone();
         let done_files_c = done_files_agg.clone();
         let progress_gate_c = progress_gate.clone();
+        let mut worker_cancel_rx = cancel_rx.clone();
 
         dl_tasks.spawn(async move {
             let _permit = permit;
             let mut attempt = 0u8;
             'attempt: loop {
+                if *worker_cancel_rx.borrow() != DownloadCancel::None {
+                    return Ok(DownloadWorkerOutcome::Cancelled);
+                }
                 attempt += 1;
                 let (resume_off, exp_size, exp_fp) = {
                     let p_c = part_path.clone();
@@ -596,6 +704,10 @@ async fn save_manifest(
                     .unwrap_or((0, 0, Vec::new()))
                 };
 
+                if *worker_cancel_rx.borrow() != DownloadCancel::None {
+                    return Ok(DownloadWorkerOutcome::Cancelled);
+                }
+
                 let req_js = json!({
                     "path": remote_path,
                     "offer_id": offer_id,
@@ -603,25 +715,37 @@ async fn save_manifest(
                 })
                 .to_string();
 
-                let opened = match client_open_download_stream(&conn, &req_js, exp_size, &exp_fp).await {
-                    Ok(s) => s,
-                    Err(e) => {
-                        let is_deleted = e.starts_with("ERR:3:");
-                        if is_deleted {
-                            let (part, meta) = (part_path.clone(), meta_path.clone());
-                            let _ = tokio::task::spawn_blocking(move || {
-                                let _ = fs::remove_file(part);
-                                let _ = fs::remove_file(meta);
-                            })
-                            .await;
+                let opened = tokio::select! {
+                    biased;
+                    _ = wait_download_cancel(&mut worker_cancel_rx) => {
+                        return Ok(DownloadWorkerOutcome::Cancelled);
+                    }
+                    res = client_open_download_stream(&conn, &req_js, exp_size, &exp_fp) => {
+                        match res {
+                            Ok(s) => s,
+                            Err(e) => {
+                                let is_deleted = e.starts_with("ERR:3:");
+                                if is_deleted {
+                                    let (part, meta) = (part_path.clone(), meta_path.clone());
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        let _ = fs::remove_file(part);
+                                        let _ = fs::remove_file(meta);
+                                    })
+                                    .await;
+                                }
+                                return Err(DownloadWorkerError {
+                                    err: e,
+                                    failed_title: format!("{title_c} (源文件已删除或不可读)"),
+                                    is_source_deleted: is_deleted,
+                                });
+                            }
                         }
-                        return Err(DownloadWorkerError {
-                            err: e,
-                            failed_title: format!("{title_c} (源文件已删除或不可读)"),
-                            is_source_deleted: is_deleted,
-                        });
                     }
                 };
+
+                if *worker_cancel_rx.borrow() != DownloadCancel::None {
+                    return Ok(DownloadWorkerOutcome::Cancelled);
+                }
 
                 let ActiveClientFileStream::Download {
                     mut rx,
@@ -654,6 +778,19 @@ async fn save_manifest(
                     is_source_deleted: false,
                 })?;
 
+                let cancel = *worker_cancel_rx.borrow();
+                match cancel {
+                    DownloadCancel::None => {}
+                    DownloadCancel::SourceDeleted => {
+                        let _ = part_file.discard().await;
+                        return Ok(DownloadWorkerOutcome::Cancelled);
+                    }
+                    DownloadCancel::Abort => {
+                        drop(part_file);
+                        return Ok(DownloadWorkerOutcome::Cancelled);
+                    }
+                }
+
                 let mut cur_written = effective_offset;
                 let mut worker_added = effective_offset;
                 if effective_offset > 0 {
@@ -661,11 +798,22 @@ async fn save_manifest(
                 }
 
                 loop {
-                    let frame = recv_file_msg(&mut rx).await.map_err(|e| DownloadWorkerError {
-                        err: e,
-                        failed_title: format!("{title_c} (传输中断)"),
-                        is_source_deleted: false,
-                    })?;
+                    let frame = tokio::select! {
+                        biased;
+                        mode = wait_download_cancel(&mut worker_cancel_rx) => {
+                            if mode == DownloadCancel::SourceDeleted {
+                                let _ = part_file.discard().await;
+                            } else {
+                                drop(part_file);
+                            }
+                            return Ok(DownloadWorkerOutcome::Cancelled);
+                        }
+                        res = recv_file_msg(&mut rx) => res.map_err(|e| DownloadWorkerError {
+                            err: e,
+                            failed_title: format!("{title_c} (传输中断)"),
+                            is_source_deleted: false,
+                        })?,
+                    };
                     match frame.action {
                         ACTION_DOWNLOAD_CHUNK => {
                             if frame.chunk_bytes.is_empty() {
@@ -679,6 +827,18 @@ async fn save_manifest(
                                     is_source_deleted: false,
                                 }
                             })?;
+                            let cancel = *worker_cancel_rx.borrow();
+                            match cancel {
+                                DownloadCancel::None => {}
+                                DownloadCancel::SourceDeleted => {
+                                    let _ = part_file.discard().await;
+                                    return Ok(DownloadWorkerOutcome::Cancelled);
+                                }
+                                DownloadCancel::Abort => {
+                                    drop(part_file);
+                                    return Ok(DownloadWorkerOutcome::Cancelled);
+                                }
+                            }
                             cur_written += n;
                             worker_added += n;
                             let cur_done = done_bytes_c.fetch_add(n, Ordering::AcqRel) + n;
@@ -712,6 +872,9 @@ async fn save_manifest(
                                 done_bytes_c.fetch_sub(worker_added, Ordering::AcqRel);
                             }
                             if frame.chunk_offset == ERR_CODE_SOURCE_MODIFIED && attempt < 2 {
+                                if *worker_cancel_rx.borrow() != DownloadCancel::None {
+                                    return Ok(DownloadWorkerOutcome::Cancelled);
+                                }
                                 continue 'attempt;
                             }
                             let is_deleted = frame.chunk_offset == ERR_CODE_SOURCE_DELETED;
@@ -743,6 +906,18 @@ async fn save_manifest(
                         is_source_deleted: false,
                     });
                 }
+                let cancel = *worker_cancel_rx.borrow();
+                match cancel {
+                    DownloadCancel::None => {}
+                    DownloadCancel::SourceDeleted => {
+                        let _ = part_file.discard().await;
+                        return Ok(DownloadWorkerOutcome::Cancelled);
+                    }
+                    DownloadCancel::Abort => {
+                        drop(part_file);
+                        return Ok(DownloadWorkerOutcome::Cancelled);
+                    }
+                }
                 let committed = part_file.commit(target_path.clone()).await.map_err(|e| {
                     DownloadWorkerError {
                         err: e,
@@ -751,19 +926,23 @@ async fn save_manifest(
                     }
                 })?;
                 done_files_c.fetch_add(1, Ordering::AcqRel);
-                return Ok((f_idx, committed));
+                return Ok(DownloadWorkerOutcome::Committed(f_idx, committed));
             }
         });
     }
 
     while let Some(joined) = dl_tasks.join_next().await {
         match joined {
-            Ok(Ok((done_idx, committed))) => {
+            Ok(Ok(DownloadWorkerOutcome::Committed(done_idx, committed))) => {
                 active_staging.remove(&done_idx);
-                if first_committed.as_ref().is_none_or(|(prev, _)| done_idx < *prev) {
+                if first_committed
+                    .as_ref()
+                    .is_none_or(|(prev, _)| done_idx < *prev)
+                {
                     first_committed = Some((done_idx, committed));
                 }
             }
+            Ok(Ok(DownloadWorkerOutcome::Cancelled)) => {}
             Ok(Err(werr)) => {
                 abort_and_fail!(werr.err, werr.failed_title, werr.is_source_deleted);
             }
@@ -813,6 +992,29 @@ async fn save_manifest(
         },
     );
     Ok(final_target)
+}
+
+async fn wait_cancel(rx: &mut watch::Receiver<bool>) {
+    let _ = rx.wait_for(|&c| c).await;
+}
+
+async fn wait_download_cancel(rx: &mut watch::Receiver<DownloadCancel>) -> DownloadCancel {
+    rx.wait_for(|&c| c != DownloadCancel::None)
+        .await
+        .map(|r| *r)
+        .unwrap_or(DownloadCancel::Abort)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DownloadCancel {
+    None,
+    Abort,
+    SourceDeleted,
+}
+
+enum DownloadWorkerOutcome {
+    Committed(usize, PathBuf),
+    Cancelled,
 }
 
 struct DownloadWorkerError {
