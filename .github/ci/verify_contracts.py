@@ -44,11 +44,19 @@ for folder in ["desktop", ".github"]:
         if p.is_file() and p.suffix in {".rs", ".ts", ".tsx", ".cpp", ".h", ".yml", ".json", ".toml"}:
             assert not pat_re.search(p.read_text(encoding="utf-8", errors="ignore")), f"token in {p}"
 
-# Pin every external GitHub Action in .github/workflows to a 40-char commit SHA.
+# Pin every external GitHub Action in .github/workflows and .github/actions to a 40-char commit SHA.
 workflow_files = sorted(
     p for p in (root / ".github/workflows").iterdir()
     if p.is_file() and p.suffix in {".yml", ".yaml"}
 )
+actions_dir = root / ".github/actions"
+if actions_dir.is_dir():
+    workflow_files.extend(
+        sorted(
+            p for p in actions_dir.rglob("*")
+            if p.is_file() and p.name in {"action.yml", "action.yaml"}
+        )
+    )
 assert workflow_files, "No workflow files found under .github/workflows"
 uses_re = re.compile(r"^\s*(?:-\s*)?uses:\s*(.+)$")
 block_scalar_re = re.compile(r"^(\s*(?:-\s*)?[^#\s][^:]*:\s*)[|>][+-]?\d*\s*(?:#.*)?$")
