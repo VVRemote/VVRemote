@@ -155,7 +155,7 @@
               {{ $t('sessions.live') }}
             </span>
           </div>
-          <div class="preview-controls">
+          <div ref="previewControlsEl" class="preview-controls">
             <button
               @click="streamMinimized = !streamMinimized"
               class="control-btn"
@@ -174,6 +174,7 @@
           class="stream-viewport"
           :class="{ 'fullscreen-mode': isFullscreen }"
           tabindex="0"
+          aria-describedby="legacy-stream-keyboard-hint"
           @dblclick="onFullscreenDblClick"
         >
           <video
@@ -257,6 +258,7 @@
             <i :class="terminatePending ? 'fas fa-circle-notch fa-spin' : 'fas fa-rectangle-xmark'"></i>
           </button>
 
+          <p id="legacy-stream-keyboard-hint">{{ $t('webrtc.keyboard_release_hint') }}</p>
           <p>{{ $t('webrtc.touch_input_hint') }}</p>
           <div class="quick-toggles">
             <label class="toggle" :title="$t('webrtc.enable_input_forwarding')">
@@ -1031,6 +1033,7 @@ const stats = ref<WebRtcStatsSnapshot>({});
 const inputEnabled = ref(true);
 const showOverlay = ref(false);
 const inputTarget = ref<HTMLElement | null>(null);
+const previewControlsEl = ref<HTMLElement | null>(null);
 const videoEl = ref<HTMLVideoElement | null>(null);
 const audioEl = ref<HTMLAudioElement | null>(null);
 const isFullscreen = ref(false);
@@ -3000,6 +3003,26 @@ function detachInputCapture() {
   }
 }
 
+function releaseViewportFocus() {
+  const focusControl = () => {
+    const target =
+      previewControlsEl.value?.querySelector<HTMLButtonElement>('button:not(:disabled)') ??
+      document.querySelector<HTMLButtonElement>('.preview-controls button:not(:disabled)');
+    target?.focus();
+  };
+
+  if (pseudoFullscreen.value || isFullscreenActive()) {
+    pseudoFullscreen.value = false;
+    void exitFullscreen().finally(() => {
+      onFullscreenChange();
+      releaseFullscreenKeyboardLock();
+      void nextTick(focusControl);
+    });
+    return;
+  }
+  focusControl();
+}
+
 watch(
   () => [inputEnabled.value, isConnected.value],
   ([enabled, connected]) => {
@@ -3020,6 +3043,7 @@ watch(
           inputMetrics.value = metrics;
         },
         shouldDrop: shouldDropInput,
+        onReleaseFocus: releaseViewportFocus,
       },
     );
     if (isFullscreenActive()) requestFullscreenKeyboardLock();

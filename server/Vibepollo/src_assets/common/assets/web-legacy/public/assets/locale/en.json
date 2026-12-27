@@ -1286,7 +1286,8 @@
     "stats_fps_bitrate": "FPS: {fps} | Bitrate: {bitrate}",
     "stats_latency_dropped": "Latency: {latency} | Dropped: {dropped}",
     "stats_codec_size": "Codec: {codec} | Size: {size}",
-    "touch_input_hint": "Touch: tap to left-click; slide one finger to drag. Extra fingers are ignored."
+    "touch_input_hint": "Touch: tap to left-click; slide one finger to drag. Extra fingers are ignored.",
+    "keyboard_release_hint": "Press Ctrl+Alt+Shift+Esc to release keyboard focus from the stream."
   },
   "clients": {
     "nav": "Clients",

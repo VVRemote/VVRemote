@@ -1177,7 +1177,8 @@
     "app_fallback_name": "应用 {id}",
     "stats_fps_bitrate": "FPS：{fps} | 比特率：{bitrate}",
     "stats_latency_dropped": "延迟：{latency} | 丢帧：{dropped}",
-    "stats_codec_size": "编解码器：{codec} | 尺寸：{size}"
+    "stats_codec_size": "编解码器：{codec} | 尺寸：{size}",
+    "keyboard_release_hint": "按 Ctrl+Alt+Shift+Esc 可释放串流画面的键盘焦点。"
   },
   "clients": {
     "nav": "客户端",
