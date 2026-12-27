@@ -38,14 +38,6 @@ pub struct AppUpdateCheckReport {
     pub can_in_app_install: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AppUpdateInstallResult {
-    pub ok: bool,
-    pub verified_sha256: String,
-    pub installer_path: String,
-    pub message: String,
-}
-
 #[path = "update_builds.rs"]
 mod builds;
 
@@ -503,6 +495,7 @@ fn prepare_desktop_update_dir(cache: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+#[cfg(test)]
 fn stage_installer(
     cache: &Path, report: &AppUpdateCheckReport, expected: &str,
     download: impl FnOnce() -> Result<Box<dyn Read>, String>,
@@ -566,33 +559,6 @@ pub(crate) fn stage_installer_with_progress(
     })();
     if result.is_err() { let _ = std::fs::remove_file(&part); }
     result
-}
-
-fn fetch_installer(
-    cache: &Path,
-    version: &str,
-    name: &str,
-    build: u32,
-    previews: bool,
-    route: crate::network_settings::WebRoute,
-) -> Result<(PathBuf, String), String> {
-    // WebView input identifies the selection only. Resolve all URLs and checksums again in Rust.
-    let client = update_client_with_route(route)?;
-    let report = latest_report(&client, previews)?;
-    if report.latest_build != build {
-        return Err(crate::ui_language::update_bad_name().into());
-    }
-    validate_selection(&report, version, name)?;
-    let sums = if report.sha256_url.is_empty() { None }
-        else { Some(fetch_metadata(&client, &report.sha256_url)?) };
-    let expected = verified_checksum(&report, sums.as_deref())?;
-    let path = stage_installer(cache, &report, &expected, || {
-        let response = client.get(&report.asset_url).timeout(std::time::Duration::from_secs(300))
-            .send().and_then(|r| r.error_for_status())
-            .map_err(|_| crate::ui_language::update_download_failed().to_string())?;
-        Ok(Box::new(response))
-    })?;
-    Ok((path, expected))
 }
 
 pub(crate) fn launch_verified_installer(installer_path: &Path) -> Result<(), String> {
@@ -721,46 +687,6 @@ pub mod commands {
         if changed { state.update_cache.clear(); }
         let _ = crate::tray::tauri_tray::refresh_labels(&app);
         Ok(true)
-    }
-
-    static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-    #[tauri::command]
-    pub async fn download_and_install_app_update(
-        app: tauri::AppHandle,
-        asset_name: String,
-        version: String,
-        build: u32,
-        previews: bool,
-        state: State<'_, AppDaemonState>,
-    ) -> Result<AppUpdateInstallResult, String> {
-        use tauri::Manager;
-        let _guard = INSTALL.try_lock()
-            .map_err(|_| crate::ui_language::update_download_failed().to_string())?;
-        if state.stage_sup.status().active_worker_pid.is_some() {
-            return Err(crate::ui_language::update_busy().into());
-        }
-        let root = app.path().app_cache_dir()
-            .map_err(|_| crate::ui_language::update_download_failed().to_string())?;
-        let route = state.network.web_route();
-        let name = asset_name.clone();
-        let (path, digest) = tokio::task::spawn_blocking(move || {
-            fetch_installer(&root, &version, &name, build, previews, route)
-        })
-            .await.map_err(|e| e.to_string())??;
-        if state.stage_sup.status().active_worker_pid.is_some() {
-            return Err(crate::ui_language::update_busy().into());
-        }
-        tokio::task::spawn_blocking(move || {
-            launch_verified_installer(&path)?;
-            Ok(AppUpdateInstallResult {
-                ok: true,
-                verified_sha256: digest,
-                installer_path: path.to_string_lossy().into_owned(),
-                message: crate::ui_language::update_launched(&asset_name),
-            })
-        })
-        .await.map_err(|e| e.to_string())?
     }
 
     #[tauri::command]

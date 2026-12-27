@@ -156,8 +156,10 @@ final class GameSessionBootstrapHelper {
                 game.connectionProgress.dismiss();
                 game.connectionProgress = null;
             }
-            Dialog.displayDialog(game, game.getResources().getString(R.string.conn_error_title),
-                    game.getString(R.string.vv_no_h264), true);
+            StreamErrorFormatter.FormattedError failure = StreamErrorFormatter.formatNonRecoverableError(
+                    game, R.string.conn_error_title, R.string.vv_no_h264, "decoder=avc_unsupported");
+            Dialog.displayRecoveryDialog(game, failure.title, failure.summary, failure.diagnostics,
+                    null, () -> { if (!game.isFinishing()) game.finish(); });
             return false;
         }
 
@@ -444,10 +446,14 @@ final class GameSessionBootstrapHelper {
             Toast.makeText(game, R.string.vsp_self_loopback_rejected_abort, Toast.LENGTH_LONG).show();
             game.teardownStreamSession(true);
         }));
-        game.vibeSessionCoordinator.setOnPrivacyUnavailable(() -> game.runOnUiThread(() -> {
+        game.vibeSessionCoordinator.setOnHostActionUnavailable(code -> game.runOnUiThread(() -> {
             if (game.sessionTornDown) return;
             game.explicitExitRequested = true;
-            Toast.makeText(game, R.string.vibe_privacy_unavailable, Toast.LENGTH_LONG).show();
+            int message = code == com.limelight.vibe.VibeProtocolConstants.ERR_APP_UNAVAILABLE
+                    ? R.string.vibe_app_unavailable
+                    : code == com.limelight.vibe.VibeProtocolConstants.ERR_DISPLAY_UNAVAILABLE
+                    ? R.string.vibe_display_unavailable : R.string.vibe_privacy_unavailable;
+            Toast.makeText(game, message, Toast.LENGTH_LONG).show();
             game.teardownStreamSession(true);
         }));
         game.vibeSessionCoordinator.setOnTransportDisconnectedListener(

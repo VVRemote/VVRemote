@@ -22,6 +22,7 @@ import com.limelight.vibe.VibeEd25519IdentityManager;
 import com.limelight.vibe.VibeLocalCursorOverlayView;
 import com.limelight.vibe.VibeMediaCapCatalog;
 import com.limelight.vibe.VibeObservabilityController;
+import com.limelight.vibe.VibeProtocolConstants;
 import com.limelight.vibe.VibeQuicNativeBridge;
 import com.limelight.vibe.VibeSessionCoordinator;
 import com.limelight.vibe.VibeVsyncFramePacer;
@@ -198,7 +199,7 @@ public class Vsp1NextGenProtocolTest {
         Context ctx = ApplicationProvider.getApplicationContext();
         VibeLocalCursorOverlayView cursor = new VibeLocalCursorOverlayView(ctx);
         cursor.setUserEnabled(true);
-        cursor.applyServerCursorShape(VibeLocalCursorOverlayView.CURSOR_KIND_IBEAM, 12f, 14f, 0L, null);
+        cursor.applyServerCursorShape(VibeProtocolConstants.CURSOR_KIND_IBEAM, 12f, 14f, 0L, null);
         cursor.updatePointerPosition(300f, 200f);
 
         assertEquals(View.VISIBLE, cursor.getVisibility());
@@ -211,7 +212,7 @@ public class Vsp1NextGenProtocolTest {
         // Feed 25 animated 256x256 ARGB_8888 cursors (25 * 262,144 B = 6.25 MiB > 4 MiB ceiling):
         for (long i = 1L; i <= 25L; i++) {
             Bitmap bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
-            cursor.applyServerCursorShape(0, VibeLocalCursorOverlayView.CURSOR_KIND_CUSTOM_RGBA, 4f, 4f, i, bmp);
+            cursor.applyServerCursorShape(0, VibeProtocolConstants.CURSOR_KIND_CUSTOM_RGBA, 4f, 4f, i, bmp);
             if (i == 1L) {
                 assertEquals("Exact raw RGBA byte count must equal width*height*4 (262,144 B)",
                         262_144, cursor.getCachedCursorBytes());
@@ -223,7 +224,7 @@ public class Vsp1NextGenProtocolTest {
         assertEquals(VibeLocalCursorOverlayView.MAX_CURSOR_CACHE_BYTES, cursor.getCachedCursorBytes());
 
         // Cursor update for secondary display trackId=1 must NOT pollute primary display trackId=0:
-        cursor.applyServerCursorShape(1, VibeLocalCursorOverlayView.CURSOR_KIND_HIDDEN, 0f, 0f, 0L, null);
+        cursor.applyServerCursorShape(1, VibeProtocolConstants.CURSOR_KIND_HIDDEN, 0f, 0f, 0L, null);
         assertEquals(View.VISIBLE, cursor.getVisibility());
 
         // Switching active display to trackId=1 reflects trackId=1's hidden state, and switching back restores trackId=0:
@@ -232,7 +233,7 @@ public class Vsp1NextGenProtocolTest {
         cursor.setActiveTrackId(0);
         assertEquals(View.VISIBLE, cursor.getVisibility());
 
-        cursor.applyServerCursorShape(0, VibeLocalCursorOverlayView.CURSOR_KIND_HIDDEN, 0f, 0f, 0L, null);
+        cursor.applyServerCursorShape(0, VibeProtocolConstants.CURSOR_KIND_HIDDEN, 0f, 0f, 0L, null);
         assertEquals(View.GONE, cursor.getVisibility());
     }
 
@@ -255,19 +256,19 @@ public class Vsp1NextGenProtocolTest {
         // 3-Tier Reconfigure classification:
         VibeSessionCoordinator.ReconfigureOutcome tier1 = coord.reconfigureStreamProfile(
                 0, 2400, 1080, 6000, pref.enableHdr, VibeMediaCapCatalog.CHROMA_420,
-                VibeQuicNativeBridge.RECONFIGURE_REASON_REFRESH_RATE_SWITCH);
-        assertEquals(VibeQuicNativeBridge.RECONFIG_TIER_PARAM_ONLY_PFRAME, tier1.refreshTier);
+                VibeProtocolConstants.RECONFIGURE_REASON_REFRESH_RATE_SWITCH);
+        assertEquals(VibeProtocolConstants.RECONFIG_TIER_PARAM_ONLY_PFRAME, tier1.refreshTier);
 
         VibeSessionCoordinator.ReconfigureOutcome tier2 = coord.reconfigureStreamProfile(
                 0, 1080, 2400, 12000, pref.enableHdr, VibeMediaCapCatalog.CHROMA_420,
-                VibeQuicNativeBridge.RECONFIGURE_REASON_ROTATION_RESIZE);
-        assertEquals(VibeQuicNativeBridge.RECONFIG_TIER_ADAPTIVE_CSD_IDR, tier2.refreshTier);
+                VibeProtocolConstants.RECONFIGURE_REASON_ROTATION_RESIZE);
+        assertEquals(VibeProtocolConstants.RECONFIG_TIER_ADAPTIVE_CSD_IDR, tier2.refreshTier);
         assertTrue(tier2.recommendedHostDpiPercent >= 125);
 
         VibeSessionCoordinator.ReconfigureOutcome tier3 = coord.reconfigureStreamProfile(
                 0, 1080, 2400, 12000, pref.enableHdr, VibeMediaCapCatalog.CHROMA_444,
-                VibeQuicNativeBridge.RECONFIGURE_REASON_CHROMA_CODING_MODE);
-        assertEquals(VibeQuicNativeBridge.RECONFIG_TIER_SURFACE_CODEC_REINIT, tier3.refreshTier);
+                VibeProtocolConstants.RECONFIGURE_REASON_CHROMA_CODING_MODE);
+        assertEquals(VibeProtocolConstants.RECONFIG_TIER_SURFACE_CODEC_REINIT, tier3.refreshTier);
         assertEquals(VibeMediaCapCatalog.CHROMA_444, coord.getLastChromaSubsampling());
 
         // Cumulative wrapping mouse travel:
@@ -422,7 +423,7 @@ public class Vsp1NextGenProtocolTest {
         java.util.concurrent.CountDownLatch abortLatch = new java.util.concurrent.CountDownLatch(1);
         coord.setSecurityAbortHookForTest(abortLatch::countDown);
         coord.setConnectHooksForTest(
-                (sa, idh, ed, app, w, h, fps, br, cat) -> VibeQuicNativeBridge.CONNECT_ERR_SECURITY_PIN_REJECTED,
+                (sa, idh, ed, app, w, h, fps, br, cat) -> VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED,
                 null);
         // Even in sidecar mode (`skipDuplicateAppLaunch = true`), `-403L` security pin rejection MUST fail closed!
         assertTrue(coord.tryAutoConnectPairedHostAsync("10.144.144.9", 47989, null, 1, true));
@@ -460,7 +461,7 @@ public class Vsp1NextGenProtocolTest {
             nhc.start();
             nhc.onNetworkCandidateObserved(5005L, new String[]{"223.5.5.5"}, true);
             assertTrue(handoverLatch.await(1500L, java.util.concurrent.TimeUnit.MILLISECONDS));
-            assertEquals(5005L | VibeQuicNativeBridge.NETWORK_HINT_CELLULAR_OR_METERED, observedHint.get());
+            assertEquals(5005L | VibeProtocolConstants.NETWORK_HINT_CELLULAR_OR_METERED, observedHint.get());
             nhc.stop();
         } finally {
             exec.shutdownNow();

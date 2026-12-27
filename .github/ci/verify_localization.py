@@ -29,12 +29,65 @@ def arguments(resource):
     return Counter((int(index) if index else i, kind) for i, (index, kind) in enumerate(fields, 1))
 
 
+# Legacy translations may be partial. They must still have unique keys
+# within each configuration or Android's resource merger will reject the APK.
+for configuration in sorted(resources.glob("values-*")):
+    if configuration.is_dir():
+        android(configuration.name)
+
 base = android("values")
 simplified = {**android("values-zh"), **android("values-zh-rCN")}
 for key, resource in base.items():
     assert key in simplified, f"Missing Simplified Chinese resource {key}"
     assert arguments(resource) == arguments(simplified[key]), f"Android placeholder drift in {key}"
 assert not simplified.keys() - base.keys(), "Orphan translated Android resource"
+
+FORBIDDEN_ANDROID_TERMS = (
+    ("moonlight-docs", re.compile(r"moonlight-docs", re.I)),
+    ("ClassicOldSong", re.compile(r"ClassicOldSong", re.I)),
+    ("Apollo", re.compile(r"\bApollo\b", re.I)),
+    ("Sunshine", re.compile(r"\bSunshine\b", re.I)),
+    ("GameStream", re.compile(r"GameStream", re.I)),
+    ("GFE", re.compile(r"(?<![a-zA-Z])GFE(?![a-zA-Z])")),
+    ("GeForce Experience", re.compile(r"GeForce\s+Experience", re.I)),
+    ("NVIDIA Control Panel", re.compile(r"NVIDIA\s+Control\s+Panel", re.I)),
+    ("NVIDIA SHIELD", re.compile(r"NVIDIA\s+SHIELD", re.I)),
+    ("Route A+", re.compile(r"Route\s*A\+", re.I)),
+    ("VSP/1", re.compile(r"VSP/1", re.I)),
+    ("RFC 8899", re.compile(r"RFC\s*8899", re.I)),
+    ("birthday-paradox", re.compile(r"birthday[-\s]*paradox|生日悖论", re.I)),
+)
+
+
+def check_android_terminology():
+    violations = []
+    for path in sorted(resources.glob("values*/*.xml")):
+        document = ElementTree.parse(path).getroot()
+        if (document.text or "").strip() or any((child.tail or "").strip() for child in document):
+            violations.append(f"{path.relative_to(root)}: unexpected text outside resource entries")
+        if path.parent.name not in ("values", "values-zh", "values-zh-rCN", "values-zh-rTW"):
+            continue
+        for item in document.findall("string"):
+            key = item.attrib["name"]
+            text = "".join(item.itertext())
+            for label, pattern in FORBIDDEN_ANDROID_TERMS:
+                if pattern.search(text):
+                    violations.append(f"{path.relative_to(root)}:{key} contains forbidden term '{label}'")
+
+    scan_files = [
+        resources / "xml/preferences.xml",
+        root / "mobile/moonlight-android/app/src/main/java/com/limelight/utils/HelpLauncher.java",
+    ]
+    for path in scan_files:
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for label, pattern in FORBIDDEN_ANDROID_TERMS:
+                if pattern.search(line):
+                    violations.append(f"{path.relative_to(root)}:{lineno} contains forbidden term '{label}'")
+
+    assert not violations, "Android terminology/help-URL lint failed:\n  " + "\n  ".join(violations)
+
+
+check_android_terminology()
 
 web = root / "desktop/ui-workspace/src/i18n"
 en, zh = (json.loads((web / name).read_text(encoding="utf-8")) for name in ("en.json", "zh-CN.json"))

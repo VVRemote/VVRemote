@@ -3,7 +3,8 @@ import UIKit
 
 enum StreamProfile {
     // Values are persisted identifiers, independent of translated labels.
-    static let sizes = ["1280×720", "1920×1080", "2048×1536", "2560×1440", "2732×2048", "3840×2160"]
+    private static let presets = [(1280, 720), (1920, 1080), (2048, 1536), (2560, 1440), (2732, 2048), (3840, 2160)]
+    static let sizes = presets.map { "\($0.0)×\($0.1)" }
     static let supportedRates = [30, 60, 90, 120, 144]
 
     static func evenDimension(_ value: CGFloat, fallback: Int) -> Int {
@@ -17,12 +18,20 @@ enum StreamProfile {
                      deviceID: String? = nil) -> VVStreamSettings {
         let config = VVDeviceOptions(deviceID, defaults: defaults)
         var stream = VVStreamSettings()
-        let size = config.value(.size, "native")
-        let rate = config.value(.rate, 0)
         let native = nativePixels.width >= 320 && nativePixels.height >= 240
         let matching = native ? min(144, max(30, maxFPS)) : 60
-        resolveVideo(&stream, size: size, rate: rate, pixels: nativePixels, maxFPS: maxFPS,
-                     automaticFPS: matching)
+        // The host checks live resize requests against the initial offer. A
+        // deliberately small launch preset must not disable the other choices.
+        let w = evenDimension(max(nativePixels.width, nativePixels.height), fallback: 2732)
+        let h = evenDimension(min(nativePixels.width, nativePixels.height), fallback: 2048)
+        stream.editorLimits = VVVideoDimensions(width: max(w, presets.map { $0.0 }.max() ?? w),
+                                                height: max(h, presets.map { $0.1 }.max() ?? h),
+                                                fpsX100: min(144, max(30, maxFPS)) * 100)
+        for tier in [VVRouteTier.lan, .meshP2P, .meshRelay] {
+            stream.setRouteVideo(tier, size: config.value(tier.sizeKey, tier.defaultSize),
+                                 rate: config.value(tier.rateKey, tier.defaultRate),
+                                 native: nativePixels, maxFPS: maxFPS, automaticFPS: matching)
+        }
         stream.bitrateKbps = bitrate(config.value(.localMbps, 30), fallback: 30)
         stream.remoteBitrateKbps = bitrate(config.value(.remoteMbps, 15), fallback: 15)
         stream.relayLimitKbps = min(12, max(2, config.value(.relayMbps, 12))) * 1_000
@@ -40,6 +49,8 @@ enum StreamProfile {
         stream.audioMode = VVAudioOutputMode(rawValue: config.value(.audio, 0)) ?? .controller
         stream.audio = stream.audioMode != .host
         stream.micUplink = config.value(.mic, false)
+        stream.privacyScreen = config.value(.privacyScreen, false)
+        stream.privacyCurtain = config.value(.privacyCurtain, false)
         stream.experimentsMask = config.value(.experiments, 0) & Int(VVStreamSettings.clientExperiments)
         return stream
     }
@@ -52,10 +63,8 @@ enum StreamProfile {
                              maxFPS: Int, automaticFPS: Int) {
         stream.followHostResolution = size == "host"
         stream.followHostFrameRate = rate == -1
-        if sizes.contains(size) {
-            let pair = size.split(separator: "×").compactMap { Int($0) }
-            stream.width = pair[0]
-            stream.height = pair[1]
+        if let index = sizes.firstIndex(of: size) {
+            (stream.width, stream.height) = presets[index]
         } else if pixels.width >= 320 && pixels.height >= 240 {
             stream.width = evenDimension(max(pixels.width, pixels.height), fallback: 2732)
             stream.height = evenDimension(min(pixels.width, pixels.height), fallback: 2048)
@@ -73,6 +82,8 @@ struct StreamSettingsView: View {
     @StateObject private var options: VVDeviceOptions
     private let device: VVDevice?
     @State private var restoreAll = false
+    @State private var restoreDefaults = false
+    private var privacy: Bool { options.value(.privacyScreen, false) }
 
     init(device: VVDevice? = nil) {
         self.device = device
@@ -103,8 +114,8 @@ struct StreamSettingsView: View {
                         }
                     } footer: { Text("profiles.help") }
                 }
+                VVRouteFields(options: options)
                 Section("settings.video") {
-                    VVVideoFields(size: options.binding(.size, "native"), rate: options.binding(.rate, 0))
                     Picker("settings.codec", selection: options.binding(.codec, "auto")) {
                         Text("settings.negotiate").tag("auto")
                         Text(verbatim: "H.264").tag("h264")
@@ -115,27 +126,28 @@ struct StreamSettingsView: View {
                         Toggle("settings.hdr10", isOn: options.binding(.hdr, false))
                     }
                 }
-                Section("settings.routes") {
-                    VVBitrateField(title: "settings.bitrate", value: options.binding(.localMbps, 30))
-                    VVBitrateField(title: "settings.remoteBitrate", value: options.binding(.remoteMbps, 15))
-                    VVBitrateField(title: "settings.relayLimit", value: options.binding(.relayMbps, 12), maximum: 12)
-                }
                 Section {
-                    Picker("settings.displayMode", selection: options.binding(.display, 0)) {
+                    Picker("settings.displayMode", selection: privacy ? .constant(2) : options.binding(.display, 0)) {
                         Text("display.mirror").tag(0)
                         Text("display.extended").tag(1)
                         Text("display.exclusive").tag(2)
                         Text("display.physicalResize").tag(3)
-                    }
+                    }.disabled(privacy)
                     Toggle("settings.stretch", isOn: options.binding(.stretch, false))
                 } header: { Text("settings.displaySection") }
                 footer: { Text("settings.virtualHelp") }
+                Section {
+                    Toggle("stream.privacyScreen", isOn: options.binding(.privacyScreen, false))
+                    Toggle("live.curtain", isOn: privacy ? .constant(true) : options.binding(.privacyCurtain, false))
+                        .disabled(privacy)
+                } header: { Text("live.privacy") }
+                footer: { Text("live.privacyHelp") }
                 Section("settings.audioSection") {
-                    Picker("settings.audioRoute", selection: options.binding(.audio, 0)) {
+                    Picker("settings.audioRoute", selection: privacy ? .constant(0) : options.binding(.audio, 0)) {
                         Text("audio.ipad").tag(0)
                         Text("audio.host").tag(1)
                         Text("audio.both").tag(2)
-                    }
+                    }.disabled(privacy)
                     Toggle("settings.micUplink", isOn: options.binding(.mic, false))
                 }
                 Section("settings.inputSection") {
@@ -153,7 +165,7 @@ struct StreamSettingsView: View {
                     }
                     Toggle("settings.trackpadAccel", isOn: options.binding(.accelerate, true))
                     Toggle("settings.capsEsc", isOn: options.binding(.caps, false))
-                    Toggle("settings.clipboardSync", isOn: options.binding(.clipboard, true))
+                    VVClipboardOptions(options: options)
                 }
                 Section {
                     Toggle("stream.hud", isOn: options.binding(.hud, false))
@@ -163,6 +175,9 @@ struct StreamSettingsView: View {
                 } header: { Text("settings.playback") }
                 footer: { if VVPictureInPicture.supported { Text("settings.pictureHelp") } }
                 if device == nil {
+                    Section {
+                        Button("live.reset", role: .destructive) { restoreDefaults = true }
+                    } footer: { Text("live.resetHelp") }
                     Section("settings.appearance") {
                         Picker("settings.language", selection: $store.language) {
                             Text("language.system").tag("system")
@@ -190,6 +205,10 @@ struct StreamSettingsView: View {
                 Button("profiles.all", role: .destructive) { options.follow(options.overrides) }
                 Button("action.cancel", role: .cancel) {}
             }
+            .confirmationDialog("live.resetConfirm", isPresented: $restoreDefaults, titleVisibility: .visible) {
+                Button("live.reset", role: .destructive) { options.resetStreamDefaults() }
+                Button("action.cancel", role: .cancel) {}
+            } message: { Text("live.resetHelp") }
         }
     }
 

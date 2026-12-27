@@ -8,9 +8,31 @@ import {
   decodeRelayBundle,
   encodeRelayBundle,
   generateSharePassphrase,
+  isValidServerPubkeyHex,
   type RelayBundlePayload,
 } from '@/lib/relayBundle';
-import type { MeshServer } from './MeshServers';
+import { isOfficial, normalized, type MeshServer } from './MeshServers';
+
+export function mergeBundleServers(current: MeshServer[], payload: RelayBundlePayload): MeshServer[] {
+  const byKey = new Map<string, MeshServer>();
+  for (const s of current) byKey.set(normalized(s.uri) || s.uri, s);
+  for (const entry of payload.servers ?? []) {
+    const norm = normalized(entry.uri);
+    if (!norm || isOfficial(norm)) continue;
+    const pin = entry.server_pubkey_hex && isValidServerPubkeyHex(entry.server_pubkey_hex)
+      ? entry.server_pubkey_hex : undefined;
+    const existing = byKey.get(norm);
+    byKey.set(norm, existing
+      ? { ...existing, name: existing.name || entry.name?.trim() || '', enabled: true, ...(pin ? { serverPubkeyHex: pin } : {}) }
+      : { id: 'bundle-' + byKey.size, name: entry.name?.trim() || '', uri: norm, enabled: true, allowRelay: false, ...(pin ? { serverPubkeyHex: pin } : {}) });
+  }
+  for (const peer of payload.peers ?? []) {
+    const norm = normalized(peer);
+    if (!norm || isOfficial(norm) || byKey.has(norm)) continue;
+    byKey.set(norm, { id: 'bundle-' + byKey.size, name: '', uri: norm, enabled: true, allowRelay: false });
+  }
+  return [...byKey.values()];
+}
 
 export function ExportRelayBundleModal({
   open,

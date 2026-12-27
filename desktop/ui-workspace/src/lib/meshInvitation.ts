@@ -3,6 +3,7 @@ import {
   type HostDiagnosticsSnapshot,
   type HostRuntimePollPayload,
   invokeDesktopCommand,
+  type PairRemoteHostResult,
   validateEasyTierUrisLocal,
 } from './tauriBridge';
 import {
@@ -33,11 +34,7 @@ export interface MeshInviteParseOptions {
   allowLegacyPlaintext?: boolean;
 }
 
-export type MeshInviteErrorCode =
-  | 'invalid'
-  | 'passphrase_required'
-  | 'decrypt_failed'
-  | 'legacy_confirmation_required';
+export type MeshInviteErrorCode = 'invalid' | 'passphrase_required' | 'decrypt_failed' | 'legacy_confirmation_required';
 
 export class MeshInviteError extends Error {
   constructor(public readonly code: MeshInviteErrorCode, message = code) {
@@ -241,13 +238,38 @@ export async function parseMeshInvite(
 
 let joining = false;
 
+export type MeshJoinPhase = 'applying_config' | 'starting_mesh' | 'syncing_routes' | 'discovering_peer' | 'pairing_rpc';
+
+export interface MeshJoinProgress {
+  phase: MeshJoinPhase;
+  elapsedMs: number;
+}
+
+export interface MeshInvitePairOptions extends MeshInviteParseOptions {
+  onProgress?: (progress: MeshJoinProgress) => void;
+}
+
+export function formatMeshJoinProgress(progress: MeshJoinProgress): string {
+  const sec = String(Math.floor(progress.elapsedMs / 1000));
+  switch (progress.phase) {
+    case 'applying_config': return tr('connection.meshPhaseApplying', sec);
+    case 'starting_mesh': return tr('connection.meshPhaseStarting', sec);
+    case 'syncing_routes': return tr('connection.meshPhaseSyncing', sec);
+    case 'discovering_peer': return tr('connection.meshPhaseDiscovering', sec);
+    case 'pairing_rpc': return tr('connection.meshPhasePairing', sec);
+  }
+}
+
 export async function pairMeshInvitation(
   get: () => WorkbenchStore,
   raw: string,
-  pair: (clean: string) => Promise<{ ok: boolean; message: string }>,
-  options: MeshInviteParseOptions = {},
-) {
-  const failed = () => ({ ok: false, message: tr('connection.meshJoinFailed') });
+  pair: (clean: string) => Promise<PairRemoteHostResult>,
+  options: MeshInvitePairOptions = {},
+): Promise<PairRemoteHostResult> {
+  const failed = (key: Parameters<typeof tr>[0] = 'connection.meshJoinFailed'): PairRemoteHostResult => ({
+    ok: false,
+    message: tr(key),
+  });
   let invitation: ParsedMeshInvite | null;
   try {
     invitation = await parseMeshInvite(raw, options);
@@ -312,24 +334,50 @@ export async function pairMeshInvitation(
   const change = !matches();
   joining = true;
   let paired = false;
+  const startedAt = performance.now();
+  const report = (phase: MeshJoinPhase) =>
+    options.onProgress?.({ phase, elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)) });
+  let lastPhase: MeshJoinPhase = 'starting_mesh';
+  let routeSyncStalled = false;
   try {
-    if (change) await get().commitScopedConfigPatch(patch);
+    if (change) {
+      report('applying_config');
+      await get().commitScopedConfigPatch(patch);
+    }
     const end = performance.now() + 20000;
     while (performance.now() < end) {
       const state = await invokeDesktopCommand<HostRuntimePollPayload>('get_host_runtime_poll', {
-        includeDiagnostics: true, include_diagnostics: true,
+        includeDiagnostics: true,
       });
-      if (state.host_diagnostics?.easytier_peers?.some(p => p.virtual_ipv4 === mesh)) {
+      const diag = state.host_diagnostics;
+      if (diag?.easytier_error?.trim()) {
+        return failed('connection.meshBootstrapError');
+      }
+      if (diag?.easytier_peers?.some(p => p.virtual_ipv4 === mesh)) {
+        report('pairing_rpc');
         const res = await pair(request);
         paired = res.ok;
         return res;
       }
+      routeSyncStalled = false;
+      if (!diag?.easytier_running) {
+        lastPhase = 'starting_mesh';
+      } else if (diag.easytier_route_sync_stalled) {
+        lastPhase = 'syncing_routes';
+        routeSyncStalled = true;
+      } else if (diag.easytier_route_sync_pending) {
+        lastPhase = 'syncing_routes';
+      } else {
+        lastPhase = 'discovering_peer';
+      }
+      report(lastPhase);
       await new Promise(resolve => setTimeout(resolve, 500));
     }
-    return failed();
-  } catch {
-    return failed();
-  } finally {
+    if (routeSyncStalled) return failed('connection.meshRouteStalled');
+    if (lastPhase === 'starting_mesh') return failed('connection.meshStartFailed');
+    if (lastPhase === 'syncing_routes') return failed('connection.meshRouteSyncTimeout');
+    return failed('connection.meshPeerNotFound');
+  } catch { return failed(); } finally {
     try {
       if (!paired && change && matches()) await get().commitScopedConfigPatch(previous);
     } catch {

@@ -115,18 +115,63 @@ final class VVMeshService: ObservableObject {
     @Published private(set) var status = VVMeshStatus()
     @Published private(set) var busy = false
 
-    private let worker = VVMeshPipeWorker()
+    private let worker: VVMeshPipeWorker
+    private let pollInterval: TimeInterval
+    private let pollStatusOverride: ((@escaping @Sendable (VVMeshStatus) -> Void) -> Void)?
+    private let reconcileOverride: ((VVMeshConfig, String, @escaping @Sendable (VVMeshStatus, Bool) -> Void) -> Void)?
     private var pollTimer: Timer?
-    private var generation: UInt64 = 0
+    private var scheduledPoll: Task<Void, Never>?
+    private(set) var generation: UInt64 = 0
     private var joiningInvitation = false
+    private var pollingActive = false
+
+    var isPollingScheduled: Bool { pollTimer != nil }
 
     private init() {
+        self.worker = VVMeshPipeWorker()
+        self.pollInterval = 2.0
+        self.pollStatusOverride = nil
+        self.reconcileOverride = nil
         _ = vv_mesh_init_diagnostics(2)
         do {
             config = try VVMeshConfig.load()
             if config.enabled { activate(config) }
         } catch {
             status = VVMeshStatus(error_msg: error.localizedDescription)
+        }
+    }
+
+    init(config: VVMeshConfig,
+         status: VVMeshStatus = VVMeshStatus(),
+         pollInterval: TimeInterval = 2.0,
+         pollStatus: @escaping (@escaping @Sendable (VVMeshStatus) -> Void) -> Void,
+         reconcile: ((VVMeshConfig, String, @escaping @Sendable (VVMeshStatus, Bool) -> Void) -> Void)? = nil) {
+        self.worker = VVMeshPipeWorker()
+        self.pollInterval = pollInterval
+        self.pollStatusOverride = pollStatus
+        self.reconcileOverride = reconcile
+        self.config = config
+        self.status = status
+    }
+
+    func setPollingActive(_ active: Bool) {
+        guard pollingActive != active else { return }
+        pollingActive = active
+        if !active {
+            stopPolling()
+            return
+        }
+        guard config.enabled, !busy, !joiningInvitation else { return }
+        startPolling()
+        requestPoll()
+    }
+
+    private func requestPoll() {
+        guard pollingActive, config.enabled, !busy, !joiningInvitation, scheduledPoll == nil else { return }
+        scheduledPoll = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            _ = await self.pollOnce()
+            if !Task.isCancelled { self.scheduledPoll = nil }
         }
     }
 
@@ -144,7 +189,7 @@ final class VVMeshService: ObservableObject {
         if config != checked || !status.running { activate(checked) }
     }
 
-    private func activate(_ next: VVMeshConfig) {
+    func activate(_ next: VVMeshConfig) {
         stopPolling()
         generation &+= 1
         let token = generation
@@ -152,13 +197,18 @@ final class VVMeshService: ObservableObject {
         status = VVMeshStatus()
         busy = true
         let hostLabel = UIDevice.current.name
-        worker.reconcile(config: next, hostname: hostLabel) { [weak self] snap, shouldPoll in
+        let completion: @Sendable (VVMeshStatus, Bool) -> Void = { [weak self] snap, shouldPoll in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == token else { return }
                 self.status = snap
                 self.busy = false
-                if shouldPoll { self.startPolling() }
+                if shouldPoll, self.pollingActive { self.startPolling() }
             }
+        }
+        if let reconcileOverride {
+            reconcileOverride(next, hostLabel, completion)
+        } else {
+            worker.reconcile(config: next, hostname: hostLabel, completion: completion)
         }
     }
 
@@ -179,7 +229,7 @@ final class VVMeshService: ObservableObject {
         var pairedSuccess = false
         defer {
             if !pairedSuccess && needsChange { activate(previous) }
-            else if restart && status.running { startPolling() }
+            else if status.running && pollingActive && pollTimer == nil { startPolling() }
         }
 
         if restart {
@@ -216,22 +266,32 @@ final class VVMeshService: ObservableObject {
 
     private func startPolling() {
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in _ = await self?.pollOnce() }
+        guard pollingActive else {
+            pollTimer = nil
+            return
+        }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.requestPoll() }
         }
     }
 
     private func stopPolling() {
         pollTimer?.invalidate()
         pollTimer = nil
+        scheduledPoll?.cancel()
+        scheduledPoll = nil
     }
 
     func pollOnce() async -> VVMeshStatus {
         let token = generation
         let snap = await withCheckedContinuation { (cont: CheckedContinuation<VVMeshStatus, Never>) in
-            worker.pollStatus { s in cont.resume(returning: s) }
+            if let pollStatusOverride {
+                pollStatusOverride { s in cont.resume(returning: s) }
+            } else {
+                worker.pollStatus { s in cont.resume(returning: s) }
+            }
         }
-        if generation == token { status = snap }
+        if generation == token, !Task.isCancelled, status != snap { status = snap }
         return snap
     }
 }
