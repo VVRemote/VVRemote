@@ -299,6 +299,8 @@ pub fn run_desktop_daemon() {
             host_recover_virtual_display,
             host_capture_preview,
             validate_easytier_uris,
+            encode_relay_bundle,
+            decode_relay_bundle,
             generate_direct_shortcut,
             launch_controller_stage,
             pair_remote_host,

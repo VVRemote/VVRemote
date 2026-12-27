@@ -11,6 +11,7 @@ import { HostVirtualAudioDriverCard } from '@/features/host/HostVirtualAudioDriv
 import { MacHostPermissions } from './MacHostPermissions';
 import { VSP_PERM_CLIPBOARD, VSP_PERM_FILE, VSP_PERM_INPUT } from '@/generated/vspConstants';
 import { currentMesh } from '@/lib/meshInvitation';
+import { generateSharePassphrase } from '@/lib/relayBundle';
 import { HostPairingInvitation } from './HostPairingInvitation';
 import { hasTauriInternals } from '@/lib/tauriBridge';
 import { formatBitrateMbps, formatEd25519Fingerprint } from '@/lib/utils';
@@ -44,6 +45,7 @@ export function HostCenterView() {
 
   const uiActive = useActiveVisibility();
   const [shareMesh, setShareMesh] = useState(false);
+  const [sharePassphrase, setSharePassphrase] = useState('');
   const { controllerPin, setControllerPin, pinNotice, submit, submitting } = useHostPinStatus();
   const [autoStartingDaemon, setAutoStartingDaemon] = useState(false);
   const mac = hostStatus?.os_family === 'macos';
@@ -73,8 +75,12 @@ export function HostCenterView() {
 
   const mesh = currentMesh(hostConfig, hostDiagnostics);
   const refreshForName = pairingTicket && (pairingTicket.armedName ?? '') !== pairingDeviceName.trim();
-  useEffect(() => { if (!mesh) setShareMesh(false); }, [!!mesh]);
-  useEffect(() => { if (invitationResult === 'paired') setShareMesh(false); }, [invitationResult]);
+  useEffect(() => { if (!mesh) { setShareMesh(false); setSharePassphrase(''); } }, [!!mesh]);
+  useEffect(() => { if (invitationResult === 'paired') { setShareMesh(false); setSharePassphrase(''); } }, [invitationResult]);
+  const handleToggleShareMesh = (checked: boolean) => {
+    setShareMesh(checked);
+    setSharePassphrase(checked ? (prev) => prev || generateSharePassphrase() : '');
+  };
 
   const port = hostStatus?.quic_bound_port ?? 47999;
   const lanIp = hostDiagnostics?.lan_ip && hostDiagnostics.lan_ip !== '127.0.0.1'
@@ -187,17 +193,39 @@ export function HostCenterView() {
             {refreshForName &&
               <p role="status" id="refresh-name-hint" className="text-xs text-vd-muted">{tr('access.refreshForName')}</p>}
             {mesh && (
-              <div className="space-y-1">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-vd-fg">{tr('host.includeRoom')}</span>
-                  <Switch checked={shareMesh} ariaLabel={tr('host.includeRoom')} onCheckedChange={setShareMesh}
+                  <Switch checked={shareMesh} ariaLabel={tr('host.includeRoom')} onCheckedChange={handleToggleShareMesh}
                     aria-describedby={shareMesh ? 'share-room-warning' : undefined} />
                 </div>
-                {shareMesh && <p role="alert" id="share-room-warning" className="text-xs text-vd-muted">{tr('host.shareRoomWarning')}</p>}
+                {shareMesh && (
+                  <>
+                    <label className="flex flex-col gap-1 text-xs text-vd-muted">
+                      <span>{tr('host.sharePassphrase')}</span>
+                      <Input
+                        value={sharePassphrase}
+                        maxLength={128}
+                        autoComplete="off"
+                        spellCheck={false}
+                        onChange={(e) => setSharePassphrase(e.target.value)}
+                        placeholder={tr('host.passphrasePlaceholder')}
+                        className="font-mono text-xs"
+                      />
+                    </label>
+                    <p role="alert" id="share-room-warning" className="text-xs text-vd-muted">{tr('host.shareRoomWarning')}</p>
+                  </>
+                )}
               </div>
             )}
             {pairingTicket && pairingTicket.enrollment_uri ? (
-              <HostPairingInvitation ticket={pairingTicket} mesh={shareMesh ? mesh : null} active={uiActive} />
+              <HostPairingInvitation
+                ticket={pairingTicket}
+                mesh={shareMesh ? mesh : null}
+                passphrase={sharePassphrase}
+                onRegeneratePassphrase={() => setSharePassphrase(generateSharePassphrase())}
+                active={uiActive}
+              />
             ) : (
               <div className="rounded-[6px] border border-dashed border-vd-border bg-vd-lowest p-4 flex flex-wrap items-center justify-between gap-3">
                 {invitationResult === 'paired' ? (

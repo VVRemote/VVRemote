@@ -88,4 +88,27 @@ public class MeshInvitationTest {
         assertFalse(invite.restore(prefs, before));
         assertEquals("new", prefs.getString(EasyTierConfig.KEY_NETWORK_NAME, ""));
     }
+
+    @Test public void decryptsCanonicalRustRelayBundleAndRejectsBadPassphraseOrTamper() {
+        String rustVector =
+                "vsp-relay://enc1/AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHKGBjJIP53e4-M6gfCtMT8TUD-1apjqLi3h1NxFsWKPa5mncDFltYqEJ-tSljqrP5iuPpmRC53soDZfMgp9emTkmGG8Tp_O7UX4aF_c0CzvVQZ6Lwl7AQ6Wzzn2nyna-BFYsR-J1ci_ZafGyNVhbbjCcIb2D-u7pOVJ9rMvgwfWNUmOx8XTzLdGLSVoDo5FYeUZYd7NscK6jjy5P5CNt8i_aAnj7stG6NZNVDGDhMYWM_RjDMf8jYFmPIk3dnQWgAMoA8H6137ulKo9OKLiFCtBnaBMZhUK4cpRw1VL_7P6aD13tK-fT13DD288KcrgiCVDrSa8A11pAmx1y3n9JM5whVQ_X2s5uU4fgfp6PW_-8vxS8FpI2nTNgbAMXobVV0gLYB-UDWM5CTShqGJnVj9Vt5y13_VySq5U_";
+        String uri = ordinary() + "&bundle=" + Uri.encode(rustVector);
+        MeshInvitation invite = MeshInvitation.parse(uri, "K7M9-P2Q4-R8T6");
+        assertNotNull(invite);
+        assertEquals("10.144.8.5", invite.ip);
+        assertEquals("studio room", invite.room);
+        assertEquals("A+B &#=s3cr3t", invite.secret);
+        assertEquals(2, invite.servers.size());
+        assertEquals(1, invite.serverPins.size());
+        assertEquals("0123456789abcdef".repeat(4), invite.serverPins.get(0).serverPubkeyHex);
+        assertFalse(invite.request.contains("bundle"));
+        assertFalse(invite.request.contains("secret"));
+
+        assertThrows(IllegalArgumentException.class, () -> MeshInvitation.parse(uri, null));
+        assertThrows(IllegalArgumentException.class, () -> MeshInvitation.parse(uri, "WRONG-PASS"));
+        String tampered = rustVector.substring(0, rustVector.length() - 1)
+                + (rustVector.endsWith("A") ? "B" : "A");
+        assertThrows(IllegalArgumentException.class, () -> RelayBundleCodec.decode(tampered, "K7M9-P2Q4-R8T6"));
+        assertFalse(RelayBundleCodec.isValidServerPubkeyHex("0123456789ABCDEF".repeat(4)));
+    }
 }

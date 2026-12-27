@@ -135,7 +135,8 @@ struct VVMeshConfig: Equatable {
     }
 }
 
-/// Parses `vsp://pair?...&mesh=...&room=...&secret=...&peers=...` invitations without leaking
+/// Parses encrypted `vsp://pair?...&bundle=vsp-relay://enc1/...` and legacy plaintext
+/// `vsp://pair?...&mesh=...&room=...&secret=...&peers=...` invitations without leaking
 /// room credentials onto the pairing RPC (`meshInvitation.ts` / `MeshInvitation.java` parity).
 struct VVMeshInvitation: Equatable {
     let meshIP: String
@@ -143,6 +144,7 @@ struct VVMeshInvitation: Equatable {
     let room: String
     let secret: String
     let servers: [String]
+    let serverPins: [VVRelayServerPin]
     let cleanRequestURI: String
     let fingerprint: String
 
@@ -153,10 +155,10 @@ struct VVMeshInvitation: Equatable {
         guard trimmed.hasPrefix("vsp://"), let comps = URLComponents(string: trimmed),
               let items = comps.queryItems else { return false }
         let names = Set(items.map(\.name))
-        return !names.isDisjoint(with: ["mesh", "room", "secret", "peers"])
+        return !names.isDisjoint(with: ["bundle", "mesh", "room", "secret", "peers"])
     }
 
-    static func parse(_ raw: String) throws -> VVMeshInvitation? {
+    static func parse(_ raw: String, passphrase: String? = nil) throws -> VVMeshInvitation? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("vsp://") else { return nil }
         guard trimmed.utf8.count <= 8192, !trimmed.utf8.contains(0),
@@ -167,10 +169,11 @@ struct VVMeshInvitation: Equatable {
               comps.path.isEmpty, comps.fragment == nil,
               let items = comps.queryItems else { throw VVSessionError.invalidInvitation }
 
-        let meshKeys = ["mesh", "room", "secret", "peers"]
-        guard meshKeys.contains(where: { key in items.contains(where: { $0.name == key }) }) else {
-            return nil
-        }
+        let legacyKeys = ["mesh", "room", "secret", "peers"]
+        let hasBundle = items.contains(where: { $0.name == "bundle" })
+        let hasLegacy = legacyKeys.contains(where: { key in items.contains(where: { $0.name == key }) })
+        guard hasBundle || hasLegacy else { return nil }
+        guard !(hasBundle && hasLegacy) else { throw VVSessionError.invalidInvitation }
 
         func single(_ key: String, maxLen: Int) throws -> String {
             let matches = items.filter { $0.name == key }
@@ -196,19 +199,45 @@ struct VVMeshInvitation: Equatable {
               token.utf8.count == 32, token.allSatisfy(\.isHexDigit)
         else { throw VVSessionError.invalidInvitation }
 
-        let meshIP = try single("mesh", maxLen: 15)
-        guard Self.isValidEasyTierIPv4(meshIP) else { throw VVSessionError.invalidInvitation }
+        let meshIP: String
+        let room: String
+        let secret: String
+        let peerParts: [String]
+        let serverPins: [VVRelayServerPin]
 
-        let room = try single("room", maxLen: 128).trimmingCharacters(in: .whitespaces)
-        let secret = try single("secret", maxLen: 512)
-        guard !room.isEmpty else { throw VVSessionError.invalidInvitation }
+        if hasBundle {
+            let bundle = try single("bundle", maxLen: 4096)
+            guard let pass = passphrase, !pass.isEmpty else { throw VVSessionError.invalidInvitation }
+            let decoded: VVRelayBundlePayload
+            do {
+                decoded = try VVRelayBundleCodec.decode(bundle, passphrase: pass)
+            } catch {
+                throw VVSessionError.invalidInvitation
+            }
+            meshIP = decoded.mesh ?? ""
+            room = (decoded.room ?? "").trimmingCharacters(in: .whitespaces)
+            secret = decoded.secret ?? ""
+            peerParts = decoded.peers
+            serverPins = decoded.servers ?? []
+        } else {
+            meshIP = try single("mesh", maxLen: 15)
+            room = try single("room", maxLen: 128).trimmingCharacters(in: .whitespaces)
+            secret = try single("secret", maxLen: 512)
+            let rawPeers = try single("peers", maxLen: 1400)
+            peerParts = rawPeers.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            serverPins = []
+        }
 
-        let rawPeers = try single("peers", maxLen: 1400)
-        let parts = rawPeers.split(separator: ",", omittingEmptySubsequences: false)
-        guard !parts.isEmpty, parts.count <= 8 else { throw VVSessionError.invalidInvitation }
+        guard Self.isValidEasyTierIPv4(meshIP),
+              !room.isEmpty, room.utf8.count <= 128, secret.utf8.count <= 512,
+              !room.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              !secret.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              !peerParts.isEmpty, peerParts.count <= 8
+        else { throw VVSessionError.invalidInvitation }
+
         var servers: [String] = []
-        for part in parts {
-            guard let normalized = VVMeshConfig.normalizePeerURI(String(part)) else {
+        for part in peerParts {
+            guard let normalized = VVMeshConfig.normalizePeerURI(part) else {
                 throw VVSessionError.invalidInvitation
             }
             if !servers.contains(normalized) { servers.append(normalized) }
@@ -225,7 +254,8 @@ struct VVMeshInvitation: Equatable {
         guard let cleanURI = clean.string else { throw VVSessionError.invalidInvitation }
         _ = try VVEnrollment(uri: cleanURI)
         return VVMeshInvitation(meshIP: meshIP, port: port, room: room, secret: secret,
-                                servers: servers, cleanRequestURI: cleanURI, fingerprint: fp)
+                                servers: servers, serverPins: serverPins,
+                                cleanRequestURI: cleanURI, fingerprint: fp)
     }
 
     static func isValidEasyTierIPv4(_ ip: String) -> Bool {

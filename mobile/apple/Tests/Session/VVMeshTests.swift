@@ -104,4 +104,29 @@ final class VVMeshTests: XCTestCase {
         XCTAssertEqual(signature(["en0", "en1"]), signature(["en1", "en0"]))
         XCTAssertNotEqual(signature(["en0"]), signature(["pdp_ip0"]))
     }
+
+    func testDecryptsCanonicalRustRelayBundleAndRejectsTampering() throws {
+        let rustVector =
+            "vsp-relay://enc1/AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHKGBjJIP53e4-M6gfCtMT8TUD-1apjqLi3h1NxFsWKPa5mncDFltYqEJ-tSljqrP5iuPpmRC53soDZfMgp9emTkmGG8Tp_O7UX4aF_c0CzvVQZ6Lwl7AQ6Wzzn2nyna-BFYsR-J1ci_ZafGyNVhbbjCcIb2D-u7pOVJ9rMvgwfWNUmOx8XTzLdGLSVoDo5FYeUZYd7NscK6jjy5P5CNt8i_aAnj7stG6NZNVDGDhMYWM_RjDMf8jYFmPIk3dnQWgAMoA8H6137ulKo9OKLiFCtBnaBMZhUK4cpRw1VL_7P6aD13tK-fT13DD288KcrgiCVDrSa8A11pAmx1y3n9JM5whVQ_X2s5uU4fgfp6PW_-8vxS8FpI2nTNgbAMXobVV0gLYB-UDWM5CTShqGJnVj9Vt5y13_VySq5U_"
+        let fp = String(repeating: "a0", count: 32)
+        let token = String(repeating: "d4", count: 16)
+        let encoded = rustVector.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)!
+        let uri = "vsp://pair?host=example.org%3A47999&fp=\(fp)&token=\(token)&bundle=\(encoded)"
+        XCTAssertTrue(VVMeshInvitation.containsMeshParameters(uri))
+        let invitation = try XCTUnwrap(try VVMeshInvitation.parse(uri, passphrase: "K7M9-P2Q4-R8T6"))
+        XCTAssertEqual(invitation.meshIP, "10.144.8.5")
+        XCTAssertEqual(invitation.room, "studio room")
+        XCTAssertEqual(invitation.secret, "A+B &#=s3cr3t")
+        XCTAssertEqual(invitation.servers, ["wss://relay.example:4443", "udp://mesh.example:11010"])
+        XCTAssertEqual(invitation.serverPins.first?.server_pubkey_hex, String(repeating: "0123456789abcdef", count: 4))
+        XCTAssertFalse(invitation.cleanRequestURI.contains("bundle"))
+        XCTAssertFalse(invitation.cleanRequestURI.contains("secret"))
+        XCTAssertFalse(invitation.appliedConfig().relayAllowed)
+
+        XCTAssertThrowsError(try VVMeshInvitation.parse(uri))
+        XCTAssertThrowsError(try VVMeshInvitation.parse(uri, passphrase: "WRONG-PASS"))
+        let tampered = String(rustVector.dropLast()) + (rustVector.hasSuffix("A") ? "B" : "A")
+        XCTAssertThrowsError(try VVRelayBundleCodec.decode(tampered, passphrase: "K7M9-P2Q4-R8T6"))
+        XCTAssertFalse(VVRelayBundleCodec.isValidServerPubkeyHex(String(repeating: "0123456789ABCDEF", count: 4)))
+    }
 }

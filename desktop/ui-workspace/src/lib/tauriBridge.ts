@@ -388,3 +388,5 @@ export async function invokeDesktopCommand<T>(
   const { invokeMockDesktopCommand } = await import('@/lib/tauriMockHandlers');
   return invokeMockDesktopCommand<T>(cmd, args);
 }
+
+export { encodeRelayBundle, decodeRelayBundle, type RelayBundlePayload, type RelayServerPin } from './relayBundle';

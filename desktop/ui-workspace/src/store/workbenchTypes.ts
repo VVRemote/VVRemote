@@ -183,6 +183,7 @@ export interface WorkbenchStore {
     deviceId: string,
     endpoint: string,
     pinCode: string,
+    options?: { passphrase?: string; allowLegacyPlaintext?: boolean },
   ) => Promise<{ ok: boolean; message: string }>;
   probeMeshNodes: (deviceId?: string) => Promise<MeshProbeResponse>;
   pickTransferDirectory: (

@@ -11,7 +11,9 @@ import {
 } from '@/generated/vspConstants';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
-import { isOfficial, loadServers, MeshServers, MeshServerEditor, type MeshServer } from './MeshServers';
+import { isValidServerPubkeyHex, type RelayBundlePayload } from '@/lib/relayBundle';
+import { isOfficial, loadServers, MeshServers, MeshServerEditor, normalized, type MeshServer } from './MeshServers';
+import { ExportRelayBundleModal, ImportRelayBundleModal } from './MeshBundleModals';
 
 interface MeshFormProps {
   onClose: () => void;
@@ -43,6 +45,7 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
   );
   const [servers, setServers] = useState(() => loadServers(hostConfig, initialPeers));
   const [editing, setEditing] = useState<MeshServer | null>(null);
+  const [bundleModal, setBundleModal] = useState<'export' | 'import' | null>(null);
   const [original] = useState(servers);
   const activeSession = useWorkbenchStore(s => s.hostStatus?.client_connected ||
     s.stageStatus?.phase === 'streaming_zero_webview');
@@ -91,7 +94,10 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
   const handleConfirmJoin = async () => {
     setSubmitError(null);
     if (!canSubmit) return;
-    const saved = servers.map(({id, name, uri, enabled, allowRelay}) => ({id, name, uri, enabled, allowRelay}));
+    const saved = servers.map(({id, name, uri, enabled, allowRelay, serverPubkeyHex}) => ({
+      id, name, uri, enabled, allowRelay,
+      ...(serverPubkeyHex && isValidServerPubkeyHex(serverPubkeyHex) ? { serverPubkeyHex } : {}),
+    }));
     const grants = (rows: MeshServer[]) => rows.filter(row => row.enabled && row.allowRelay)
       .map(row => row.uri).sort().join('\n');
     const metadataOnly = initialPeers === joinedDraftUris && grants(original) === grants(servers) &&
@@ -153,6 +159,51 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
     }
     await commitScopedConfigPatch(meshPatch);
     onClose();
+  };
+
+  const handleImportBundle = (payload: RelayBundlePayload) => {
+    setSubmitError(null);
+    if (payload.room?.trim()) setMeshNameDraft(payload.room.trim());
+    if (payload.secret != null) {
+      setMeshSecretDraft(payload.secret);
+      setSecretTouched(true);
+    }
+    const peers = payload.peers ?? [];
+    if (peers.some(isOfficial)) setOfficialEnabled(true);
+    const byKey = new Map<string, MeshServer>();
+    for (const s of servers) byKey.set(normalized(s.uri) || s.uri, s);
+    for (const entry of payload.servers ?? []) {
+      const norm = normalized(entry.uri);
+      if (!norm || isOfficial(norm)) continue;
+      const pin = entry.server_pubkey_hex && isValidServerPubkeyHex(entry.server_pubkey_hex)
+        ? entry.server_pubkey_hex : undefined;
+      const existing = byKey.get(norm);
+      if (existing) {
+        byKey.set(norm, {
+          ...existing,
+          name: existing.name || entry.name?.trim() || '',
+          enabled: true,
+          ...(pin ? { serverPubkeyHex: pin } : {}),
+        });
+      } else {
+        byKey.set(norm, {
+          id: 'bundle-' + byKey.size,
+          name: entry.name?.trim() || '',
+          uri: norm,
+          enabled: true,
+          allowRelay: false,
+          ...(pin ? { serverPubkeyHex: pin } : {}),
+        });
+      }
+    }
+    for (const peer of peers) {
+      const norm = normalized(peer);
+      if (!norm || isOfficial(norm) || byKey.has(norm)) continue;
+      byKey.set(norm, {
+        id: 'bundle-' + byKey.size, name: '', uri: norm, enabled: true, allowRelay: false,
+      });
+    }
+    setServers([...byKey.values()]);
   };
 
   return (
@@ -218,6 +269,8 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
         <div role="group" aria-label={tr('join.servers')} aria-describedby={submitError ? `${id}-server-error` : undefined}>
           <MeshServers servers={servers} official={officialEnabled}
             toggleOfficial={on => { setSubmitError(null); setOfficialEnabled(on); }} edit={setEditing}
+            onExportBundle={() => setBundleModal('export')}
+            onImportBundle={() => setBundleModal('import')}
             change={rows => { setSubmitError(null); setServers(rows); }} />
         </div>
         <div className="flex flex-wrap gap-1.5 pt-1">
@@ -296,6 +349,19 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
         if (next) { setSubmitError(null); setServers(next); }
         setEditing(null);
       }} />}
+      <ExportRelayBundleModal
+        open={bundleModal === 'export'}
+        onClose={() => setBundleModal(null)}
+        meshName={meshNameDraft}
+        meshSecret={meshSecretDraft}
+        servers={servers}
+        officialEnabled={officialEnabled}
+      />
+      <ImportRelayBundleModal
+        open={bundleModal === 'import'}
+        onClose={() => setBundleModal(null)}
+        onImport={handleImportBundle}
+      />
     </ModalDialog>
   );
 }
