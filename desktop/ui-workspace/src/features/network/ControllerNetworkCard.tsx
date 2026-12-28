@@ -1,25 +1,63 @@
 import { tr } from '@/i18n';
 import { useEffect, useId, useState } from 'react';
-import { Cable, CheckCircle2, SlidersHorizontal } from 'lucide-react';
+import { AlertTriangle, Cable, CheckCircle2, SlidersHorizontal } from 'lucide-react';
 import { Button, Card, Input, ModalDialog, SelectField, Switch } from '@/components/ui/Primitives';
 import { invokeDesktopCommand } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { useActiveVisibility } from '@/store/useRuntimeSync';
 import {
-  normalizeProxyAddress, proxyExample, streamLabel, webLabels,
+  isTcpOrWsPeerUri, normalizeProxyAddress, proxyExample, streamLabel, webLabels,
   type NetworkPreferences, type NetworkSnapshot, type StreamRoute, type WebRoute,
 } from '@/lib/networkPreferences';
+
+import { isOfficial, loadServers } from './MeshServers';
 
 const describeError = (e: unknown) => e instanceof Error ? e.message : String(e);
 type Operation = 'test' | 'save';
 type NetworkField = 'adapter' | 'stream' | 'web';
 
 export function ControllerNetworkCard() {
+  const natDiagnostics = useWorkbenchStore(s => s.natDiagnostics);
+  const hostConfig = useWorkbenchStore(s => s.hostConfig);
   const uiActive = useActiveVisibility();
   const snapshot = useWorkbenchStore(s => s.controllerNetwork);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+
+  const [applyingFallback, setApplyingFallback] = useState(false);
+
+  const configuredServers = loadServers(hostConfig, String(hostConfig.easytier_peers ?? ''));
+  const hasTcpWsRelay = hostConfig.easytier_transport_policy !== 'strict_p2p' &&
+    hostConfig.easytier_p2p_only !== true && hostConfig.easytier_enable_relay !== false && configuredServers.some(
+    (srv) => srv.enabled && srv.allowRelay && !isOfficial(srv.uri) && isTcpOrWsPeerUri(srv.uri),
+  );
+  const tcpWsFallbackActive =
+    hostConfig.easytier_transport_policy === 'force_relay' &&
+    hostConfig.easytier_relay_transport_mode === 'tcp_ws_only';
+  const showUdpBlockedBanner = Boolean(natDiagnostics?.fallback_recommended);
+
+  async function enableTcpWsFallback() {
+    if (!hasTcpWsRelay || hostConfig.easytier_transport_policy === 'strict_p2p' ||
+        hostConfig.easytier_p2p_only === true || hostConfig.easytier_enable_relay === false) return;
+    setError('');
+    setApplyingFallback(true);
+    try {
+      await useWorkbenchStore.getState().commitScopedConfigPatch({
+        easytier_transport_policy: 'force_relay',
+        easytier_relay_transport_mode: 'tcp_ws_only',
+        easytier_need_p2p: false,
+        easytier_sym_hole_punching: false,
+        easytier_p2p_only: false,
+        easytier_enable_relay: true,
+      });
+      setSaved(true);
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setApplyingFallback(false);
+    }
+  }
 
   async function refresh() {
     setError('');
@@ -45,6 +83,33 @@ export function ControllerNetworkCard() {
             {tr('network.routeSummary', streamLabel(snapshot), webLabels[snapshot.preferences.web.mode],
               tr(snapshot.preferences.background_checks ? 'network.enabled' : 'network.disabled'))}
           </p>}
+          {showUdpBlockedBanner && (
+            <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-vd-tertiary/40 bg-vd-container px-3 py-2 text-xs">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-vd-tertiary" aria-hidden />
+                <div className="min-w-0">
+                  <p className="font-medium text-vd-fg">{tr('network.udpBlockedTitle')}</p>
+                  <p className="text-vd-muted">
+                    {tcpWsFallbackActive
+                      ? tr('network.udpBlockedActive')
+                      : hasTcpWsRelay
+                        ? tr('network.udpBlockedReady')
+                        : tr('network.udpBlockedNoRelay')}
+                  </p>
+                </div>
+              </div>
+              {!tcpWsFallbackActive && hasTcpWsRelay && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={applyingFallback}
+                  onClick={() => void enableTcpWsFallback()}
+                >
+                  {tr('network.enableTcpWsFallback')}
+                </Button>
+              )}
+            </div>
+          )}
           {snapshot?.web_restart && <p className="text-xs text-vd-tertiary">{tr('network.restartHint')}</p>}
           {error && <p role="alert" className="text-xs text-vd-error">{error}</p>}
         </div>
@@ -75,9 +140,14 @@ function NetworkEditor({ snapshot, onClose, onSaved }: {
   onClose: () => void;
   onSaved: (next: NetworkSnapshot) => void;
 }) {
-  const { stream, web, background_checks } = snapshot.preferences;
-  const adapters = snapshot.adapters.filter((adapter) => !adapter.virtual_adapter);
-  const virtual = snapshot.adapters.filter((adapter) => adapter.virtual_adapter);
+  const { stream, web, background_checks, allow_overlay_adapters } = snapshot.preferences;
+  const [allowOverlay, setAllowOverlay] = useState(Boolean(allow_overlay_adapters));
+  const adapters = snapshot.adapters.filter(
+    (adapter) => !adapter.virtual_adapter || (allowOverlay && Boolean(adapter.overlay_adapter)),
+  );
+  const virtual = snapshot.adapters.filter(
+    (adapter) => adapter.virtual_adapter && !(allowOverlay && Boolean(adapter.overlay_adapter)),
+  );
   const [mode, setMode] = useState(stream.mode);
   const [nic, setNic] = useState(String(stream.mode === 'direct' ? stream.interface_index : adapters[0]?.index ?? ''));
   const [server, setServer] = useState(stream.mode === 'socks5' ? stream.server : '');
@@ -126,7 +196,12 @@ function NetworkEditor({ snapshot, onClose, onSaved }: {
     }
     const web: WebRoute = webMode === 'http' || webMode === 'socks5'
       ? { mode: webMode, server: proxyAddress('web', webServer) } : { mode: webMode };
-    return { stream: route, web, background_checks: allowP2p && prewarm };
+    return {
+      stream: route,
+      web,
+      background_checks: allowP2p && prewarm,
+      allow_overlay_adapters: mode === 'direct' && allowOverlay,
+    };
   }
 
   async function run(action: Operation) {
@@ -162,7 +237,7 @@ function NetworkEditor({ snapshot, onClose, onSaved }: {
                 { value: 'socks5', label: tr('network.socks') },
               ]} />
           </label>
-          {mode === 'system' && <p className="text-xs leading-5 text-vd-muted">{tr('network.autoHint')}{virtual.length > 0 && tr('network.virtualDetected', virtual.map((a) => a.name).join(', '))}
+          {mode === 'system' && <p className="text-xs leading-5 text-vd-muted">{tr('network.autoHint')}{virtual.length > 0 && ` ${tr('network.virtualDetected', virtual.map((a) => a.name).join(', '))}`}
           </p>}
           {mode === 'direct' && <>
             <label htmlFor={`${id}-adapter`} className="block text-xs">{tr('network.directAdapter')}</label>
@@ -172,6 +247,27 @@ function NetworkEditor({ snapshot, onClose, onSaved }: {
                 ...adapters.map((a) => ({ value: String(a.index), label: a.name })),
               ]} />
             <p id={`${id}-adapter-hint`} className="text-xs leading-5 text-vd-muted">{tr('network.adapterHint')}</p>
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <div>
+                <span>{tr('network.allowOverlay')}</span>
+                <p id={`${id}-overlay`} className="mt-1 text-xs leading-5 text-vd-muted">{tr('network.allowOverlayHint')}</p>
+              </div>
+              <Switch
+                checked={allowOverlay}
+                ariaLabel={tr('network.allowOverlay')}
+                aria-describedby={`${id}-overlay`}
+                onCheckedChange={(v) => {
+                  setAllowOverlay(v);
+                  if (!v) {
+                    const physical = snapshot.adapters.filter((adapter) => !adapter.virtual_adapter);
+                    if (!physical.some((adapter) => String(adapter.index) === nic)) {
+                      setNic(String(physical[0]?.index ?? ''));
+                    }
+                  }
+                  resetResult();
+                }}
+              />
+            </div>
           </>}
           {mode === 'socks5' && <>
             <label htmlFor={`${id}-stream`} className="block text-xs">{tr('network.streamProxy')}</label>

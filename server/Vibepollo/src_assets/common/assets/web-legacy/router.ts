@@ -56,8 +56,8 @@ function isChunkLoadError(error: unknown): boolean {
 }
 
 export const router = createRouter({
-  // Use HTML5 history mode (no # in URLs)
-  history: createWebHistory('/'),
+  // Use HTML5 history mode (no # in URLs) under the /classic/ fallback prefix
+  history: createWebHistory('/classic/'),
   routes,
 });
 
@@ -96,5 +96,5 @@ router.onError((error) => {
     }
     storage?.removeItem(CHUNK_RELOAD_FLAG);
   } catch {}
-  window.location.replace(window.location.origin);
+  window.location.replace(`${window.location.origin}/classic/`);
 });

@@ -22,7 +22,7 @@ const KNOWN: u64 = 1 << 56;
 
 /// Unknown and a successful probe of zero supported options are distinct.
 pub(crate) fn capabilities(host: u32) -> Option<u32> {
-    (host != 0).then_some(host & 255)
+    (host & !crate::desktop_media::DESKTOP != 0).then_some(host & 255)
 }
 
 pub(crate) fn with_capabilities(plan: u64, supported: Option<u32>) -> u64 {
@@ -90,7 +90,7 @@ pub(crate) fn offer(flags: u32, preferred: u8) -> CapabilityExtension {
     }
 }
 
-fn offer_bytes(catalog: Option<&MediaCapabilityCatalog>) -> [u8; 2] {
+pub(crate) fn offer_bytes(catalog: Option<&MediaCapabilityCatalog>) -> [u8; 2] {
     catalog
         .and_then(|c| {
             c.extensions

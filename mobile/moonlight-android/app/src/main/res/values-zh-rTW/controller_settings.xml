@@ -120,7 +120,7 @@
     <string name="settings_more_controller">外接手把</string>
     <string name="settings_more_legacy">舊版與診斷選項</string>
     <string name="settings_developer_legacy_title">開發者與舊版選項</string>
-    <string name="settings_developer_legacy_summary">顯示舊版 GameStream、3D 立體渲染、底層解碼調校與偵錯工具。</string>
+    <string name="settings_developer_legacy_summary">顯示舊版串流相容、3D 立體渲染、底層解碼調校與偵錯工具。</string>
     <string name="settings_more_system">介面與應用程式設定</string>
     <string name="settings_more_open">展開</string>
     <string name="settings_more_close">收起</string>

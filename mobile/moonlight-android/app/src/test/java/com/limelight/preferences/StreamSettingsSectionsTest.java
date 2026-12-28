@@ -106,6 +106,11 @@ public class StreamSettingsSectionsTest {
             screen.findViewById(R.id.vibeMoreVideo).performClick();
             idle();
             assertOnlyCuratedEverydayVisible(fragment);
+            screen.findViewById(R.id.vibeSecAllPrefsHeader).performClick();
+            idle();
+            assertOnlyCuratedEverydayVisible(fragment);
+            assertFalse(fragment.findPreference(KEY_DEBUG_INFO).isVisible());
+            assertFalse(fragment.findPreference(KEY_LANGUAGE).isVisible());
             assertTrue(DeviceStreamSettings.overrides(app, "qa-host").toString(),
                     DeviceStreamSettings.overrides(app, "qa-host").isEmpty());
             screen.findViewById(R.id.vibeRowAutoClipboard).performClick();
@@ -320,7 +325,6 @@ public class StreamSettingsSectionsTest {
             }
         }
     }
-
     @Test public void emptyDrawerLinksAreSuppressedWhenSectionHasNoVisiblePrefs() {
         try (var host = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = host.get();
@@ -337,11 +341,9 @@ public class StreamSettingsSectionsTest {
             idle();
             assertEquals(View.VISIBLE, screen.findViewById(R.id.stream_settings).getVisibility());
 
-            fragment.sections.show(StreamSettingsSections.DISPLAY);
             PreferenceGroup gamepadCategory = fragment.findPreference("category_gamepad_settings");
             assertNotNull(gamepadCategory);
             fragment.getPreferenceScreen().removePreference(gamepadCategory);
-            fragment.sections = new StreamSettingsSections.Index(fragment);
             screen.onPreferencesInitialized();
             idle();
 
@@ -360,24 +362,28 @@ public class StreamSettingsSectionsTest {
             NestedScrollView scrollView = findParentScrollView(screen.findViewById(R.id.vibeStreamSettingsContainer));
             assertNotNull(scrollView);
 
+            scrollView.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY));
+            scrollView.layout(0, 0, 900, 360);
             scrollView.scrollTo(0, 320);
-            assertEquals(320, scrollView.getScrollY());
+            int initialScroll = scrollView.getScrollY();
+            assertTrue(initialScroll > 0);
 
             screen.findViewById(R.id.vibeMoreVideo).performClick();
             idle();
-            assertEquals(320, scrollView.getScrollY());
+            assertEquals(initialScroll, scrollView.getScrollY());
 
             screen.findViewById(R.id.vibeMoreInput).performClick();
             idle();
-            assertEquals(320, scrollView.getScrollY());
+            assertEquals(initialScroll, scrollView.getScrollY());
 
             screen.findViewById(R.id.vibeSecAllPrefsHeader).performClick();
             idle();
-            assertEquals(320, scrollView.getScrollY());
+            assertEquals(initialScroll, scrollView.getScrollY());
 
             screen.findViewById(R.id.vibeSecAllPrefsHeader).performClick();
             idle();
-            assertEquals(320, scrollView.getScrollY());
+            assertEquals(initialScroll, scrollView.getScrollY());
         }
     }
 }

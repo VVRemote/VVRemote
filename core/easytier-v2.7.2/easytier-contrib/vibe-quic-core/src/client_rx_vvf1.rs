@@ -1,13 +1,12 @@
 //! Bounded Track-A `VVF1` unidirectional stream receiver.
 
-use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
 use quinn::VarInt;
 
-use crate::client_rx::{FrameRecvSpan, UNI_HEADER_READ_TIMEOUT, record_frame_span};
+use crate::client_rx::{RecentFrameSpans, UNI_HEADER_READ_TIMEOUT, record_frame_span};
 use crate::dgram_video::{
     ERR_VIDEO_STREAM_OVERSIZED, ERR_VIDEO_STREAM_STALE_EPOCH, MAX_STREAM_SIDEBAND_BYTES,
     MAX_STREAM_VIDEO_FRAME_BYTES, VideoStreamFrameHeader,
@@ -65,6 +64,7 @@ pub(crate) fn superseded(hdr: &VideoStreamFrameHeader, anchor: Option<(u8, u8, u
 
 struct UniStreamInflightGuard {
     reasm: Option<Arc<Mutex<VideoFrameReassembler>>>,
+    wakeup_notify: Arc<tokio::sync::Notify>,
     track_id: u8,
     frame_id: u32,
 }
@@ -77,19 +77,22 @@ impl UniStreamInflightGuard {
 
 impl Drop for UniStreamInflightGuard {
     fn drop(&mut self) {
-        if let Some(ref reasm_arc) = self.reasm
-            && let Ok(mut reasm) = reasm_arc.lock()
-        {
-            reasm.notify_stream_frame_aborted(self.track_id, self.frame_id);
+        if let Some(ref reasm_arc) = self.reasm {
+            if let Ok(mut reasm) = reasm_arc.lock() {
+                reasm.notify_stream_frame_aborted(self.track_id, self.frame_id);
+            }
+            self.wakeup_notify.notify_one();
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn handle_incoming_vvf1_stream(
     mut recv: quinn::RecvStream,
     boot_mono: Instant,
     reasm_shared: Arc<Mutex<VideoFrameReassembler>>,
-    spans_q: Arc<Mutex<VecDeque<FrameRecvSpan>>>,
+    spans_q: Arc<Mutex<RecentFrameSpans>>,
+    wakeup_notify: Arc<tokio::sync::Notify>,
     anchor_tx: Arc<tokio::sync::watch::Sender<Option<(u8, u8, u32)>>>,
     assembled_tx: tokio::sync::mpsc::Sender<AssembledUniVideoFrame>,
     priority: &std::sync::atomic::AtomicBool,
@@ -125,8 +128,10 @@ pub(crate) async fn handle_incoming_vvf1_stream(
             return;
         }
     }
+    wakeup_notify.notify_one();
     let mut inflight_guard = UniStreamInflightGuard {
         reasm: Some(reasm_shared),
+        wakeup_notify,
         track_id: hdr.track_id,
         frame_id: hdr.frame_id,
     };

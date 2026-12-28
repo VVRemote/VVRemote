@@ -2,6 +2,7 @@
 
 #include "stage_appearance.h"
 #include "stage_route_profile.h"
+#include "stage_viewport.h"
 #include <cstdint>
 #include <string>
 #include <nlohmann/json.hpp>
@@ -24,6 +25,7 @@ namespace vibe::stage {
     bool follow_rate = false;
     bool secondary = false;
     bool stretch = false;
+    ViewportState viewport {};
     bool auto_clipboard = true;
     bool render_cursor = true;
     bool direct_touch = true;
@@ -72,6 +74,8 @@ namespace vibe::stage {
       p.follow_rate = p.lan_fps == 0;
       p.secondary = j.value("asSecondary", false);
       p.stretch = j.value("stretchToFit", false);
+      p.viewport.mode = parse_viewport_mode(j.value("viewportMode", "auto"), p.stretch);
+      p.viewport.zoom_percent = std::clamp(j.value("viewportZoomPercent", 100), 50, 200);
       p.auto_clipboard = j.value("autoSyncClipboard", p.auto_clipboard);
       p.render_cursor = j.value("renderCursor", true);
       p.direct_touch = j.value("directTouch", true);

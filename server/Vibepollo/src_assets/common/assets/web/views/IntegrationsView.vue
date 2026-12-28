@@ -2310,12 +2310,21 @@ function libraryRequest(
   color: var(--vs-color-text-tertiary);
 }
 
+.game-manager__search:focus-within {
+  outline: var(--vs-focus-width, 2px) solid var(--vs-color-focus);
+  outline-offset: var(--vs-focus-offset, 2px);
+}
+
 .game-manager__search input {
   width: 100%;
   min-height: 2rem;
   padding-inline-start: 0;
   border: 0;
   outline: 0;
+}
+
+.game-manager__search input:focus-visible {
+  outline: none;
 }
 
 .game-manager__bulk {

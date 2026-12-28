@@ -132,9 +132,10 @@ namespace platf::dxgi {
   struct cursor_t {
     std::vector<std::uint8_t> img_data;
 
-    DXGI_OUTDUPL_POINTER_SHAPE_INFO shape_info;
-    int x, y;
-    bool visible;
+    DXGI_OUTDUPL_POINTER_SHAPE_INFO shape_info {};
+    int x = 0, y = 0;
+    bool visible = false;
+    std::optional<bool> last_vsp_visible;
   };
 
   class gpu_cursor_t {

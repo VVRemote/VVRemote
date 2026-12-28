@@ -46,14 +46,19 @@
           <div
             class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[420px] overflow-auto pr-1"
           >
-            <div
+            <button
               v-for="(cover, i) in coverCandidates"
               :key="i"
-              class="cursor-pointer group"
+              type="button"
+              class="cursor-pointer group w-full text-left bg-transparent border-0 p-0 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               @click="emit('pick', cover)"
             >
               <div class="relative rounded overflow-hidden aspect-[3/4] bg-black/5 dark:bg-white/5">
-                <img :src="cover.url" class="absolute inset-0 w-full h-full object-cover" />
+                <img
+                  :src="cover.url"
+                  :alt="cover.name"
+                  class="absolute inset-0 w-full h-full object-cover"
+                />
                 <div
                   v-if="coverBusy"
                   class="absolute inset-0 bg-black/20 dark:bg-white/10 flex items-center justify-center"
@@ -64,7 +69,7 @@
               <div class="mt-1 text-xs text-center truncate" :title="cover.name">
                 {{ cover.name }}
               </div>
-            </div>
+            </button>
             <div v-if="!coverCandidates.length" class="col-span-full text-center opacity-70 py-8">
               {{ $t('apps.no_covers_found') }}
             </div>

@@ -37,8 +37,12 @@ struct ExperimentsSheet: View {
             .navigationTitle("exp.title")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("action.cancel") { dismiss() }.disabled(saving)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("stream.applyReconnect") {
+                        failed = false
                         saving = true
                         Task {
                             let result = await session.applyExperiments(mask: workingMask, restartVideo: true)

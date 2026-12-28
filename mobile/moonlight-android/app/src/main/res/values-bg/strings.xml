@@ -8,7 +8,6 @@
     <string name="conn_metered">Предупреждение: Вашата активна мрежова връзка се измерва!</string>
     <string name="conn_client_latency_hw">латентност на хардуерния декодер:</string>
     <string name="conn_hardware_latency">Средна латентност на хардуерно декодиране:</string>
-    <string name="ip_hint">IP адрес на GeForce PC</string>
     <string name="pcview_menu_send_wol">Изпращане на Wake-On-LAN заявка</string>
     <string name="pcview_menu_delete_pc">Изтрий компютъра</string>
     <string name="pcview_menu_test_network">Тестване на мрежовата връзка</string>
@@ -46,9 +45,6 @@
     <string name="pcview_menu_header_offline">Извън линия</string>
     <string name="pcview_menu_app_list">Вижте Всички Приложения</string>
     <string name="pcview_menu_unpair_pc">Раздвояване</string>
-    <string name="nettest_text_waiting">VV Remote тества вашата мрежова връзка, за да определи дали NVIDIA GameStream е блокиран.
-\n
-\nТова може да отнеме няколко секунди…</string>
     <string name="nettest_text_success">Вашата мрежа изглежда не блокира VV Remote. Ако все още имате проблеми със свързването, проверете настройките на защитната стена на вашия компютър.</string>
     <string name="nettest_text_inconclusive">Мрежовият тест не можа да бъде извършен, защото нито един от сървърите за тестване на връзката на VV Remote не е достъпен. Проверете връзката си с интернет или опитайте отново по-късно.</string>
     <string name="nettest_text_failure">Текущата мрежова връзка на вашето устройство изглежда блокира VV Remote. Стриймването през интернет може да не работи, докато сте свързани към тази мрежа.
@@ -68,7 +64,6 @@
     <string name="video_decoder_init_failed">Видео декодерът не успя да се инициализира. Вашето устройство може да не поддържа избраната резолюция или честота.</string>
     <string name="error_manager_not_running">Услугата ComputerManager не работи. Моля, изчакайте няколко секунди или рестартирайте приложението.</string>
     <string name="error_404">GFE върна грешка HTTP 404. Уверете се, че вашият компютър има поддръжана видео карта. Използването на софтуер за отдалечен работен плот също може да причини тази грешка. Опитайте да рестартирате машината си или да преинсталирате GFE.</string>
-    <string name="message_decoding_error">VV Remote претърпя срив поради несъвместимост с видеодекодера на това устройство. Уверете се, че GeForce Experience е актуализиран до най-новата версия на вашия компютър. Опитайте да коригирате настройките за стриймване, ако сривовете продължат.</string>
     <string name="title_decoding_reset">Нулиране на видео настройките</string>
     <string name="message_decoding_reset">Видео декодерът на вашето устройство продължава да се срива при избраните от вас настройки за стриймване. Настройките са нулирани по подразбиране.</string>
     <string name="audioconf_stereo">Стерео</string>

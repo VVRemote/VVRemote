@@ -30,9 +30,9 @@
               </n-button>
             </a>
           </RouterLink>
-          <a href="/v2/">
+          <a href="/">
             <n-button tag="span" type="default" strong class="w-full justify-center sm:w-auto">
-              <i class="fas fa-arrow-right-arrow-left" />
+              <i class="fas fa-arrow-right-arrow-left" aria-hidden="true" />
               <span>{{ $t('navbar.use_v2_web_ui') }}</span>
             </n-button>
           </a>

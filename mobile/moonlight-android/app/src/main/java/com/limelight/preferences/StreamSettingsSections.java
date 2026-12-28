@@ -142,7 +142,11 @@ final class StreamSettingsSections {
             PreferenceGroup screen = fragment.getPreferenceScreen();
             for (int i=0; i<screen.getPreferenceCount(); i++) {
                 Preference child = screen.getPreference(i);
-                if (!(child instanceof PreferenceGroup) || !child.isVisible()) continue;
+                if (!(child instanceof PreferenceGroup)) {
+                    child.setVisible(false);
+                    continue;
+                }
+                if (!child.isVisible()) continue;
                 PreferenceGroup group = (PreferenceGroup) child;
                 group.setInitialExpandedChildrenCount(Integer.MAX_VALUE);
                 if ("category_advanced_settings".equals(group.getKey())) group.setTitle(R.string.settings_section_display);
@@ -165,8 +169,6 @@ final class StreamSettingsSections {
                         continue;
                     }
                     if (KEY_ENABLE_TOUCH_SENSITIVITY.equals(key)) option.setTitle(R.string.settings_touch_action);
-                    if (KEY_VIBRATE_KEYBOARD.equals(key)) option.setTitle(R.string.settings_keyboard_haptic);
-                    if (KEY_VIBRATE_OSC.equals(key)) option.setTitle(R.string.settings_gamepad_haptic);
                     if (destination == APP) {
                         if (KEY_LANGUAGE.equals(key)) appRows.add(0, option);
                         else appRows.add(option);
@@ -201,7 +203,9 @@ final class StreamSettingsSections {
         boolean contains(int section) {
             if (section == LEGACY && !developerEnabled) return false;
             if (section == APP) return !appRows.isEmpty();
-            for (Map<Preference,Integer> group : rows.values()) if (group.containsValue(section)) return true;
+            for (Map.Entry<PreferenceGroup,Map<Preference,Integer>> page : rows.entrySet()) {
+                if (page.getKey().getParent() != null && page.getValue().containsValue(section)) return true;
+            }
             return false;
         }
 
@@ -212,7 +216,6 @@ final class StreamSettingsSections {
                 page.getKey().setVisible(false);
             }
         }
-
         void show(int section) {
             if (section == LEGACY && !developerEnabled) {
                 hideAll();
@@ -255,14 +258,19 @@ final class StreamSettingsSections {
             boolean available = fragment.sections.contains(item.getKey());
             item.getValue().setVisibility(available ? View.VISIBLE : View.GONE);
         }
-        View appHeader = activity.findViewById(R.id.vibeSecAllPrefsHeader);
-        if (appHeader != null) {
-            boolean hasAppRows = fragment.sections.contains(APP);
-            appHeader.setVisibility(hasAppRows ? View.VISIBLE : View.GONE);
+        boolean hasAppRows = fragment.sections.contains(APP);
+        if (!globalSettings) {
+            home.setVisibility(hasAppRows ? View.VISIBLE : View.GONE);
+        } else {
+            home.setVisibility(View.VISIBLE);
+            View appHeader = activity.findViewById(R.id.vibeSecAllPrefsHeader);
+            if (appHeader != null) {
+                appHeader.setVisibility(hasAppRows ? View.VISIBLE : View.GONE);
+            }
         }
-        if (open != NONE && !fragment.sections.contains(open)) {
-            collapse(fragment);
-        }
+        // Reapply the open drawer after the preference fragment is recreated.
+        if (open != NONE && !fragment.sections.contains(open)) collapse(fragment);
+        else if (open != NONE) fragment.sections.show(open);
     }
 
     private TextView link(int section, int parent, int id, int text) {
@@ -313,15 +321,14 @@ final class StreamSettingsSections {
         NestedScrollView scrollView = findScrollView(home);
         int savedScrollX = scrollView != null ? scrollView.getScrollX() : 0;
         int savedScrollY = scrollView != null ? scrollView.getScrollY() : 0;
-        boolean expand = open != section && fragment.sections.contains(section);
-        open = expand ? section : NONE;
-        updateToggleChrome();
-        container.setVisibility(View.GONE);
-        if (!expand) {
-            fragment.sections.hideAll();
+        if (open == section || !fragment.sections.contains(section)) {
+            collapse(fragment);
             preserveScroll(scrollView, savedScrollX, savedScrollY);
             return;
         }
+        open = section;
+        updateToggleChrome();
+        container.setVisibility(View.GONE);
         fragment.sections.show(section);
         View anchor = section == APP ? activity.findViewById(R.id.vibeSecAllPrefsHeader) : links.get(section);
         ViewGroup group = section == APP ? home : (ViewGroup) anchor.getParent();

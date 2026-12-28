@@ -42,7 +42,7 @@ for (const saved of [undefined, 'enabled', 'disabled']) {
     page,
   }) => {
     const patches = await host(page, true, saved);
-    await page.goto('/v2/settings?q=system_tray');
+    await page.goto('/settings?q=system_tray');
     const tray = page.locator('#setting-system_tray');
     await expect(tray).toBeVisible();
     await expect(tray).toBeDisabled();
@@ -67,7 +67,7 @@ for (const saved of [undefined, 'enabled', 'disabled']) {
 for (const platform of ['linux', 'windows']) {
   test(`standalone ${platform} keeps its saved tray setting editable`, async ({ page }) => {
     await host(page, false, 'enabled', platform);
-    await page.goto('/v2/settings?q=system_tray');
+    await page.goto('/settings?q=system_tray');
     const tray = page.locator('#setting-system_tray');
     await expect(tray).toBeEnabled();
     await expect(tray).toBeChecked();
@@ -82,7 +82,7 @@ for (const platform of ['linux', 'windows']) {
 test('machine tray explanation fits a phone viewport', async ({ page }) => {
   await host(page, true, 'enabled');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/v2/settings?q=system_tray');
+  await page.goto('/settings?q=system_tray');
   await expect(page.locator('#setting-system_tray')).toBeDisabled();
   await expect(page.getByText(/The Linux system service cannot display a tray icon/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

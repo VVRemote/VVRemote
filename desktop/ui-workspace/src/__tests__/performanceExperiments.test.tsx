@@ -11,7 +11,7 @@ describe('Opt-in desktop video experiments', () => {
   it('has one controller-owned editor and never writes host experiment defaults', () => {
     const host = render(<HostAdvancedCatalogPanel />);
     fireEvent.click(screen.getByRole('button', { name: '画面采集' }));
-    expect(screen.queryAllByRole('switch', { name: / · bate$/ })).toHaveLength(0);
+    expect(screen.queryAllByRole('switch', { name: / · Beta$/ })).toHaveLength(0);
     host.unmount();
 
     const requests: number[] = [];

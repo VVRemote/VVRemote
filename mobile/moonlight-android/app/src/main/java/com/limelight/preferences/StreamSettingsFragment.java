@@ -612,7 +612,7 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
                     if (hdrPref != null) {
                         hdrPref.setEnabled(false);
                         hdrPref.setChecked(false);
-                        hdrPref.setSummary("Update the firmware on your NVIDIA SHIELD Android TV to enable HDR");
+                        hdrPref.setSummary(getString(R.string.summary_hdr_firmware_update));
                     }
                 }
             }
