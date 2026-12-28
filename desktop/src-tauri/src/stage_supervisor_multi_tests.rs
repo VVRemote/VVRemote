@@ -22,9 +22,14 @@ fn make_req(endpoint: &str, host_key: &str) -> StageLaunchRequest {
 
 #[tokio::test]
 async fn concurrent_distinct_hosts_and_duplicate_guard() {
-    let sup = Arc::new(StageSupervisor::new(Some(PathBuf::from("/nonexistent/worker"))));
+    let sup = Arc::new(StageSupervisor::new(Some(PathBuf::from(
+        "/nonexistent/worker",
+    ))));
     let (host_a, host_b, local_fp) = ("11".repeat(32), "22".repeat(32), "99".repeat(32));
-    let (closed, last_exit) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+    let (closed, last_exit) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
     let c1 = Arc::clone(&closed);
     let st1 = sup
         .start_stage_session(
@@ -90,9 +95,14 @@ async fn concurrent_distinct_hosts_and_duplicate_guard() {
 
 #[tokio::test]
 async fn webview_teardown_runs_only_when_keep_workbench_open_is_false() {
-    let sup = Arc::new(StageSupervisor::new(Some(PathBuf::from("/nonexistent/worker"))));
-    let (host_a, local_fp, torn_down) =
-        ("33".repeat(32), "99".repeat(32), Arc::new(AtomicBool::new(false)));
+    let sup = Arc::new(StageSupervisor::new(Some(PathBuf::from(
+        "/nonexistent/worker",
+    ))));
+    let (host_a, local_fp, torn_down) = (
+        "33".repeat(32),
+        "99".repeat(32),
+        Arc::new(AtomicBool::new(false)),
+    );
     let flag = Arc::clone(&torn_down);
     let st = sup
         .start_stage_session(

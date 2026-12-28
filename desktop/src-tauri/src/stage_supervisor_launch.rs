@@ -53,11 +53,14 @@ impl StageSupervisor {
                     if saw_stage_ready
                         && matches!(event, Some("STAGE_READY" | "CAPABILITIES"))
                         && let Some(store) = &self.store
-                        && let Some(bits) =
-                            ev["experimentCapabilities"].as_u64().and_then(|v| u8::try_from(v).ok())
+                        && let Some(bits) = ev["experimentCapabilities"]
+                            .as_u64()
+                            .and_then(|v| u8::try_from(v).ok())
                     {
                         let key = host_key.clone();
-                        let _ = store.write(move |s| s.remember_capabilities(&key, bits)).await;
+                        let _ = store
+                            .write(move |s| s.remember_capabilities(&key, bits))
+                            .await;
                     }
                     match event {
                         Some("APPEARANCE") if saw_stage_ready => {
@@ -100,8 +103,9 @@ impl StageSupervisor {
                         Some("CONTROLLER_SETTINGS") if saw_stage_ready => {
                             if let Some(store) = &self.store {
                                 let key = host_key.clone();
-                                let saved =
-                                    store.write(move |s| s.update_live(&key, &ev["changes"])).await;
+                                let saved = store
+                                    .write(move |s| s.update_live(&key, &ev["changes"]))
+                                    .await;
                                 if let Err(error) = saved.and_then(|r| r) {
                                     eprintln!("controller settings: {error}");
                                 }
@@ -136,7 +140,10 @@ impl StageSupervisor {
             && let Some(store) = &self.store
         {
             let key = host_key.clone();
-            store.write(move |s| s.suspend_pairing(&key, approval)).await.unwrap_or_default()
+            store
+                .write(move |s| s.suspend_pairing(&key, approval))
+                .await
+                .unwrap_or_default()
         } else {
             None
         };
@@ -147,7 +154,11 @@ impl StageSupervisor {
         let mut inner = self.state.lock().expect("stage mutex");
         inner.sessions.remove(&session_id);
         inner.controls.remove(&session_id);
-        if inner.host_to_session.get(&host_key).is_some_and(|id| id == &session_id) {
+        if inner
+            .host_to_session
+            .get(&host_key)
+            .is_some_and(|id| id == &session_id)
+        {
             inner.host_to_session.remove(&host_key);
         }
         let is_last_session = inner.sessions.is_empty();
@@ -275,10 +286,15 @@ impl StageSupervisor {
                 phase: StageLifecyclePhase::Handshaking,
             };
             inner.sessions.insert(session_id.clone(), entry);
-            inner.host_to_session.insert(host_key.clone(), session_id.clone());
+            inner
+                .host_to_session
+                .insert(host_key.clone(), session_id.clone());
             inner.controls.insert(
                 session_id.clone(),
-                SessionControl { stop_tx: Some(stop_tx), dry_run_on_exit: None },
+                SessionControl {
+                    stop_tx: Some(stop_tx),
+                    dry_run_on_exit: None,
+                },
             );
             inner.sync_aggregate();
             inner.status.clone()
@@ -357,7 +373,10 @@ impl StageSupervisor {
     where
         FReady: FnMut(),
     {
-        let LaunchSlot { generation, mut cancel_rx } = slot;
+        let LaunchSlot {
+            generation,
+            mut cancel_rx,
+        } = slot;
         if *cancel_rx.borrow() {
             req.client_pkcs8_hex.zeroize();
             req.easytier_pipe_json.zeroize();
@@ -388,8 +407,14 @@ impl StageSupervisor {
         }
 
         let key = req.pinned_server_ed25519_hex.to_ascii_lowercase();
-        let approval = self.store.as_ref().map_or(0, |store| store.pairing_revision(&key));
-        let blocked = self.store.as_ref().is_some_and(|store| store.requires_pairing(&key));
+        let approval = self
+            .store
+            .as_ref()
+            .map_or(0, |store| store.pairing_revision(&key));
+        let blocked = self
+            .store
+            .as_ref()
+            .is_some_and(|store| store.requires_pairing(&key));
         if blocked || !req.target_supports_vsp1 || key.len() != 64 {
             req.client_pkcs8_hex.zeroize();
             req.easytier_pipe_json.zeroize();
@@ -608,11 +633,14 @@ impl StageSupervisor {
                     if saw_stage_ready
                         && matches!(event, Some("STAGE_READY" | "CAPABILITIES"))
                         && let Some(store) = &self.store
-                        && let Some(bits) =
-                            ev["experimentCapabilities"].as_u64().and_then(|v| u8::try_from(v).ok())
+                        && let Some(bits) = ev["experimentCapabilities"]
+                            .as_u64()
+                            .and_then(|v| u8::try_from(v).ok())
                     {
                         let key = host_key.clone();
-                        let _ = store.write(move |s| s.remember_capabilities(&key, bits)).await;
+                        let _ = store
+                            .write(move |s| s.remember_capabilities(&key, bits))
+                            .await;
                     }
                     match event {
                         Some("APPEARANCE") if saw_stage_ready => {
@@ -659,8 +687,9 @@ impl StageSupervisor {
                         Some("CONTROLLER_SETTINGS") if saw_stage_ready => {
                             if let Some(store) = &self.store {
                                 let key = host_key.clone();
-                                let saved =
-                                    store.write(move |s| s.update_live(&key, &ev["changes"])).await;
+                                let saved = store
+                                    .write(move |s| s.update_live(&key, &ev["changes"]))
+                                    .await;
                                 if let Err(error) = saved.and_then(|r| r) {
                                     eprintln!("controller settings: {error}");
                                 }
@@ -705,7 +734,10 @@ impl StageSupervisor {
                 result = child.wait() => result,
             }
         };
-        let os_code = result.ok().and_then(|s| s.code()).unwrap_or(VIBE_ERR_EINVAL);
+        let os_code = result
+            .ok()
+            .and_then(|s| s.code())
+            .unwrap_or(VIBE_ERR_EINVAL);
         {
             let mut inner = self.state.lock().expect("stage mutex");
             if inner.active_generation != Some(generation) || inner.status.active_worker_pid != pid
@@ -719,7 +751,10 @@ impl StageSupervisor {
             && let Some(store) = &self.store
         {
             let key = host_key.clone();
-            store.write(move |s| s.suspend_pairing(&key, approval)).await.unwrap_or_default()
+            store
+                .write(move |s| s.suspend_pairing(&key, approval))
+                .await
+                .unwrap_or_default()
         } else {
             None
         };
