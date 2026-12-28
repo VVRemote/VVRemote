@@ -24,7 +24,7 @@ else
   done
 fi
 if [[ "$RUNNER_OS" == Windows ]]; then
-  for library in avcodec avutil swresample swscale; do
+  for library in avcodec avformat avutil swresample swscale; do
     compgen -G "desktop/src-tauri/win-deps/$library-*.dll" >/dev/null
   done
 fi

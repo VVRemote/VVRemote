@@ -2,5 +2,9 @@
   [
     "安卓串流设置按用途分组，隐藏空白和重复的选项。切换分组时保留滚动位置，配对和输入帮助也已更新。",
     "Android stream settings now group related controls and hide empty sections and duplicate options. Switching sections keeps your scroll position. Pairing and input help have also been updated."
+  ],
+  [
+    "修复了关闭画中画后设备卡片一直显示“探测中”的问题。如果串流仍在后台运行，可以从“我的设备”返回原会话。",
+    "Fixed an issue where a computer could stay on “Probing” after leaving picture-in-picture. If the session is still running, you can resume it from My Devices."
   ]
 ]

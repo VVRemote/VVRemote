@@ -3,7 +3,7 @@ name: Desktop platform
 on:
   workflow_call:
     inputs:
-      platform:
+      platforms:
         type: string
         required: true
       core_tree:
@@ -42,13 +42,47 @@ env:
     !desktop/src-tauri/target/release/.fingerprint/vibe-quic-core-*
 
 jobs:
-  core:
-    name: Protocol tests
-    runs-on: ${{ inputs.platform }}
-    timeout-minutes: 45
+  web:
+    name: Web UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/ui-workspace/package-lock.json
+      - name: Install pinned dependencies
+        working-directory: desktop/ui-workspace
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Typecheck and build
+        working-directory: desktop/ui-workspace
+        # The build script already runs tsc --noEmit before Vite.
+        run: npm run build
+      - name: Test the workbench
+        working-directory: desktop/ui-workspace
+        run: npm test
+      - name: Publish the exact UI for both installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vvremote-web-r${{ github.run_number }}
+          path: desktop/ui-workspace/dist
+          overwrite: true
+          retention-days: 30
+          if-no-files-found: error
+
+  windows-core:
+    name: Windows / Protocol tests
+    if: contains(fromJSON(inputs.platforms), 'windows-latest')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps: &core_steps
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -65,16 +99,24 @@ jobs:
         working-directory: core/easytier-v2.7.2
         run: cargo test --locked --release -p vibe-quic-core -- --test-threads=2
 
-  native:
-    name: FFI and native media tests
-    runs-on: ${{ inputs.platform }}
+  linux-core:
+    name: Linux / Protocol tests
+    if: contains(fromJSON(inputs.platforms), 'ubuntu-latest')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps: *core_steps
+
+  windows-native:
+    name: Windows / FFI and native media tests
+    if: contains(fromJSON(inputs.platforms), 'windows-latest')
+    runs-on: windows-latest
     timeout-minutes: 65
-    env:
+    env: &native_env
       SCCACHE_GHA_ENABLED: 'false'
       SCCACHE_CACHE_SIZE: 512M
-    steps:
+    steps: &native_steps
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -96,7 +138,7 @@ jobs:
           echo "SCCACHE_DIR=$RUNNER_TEMP/sccache-cpp" >> "$GITHUB_ENV"
       - name: Restore exact FFI archive
         id: ffi
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.native.outputs.lib }}
           key: desktop-ffi-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o1-${{ inputs.core_tree }}
@@ -150,7 +192,7 @@ jobs:
       - name: Restore exact Linux test programs
         id: tests
         if: runner.os == 'Linux'
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .vv-et-tests
           key: test-harness-${{ steps.suites.outputs.key }}-${{ hashFiles('.github/ci/desktop_easytier_tests.sh') }}
@@ -161,7 +203,7 @@ jobs:
         if: >-
           runner.os == 'Linux' && steps.tests.outputs.cache-hit != 'true' &&
           (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .vv-et-tests
           key: ${{ steps.tests.outputs.cache-primary-key }}
@@ -172,7 +214,7 @@ jobs:
         run: test -s "$FFI_LIB"
       - name: Cache exact FFI archive
         if: steps.ffi.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.native.outputs.lib }}
           key: ${{ steps.ffi.outputs.cache-primary-key }}
@@ -198,7 +240,7 @@ jobs:
           "family=sccache-cpp-v4-$env:RUNNER_OS-$env:RUNNER_ARCH-$compiler-$version" >> $env:GITHUB_OUTPUT
       - name: Restore compiler objects
         id: cpp_restore
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache-cpp
           key: ${{ steps.cpp.outputs.family }}-${{ inputs.cpp_tree }}-${{ steps.cpp.outputs.recipe }}
@@ -206,14 +248,14 @@ jobs:
             ${{ steps.cpp.outputs.family }}-
             sccache-cpp-v3-${{ runner.os }}-
       - name: Cache CMake sources only
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .cmake-fetchcontent-cache/archives
           key: cmake-archives-v1-${{ runner.os }}-${{ hashFiles('desktop/stage-worker/CMakeLists.txt') }}
       - name: Cache Windows SDL2 and FFmpeg archives
         if: runner.os == 'Windows'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/vv-win-sdk-cache
           key: win-sdk-x64-v2-${{ hashFiles('.github/ci/desktop_windows.ps1') }}
@@ -223,7 +265,7 @@ jobs:
         run: ./.github/ci/test_windows_sdk.ps1
       - name: Cache the checksummed Linux codec SDK archive
         if: runner.os == 'Linux'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/vv-sdk-cache
           key: linux-ffmpeg-x64-${{ hashFiles('.github/ci/desktop_linux_ffmpeg.sh') }}
@@ -277,20 +319,29 @@ jobs:
           steps.cpp_restore.outputs.cache-hit != 'true' &&
           (steps.cpp_stats.outputs.writes != '0' || startsWith(steps.cpp_restore.outputs.cache-matched-key, 'sccache-cpp-v3-')) &&
           (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache-cpp
           key: ${{ steps.cpp_restore.outputs.cache-primary-key }}
 
-  shell-deps:
-    name: Tauri dependencies
-    runs-on: ${{ inputs.platform }}
+  linux-native:
+    name: Linux / FFI and native media tests
+    if: contains(fromJSON(inputs.platforms), 'ubuntu-latest')
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env: *native_env
+    steps: *native_steps
+
+  windows-deps:
+    name: Windows / Tauri dependencies
+    if: contains(fromJSON(inputs.platforms), 'windows-latest')
+    runs-on: windows-latest
     timeout-minutes: 55
     outputs:
       key: ${{ steps.check.outputs.cache-primary-key }}
-    steps:
+    steps: &shell_deps_steps
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -298,7 +349,7 @@ jobs:
           toolchain: stable
         id: rust
       - name: Check the dependency cache without downloading it
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: check
         with:
           lookup-only: true
@@ -306,7 +357,7 @@ jobs:
           key: tauri-libs-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o1-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'desktop/src-tauri/Cargo.toml', 'core/easytier-v2.7.2/easytier-contrib/vibe-quic-core/Cargo.toml') }}
       - name: Seed changed dependencies from the same Tauri toolchain
         if: steps.check.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TAURI_DEPS }}
           key: ${{ steps.check.outputs.cache-primary-key }}
@@ -321,21 +372,31 @@ jobs:
         run: cargo build --locked --release --lib -p tauri -p vibe-quic-core
       - name: Cache the compiled dependencies
         if: steps.check.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TAURI_DEPS }}
           key: ${{ steps.check.outputs.cache-primary-key }}
 
-  package:
-    name: Workbench tests and installers
-    # Packaging uses the tested workers. Independent protocol tests gate
-    # publication below, so a warm native cache need not idle behind them.
-    needs: [native, shell-deps]
-    runs-on: ${{ inputs.platform }}
+  linux-deps:
+    name: Linux / Tauri dependencies
+    if: contains(fromJSON(inputs.platforms), 'ubuntu-latest')
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    outputs:
+      key: ${{ steps.check.outputs.cache-primary-key }}
+    steps: *shell_deps_steps
+
+  windows-package:
+    name: Windows / Workbench tests and installers
+    needs: [web, windows-native, windows-deps]
+    runs-on: windows-latest
     timeout-minutes: 60
-    steps:
+    env:
+      PLATFORM: windows-latest
+      TAURI_KEY: ${{ needs.windows-deps.outputs.key }}
+    steps: &package_steps
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -344,10 +405,10 @@ jobs:
       - name: Assign desktop build number
         run: python .github/ci/build_version.py
       - name: Restore Tauri dependencies
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TAURI_DEPS }}
-          key: ${{ needs.shell-deps.outputs.key }}
+          key: ${{ env.TAURI_KEY }}
       - name: Install Linux bundler dependencies
         if: runner.os == 'Linux'
         run: bash .github/ci/desktop_packages.sh bundle
@@ -369,7 +430,7 @@ jobs:
           python -I -m zipfile -e _zip/native/* _native
           python -I -m zipfile -e _zip/web/* desktop/ui-workspace/dist
           bash .github/ci/desktop_stage.sh
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -418,35 +479,87 @@ jobs:
       - name: Stage verified installers pending protocol tests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: internal-bundles-${{ github.run_id }}-${{ inputs.platform }}
+          name: internal-bundles-${{ github.run_id }}-${{ env.PLATFORM }}
           path: ${{ steps.pkg.outputs.dir }}/*
           retention-days: 1
           compression-level: 0
           overwrite: true
           if-no-files-found: error
 
+  linux-package:
+    name: Linux / Workbench tests and installers
+    needs: [web, linux-native, linux-deps]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PLATFORM: ubuntu-latest
+      TAURI_KEY: ${{ needs.linux-deps.outputs.key }}
+    steps: *package_steps
+
+  # Check both handoffs on one read-only runner. A failed platform never
+  # publishes its installer and does not suppress the other platform's checks.
   publish:
     name: Release verified installers
-    needs: [core, package]
+    needs: [windows-core, linux-core, windows-package, linux-package]
+    if: >-
+      !cancelled() && (
+        (needs.windows-core.result == 'success' && needs.windows-package.result == 'success') ||
+        (needs.linux-core.result == 'success' && needs.linux-package.result == 'success')
+      )
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
+    env:
+      WINDOWS_READY: ${{ needs.windows-core.result == 'success' && needs.windows-package.result == 'success' }}
+      LINUX_READY: ${{ needs.linux-core.result == 'success' && needs.linux-package.result == 'success' }}
     steps:
-      - name: Download only installers built by this run
+      - name: Download this run's Windows installers
+        if: ${{ !cancelled() && env.WINDOWS_READY == 'true' }}
+        id: windows_download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: internal-bundles-${{ github.run_id }}-${{ inputs.platform }}
-          path: _zip/installer
+          name: internal-bundles-${{ github.run_id }}-windows-latest
+          path: _zip/windows
           skip-decompress: true
-      - name: Check the installer handoff
+      - name: Verify Windows installer checksums
+        id: windows_verify
+        if: ${{ !cancelled() && steps.windows_download.outcome == 'success' }}
+        shell: bash
         run: |
-          python3 -I -m zipfile -e _zip/installer/* verified
-          cd verified
+          python3 -I -m zipfile -e _zip/windows/* verified/windows
+          cd verified/windows
           sha256sum --check --strict SHA256SUMS.txt
-      - name: Publish installers
+      - name: Publish Windows installers
+        if: ${{ !cancelled() && steps.windows_verify.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vv-remote-${{ inputs.platform }}-r${{ github.run_number }}
-          path: verified/*
+          name: vv-remote-windows-latest-r${{ github.run_number }}
+          path: verified/windows/*
+          retention-days: 30
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+      - name: Download this run's Linux installers
+        if: ${{ !cancelled() && env.LINUX_READY == 'true' }}
+        id: linux_download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: internal-bundles-${{ github.run_id }}-ubuntu-latest
+          path: _zip/linux
+          skip-decompress: true
+      - name: Verify Linux installer checksums
+        id: linux_verify
+        if: ${{ !cancelled() && steps.linux_download.outcome == 'success' }}
+        shell: bash
+        run: |
+          python3 -I -m zipfile -e _zip/linux/* verified/linux
+          cd verified/linux
+          sha256sum --check --strict SHA256SUMS.txt
+      - name: Publish Linux installers
+        if: ${{ !cancelled() && steps.linux_verify.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vv-remote-ubuntu-latest-r${{ github.run_number }}
+          path: verified/linux/*
           retention-days: 30
           compression-level: 0
           overwrite: true

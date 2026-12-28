@@ -23,6 +23,12 @@ impl QueueDelay {
         self.since.is_some()
     }
 
+    // The sender stamps each shard on the same monotonic clock as last_cut.
+    // Only a later transmission can test whether that cut drained the queue.
+    pub fn predates_cut(&self, last_send_us: u64) -> bool {
+        self.last_cut.is_some_and(|cut| last_send_us <= cut)
+    }
+
     pub fn inflated(rtt: u64, base: u64, rate: f64, video_kbps: u64) -> bool {
         // At high utilization a queue can overflow within one long RTT.
         // Do not wait for a 45% RTT increase on a loaded WAN link.

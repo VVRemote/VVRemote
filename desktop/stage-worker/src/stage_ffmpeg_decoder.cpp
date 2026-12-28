@@ -217,6 +217,10 @@ namespace vibe::stage {
                       (dec_frame->colorspace == AVCOL_SPC_UNSPECIFIED && dec_frame->height >= 720);
       surface.full_range = dec_frame->color_range == AVCOL_RANGE_JPEG ||
                            dec_frame->format == AV_PIX_FMT_YUVJ420P;
+      surface.hdr_pq = dec_frame->color_trc == AVCOL_TRC_SMPTE2084;
+      surface.bt2020 = dec_frame->colorspace == AVCOL_SPC_BT2020_NCL ||
+        (dec_frame->colorspace == AVCOL_SPC_UNSPECIFIED &&
+          (dec_frame->color_primaries == AVCOL_PRI_BT2020 || surface.hdr_pq));
 #if defined(_WIN32)
       if (render_device && dec_frame->format == AV_PIX_FMT_D3D11 && dec_frame->data[0]) {
         auto *texture = reinterpret_cast<ID3D11Texture2D *>(dec_frame->data[0]);
@@ -241,12 +245,6 @@ namespace vibe::stage {
         if (!retained) return false;
         av_frame_unref(retained);
         av_frame_move_ref(retained, dec_frame);
-        // Only the Metal path consumes PQ surfaces. Keep swscale's
-        // existing conversion for software and non-Apple P010 frames.
-        surface.hdr_pq = retained->color_trc == AVCOL_TRC_SMPTE2084;
-        surface.bt2020 = retained->colorspace == AVCOL_SPC_BT2020_NCL ||
-          (retained->colorspace == AVCOL_SPC_UNSPECIFIED &&
-            (retained->color_primaries == AVCOL_PRI_BT2020 || surface.hdr_pq));
         surface.format = DecodedSurfaceFormat::VideoToolbox;
         surface.pixel_buffer = retained->data[3];
         surface.width = static_cast<uint32_t>(retained->width);
@@ -261,12 +259,12 @@ namespace vibe::stage {
       if (dec_frame->hw_frames_ctx) {
         av_frame_unref(sw_frame);
         if (av_hwframe_transfer_data(sw_frame, dec_frame, 0) < 0) return false;
-        return copy_avframe_to_surface(sw_frame);
+        return copy_avframe_to_surface(sw_frame, surface);
       }
-      return copy_avframe_to_surface(dec_frame);
+      return copy_avframe_to_surface(dec_frame, surface);
     }
 
-    bool copy_avframe_to_surface(const AVFrame *frm) {
+    bool copy_avframe_to_surface(const AVFrame *frm, DecodedVideoSurface &out) {
       if (frm == nullptr || frm->width <= 0 || frm->height <= 0) {
         return false;
       }
@@ -276,26 +274,26 @@ namespace vibe::stage {
       const uint32_t chroma_w = (w + 1U) / 2U;
 
       if (frm->format == AV_PIX_FMT_NV12 && frm->data[0] != nullptr && frm->data[1] != nullptr) {
-        surface.format = DecodedSurfaceFormat::Nv12;
-        surface.width = w;
-        surface.height = h;
-        surface.y_stride = w;
-        surface.u_stride = chroma_w * 2U;
-        surface.v_stride = 0U;
-        surface.y_plane.resize(static_cast<std::size_t>(w) * h);
-        surface.u_plane.resize(static_cast<std::size_t>(surface.u_stride) * chroma_h);
+        out.format = DecodedSurfaceFormat::Nv12;
+        out.width = w;
+        out.height = h;
+        out.y_stride = w;
+        out.u_stride = chroma_w * 2U;
+        out.v_stride = 0U;
+        out.y_plane.resize(static_cast<std::size_t>(w) * h);
+        out.u_plane.resize(static_cast<std::size_t>(out.u_stride) * chroma_h);
         for (uint32_t y = 0; y < h; ++y) {
           std::memcpy(
-            surface.y_plane.data() + static_cast<std::size_t>(y) * w,
+            out.y_plane.data() + static_cast<std::size_t>(y) * w,
             frm->data[0] + static_cast<std::size_t>(y) * static_cast<std::size_t>(frm->linesize[0]),
             w
           );
         }
         for (uint32_t y = 0; y < chroma_h; ++y) {
           std::memcpy(
-            surface.u_plane.data() + static_cast<std::size_t>(y) * surface.u_stride,
+            out.u_plane.data() + static_cast<std::size_t>(y) * out.u_stride,
             frm->data[1] + static_cast<std::size_t>(y) * static_cast<std::size_t>(frm->linesize[1]),
-            surface.u_stride
+            out.u_stride
           );
         }
         return true;
@@ -303,30 +301,30 @@ namespace vibe::stage {
 
       if ((frm->format == AV_PIX_FMT_YUV420P || frm->format == AV_PIX_FMT_YUVJ420P) &&
           frm->data[0] != nullptr && frm->data[1] != nullptr && frm->data[2] != nullptr) {
-        surface.format = DecodedSurfaceFormat::Yuv420p;
-        surface.width = w;
-        surface.height = h;
-        surface.y_stride = w;
-        surface.u_stride = chroma_w;
-        surface.v_stride = chroma_w;
-        surface.y_plane.resize(static_cast<std::size_t>(w) * h);
-        surface.u_plane.resize(static_cast<std::size_t>(chroma_w) * chroma_h);
-        surface.v_plane.resize(static_cast<std::size_t>(chroma_w) * chroma_h);
+        out.format = DecodedSurfaceFormat::Yuv420p;
+        out.width = w;
+        out.height = h;
+        out.y_stride = w;
+        out.u_stride = chroma_w;
+        out.v_stride = chroma_w;
+        out.y_plane.resize(static_cast<std::size_t>(w) * h);
+        out.u_plane.resize(static_cast<std::size_t>(chroma_w) * chroma_h);
+        out.v_plane.resize(static_cast<std::size_t>(chroma_w) * chroma_h);
         for (uint32_t y = 0; y < h; ++y) {
           std::memcpy(
-            surface.y_plane.data() + static_cast<std::size_t>(y) * w,
+            out.y_plane.data() + static_cast<std::size_t>(y) * w,
             frm->data[0] + static_cast<std::size_t>(y) * static_cast<std::size_t>(frm->linesize[0]),
             w
           );
         }
         for (uint32_t y = 0; y < chroma_h; ++y) {
           std::memcpy(
-            surface.u_plane.data() + static_cast<std::size_t>(y) * chroma_w,
+            out.u_plane.data() + static_cast<std::size_t>(y) * chroma_w,
             frm->data[1] + static_cast<std::size_t>(y) * static_cast<std::size_t>(frm->linesize[1]),
             chroma_w
           );
           std::memcpy(
-            surface.v_plane.data() + static_cast<std::size_t>(y) * chroma_w,
+            out.v_plane.data() + static_cast<std::size_t>(y) * chroma_w,
             frm->data[2] + static_cast<std::size_t>(y) * static_cast<std::size_t>(frm->linesize[2]),
             chroma_w
           );
@@ -351,23 +349,23 @@ namespace vibe::stage {
       if (sws_ctx == nullptr) {
         return false;
       }
-      surface.format = DecodedSurfaceFormat::Yuv420p;
-      surface.width = w;
-      surface.height = h;
-      surface.y_stride = w;
-      surface.u_stride = chroma_w;
-      surface.v_stride = chroma_w;
-      surface.y_plane.resize(static_cast<std::size_t>(w) * h);
-      surface.u_plane.resize(static_cast<std::size_t>(chroma_w) * chroma_h);
-      surface.v_plane.resize(static_cast<std::size_t>(chroma_w) * chroma_h);
+      out.format = DecodedSurfaceFormat::Yuv420p;
+      out.width = w;
+      out.height = h;
+      out.y_stride = w;
+      out.u_stride = chroma_w;
+      out.v_stride = chroma_w;
+      out.y_plane.resize(static_cast<std::size_t>(w) * h);
+      out.u_plane.resize(static_cast<std::size_t>(chroma_w) * chroma_h);
+      out.v_plane.resize(static_cast<std::size_t>(chroma_w) * chroma_h);
 
       uint8_t *dst_planes[4] = {
-        surface.y_plane.data(), surface.u_plane.data(), surface.v_plane.data(), nullptr
+        out.y_plane.data(), out.u_plane.data(), out.v_plane.data(), nullptr
       };
       int dst_strides[4] = {
-        static_cast<int>(surface.y_stride),
-        static_cast<int>(surface.u_stride),
-        static_cast<int>(surface.v_stride),
+        static_cast<int>(out.y_stride),
+        static_cast<int>(out.u_stride),
+        static_cast<int>(out.v_stride),
         0
       };
       return sws_scale(sws_ctx, frm->data, frm->linesize, 0, frm->height, dst_planes, dst_strides) == frm->height;
@@ -421,7 +419,7 @@ namespace vibe::stage {
     const auto w=impl_->surface.width, h=impl_->surface.height;
     const bool copied = impl_->retained &&
       av_hwframe_transfer_data(impl_->sw_frame, impl_->retained, 0) >= 0 &&
-      impl_->copy_avframe_to_surface(impl_->sw_frame);
+      impl_->copy_avframe_to_surface(impl_->sw_frame, impl_->surface);
     av_frame_free(&impl_->retained);
 #if defined(_WIN32)
     impl_->surface.texture = nullptr;
@@ -458,6 +456,43 @@ namespace vibe::stage {
 
   std::string StageFfmpegVideoDecoder::active_decoder_label() const {
     return impl_->label;
+  }
+
+  const DecodedVideoSurface *StageFfmpegVideoDecoder::screenshot_surface(DecodedVideoSurface &scratch) {
+    const auto &frame = impl_->surface;
+    if (!frame.width || !frame.height || frame.hdr_pq || frame.bt2020) return nullptr;
+    if (frame.format == DecodedSurfaceFormat::Nv12 || frame.format == DecodedSurfaceFormat::Yuv420p)
+      return &frame;
+#if defined(VIBE_HAS_FFMPEG) && (defined(_WIN32) || defined(__APPLE__))
+    if ((frame.format != DecodedSurfaceFormat::D3d11 && frame.format != DecodedSurfaceFormat::VideoToolbox) ||
+        !impl_->retained || !impl_->sw_frame) return nullptr;
+    av_frame_unref(impl_->sw_frame);
+    const bool copied = av_hwframe_transfer_data(impl_->sw_frame, impl_->retained, 0) >= 0 &&
+                        impl_->copy_avframe_to_surface(impl_->sw_frame, scratch);
+    av_frame_unref(impl_->sw_frame);
+    if (!copied || scratch.width < frame.width || scratch.height < frame.height) return nullptr;
+    // The transfer may include codec padding. Keep the actual strides but
+    // export only the visible dimensions selected in decode_annex_b_slice.
+    scratch.width = frame.width;
+    scratch.height = frame.height;
+    scratch.logical_width = frame.logical_width;
+    scratch.logical_height = frame.logical_height;
+    scratch.bt709 = frame.bt709;
+    scratch.full_range = frame.full_range;
+    scratch.frame_id = frame.frame_id;
+    return &scratch;
+#else
+    (void)scratch;
+    return nullptr;
+#endif
+  }
+
+  uint8_t StageFfmpegVideoDecoder::active_codec_code() const noexcept {
+#if defined(VIBE_HAS_FFMPEG)
+    if (impl_->active_codec_id == AV_CODEC_ID_AV1) return 3U;
+    if (impl_->active_codec_id == AV_CODEC_ID_HEVC) return 2U;
+#endif
+    return 1U;
   }
 
   int StageFfmpegVideoDecoder::decode_annex_b_slice(const VibeCSliceView &slice) {
@@ -551,6 +586,9 @@ namespace vibe::stage {
       impl_->fresh_frame = true;
       ++impl_->decoded_count;
       av_frame_unref(impl_->dec_frame);
+    }
+    if (packet_tap_) {
+      packet_tap_(slice.data, slice.len, t0, (slice.frame_flags & VSP_VIDEO_FLAG_KEYFRAME) != 0U);
     }
     return matching_output ? 0 : 1;
 #else

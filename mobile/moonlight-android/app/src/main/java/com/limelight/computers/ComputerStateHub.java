@@ -10,7 +10,7 @@ import android.os.SystemClock;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.limelight.Game;
+import com.limelight.StreamResume;
 import com.limelight.LimeLog;
 import com.limelight.easytier.EasyTierController;
 import com.limelight.easytier.EasyTierPollHelper;
@@ -57,7 +57,7 @@ final class ComputerStateHub {
     }
 
     boolean shouldRunBackgroundProbes() {
-        return !subscribers.isEmpty() && Game.getActiveSession() == null;
+        return !subscribers.isEmpty() && !StreamResume.blocksDiscovery();
     }
 
     void addSubscriber(@Nullable ComputerManagerListener listener) {

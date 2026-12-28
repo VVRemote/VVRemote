@@ -1,5 +1,35 @@
 import SwiftUI
 
+/// Use the same controls before and during a session. The live sheet edits
+/// a draft until reconnect succeeds. Settings bind directly to preferences.
+struct VVExperimentSection: View {
+    @Binding var mask: UInt32
+    var supportedMask: UInt32? = nil
+
+    var body: some View {
+        Section("exp.title") {
+            ForEach(InputMapping.experimentKeys.indices, id: \.self) { index in
+                let item = InputMapping.experimentKeys[index]
+                let supported = ((supportedMask ?? VVStreamSettings.clientExperiments) & item.bit) != 0
+                Toggle(isOn: Binding(
+                    get: { (mask & item.bit) != 0 },
+                    set: { on in
+                        guard supported else { return }
+                        if on { mask |= item.bit }
+                        else { mask &= ~item.bit }
+                    }
+                )) {
+                    VStack(alignment: .leading) {
+                        Text(LocalizedStringKey(item.titleKey))
+                        if !supported { Text("exp.unsupported").font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+                .disabled(!supported)
+            }
+        }
+    }
+}
+
 struct ExperimentsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let session: VVSession
@@ -12,25 +42,7 @@ struct ExperimentsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("exp.title") {
-                    ForEach(InputMapping.experimentKeys.indices, id: \.self) { index in
-                        let item = InputMapping.experimentKeys[index]
-                        let supported = ((supportedMask ?? VVStreamSettings.clientExperiments) & item.bit) != 0
-                        Toggle(isOn: Binding(
-                            get: { (workingMask & item.bit) != 0 },
-                            set: { on in
-                                if on { workingMask |= item.bit }
-                                else { workingMask &= ~item.bit }
-                            }
-                        )) {
-                            VStack(alignment: .leading) {
-                                Text(LocalizedStringKey(item.titleKey))
-                                if !supported { Text("exp.unsupported").font(.caption).foregroundStyle(.secondary) }
-                            }
-                        }
-                        .disabled(!supported)
-                    }
-                }
+                VVExperimentSection(mask: $workingMask, supportedMask: supportedMask)
                 if failed { Text(verbatim: VVSessionError.unavailable.localizedDescription).foregroundStyle(.red) }
             }
             .disabled(saving)
@@ -47,14 +59,14 @@ struct ExperimentsSheet: View {
                         Task {
                             let result = await session.applyExperiments(mask: workingMask, restartVideo: true)
                             saving = false
-                            if result >= 0 { options.set(.experiments, Int(workingMask)); dismiss() }
+                            if result >= 0 { options.experimentMask = workingMask; dismiss() }
                             else { failed = true }
                         }
                     }.disabled(saving)
                 }
             }
             .interactiveDismissDisabled(saving)
-            .onAppear { workingMask = UInt32(truncatingIfNeeded: options.value(.experiments, 0)) & VVStreamSettings.clientExperiments }
+            .onAppear { workingMask = options.experimentMask }
         }
     }
 }

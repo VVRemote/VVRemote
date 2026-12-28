@@ -12,6 +12,7 @@
 #include "stage_drawer_layout.h"
 #include "stage_minimap.h"
 #include "stage_display_transition.h"
+#include "stage_session_control.h"
 
 #include <algorithm>
 #include <array>
@@ -42,6 +43,8 @@
   #include "stage_hud_style.h"
   #include "stage_theme_menu.h"
   #include "stage_session_panel.h"
+  #include "stage_capture_controls.h"
+  #include "stage_audio_playback.h"
 #endif
 
 namespace vibe::stage {
@@ -200,16 +203,15 @@ namespace vibe::stage {
     const DecodedVideoSurface *surface = nullptr;
     uint32_t tex_w = 0U, tex_h = 0U;
 
-    StageFfmpegAudioDecoder audio_decoder;
-    std::vector<uint8_t> opus_buf(4096U);
-    std::vector<float> pcm_f32;
-    [[maybe_unused]] bool was_playing_local_audio = true;
-
     HudTelemetryModel hud_model = hud.telemetry();
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
     StageControls controls(transport, launch_cfg);
+    StageAudioPlayback audio(audio_output);
+    StageCaptureControls capture(video_decoder, transport, controls.preferences());
     StagePrivacyRecovery privacy;
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+#else
+    StageCaptureControls capture(video_decoder, transport, launch_cfg.preferences);
 #endif
     hud_model.privacy_curtain_active = transport.remote_privacy_curtain_enabled();
     hud_model.host_display_name = launch_cfg.target_endpoint;
@@ -261,9 +263,17 @@ namespace vibe::stage {
     SDL_StartTextInput();
     auto prev_frame_tp = std::chrono::steady_clock::now();
     uint64_t ticks = 0U;
+    StageSessionControl workbench(launch_cfg.session_control);
 
     while (!terminate_flag && !hud.teardown_requested()) {
       const auto now_tp = Clock::now();
+      const auto request = workbench.poll(now_tp);
+      if (request == StageSessionControl::Action::Quit) break;
+      if (request == StageSessionControl::Action::Focus) {
+        if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window);
+        SDL_RaiseWindow(window);
+        redraw = true;
+      }
       if (max_live_ticks && ticks >= max_live_ticks) break;
       ++ticks;
       const bool had_choice = relay_choice.visible();
@@ -519,29 +529,7 @@ namespace vibe::stage {
       }
 
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
-      if (const uint64_t cli_h = transport.raw_client_handle(); cli_h != 0U) {
-        if (audio_output.is_open()) {
-          const bool play_local = controls.should_play_local_audio();
-          if (!play_local) {
-            audio_output.clear();
-            if (was_playing_local_audio) audio_decoder.reset();
-          }
-          was_playing_local_audio = play_local;
-          for (int a = 0; a < 24; ++a) {
-            uint16_t ch_mask = 0;
-            uint32_t aseq = 0;
-            const std::ptrdiff_t alen = vibe_client_pop_audio_frame(
-              cli_h, &ch_mask, &aseq, opus_buf.data(), opus_buf.size()
-            );
-            if (alen <= 0) break;
-            if (play_local &&
-                audio_decoder.decode_opus_packet(
-                  opus_buf.data(), static_cast<std::size_t>(alen), pcm_f32, ch_mask)) {
-              audio_output.queue_pcm(pcm_f32.data(), pcm_f32.size(), audio_decoder.active_channels());
-            }
-          }
-        }
-      }
+      audio.pump(transport.raw_client_handle(), controls.should_play_local_audio(), capture);
 #endif
 
       const auto begin_reconnect = [&](int reason) {
@@ -553,12 +541,12 @@ namespace vibe::stage {
           reconnecting = true;
           link_stalled = false;
           mouse_buttons = 0U;
-          audio_output.clear();
-          audio_decoder.reset();
+          capture.stream_ended();
           host_updating = reason == VSP_ERR_HOST_UPDATING;
           reconnect_deadline = Clock::now() + std::chrono::seconds(host_updating ? 90 : 12);
           next_reconnect_attempt_at = Clock::now() + std::chrono::seconds(host_updating ? 3 : 0);
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
+          audio.reset();
           controls.input.cancel(transport);
           controls.suspend_for_reconnect();
 #endif
@@ -630,6 +618,7 @@ namespace vibe::stage {
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
       if (ready && !reconnecting) {
         if (controls.update_experiments()) {
+          capture.stream_ended();
           surface = nullptr;
           output.clear_patch();
           video_decoder.restart_stream();
@@ -650,6 +639,8 @@ namespace vibe::stage {
         else if (redraw) hud.update_telemetry(hud_model);
       }
 #endif
+      redraw |= capture.tick(now_tp);
+      local_overlay |= capture.visible();
       // One decode per iteration keeps input responsive. Never destroy
       // reference order just to catch up with the display.
       auto deadline = frame_budget.begin(Clock::now(), awaiting_picture);
@@ -823,6 +814,7 @@ namespace vibe::stage {
       }
       redraw = false;
       drew_hud = show_hud;
+      panel::Changes changes;
 #if defined(VIBE_HAS_DEAR_IMGUI)
       minimap.clear_layout();
       if (show_hud || local_overlay || output.has_patch() || needs_minimap(win_w,win_h,from_sdl_rect(dst))) {
@@ -861,11 +853,11 @@ namespace vibe::stage {
           const panel::RouteBadge route{::vv::ui::direct(),ready && !reconnecting && !link_stalled};
           const bool muted = false;
 #endif
-          panel::Changes changes;
+          const auto actions = capture.actions(surface, ready && !switching_video && !link_stalled);
           bool toggle_lock=false;
           if (!hud.is_expanded()) {
             menu.toolbar(hud,pass,route,picture.width ? picture.width : hud_model.width,
-                         picture.height ? picture.height : hud_model.height,is_fullscreen,changes,muted);
+                         picture.height ? picture.height : hud_model.height,is_fullscreen,changes,muted,actions);
           } else {
             const auto fb = ImGui::GetIO().DisplayFramebufferScale;
             picture.output_width = uint32_t(std::round(dst.w*fb.x));
@@ -886,30 +878,26 @@ namespace vibe::stage {
                 panel::image_details(picture,video_decoder.active_decoder_label().c_str());
 #endif
               } else if (page == panel::Page::Shortcuts) {
-                if (ImGui::Button("Ctrl + Alt + Del",{-1,0})) {
-                  (void)hud.trigger_send_ctrl_alt_del();
-                  send_ctrl_alt_del_combo();
-                }
+                if (ImGui::Button("Ctrl + Alt + Del",{-1,0})) { (void)hud.trigger_send_ctrl_alt_del(); send_ctrl_alt_del_combo(); }
               }
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
               controls.draw_notice();
 #endif
-            },muted,&viewport);
+            },muted,&viewport,actions);
           }
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
           if (changes.mute) controls.toggle_mute();
-          if (changes.viewport) controls.save_viewport(viewport);
+          if (changes.viewport) { controls.save_viewport(viewport); redraw = true; }
+#else
+          if (changes.viewport) redraw = true;
 #endif
           if (changes.theme) publish_appearance();
-          if (changes.fullscreen)
-            (void) SDL_SetWindowFullscreen(window,is_fullscreen ? 0U : Uint32(SDL_WINDOW_FULLSCREEN_DESKTOP));
-          if (changes.capture || toggle_lock) {
-            resume_capture = !(relative_mouse_locked || resume_capture);
-            menu.close(hud);
-          }
+          if (changes.fullscreen) (void) SDL_SetWindowFullscreen(window,is_fullscreen ? 0U : Uint32(SDL_WINDOW_FULLSCREEN_DESKTOP));
+          if (changes.capture || toggle_lock) { resume_capture = !(relative_mouse_locked || resume_capture); menu.close(hud); }
         }
         minimap.draw(win_w,win_h,from_sdl_rect(dst),viewport,pass.calibrated_theme,hud.dpi_scale(),
                      !show_connection && !hud.is_expanded() && !relative_mouse_locked && !relay_choice.visible());
+        capture.draw(win_w, win_h);
         ImGui::Render();
         output.draw_hud();
       }
@@ -936,13 +924,11 @@ namespace vibe::stage {
           }
         }
       }
-      if (presented == StageVideoOutput::Result::Failed) {
-        result = VIBE_ERR_EINVAL;
-        break;
-      }
+      if (presented == StageVideoOutput::Result::Failed) { result = VIBE_ERR_EINVAL; break; }
+      redraw |= capture.after_present(changes, surface, fresh, output.has_patch());
       if (!fresh && !patch && !wait_media()) break;
     }
-
+    capture.stream_ended();
     if (reconnect_dial.valid()) {
       const auto leftover = reconnect_dial.get();
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
@@ -970,5 +956,4 @@ namespace vibe::stage {
     return result;
 #endif
   }
-
 }  // namespace vibe::stage

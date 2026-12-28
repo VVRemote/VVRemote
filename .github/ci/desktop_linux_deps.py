@@ -17,7 +17,7 @@ def required_sonames(binaries):
     for binary in binaries:
         dynamic = subprocess.check_output(["readelf", "-dW", binary], text=True)
         names.update(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", dynamic))
-    if any(re.match(r"lib(avcodec|avutil|swscale|swresample|x264|x265|dav1d|SvtAv1Enc|opus)\.so", n)
+    if any(re.match(r"lib(avcodec|avformat|avutil|swscale|swresample|x264|x265|dav1d|SvtAv1Enc|opus)\.so", n)
            for n in names):
         raise RuntimeError(f"Unexpected dynamic media dependency: {sorted(names)}")
     for prefix in ("libSDL2-2.0.so.",
@@ -109,7 +109,7 @@ def verify(config, bundle):
     for fmt, actual in (("deb", actual_deb), ("rpm", actual_rpm)):
         declared = actual.replace(", ", "\n").splitlines()
         missing = sorted(set(linux[fmt]["depends"]).difference(declared))
-        if re.search(r"lib(avcodec|avutil|swscale|swresample|x264|x265|dav1d)", actual):
+        if re.search(r"lib(avcodec|avformat|avutil|swscale|swresample|x264|x265|dav1d)", actual):
             raise RuntimeError(f"Unexpected {fmt} codec dependency: {actual}")
         if missing or "webkit2gtk" not in actual:
             raise RuntimeError(f"Incomplete {fmt} dependencies {missing}")

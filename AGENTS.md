@@ -39,6 +39,7 @@
 
 ## 构建与交付检查
 
+- 提交前在仓库根目录运行 `python3 -B .github/ci/quality.py --staged` 检查暂存内容。用 `python3 -B .github/ci/quality.py --base origin/main --tools` 对照主线复现完整检查。修改检查规则时运行 `python3 -B .github/ci/test_quality.py`。Windows 可将 `python3` 换成 `python`。依赖、基线与可选钩子见[源码检查](docs/QUALITY.md)。
 - 版本标签沿用已验证的签名。新增功能在 `release-notes/vX.Y.Z-主题.json` 中追加面向用户的中英文条目，保留已发布的更新内容。检查 `.github/ci/test_release.py` 和 `.github/ci/preview_retention.test.cjs`。预览自动发布，正式版由 `stable-release` 的指定人员在 GitHub 手动批准。审计和试跑用 `dry_run`，不创建测试发布。
 
 - 保留已有工作树中的用户改动。提交前排查本机路径、配对材料、访问令牌、账户信息、测试网络参数、签名密钥和私有配置。安卓主线和正式版本使用同一包名与签名。仅允许 VVRemote/VVRemote 的 `main` 分支和 `v*` 发布标签通过隔离的 `sign-release` 任务读取 `android-signing` 环境中的签名机密。

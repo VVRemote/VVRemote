@@ -232,6 +232,12 @@ impl LocalDesktopStore {
         (fresh, rec)
     }
 
+    pub(crate) fn stage_lock_path(&self, key: &str) -> PathBuf {
+        // Called only for a validated, paired public key. Keep a stable file
+        // name across direct shortcuts, address changes and workbench restarts.
+        self.config_dir.join(format!("stage-{key}.lock"))
+    }
+
     pub fn controller_identity(&self) -> &VibeIdentity {
         &self.identity
     }
@@ -306,6 +312,15 @@ impl LocalDesktopStore {
     pub fn save_theme(&self, choice: ThemeChoice) -> Result<(), String> {
         if self.theme() == choice { return Ok(()); }
         self.change_profiles(|p| { p.theme = choice; Ok(()) })
+    }
+
+    pub fn keep_workbench_open(&self) -> bool {
+        self.fleet_data.lock().expect("fleet store mutex").controller_profiles.keep_workbench_open
+    }
+
+    pub fn save_keep_workbench_open(&self, enabled: bool) -> Result<(), String> {
+        if self.keep_workbench_open() == enabled { return Ok(()); }
+        self.change_profiles(|p| { p.keep_workbench_open = enabled; Ok(()) })
     }
 
     pub fn updater_preferences(&self) -> crate::update_precheck::UpdaterPreferences {

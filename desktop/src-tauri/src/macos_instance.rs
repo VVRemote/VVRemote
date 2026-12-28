@@ -21,8 +21,21 @@ pub(super) fn is_local_user(peer: &UnixStream) -> bool {
     unsafe { libc::getpeereid(peer.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == libc::geteuid() }
 }
 
+// A child can briefly keep a duplicate open across process creation. End
+// ownership explicitly instead of waiting for the last descriptor to close.
 #[cfg(any(test, feature = "desktop-shell"))]
-fn bind(dir: &Path, wake: bool) -> io::Result<(File, UnixListener)> {
+#[derive(Debug)]
+pub(super) struct OwnerLock(File);
+
+#[cfg(any(test, feature = "desktop-shell"))]
+impl Drop for OwnerLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+#[cfg(any(test, feature = "desktop-shell"))]
+fn bind(dir: &Path, wake: bool) -> io::Result<(OwnerLock, UnixListener)> {
     match fs::DirBuilder::new().mode(0o700).create(dir) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         result => result?,
@@ -43,6 +56,7 @@ fn bind(dir: &Path, wake: bool) -> io::Result<(File, UnixListener)> {
         Err(TryLockError::Error(e)) => return Err(e),
         Ok(()) => {}
     }
+    let guard = OwnerLock(guard);
     // Only the lock owner can remove an orphan from a previous launch.
     if let Ok(old) = address.symlink_metadata() {
         if !old.file_type().is_socket() || old.uid() != uid {
@@ -73,7 +87,7 @@ pub(crate) fn darwin_user_temp_dir() -> Option<String> {
 }
 
 #[cfg(feature = "desktop-shell")]
-pub(super) fn acquire(wake: bool) -> Option<(File, UnixListener)> {
+pub(super) fn acquire(wake: bool) -> Option<(OwnerLock, UnixListener)> {
     let uid = unsafe { libc::geteuid() };
     let dir = darwin_user_temp_dir()
         .map(|base| format!("{base}/vvremote-lobby"))
@@ -92,14 +106,24 @@ pub(super) fn acquire(wake: bool) -> Option<(File, UnixListener)> {
 #[test]
 fn restart_does_not_wake_old_lobby_and_orphan_does_not_block_relaunch() {
     let dir = std::path::PathBuf::from(format!("/tmp/vvremote-lobby-test-{}", std::process::id()));
-    let owner = bind(&dir, false).unwrap();
-    owner.1.set_nonblocking(true).unwrap();
-    assert!(bind(&dir, false).is_err());
-    assert_eq!(owner.1.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
-    assert!(bind(&dir, true).is_err());
-    assert!(is_local_user(&owner.1.accept().unwrap().0));
+    let (owner, listener) = bind(&dir, false).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(bind(&dir, false).unwrap_err().kind(), io::ErrorKind::AddrInUse);
+    assert_eq!(listener.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(bind(&dir, true).unwrap_err().kind(), io::ErrorKind::AddrInUse);
+    assert!(is_local_user(&listener.accept().unwrap().0));
+
+    // Hold the same two descriptors a concurrent launch and the wake thread
+    // may keep alive. Relaunch must work before either copy disappears.
+    let inherited = owner.0.try_clone().unwrap();
+    let wake_thread = listener.try_clone().unwrap();
+    drop(listener);
     drop(owner);
-    drop(bind(&dir, false).unwrap());
+    let next = bind(&dir, false).unwrap();
+    drop(inherited);
+    drop(wake_thread);
+    assert_eq!(bind(&dir, false).unwrap_err().kind(), io::ErrorKind::AddrInUse);
+    drop(next);
     fs::remove_file(dir.join("wake.sock")).unwrap();
     fs::remove_file(dir.join("owner.lock")).unwrap();
     fs::remove_dir(dir).unwrap();

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tr } from '@/i18n';
 import { DeviceTransferView } from '@/features/controller/ScreenWallAndToolsView';
@@ -41,6 +41,7 @@ describe('multi-file upload bounded concurrency', () => {
   const originalStore = useWorkbenchStore.getState();
 
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     useWorkbenchStore.setState({
