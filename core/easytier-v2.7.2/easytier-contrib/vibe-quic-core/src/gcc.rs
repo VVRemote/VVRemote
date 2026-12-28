@@ -616,6 +616,7 @@ impl VibeGccController {
                 // Sparse audio and one coalesced batch cannot bound video.
                 let send_span = max_send.saturating_sub(min_send);
                 if fb.samples.len() >= 4 && sum_bytes >= 4096 && send_span >= 2_000
+                    && (fb.lost_packets_window > 0 || !self.delay.predates_cut(max_send))
                     && span_us.saturating_sub(send_span) >= 2_000
                     && (sum_bytes * 8_000) as f64 >= self.current_bitrate_kbps * 0.5 * send_span as f64
                 {

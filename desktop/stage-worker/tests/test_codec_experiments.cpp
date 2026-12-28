@@ -8,6 +8,8 @@
 #include <iostream>
 #include <algorithm>
 #include <cmath>
+#include <chrono>
+#include <thread>
 #include <vector>
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -103,9 +105,22 @@ int main() {
         const auto color = i < 8 ? (i % 2 ? 0xffffffffU : 0xff000000U) : colors[i-8];
         area.fill(color);
         ctx->UpdateSubresource(tex.Get(), 0, &box, area.data(), 128 * 4, 0);
+        const bool switch_rate = i == 6 && flags == video::experiment::fused_color &&
+                                 enc.active_encoder_name().ends_with("_amf");
+        if (switch_rate) {
+          using namespace std::chrono_literals;
+          enc.update_bitrate_kbps(20000);
+          const auto stop = std::chrono::steady_clock::now() + 3s;
+          while (!enc.refresh_due()) {
+            if (!enc.configure(w, h, 144, 50000, false, &input, codec) ||
+                std::chrono::steady_clock::now() >= stop) return 11;
+            std::this_thread::sleep_for(5ms);
+          }
+          if (!enc.configure(w, h, 144, 50000, false, &input, codec)) return 12;
+        }
         if (i == 4) enc.request_idr();
         if (!enc.encode_bgra_frame(input, au)) return 4;
-        if ((i == 0 || i == 4) && !au.is_keyframe) return 5;
+        if ((i == 0 || i == 4 || switch_rate) && !au.is_keyframe) return 5;
         if (bool(au.experiments_used & video::experiment::fixed_center) != center) return 8;
         const auto length = au.annex_b_bytes.size();
         au.annex_b_bytes.resize(length + AV_INPUT_BUFFER_PADDING_SIZE, 0);
@@ -116,7 +131,7 @@ int main() {
         packet.frame_flags = au.is_keyframe ? VSP_VIDEO_FLAG_KEYFRAME : 0;
         packet.performance_plan = (uint64_t(h) << 32) | (uint64_t(w) << 16) | (codec << 8) |
                                   video::experiment::codec_auto | flags;
-        if (i == 4) {
+        if (i == 4 || switch_rate) {
           stage::StageFfmpegVideoDecoder cold;
           cold.set_render_device(dev.Get());
           if (cold.decode_annex_b_slice(packet) < 0 || !cold.has_new_frame()) return 9;
