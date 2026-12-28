@@ -6007,8 +6007,8 @@ namespace video {
     if (port.scalar_tpcoords <= 0.0f || port.scalar_inv <= 0.0f) {
       return;
     }
-    const float active_stream_w = (std::max)(1.0f, static_cast<float>(port.width) - 2.0f * port.client_offsetX);
-    const float active_stream_h = (std::max)(1.0f, static_cast<float>(port.height) - 2.0f * port.client_offsetY);
+    const float active_stream_w = (std::max) (1.0f, static_cast<float>(port.width) - 2.0f * port.client_offsetX);
+    const float active_stream_h = (std::max) (1.0f, static_cast<float>(port.height) - 2.0f * port.client_offsetY);
     const int mon_w = static_cast<int>(std::lround((active_stream_w * port.scalar_inv) / port.scalar_tpcoords));
     const int mon_h = static_cast<int>(std::lround((active_stream_h * port.scalar_inv) / port.scalar_tpcoords));
     const int env_w = (port.env_logical_width > 0 && port.env_logical_height > 0) ? port.env_logical_width : port.env_width;

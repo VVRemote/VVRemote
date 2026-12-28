@@ -104,9 +104,9 @@ namespace platf::dxgi {
                 r = g = b = 0U;
               } else if (a < 255U) {
                 const uint32_t ua = a;
-                r = static_cast<uint8_t>((std::min)(255U, (static_cast<uint32_t>(r) * 255U + ua / 2U) / ua));
-                g = static_cast<uint8_t>((std::min)(255U, (static_cast<uint32_t>(g) * 255U + ua / 2U) / ua));
-                b = static_cast<uint8_t>((std::min)(255U, (static_cast<uint32_t>(b) * 255U + ua / 2U) / ua));
+                r = static_cast<uint8_t>((std::min) (255U, (static_cast<uint32_t>(r) * 255U + ua / 2U) / ua));
+                g = static_cast<uint8_t>((std::min) (255U, (static_cast<uint32_t>(g) * 255U + ua / 2U) / ua));
+                b = static_cast<uint8_t>((std::min) (255U, (static_cast<uint32_t>(b) * 255U + ua / 2U) / ua));
               }
             }
             dst[x * 4U + 0U] = r;

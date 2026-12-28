@@ -27,7 +27,9 @@ namespace platf::display_power {
         auto *output = g_subprocess_get_stdout_pipe(process);
 
         struct pollfd watched {
-          g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)), POLLIN, 0
+          g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)),
+          POLLIN,
+          0
         };
 
         // After READY the worker writes no more stdout. EOF/error means its
@@ -69,7 +71,9 @@ namespace platf::display_power {
       auto *output = g_subprocess_get_stdout_pipe(lease->process);
 
       struct pollfd watched {
-        g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)), POLLIN, 0
+        g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)),
+        POLLIN,
+        0
       };
 
       while (std::chrono::steady_clock::now() < deadline) {
@@ -247,7 +251,9 @@ namespace platf::display_power {
     auto *output = g_subprocess_get_stdout_pipe(subscription->process);
 
     struct pollfd watched {
-      g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)), POLLIN, 0
+      g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)),
+      POLLIN,
+      0
     };
 
     const auto startup_deadline = std::chrono::steady_clock::now() + std::chrono::seconds {8};

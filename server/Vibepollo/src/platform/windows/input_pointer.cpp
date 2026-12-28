@@ -140,8 +140,8 @@ namespace platf {
       const LONG vy = static_cast<LONG>(GetSystemMetrics(SM_YVIRTUALSCREEN));
       const LONG left = vx + static_cast<LONG>(touchPort.offset_x);
       const LONG top = vy + static_cast<LONG>(touchPort.offset_y);
-      const LONG w = static_cast<LONG>((std::max)(1, touchPort.width));
-      const LONG h = static_cast<LONG>((std::max)(1, touchPort.height));
+      const LONG w = static_cast<LONG>((std::max) (1, touchPort.width));
+      const LONG h = static_cast<LONG>((std::max) (1, touchPort.height));
       return ScreenMonitorRect {left, top, left + w, top + h};
     }
 

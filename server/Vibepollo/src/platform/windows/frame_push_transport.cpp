@@ -107,7 +107,7 @@ namespace platf::frame_push {
     if (!resources_) {
       return {Status::Stopped, {}, {}};
     }
-    const auto wait = resources_->wait((std::min)(timeout_ms, max_frame_wait_ms));
+    const auto wait = resources_->wait((std::min) (timeout_ms, max_frame_wait_ms));
     if (wait == Access::Lost) {
       stop();
       return {Status::DeviceLost, {}, {}};

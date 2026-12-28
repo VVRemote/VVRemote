@@ -580,7 +580,7 @@ namespace platf::dxgi {
               const auto phase_err = grid_ts > *raw_anchor ? (grid_ts - *raw_anchor) : (*raw_anchor - grid_ts);
               pacing_phase_error_logger.collect_and_log(std::chrono::duration<double, std::milli>(phase_err).count());
 
-              const auto snap_window = (std::min)(std::chrono::nanoseconds(2ms), std::chrono::nanoseconds(interval_ns) / 4);
+              const auto snap_window = (std::min) (std::chrono::nanoseconds(2ms), std::chrono::nanoseconds(interval_ns) / 4);
               const auto hold_limit = std::chrono::nanoseconds(interval_ns) * (m + 1);
               if (config::video.wgc_pacing_smoothing && phase_err <= snap_window && hold_limit <= std::chrono::nanoseconds(200ms)) {
                 snapped_anchor = grid_ts;

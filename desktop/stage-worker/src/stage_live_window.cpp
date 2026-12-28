@@ -177,11 +177,7 @@ namespace vibe::stage {
       }
       io.FontGlobalScale = 1.f;
     #else
-      hud.set_dpi_scale(ImGuiStageHud::compute_recommended_dpi_scale(
-        static_cast<uint32_t>(std::max(1, out_rw)),
-        static_cast<uint32_t>(std::max(1, out_rh)),
-        os_scale
-      ));
+      hud.set_dpi_scale(ImGuiStageHud::compute_recommended_dpi_scale(static_cast<uint32_t>(std::max(1, out_rw)), static_cast<uint32_t>(std::max(1, out_rh)), os_scale));
       if (load_font) {
         atlas_dpi = hud.dpi_scale();
         load_system_cjk_font_if_present(io, std::round(16.f * atlas_dpi));

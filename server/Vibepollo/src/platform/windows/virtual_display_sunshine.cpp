@@ -2615,8 +2615,8 @@ namespace VDISPLAY_SUNSHINE {
             !VDISPLAY::policy::display_config_buffer_sizes_are_sane(queried_path_count, queried_mode_count)) {
           return result;
         }
-        query.paths.resize((std::max)(queried_path_count, static_cast<UINT>(query.paths.size() + 1)));
-        query.modes.resize((std::max)(queried_mode_count, static_cast<UINT>(query.modes.size() + 1)));
+        query.paths.resize((std::max) (queried_path_count, static_cast<UINT>(query.paths.size() + 1)));
+        query.modes.resize((std::max) (queried_mode_count, static_cast<UINT>(query.modes.size() + 1)));
       }
       return result;
     }
@@ -2660,10 +2660,10 @@ namespace VDISPLAY_SUNSHINE {
         if (mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
           continue;
         }
-        right_edge = (std::max)(right_edge, static_cast<std::int64_t>(mode.sourceMode.position.x) + mode.sourceMode.width);
+        right_edge = (std::max) (right_edge, static_cast<std::int64_t>(mode.sourceMode.position.x) + mode.sourceMode.width);
       }
       return {
-        static_cast<LONG>((std::min)(right_edge, static_cast<std::int64_t>((std::numeric_limits<LONG>::max)()))),
+        static_cast<LONG>((std::min) (right_edge, static_cast<std::int64_t>((std::numeric_limits<LONG>::max)()))),
         0,
       };
     }
@@ -2709,7 +2709,7 @@ namespace VDISPLAY_SUNSHINE {
       const auto pixel_rate =
         (static_cast<std::uint64_t>(width) * height * refresh_millihz) / 1000ull;
       signal.pixelRate = pixel_rate;
-      signal.hSyncFreq.Numerator = static_cast<UINT32>((std::min)(static_cast<std::uint64_t>((std::numeric_limits<UINT32>::max)()), static_cast<std::uint64_t>(refresh_millihz) * height));
+      signal.hSyncFreq.Numerator = static_cast<UINT32>((std::min) (static_cast<std::uint64_t>((std::numeric_limits<UINT32>::max)()), static_cast<std::uint64_t>(refresh_millihz) * height));
       signal.hSyncFreq.Denominator = 1000;
       signal.vSyncFreq.Numerator = refresh_millihz;
       signal.vSyncFreq.Denominator = 1000;

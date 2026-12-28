@@ -402,7 +402,7 @@ namespace vibe::quic {
     std::array<uint32_t, 64> stack_vks {};
     int rc = vibe_server_pop_key_sync(srv, &meta, stack_vks.data(), stack_vks.size());
     if (rc > 0) {
-      const std::size_t count = (std::min)(static_cast<std::size_t>(meta.pressed_vk_count), stack_vks.size());
+      const std::size_t count = (std::min) (static_cast<std::size_t>(meta.pressed_vk_count), stack_vks.size());
       KeyStateSyncPacket pkt {meta, {}};
       pkt.meta.pressed_vk_count = static_cast<uint32_t>(count);
       pkt.pressed_vk_codes.assign(stack_vks.data(), stack_vks.data() + count);
@@ -411,7 +411,7 @@ namespace vibe::quic {
     if (rc == VIBE_ERR_ENOSPC) {
       std::vector<uint32_t> heap_vks(512U, 0U);
       if (vibe_server_pop_key_sync(srv, &meta, heap_vks.data(), heap_vks.size()) > 0) {
-        const std::size_t count = (std::min)(static_cast<std::size_t>(meta.pressed_vk_count), heap_vks.size());
+        const std::size_t count = (std::min) (static_cast<std::size_t>(meta.pressed_vk_count), heap_vks.size());
         heap_vks.resize(count);
         KeyStateSyncPacket pkt {meta, std::move(heap_vks)};
         pkt.meta.pressed_vk_count = static_cast<uint32_t>(count);
@@ -430,7 +430,7 @@ namespace vibe::quic {
     VibeCTouchFrameInfo info {};
     std::array<VibeCTouchContact, VSP_MAX_TOUCH_CONTACTS_PER_FRAME> stack_contacts {};
     if (vibe_server_pop_touch_frame(srv, &info, stack_contacts.data(), stack_contacts.size()) > 0) {
-      const std::size_t count = (std::min)(static_cast<std::size_t>(info.contact_count), stack_contacts.size());
+      const std::size_t count = (std::min) (static_cast<std::size_t>(info.contact_count), stack_contacts.size());
       TouchFramePacket pkt {info, {}};
       pkt.info.contact_count = static_cast<uint32_t>(count);
       pkt.contacts.assign(stack_contacts.data(), stack_contacts.data() + count);
@@ -620,7 +620,7 @@ namespace vibe::quic {
     std::array<uint8_t, 2048> stack_opus {};
     int rc = vibe_server_pop_uplink_mic(srv, &info, stack_opus.data(), stack_opus.size());
     if (rc > 0) {
-      const std::size_t actual_len = (std::min)(static_cast<std::size_t>(info.opus_len), stack_opus.size());
+      const std::size_t actual_len = (std::min) (static_cast<std::size_t>(info.opus_len), stack_opus.size());
       if (session != vibe_server_mic_uplink_session(srv)) {
         return std::nullopt;
       }
@@ -632,7 +632,7 @@ namespace vibe::quic {
     if (rc == VIBE_ERR_ENOSPC) {
       std::vector<uint8_t> large_buf(65536U, 0U);
       if (vibe_server_pop_uplink_mic(srv, &info, large_buf.data(), large_buf.size()) > 0) {
-        const std::size_t actual_len = (std::min)(static_cast<std::size_t>(info.opus_len), large_buf.size());
+        const std::size_t actual_len = (std::min) (static_cast<std::size_t>(info.opus_len), large_buf.size());
         large_buf.resize(actual_len);
         if (session != vibe_server_mic_uplink_session(srv)) {
           return std::nullopt;

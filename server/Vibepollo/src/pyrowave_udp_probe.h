@@ -53,7 +53,7 @@ namespace pyrowave::probe {
   // UDP, IP and Ethernet preamble/gap/FCS bytes that occupy the link.
   inline std::uint32_t burst_packets_per_ms(std::uint64_t pace_bps, std::size_t payload_bytes, bool ipv6) {
     const auto wire_bytes = payload_bytes + 8 + (ipv6 ? 40 : 20) + 38;
-    return (std::max)(std::uint32_t(1), std::uint32_t(pace_bps / 8 / 1000 / wire_bytes));
+    return (std::max) (std::uint32_t(1), std::uint32_t(pace_bps / 8 / 1000 / wire_bytes));
   }
 
   // The caller authenticates the HTTPS peer and supplies only that peer's IP.
@@ -101,7 +101,7 @@ namespace pyrowave::probe {
           socket.send_to(boost::asio::buffer(token), peer, 0, ec);
           next_warmup = now + milliseconds(100);
         }
-        wait_until((std::min)(deadline, now + milliseconds(1)));
+        wait_until((std::min) (deadline, now + milliseconds(1)));
       }
       if (!confirmed) {
         throw std::runtime_error("The client did not complete the UDP handshake");
@@ -151,14 +151,14 @@ namespace pyrowave::probe {
       return steady_clock::now() - start > milliseconds(duration_ms + 100);
     };
     if (burst.fps > 0) {
-      const auto frames = (std::max)(std::uint32_t(1), std::uint32_t(std::uint64_t(burst.fps) * duration_ms / 1000));
+      const auto frames = (std::max) (std::uint32_t(1), std::uint32_t(std::uint64_t(burst.fps) * duration_ms / 1000));
       const auto group = burst_packets_per_ms(burst.pace_bps, packet.size(), destination.address().is_v6());
       for (std::uint32_t frame = 0; frame < frames && !overloaded(); ++frame) {
         const auto frame_start = start + nanoseconds(std::uint64_t(duration_ms) * 1'000'000 * frame / frames);
         const auto frame_end = std::uint32_t(std::uint64_t(result.expected) * (frame + 1) / frames);
         for (std::uint32_t quantum = 0; seq < frame_end && !overloaded(); ++quantum) {
           wait_until(frame_start + milliseconds(quantum));
-          send_until((std::min)(frame_end, seq + group));
+          send_until((std::min) (frame_end, seq + group));
         }
       }
     } else {

@@ -123,9 +123,7 @@ namespace {
       }
       if (actions.pending) {
         actions.pending = false;
-        coord.step_once(static_cast<uint64_t>(
-          std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count()
-        ));
+        coord.step_once(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count()));
       }
 #endif
       const uint64_t session = srv && backend.is_session_network_owner() && coord.is_client_connected() ? vibe_server_active_media_session_id(srv) : 0U;
@@ -181,9 +179,7 @@ namespace {
         stream->codec = uint32_t((plan >> 8) & 255u);
         streaming_session = session;
         last_server = srv;
-        coord.step_once(static_cast<uint64_t>(
-          std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count()
-        ));
+        coord.step_once(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count()));
         displays.sync();
       }
       auto &s = *stream;

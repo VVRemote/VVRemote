@@ -185,7 +185,7 @@ namespace platf::winlogon_broker {
         dst.rc_right = src.touchInfo.rcContact.right;
         dst.rc_bottom = src.touchInfo.rcContact.bottom;
         const int32_t rx = (src.touchInfo.rcContact.right - src.touchInfo.rcContact.left) / 2;
-        dst.contact_radius_px = static_cast<uint16_t>((std::clamp)(rx, 1, 512));
+        dst.contact_radius_px = static_cast<uint16_t>((std::clamp) (rx, 1, 512));
       }
     }
   }

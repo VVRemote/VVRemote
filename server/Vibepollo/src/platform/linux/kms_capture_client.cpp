@@ -281,7 +281,9 @@ namespace platf::kms_capture {
       }
 
       struct pollfd ready {
-        .fd = socket_, .events = POLLIN, .revents = 0
+        .fd = socket_,
+        .events = POLLIN,
+        .revents = 0
       };
 
       const int result = poll(&ready, 1, static_cast<int>(remaining.count()));
@@ -302,7 +304,8 @@ namespace platf::kms_capture {
     std::array<unsigned char, CMSG_SPACE(sizeof(int) * VIBESHINE_KMS_CAPTURE_MAX_FDS)> controls {};
 
     struct iovec io {
-      .iov_base = &response, .iov_len = sizeof(response)
+      .iov_base = &response,
+      .iov_len = sizeof(response)
     };
 
     struct msghdr message {};
