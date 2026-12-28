@@ -41,7 +41,9 @@ targets:
       - sdk: CoreMedia.framework
       - sdk: CoreVideo.framework
       - sdk: GameController.framework
+      - sdk: Metal.framework
       - sdk: Network.framework
+      - sdk: QuartzCore.framework
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
       - sdk: UIKit.framework
@@ -73,7 +75,9 @@ targets:
       - sdk: CoreMedia.framework
       - sdk: CoreVideo.framework
       - sdk: GameController.framework
+      - sdk: Metal.framework
       - sdk: Network.framework
+      - sdk: QuartzCore.framework
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
       - sdk: VideoToolbox.framework

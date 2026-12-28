@@ -1,5 +1,6 @@
 import type { StateCreator } from 'zustand';
 import { invokeDesktopCommand, type WorkbenchBootstrapPayload } from '@/lib/tauriBridge';
+import { toDisplayError } from '@/lib/uiErrors';
 import { DEFAULT_STREAM_PRESET, type DeviceSetting, type WorkbenchStore, type StreamPresetState } from './workbenchTypes';
 
 let writes = Promise.resolve();
@@ -99,7 +100,7 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
         // change must roll back every device that was following that field.
         const next = pending.slice(1).reduce(applyEdit, confirmed);
         set({ ...next, streamPreset: { ...next.streamPreset, downloadDir: get().streamPreset.downloadDir },
-          settingsError: String(error) });
+          settingsError: toDisplayError(error, 'settings.saveFailed') });
       } finally {
         pending.shift();
       }
@@ -111,6 +112,7 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
       const host = key?.toLowerCase() ?? null;
       if (!host) {
         get().setActiveSection('settings');
+        get().setSettingsTab('streaming');
         return;
       }
       const pc = get().fleet.find((entry) =>
@@ -119,12 +121,35 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
       set({ activeSection: 'controller', settingsTarget: host, deviceSubView: { mode: 'settings', deviceId: pc.device_id } });
     },
     updateStreamPreset: (patch) => {
-      const { settingsTarget: hostKey, streamPreset } = get();
+      const { settingsTarget: hostKey } = get();
+      const { downloadDir, ...rest } = patch;
       if ('downloadDir' in patch) {
-        set({ streamPreset: { ...streamPreset, downloadDir: patch.downloadDir || '' } });
-        return;
+        const trimmed = (downloadDir ?? '').trim();
+        const previousDir = get().streamPreset.downloadDir;
+        set((s) => ({
+          streamPreset: { ...s.streamPreset, downloadDir: trimmed },
+          settingsError: null,
+        }));
+        writes = writes.then(async () => {
+          try {
+            await invokeDesktopCommand('save_controller_settings', {
+              hostKey: null,
+              settings: { downloadDir: trimmed },
+            });
+          } catch (error) {
+            set((s) => ({
+              streamPreset: {
+                ...s.streamPreset,
+                downloadDir: s.streamPreset.downloadDir === trimmed ? previousDir : s.streamPreset.downloadDir,
+              },
+              settingsError: toDisplayError(error, 'settings.saveFailed'),
+            }));
+          }
+        });
       }
-      save({ hostKey, changes: patch, follow: hostKey && patch.experimentRequests === -1 ? ['experimentRequests'] : [] });
+      if (Object.keys(rest).length > 0) {
+        save({ hostKey, changes: rest, follow: hostKey && rest.experimentRequests === -1 ? ['experimentRequests'] : [] });
+      }
     },
     resetStreamPresetDefaults: (fields) => {
       const { settingsTarget: hostKey, deviceOverrides } = get();

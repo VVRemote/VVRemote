@@ -2,7 +2,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { localRoute, test, expect, type Page } from './fixtures';
 
-const screenshotDirectory = process.env.VIBEPOLLO_TEST_OUTPUT || process.env.VIBESHINE_TEST_OUTPUT || join(tmpdir(), 'vibepollo-ui-results');
+const screenshotDirectory =
+  process.env.VIBEPOLLO_TEST_OUTPUT ||
+  process.env.VIBESHINE_TEST_OUTPUT ||
+  join(tmpdir(), 'vibepollo-ui-results');
 
 type SessionPayload = Record<string, unknown>;
 
@@ -277,7 +280,7 @@ for (const width of [1440, 390]) {
   }) => {
     const sessions = await installBrowserStreamFixtures(page);
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
-    await page.goto('/v2/stream');
+    await page.goto('/stream');
 
     await expect(page.getByRole('heading', { name: 'Stream settings' })).toBeVisible();
     await expect(page.locator('#browser-stream-pacing-slack')).toHaveValue('2');
@@ -615,7 +618,7 @@ test('browser stream auto fullscreen respects opt-out and retains collapsed stat
 }) => {
   await installBrowserStreamFixtures(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/v2/stream');
+  await page.goto('/stream');
 
   const autoFullscreen = page.getByRole('checkbox', { name: 'Auto Fullscreen' });
   await autoFullscreen.uncheck();
@@ -651,7 +654,7 @@ test('browser stream auto fullscreen respects opt-out and retains collapsed stat
 test('browser stream falls back when the browser rejects native fullscreen', async ({ page }) => {
   await installBrowserStreamFixtures(page, { rejectFullscreen: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/v2/stream');
+  await page.goto('/stream');
   await page.getByRole('button', { name: 'Start browser stream' }).click();
   await expect(page.getByText('Connected', { exact: true })).toBeVisible();
   await expect(page.locator('.stream-surface--pseudo-fullscreen')).toBeVisible();
@@ -671,7 +674,7 @@ test('browser stream requests fullscreen from the terminate confirmation gesture
     runningSession: true,
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/v2/stream');
+  await page.goto('/stream');
 
   const streamToggle = page.locator('[aria-controls="browser-stream-surface"]');
   await streamToggle.click();
@@ -708,7 +711,7 @@ test('browser stream requests fullscreen from the terminate confirmation gesture
 test('browser stream exits auto fullscreen when connection startup fails', async ({ page }) => {
   await installBrowserStreamFixtures(page, { failConnection: true, rejectFullscreen: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/v2/stream');
+  await page.goto('/stream');
   await page.getByRole('button', { name: 'Start browser stream' }).click();
 
   await expect(page.getByText(/WebRTC session identifier/)).toBeVisible();
@@ -759,7 +762,7 @@ async function pointerMessages(page: Page) {
 
 async function startTouchStream(page: Page) {
   await installBrowserStreamFixtures(page);
-  await page.goto('/v2/stream');
+  await page.goto('/stream');
   await page.getByRole('checkbox', { name: 'Auto Fullscreen' }).uncheck();
   await page.getByRole('button', { name: 'Start browser stream', exact: true }).click();
   await expect(page.getByText('Connected', { exact: true })).toBeVisible();
@@ -896,7 +899,7 @@ test.describe('v2 touch browser gestures', () => {
 
 test('v2 touch tap stays frozen and ignores secondary fingers', async ({ page }) => {
   await installBrowserStreamFixtures(page);
-  await page.goto('/v2/stream');
+  await page.goto('/stream');
   await page.getByRole('button', { name: 'Start browser stream', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Disconnect stream', exact: true })).toBeVisible();
   await touchStream(page, 'pointerdown');
@@ -925,7 +928,7 @@ test('v2 touch drag survives secondary capture loss and releases on cancellation
   page,
 }) => {
   await installBrowserStreamFixtures(page);
-  await page.goto('/v2/stream');
+  await page.goto('/stream');
   await page.getByRole('button', { name: 'Start browser stream', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Disconnect stream', exact: true })).toBeVisible();
   await expect(page.locator('.stream-surface')).toHaveCSS('touch-action', 'none');
@@ -943,4 +946,130 @@ test('v2 touch drag survives secondary capture loss and releases on cancellation
     'mouse_move',
     'mouse_up',
   ]);
+});
+
+async function keyMessages(page: Page) {
+  return page.evaluate(() =>
+    ((window as any).__browserStreamInputs as Record<string, unknown>[]).filter((input) =>
+      ['key_down', 'key_up'].includes(String(input.type)),
+    ),
+  );
+}
+
+test('browser stream releases keyboard focus via Ctrl+Alt+Shift+Escape while preserving Tab and Escape forwarding', async ({
+  page,
+}) => {
+  await installBrowserStreamFixtures(page);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/stream');
+  await page.getByRole('checkbox', { name: 'Auto Fullscreen' }).uncheck();
+  await page.getByRole('button', { name: 'Start browser stream', exact: true }).click();
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible();
+  await expect(page.locator('.stream-stage__input-status')).toHaveAttribute('data-ready', 'true');
+
+  const surface = page.locator('#browser-stream-surface');
+  const hint = page.locator('#browser-stream-keyboard-hint');
+  await expect(surface).toHaveAttribute('aria-describedby', 'browser-stream-keyboard-hint');
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText('Ctrl+Alt+Shift+Esc');
+
+  await surface.focus();
+  await expect(surface).toBeFocused();
+
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Escape');
+  await expect(surface).toBeFocused();
+
+  expect(await keyMessages(page)).toMatchObject([
+    { type: 'key_down', code: 'Tab' },
+    { type: 'key_up', code: 'Tab' },
+    { type: 'key_down', code: 'Escape' },
+    { type: 'key_up', code: 'Escape' },
+  ]);
+
+  await page.evaluate(() => {
+    ((window as any).__browserStreamInputs as unknown[]).length = 0;
+  });
+
+  await page.keyboard.down('ControlLeft');
+  await page.keyboard.down('AltLeft');
+  await page.keyboard.down('ShiftLeft');
+  await page.keyboard.down('Escape');
+  await page.keyboard.up('Escape');
+  await page.keyboard.up('ShiftLeft');
+  await page.keyboard.up('AltLeft');
+  await page.keyboard.up('ControlLeft');
+
+  const releaseEvents = await keyMessages(page);
+  expect(releaseEvents.filter((event) => event.code === 'Escape')).toEqual([]);
+  const releasedCodes = releaseEvents
+    .filter((event) => event.type === 'key_up')
+    .map((event) => event.code);
+  expect(releasedCodes).toEqual(expect.arrayContaining(['ControlLeft', 'AltLeft', 'ShiftLeft']));
+
+  const activeInsideActions = await page.evaluate(() => {
+    const active = document.activeElement;
+    return Boolean(
+      active instanceof HTMLButtonElement && active.closest('.stream-stage__actions') !== null,
+    );
+  });
+  expect(activeInsideActions).toBe(true);
+
+  const focusedBeforeTab = await page.evaluate(() => document.activeElement?.textContent?.trim());
+  await page.keyboard.press('Tab');
+  const focusedAfterTab = await page.evaluate(() => ({
+    isSurface: document.activeElement?.id === 'browser-stream-surface',
+    tagName: document.activeElement?.tagName,
+    text: document.activeElement?.textContent?.trim(),
+  }));
+  expect(focusedAfterTab.isSurface).toBe(false);
+  expect(focusedAfterTab.text).not.toBe(focusedBeforeTab);
+});
+
+test('browser stream releases keyboard focus when exiting fullscreen via Escape hold or release chord', async ({
+  page,
+}) => {
+  await installBrowserStreamFixtures(page, { rejectFullscreen: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/stream');
+  await page.getByRole('button', { name: 'Start browser stream', exact: true }).click();
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible();
+  await expect(page.locator('.stream-surface--pseudo-fullscreen')).toBeVisible();
+  await expect(page.locator('#browser-stream-surface')).toBeFocused();
+
+  await page.keyboard.down('ControlLeft');
+  await page.keyboard.down('AltLeft');
+  await page.keyboard.down('ShiftLeft');
+  await page.keyboard.down('Escape');
+  await page.keyboard.up('Escape');
+  await page.keyboard.up('ShiftLeft');
+  await page.keyboard.up('AltLeft');
+  await page.keyboard.up('ControlLeft');
+
+  await expect(page.locator('.stream-surface--pseudo-fullscreen')).toHaveCount(0);
+  const activeInsideActions = await page.evaluate(() => {
+    const active = document.activeElement;
+    return Boolean(
+      active instanceof HTMLButtonElement && active.closest('.stream-stage__actions') !== null,
+    );
+  });
+  expect(activeInsideActions).toBe(true);
+
+  await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
+  await expect(page.locator('.stream-surface--pseudo-fullscreen')).toBeVisible();
+  await expect(page.locator('#browser-stream-surface')).toBeFocused();
+
+  await page.keyboard.down('Escape');
+  await expect(page.locator('.stream-surface--pseudo-fullscreen')).toHaveCount(0, {
+    timeout: 5000,
+  });
+  await page.keyboard.up('Escape');
+
+  const activeAfterHold = await page.evaluate(() => {
+    const active = document.activeElement;
+    return Boolean(
+      active instanceof HTMLButtonElement && active.closest('.stream-stage__actions') !== null,
+    );
+  });
+  expect(activeAfterHold).toBe(true);
 });

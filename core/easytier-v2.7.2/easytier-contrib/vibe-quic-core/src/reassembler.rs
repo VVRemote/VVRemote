@@ -63,6 +63,7 @@ pub struct VideoFrameReassembler {
     pub(crate) reorder_timeouts: u64,
     pub(crate) reorder_overflows: u64,
     pub(crate) limits: Option<std::sync::Arc<crate::video_queue::QueueLimits>>,
+    pub(crate) hold_flush_scratch: Vec<u8>,
 }
 
 impl Default for VideoFrameReassembler {
@@ -86,6 +87,7 @@ impl VideoFrameReassembler {
             reorder_timeouts: 0,
             reorder_overflows: 0,
             limits: None,
+            hold_flush_scratch: Vec::new(),
         }
     }
 
@@ -337,8 +339,17 @@ impl VideoFrameReassembler {
     }
 
     pub fn flush_expired_holds_at(&mut self, now: Instant) {
-        let track_ids: Vec<u8> = self.track_gates.keys().copied().collect();
-        for tid in track_ids {
+        self.hold_flush_scratch.clear();
+        for (&tid, gate) in &self.track_gates {
+            if gate.hold_len > 0 {
+                self.hold_flush_scratch.push(tid);
+            }
+        }
+        if self.hold_flush_scratch.is_empty() {
+            return;
+        }
+        for i in 0..self.hold_flush_scratch.len() {
+            let tid = self.hold_flush_scratch[i];
             self.expire_track_holds_if_needed(tid, now, false);
         }
     }

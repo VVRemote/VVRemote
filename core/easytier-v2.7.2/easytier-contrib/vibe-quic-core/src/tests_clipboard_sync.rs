@@ -167,3 +167,47 @@ async fn workbench_transfers_are_acknowledged_and_do_not_take_over_the_stream() 
     assert_eq!(io.writes.load(Ordering::SeqCst), 1);
     client.send_graceful_teardown().await.unwrap();
 }
+
+#[test]
+fn standalone_clipboard_ffi_checks_permissions_and_returns_owned_utf8() {
+    use crate::{vibe_clipboard_transfer_once, vibe_free_string, vibe_identity_destroy};
+    use std::ffi::{CStr, CString};
+    use std::ptr::{null, null_mut};
+
+    let host = VibeIdentity::generate("loopback").unwrap();
+    let server = crate::ffi_block_on(async {
+        VibeQuicServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            host.clone(),
+            build_test_bootstrap(),
+        )
+        .unwrap()
+    });
+    let io = Arc::new(Local::default());
+    server.set_clipboard_io(Some(io.clone()));
+    let address = CString::new(server.local_addr().to_string()).unwrap();
+    let key = CString::new(host.ed25519_pubkey_hex()).unwrap();
+    let viewer = unsafe { crate::vibe_identity_generate(c"viewer".as_ptr(), null_mut()) };
+    let peer = crate::IDENTITIES.get(&viewer).unwrap().ed25519_pubkey;
+    let transfer = |text, output| unsafe {
+        vibe_clipboard_transfer_once(address.as_ptr(), viewer, key.as_ptr(), text, output)
+    };
+    let mut output = null_mut();
+    let data = c"跨端 sync";
+    assert_eq!(transfer(data.as_ptr(), &mut output), -2);
+    assert!(output.is_null());
+    server.authorize_ed25519_pubkey(peer, PERM_CLIPBOARD);
+    assert_eq!(transfer(c"".as_ptr(), &mut output), -2);
+    assert_eq!(transfer(data.as_ptr(), &mut output), 0);
+    assert!(output.is_null());
+    assert_eq!(transfer(null(), &mut output), 0);
+    assert!(!output.is_null());
+    assert_eq!(unsafe { CStr::from_ptr(output) }, data);
+    vibe_free_string(output);
+    server.authorize_ed25519_pubkey(peer, PERM_ALL_DEFAULT & !PERM_CLIPBOARD);
+    assert_eq!(transfer(null(), &mut output), -2);
+    assert!(output.is_null());
+    assert_eq!(io.writes.load(Ordering::SeqCst), 1);
+    assert_eq!(io.reads.load(Ordering::SeqCst), 1);
+    vibe_identity_destroy(viewer);
+}

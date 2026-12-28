@@ -9,6 +9,7 @@
 #include <string_view>
 #include <DirectXPackedVector.h>
 #include "host_video_encoder.h"
+#include "host_encoder_catalog.h"
 
 #include <array>
 #include <cmath>
@@ -95,10 +96,10 @@ namespace {
       if (FAILED(ctx->Map(readback.Get(),0,D3D11_MAP_READ,0,&sample))) return false;
       auto p=static_cast<const uint8_t*>(sample.pData);
       int y=p[64*sample.RowPitch+64],u=p[160*sample.RowPitch+64],v=p[160*sample.RowPitch+65];
-      bool bars=p[0]==16 && p[128*sample.RowPitch]==128 && p[128*sample.RowPitch+1]==128;
+      const bool bars_ok=p[0]==16 && p[128*sample.RowPitch]==128 && p[128*sample.RowPitch+1]==128;
       ctx->Unmap(readback.Get(),0);
-      std::cout << "Fused FP16 BT.709 YUV = " << y << "," << u << "," << v << " bars=" << bars << "\n";
-      if(!bars || std::abs(y-137)>1 || std::abs(u-133)>1 || std::abs(v-50)>1) return false;
+      std::cout << "Fused FP16 BT.709 YUV = " << y << "," << u << "," << v << " bars=" << bars_ok << "\n";
+      if(!bars_ok || std::abs(y-137)>1 || std::abs(u-133)>1 || std::abs(v-50)>1) return false;
     }
     host_daemon::ScRgbToSdr tonemap;
     host_daemon::CapturedDesktopFrame frame {};
@@ -138,7 +139,7 @@ namespace {
            inside[0] >= 252 && inside[1] >= 252 && inside[2] >= 252;
   }
 
-  int run(HWND hwnd, bool fused) {
+  int run(HWND hwnd, bool fused, bool require_qsv) {
     using Result = stage::D3D11Presenter::Result;
     using Clock = video::FrameDeadline::Clock;
     stage::D3D11Presenter presenter;
@@ -200,8 +201,10 @@ namespace {
     frame.height = h;
     frame.gpu_bgra = tex.Get();
     if (fused) frame.experiments |= video::experiment::fused_color;
-    if (!enc.configure(1280, 720, 60, 12000, false, &frame)) return 77;
+    const host_daemon::HostEncoderSettings settings {require_qsv ? "qsv" : "auto"};
+    if (!enc.configure(1280, 720, 60, 12000, false, &frame, 1, settings)) return 77;
     if (!enc.uses_gpu_input()) return 2;
+    if (require_qsv && enc.active_encoder_name() != "h264_qsv") return 24;
 
     int shown = 0;
     host_daemon::EncodedAccessUnit au;
@@ -210,13 +213,17 @@ namespace {
         enc.request_idr();
         SetWindowPos(hwnd, nullptr, 0, 0, 960, 540, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
       }
-      if (!enc.encode_bgra_frame(frame, au)) continue;
+      if (!enc.encode_bgra_frame(frame, au)) {
+        if (i == 0 || i == 16) return 25;
+        continue;
+      }
       if (fused != bool(au.experiments_used & video::experiment::fused_color)) {
         if (!fused) return 23;
         std::cout << "NV12 UAV unsupported, verified video processor fallback\n";
         return 77;
       }
-      if ((i == 0 || i == 16) && !au.is_keyframe) return 3;
+      if ((i == 0 || i == 16) &&
+          (!au.is_keyframe || !host_daemon::independent_refresh(au.annex_b_bytes, 1))) return 3;
       auto &bytes = au.annex_b_bytes;
       const auto len = bytes.size();
       bytes.resize(len + AV_INPUT_BUFFER_PADDING_SIZE, 0);
@@ -247,6 +254,11 @@ namespace {
     std::cout << enc.active_encoder_name() << ", " << dec.active_decoder_label()
               << ", decoded " << dec.frames_decoded() << ", presented " << shown << "\n";
     if (dec.frames_decoded() < 28 || shown == 0) return 10;
+    const host_daemon::HostEncoderSettings tuned {settings.vendor, "3", "faster", "balanced", 24};
+    if (!enc.configure(1280, 720, 60, 12000, false, &frame, 1, tuned) || !enc.uses_gpu_input() ||
+        !enc.encode_bgra_frame(frame, au) || !au.is_keyframe ||
+        !host_daemon::independent_refresh(au.annex_b_bytes, 1)) return 26;
+    if (require_qsv && enc.active_encoder_name() != "h264_qsv") return 27;
     if (!dec.fallback_to_cpu_surfaces() || dec.consume_latest_surface().y_plane.empty()) return 11;
     return 0;
   }
@@ -306,7 +318,7 @@ namespace {
     host_daemon::HostVideoEncoder enc;
     uint32_t codec = 0;
     for (uint32_t c : {2U, 3U}) {
-      if (enc.configure(1280, 720, 60, 12000, false, &frame, c, true) && enc.uses_gpu_input()) {
+      if (enc.configure(1280, 720, 60, 12000, false, &frame, c, {}, true) && enc.uses_gpu_input()) {
         codec = c;
         break;
       }
@@ -344,8 +356,8 @@ int main(int argc, char **argv) {
   HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
     0, 0, 1280, 720, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
   if (!window) return 77;
-  const std::string_view arg = argc > 1 ? std::string_view(argv[1]) : std::string_view {};
-  const int rc = arg == "--hdr10" ? run_hdr10(window) : run(window, arg == "--fused");
+  const std::string_view arg = argc > 1 ? argv[1] : "";
+  const int rc = arg == "--hdr10" ? run_hdr10(window) : run(window, arg == "--fused", arg == "--qsv");
   DestroyWindow(window);
   if (rc) std::cerr << "D3D11 media test status " << rc << "\n";
   return rc;

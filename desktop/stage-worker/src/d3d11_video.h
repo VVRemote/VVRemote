@@ -15,6 +15,9 @@ namespace vibe::video {
   // Returns a new FFmpeg reference to the supplied D3D11 device.
   AVBufferRef *share_device(ID3D11Device *device) noexcept;
 
+  // Derives an FFmpeg QSV hardware device context from an existing D3D11VA device context.
+  AVBufferRef *derive_qsv_device(AVBufferRef *d3d11_device) noexcept;
+
   // VideoProcessorBlt scales and converts BGRA <-> NV12 on the GPU. The
   // decoder can deliver a texture array, while the encoder uses a small pool
   // of separate textures. Cache their views, never an unbounded frame list.

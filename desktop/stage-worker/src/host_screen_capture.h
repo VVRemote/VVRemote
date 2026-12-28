@@ -3,7 +3,7 @@
  * @brief Cross-platform desktop screen capturer for `vv-host-daemon`:
  *        - Windows: DXGI Desktop Duplication (`IDXGIOutput1::DuplicateOutput`) with seamless GDI `BitBlt`
  *          fallback for RDP / headless / hybrid-GPU transitions;
- *        - Linux: X11 root window capture (`XGetImage`) with headless synthetic test-card fallback;
+ *        - Linux: XRandR output, XDamage and local shared-memory readback with a bounded polling fallback;
  *        - macOS: ScreenCaptureKit with retained VideoToolbox surfaces;
  *        - Live downscaled 24-bit BMP `data:image/bmp;base64,...` preview encoder for Screen Wall inspection.
  */
@@ -76,7 +76,12 @@ namespace vibe::host_daemon {
     bool capture_next_frame(uint32_t display_index, CapturedDesktopFrame &out_frame);
 #if defined(__APPLE__)
     [[nodiscard]] bool capture_stopped_by_user() const noexcept;
+#endif
+#if defined(__APPLE__) || defined(VIBE_HAS_X11)
     static bool self_test_frame(CapturedDesktopFrame &out);
+#endif
+#if defined(VIBE_HAS_X11)
+    void set_output_name(const std::string &output);
 #endif
     void set_stream_output(const HostSessionDisplay &display);
     [[nodiscard]] StreamViewport active_capture_viewport() const noexcept;

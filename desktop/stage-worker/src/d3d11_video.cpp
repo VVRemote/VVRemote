@@ -25,6 +25,16 @@ namespace vibe::video {
     return ref;
   }
 
+  AVBufferRef *derive_qsv_device(AVBufferRef *d3d11_device) noexcept {
+    if (!d3d11_device) return nullptr;
+    AVBufferRef *qsv = nullptr;
+    if (av_hwdevice_ctx_create_derived(&qsv, AV_HWDEVICE_TYPE_QSV, d3d11_device, 0) < 0) {
+      av_buffer_unref(&qsv);
+      return nullptr;
+    }
+    return qsv;
+  }
+
   bool VideoProcessor::open(ID3D11Device *device, uint32_t src_w, uint32_t src_h,
                             uint32_t dst_w, uint32_t dst_h, DXGI_FORMAT src_fmt,
                             DXGI_FORMAT dst_fmt, bool bt709, bool full_range,

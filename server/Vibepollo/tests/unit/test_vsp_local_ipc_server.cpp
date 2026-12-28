@@ -325,6 +325,13 @@ int main() {
       {"params", {{"ed25519_pubkey_hex", client_fp}, {"permissions_mask", VSP_PERM_ALL_DEFAULT | VSP_PERM_RESERVED}}},
     });
     VIBE_IPC_CHECK(legacy_mask["result"]["permissions_mask"] == VSP_PERM_ALL_DEFAULT);
+    for (const auto mask : {uint32_t(VSP_PERM_RESERVED), uint32_t(0xFFFFU)}) {
+      const auto sanitized = send_ipc_rpc_roundtrip(endpoint, {
+        {"jsonrpc", "2.0"}, {"id", 600 + mask}, {"method", "host.update_client_permissions"},
+        {"params", {{"ed25519_pubkey_hex", client_fp}, {"permissions_mask", mask}}},
+      });
+      VIBE_IPC_CHECK(sanitized["result"]["permissions_mask"] == (mask & VSP_PERM_ALL_DEFAULT));
+    }
 
     const auto list_resp = send_ipc_rpc_roundtrip(endpoint, {
       {"jsonrpc", "2.0"}, {"id", 7}, {"method", "host.list_clients"}
@@ -360,7 +367,10 @@ int main() {
     const auto vdd_rec = send_ipc_rpc_roundtrip(endpoint, {
       {"jsonrpc", "2.0"}, {"id", 12}, {"method", "host.recover_virtual_display"}, {"params", {{"mode", "golden_snapshot"}}}
     });
-    VIBE_IPC_CHECK(vdd_rec["result"]["recovered"] == true);
+    // This coordinator fixture has no OS display driver to verify a restoration.
+    VIBE_IPC_CHECK(vdd_rec["result"]["supported"] == false);
+    VIBE_IPC_CHECK(vdd_rec["result"]["recovered"] == false);
+    VIBE_IPC_CHECK(vdd_rec["result"]["mode"] == "golden_snapshot");
   }
 
 #if defined(_WIN32)

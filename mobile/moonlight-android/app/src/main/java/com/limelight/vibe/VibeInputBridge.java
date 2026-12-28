@@ -81,7 +81,7 @@ public final class VibeInputBridge {
     ) {
         if (clientHandle <= 0L
                 || contactCount <= 0
-                || contactCount > VibeTouchPacketEncoder.MAX_CONTACTS_PER_FRAME
+                || contactCount > VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME
                 || packedBatch16Plus48N.length < VibeTouchPacketEncoder.batchByteLength(contactCount)) {
             return false;
         }
@@ -104,8 +104,8 @@ public final class VibeInputBridge {
         byte[] packed = VibeTouchPacketEncoder.acquireThreadLocalBatchBuffer(1);
         VibeTouchPacketEncoder.packContactLe48(
                 packed, 0, 0,
-                VibeTouchPacketEncoder.TOOL_FINGER,
-                VibeTouchPacketEncoder.PHASE_CANCEL_ALL,
+                VibeProtocolConstants.TOUCH_TOOL_FINGER,
+                VibeProtocolConstants.TOUCH_PHASE_CANCEL_ALL,
                 0.0f, 0.0f, 0.0f, 0, 0, 0, 0, 0.0f, 0.0f);
         return dispatchTouchFrame(clientHandle, trackId, SystemClock.uptimeMillis() * 1000L, 1, packed);
     }

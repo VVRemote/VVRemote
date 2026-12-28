@@ -2,7 +2,14 @@
 from pathlib import Path
 import re
 
+from android_exports import app_symbols, java_code
+from pin_actions import run as check_action_pins
+from quality_tokens import check_tokens
+
 root = Path(__file__).resolve().parents[2]
+check_tokens(root, staged=False)
+if check_action_pins(root / ".github"):
+    raise SystemExit("Review the GitHub Actions references in .github/ci/pin_actions.py")
 
 for p in sorted((root / "desktop/ui-workspace/src").rglob("*")):
     if p.is_file() and p.suffix in {".ts", ".tsx"}:
@@ -15,7 +22,7 @@ for rel in [
     "desktop/stage-worker/src/stage_ipc_main.cpp",
     "desktop/stage-worker/src/vsp_stream_transport.h",
     "desktop/stage-worker/src/imgui_stage_hud.h",
-    "desktop/stage-worker/src/qt_free_compat.h",
+    "desktop/stage-worker/src/secure_memory.h",
     "desktop/stage-worker/tests/test_stage_worker_contracts.cpp",
 ]:
     n = len((root / rel).read_text(encoding="utf-8").splitlines())
@@ -37,12 +44,6 @@ for p in (
 ):
     n = len(p.read_text(encoding="utf-8").splitlines())
     assert n < 1000, f"{p}: {n} lines (>= 1000)"
-
-pat_re = re.compile(r"github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{20,}")
-for folder in ["desktop", ".github"]:
-    for p in (root / folder).rglob("*"):
-        if p.is_file() and p.suffix in {".rs", ".ts", ".tsx", ".cpp", ".h", ".yml", ".json", ".toml"}:
-            assert not pat_re.search(p.read_text(encoding="utf-8", errors="ignore")), f"token in {p}"
 
 ts = (root / "desktop/ui-workspace/src/generated/vspConstants.ts").read_text(encoding="utf-8")
 cpp_ffi = (root / "server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h").read_text(encoding="utf-8")
@@ -67,6 +68,12 @@ def wire_bits(src, prefix):
     pairs = re.findall(r"\b" + prefix + r"((?:VIDEO_FLAG|PERM)_[A-Z_]+)(?:: u\d+)?\s*=\s*(0x[0-9A-Fa-f]+|1 << \d+)", src)
     return {k: 1 << int(v[5:]) if v.startswith("1 << ") else int(v, 16) for k, v in pairs}
 expected = wire_bits(wire, "")
+assert "NOTICE_HOST_PRIVACY_STATE: u32 = 9;" in wire
+assert "VSP_NOTICE_HOST_PRIVACY_STATE = 9U" in cpp_ffi and "NOTICE_HOST_PRIVACY_STATE = 9;" in android
+for index, name in enumerate(("PRIVACY_LOCKED", "PRIVACY_UNSUPPORTED", "CURTAIN_REPORTED",
+                              "CURTAIN_VISIBLE", "CURTAIN_REQUESTED"), 48):
+    assert f"VSP_HOST_{name} = 1ULL << {index};" in cpp_ffi
+    assert f"HOST_{name} = 1L << {index};" in android
 assert expected["PERM_RESERVED"] == 0x40 and "VSP_PERM_RESERVED = 0x40" in ts
 assert all(v != 0x40 for k, v in expected.items() if k.startswith("PERM_") and k != "PERM_RESERVED")
 assert len(expected) >= 16 and expected == wire_bits(cpp_ffi, "VSP_") == wire_bits(android, ""), "VSP video flags or permission bits differ"
@@ -194,16 +201,19 @@ for folder in ("Sources", "Tests", "Bridge", "Resources"):
         text = path.read_text(encoding="utf-8")
         limit = 500 if path.suffix == ".swift" else 600
         assert len(text.splitlines()) < limit, f"Too many lines in {path}"
-        assert not pat_re.search(text), f"token in {path}"
 for path in (apple_dir / "project.yml", apple_dir / "Info.plist"):
-    assert not pat_re.search(path.read_text(encoding="utf-8")), f"token in {path}"
+    assert path.is_file(), f"Missing Apple project input: {path}"
 assert "vv_mesh_seed.inc" in (apple_dir / "Bridge/VVBridge.cpp").read_text(encoding="utf-8")
+
+
+def code(path):
+    return re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(encoding="utf-8"), flags=re.S)
 
 
 # Check the bridging headers even on hosts without Xcode. The simulator host
 # adds a second set of C entry points that the application itself must not use.
 def apple_symbols(path):
-    return set(re.findall(r"\b(vv_\w+)\s*\(", path.read_text(encoding="utf-8")))
+    return set(re.findall(r"\b(vv_\w+)\s*\(", code(path)))
 
 
 available = set()
@@ -215,9 +225,67 @@ for folder, header, source in [
     missing = declared - apple_symbols(apple_dir / source)
     assert declared and not missing, f"Missing Apple C implementations in {source}: {missing}"
     available.update(declared)
+    used = set()
     for path in (apple_dir / folder).rglob("*.swift"):
-        unknown = apple_symbols(path) - available
+        calls = apple_symbols(path)
+        used.update(calls)
+        unknown = calls - available
         assert not unknown, f"Undeclared Apple bridge symbols in {path}: {unknown}"
+    if folder == "Sources":
+        assert declared <= used, f"Apple bridge without a production Swift caller: {declared - used}"
+
+
+# Registration, mocks and test harnesses are not product calls. Include nested
+# Tauri modules, Java method references and the optional C++ weak-symbol table.
+commands = code(tauri / "src/lib.rs").split(".invoke_handler(tauri::generate_handler![", 1)[1].split("])", 1)[0]
+registered = set(re.findall(r"(?m)^\s*(?:\w+::)*(\w+)\s*,", commands))
+ui_sources = "\n".join(code(p) for p in (root / "desktop/ui-workspace/src").rglob("*.ts*")
+                      if "__tests__" not in p.parts and p.name != "tauriMockHandlers.ts")
+invoked = set(re.findall(r"""\b(?:invokeDesktopCommand|invoke)(?:<[^()]*>)?\s*\(\s*['"](\w+)['"]""", ui_sources))
+assert registered and registered == invoked, f"Tauri command registration/caller mismatch: {registered ^ invoked}"
+rpc = set(re.findall(r'method\s*==\s*"(host\.\w+)"', code(native / "host_daemon_backend.h")))
+host_calls = set(re.findall(r'"(host\.\w+)"', "\n".join(code(p) for p in (tauri / "src").rglob("*.rs"))))
+assert rpc <= host_calls, f"Host extension without a workbench caller: {rpc - host_calls}"
+
+# The upstream SDK runs a VPN. VVRemote builds the default zero-TUN variant.
+jni = rust_dir.parent.parent / "easytier-android-jni/src"
+bindings = "\n".join(code(p) for p in jni.glob("*.rs") if not p.name.startswith("test"))
+entry = r'pub\s+(?:unsafe\s+)?extern\s+"(?:system|C)"\s+fn\s+(Java_\w+)\s*\('
+jni_exports = set(re.findall(entry, bindings))
+sdk_only = set(re.findall(r'#\[cfg\(feature = "kotlin-vpn"\)\]\s*#\[unsafe\(no_mangle\)\]\s*' + entry, bindings))
+app = app_symbols(check_calls=True)
+sdk = java_code(jni.parent / "kotlin/com/easytier/jni/EasyTierJNI.kt")
+sdk_methods = {"Java_com_easytier_jni_EasyTierJNI_" + name
+               for name in re.findall(r"\bexternal\s+fun\s+(\w+)\s*\(", sdk)}
+assert sdk_only and sdk_only == sdk_methods - app, f"Kotlin SDK JNI mismatch: {sdk_only ^ (sdk_methods - app)}"
+assert jni_exports - sdk_only == app, f"Android app JNI mismatch: {(jni_exports - sdk_only) ^ app}"
+
+
+def vsp_symbols(text):
+    return set(re.findall(r"\b(vibe_\w+)\s*\(", text))
+
+
+server = root / "server/Vibepollo/src"
+header = server / "vibe_quic/vibe_quic_ffi.h"
+loader = header.with_name("vibe_quic_ffi_loader.h")
+abi = vsp_symbols(code(header))
+exports = set(re.findall(r'\bextern "C" fn (vibe_\w+)\s*\(', "\n".join(code(p) for p in rust_dir.rglob("*.rs"))))
+assert abi and abi == exports, f"Rust/C VSP exports differ: {abi ^ exports}"
+fields = dict(re.findall(r'out\.(\w+)\s*=\s*resolve_dynamic_ffi_symbol<\w+>\(\s*"(vibe_\w+)"', code(loader)))
+source_types = {".h", ".cpp", ".rs", ".mm", ".m", ".hpp", ".cc"}
+product = "\n".join(code(p) for folder in (jni, native, server, apple_dir / "Bridge")
+                    for p in folder.rglob("*") if p.suffix in source_types and p not in (header, loader)
+                    and not p.name.startswith("test"))
+called = vsp_symbols(product)
+called.update(fields[n] for n in re.findall(r"Phase2ExtFfiTable::instance\(\)\.(\w+)", product))
+# The runtime selects its start function by encoder capability before calling it.
+called.update(re.findall(r"\b(vibe_server_start(?:_desktop)?)\b", product))
+fixtures = "\n".join(code(p) for folder in (jni, rust_dir, native.parent / "tests", server.parent / "tests", apple_dir / "Tests")
+                     for p in folder.rglob("*") if p.suffix in source_types
+                     and (p.name.startswith("test") or folder not in (jni, rust_dir)))
+test_only = abi - called
+assert test_only <= vsp_symbols(fixtures), f"VSP exports without any consumer: {test_only - vsp_symbols(fixtures)}"
+print(f"VSP C ABI: {len(abi - test_only)} product references, {len(test_only)} integration-test-only exports")
 
 
 def swift_array(folder, name):

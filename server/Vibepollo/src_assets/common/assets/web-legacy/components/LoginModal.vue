@@ -28,16 +28,29 @@
         @keydown.ctrl.enter.stop.prevent="submit"
       >
         <div class="space-y-1">
-          <label class="text-xs font-semibold uppercase tracking-wide opacity-70">{{
-            t('auth.username')
-          }}</label>
-          <n-input v-model:value="username" autocomplete="username" />
+          <label
+            for="login-modal-username"
+            class="text-xs font-semibold uppercase tracking-wide opacity-70"
+            >{{ t('auth.username') }}</label
+          >
+          <n-input
+            v-model:value="username"
+            autocomplete="username"
+            :input-props="{ id: 'login-modal-username' }"
+          />
         </div>
         <div v-if="credentialsConfigured" class="space-y-1">
-          <label class="text-xs font-semibold uppercase tracking-wide opacity-70">{{
-            t('auth.password')
-          }}</label>
-          <n-input v-model:value="password" type="password" autocomplete="current-password" />
+          <label
+            for="login-modal-password"
+            class="text-xs font-semibold uppercase tracking-wide opacity-70"
+            >{{ t('auth.password') }}</label
+          >
+          <n-input
+            v-model:value="password"
+            type="password"
+            autocomplete="current-password"
+            :input-props="{ id: 'login-modal-password' }"
+          />
         </div>
         <div
           v-if="credentialsConfigured"
@@ -49,19 +62,29 @@
         </div>
         <template v-else>
           <div class="space-y-1">
-            <label class="text-xs font-semibold uppercase tracking-wide opacity-70">{{
-              t('auth.new_password')
-            }}</label>
-            <n-input v-model:value="newPassword" type="password" autocomplete="new-password" />
+            <label
+              for="login-modal-new-password"
+              class="text-xs font-semibold uppercase tracking-wide opacity-70"
+              >{{ t('auth.new_password') }}</label
+            >
+            <n-input
+              v-model:value="newPassword"
+              type="password"
+              autocomplete="new-password"
+              :input-props="{ id: 'login-modal-new-password' }"
+            />
           </div>
           <div class="space-y-1">
-            <label class="text-xs font-semibold uppercase tracking-wide opacity-70">{{
-              t('auth.confirm_new_password')
-            }}</label>
+            <label
+              for="login-modal-confirm-new-password"
+              class="text-xs font-semibold uppercase tracking-wide opacity-70"
+              >{{ t('auth.confirm_new_password') }}</label
+            >
             <n-input
               v-model:value="confirmNewPassword"
               type="password"
               autocomplete="new-password"
+              :input-props="{ id: 'login-modal-confirm-new-password' }"
             />
           </div>
         </template>

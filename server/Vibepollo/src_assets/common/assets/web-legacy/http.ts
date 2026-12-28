@@ -129,6 +129,9 @@ function initAuthHandling(): void {
   // Block outgoing requests while logged out, except auth endpoints
   http.interceptors.request.use(async (config) => {
     try {
+      if (typeof config.url === 'string' && config.url.startsWith('./api/')) {
+        config.url = config.url.slice(1);
+      }
       const path = requestPath(config);
       // If user initiated logout, block all outgoing requests
       if ((auth as any).logoutInitiated) {

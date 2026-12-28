@@ -547,6 +547,19 @@ fn test_ffi_privacy_screen_lock_unlock_and_abrupt_drop_grace() {
         let srv = crate::get_server(srv_h).unwrap();
         let sid = crate::ffi::vibe_server_active_media_session_id(srv_h);
         assert_eq!(crate::ffi::vibe_server_display_mode(srv_h, sid), 1);
+        // A queued request alone never marks the OS curtain visible. Report
+        // both outcomes over the same authenticated connection, in order.
+        let wait_report = |expected: u64| {
+            for _ in 0..100 {
+                if crate::ffi::vibe_client_host_display_mode(cli_h) >> 48 == expected { return; }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(crate::ffi::vibe_client_host_display_mode(cli_h) >> 48, expected);
+        };
+        wait_report(0);
+        assert_eq!(crate::ffi::vibe_server_report_privacy_curtain(srv_h, sid + 1, true, true), -1);
+        assert_eq!(crate::ffi::vibe_server_report_privacy_curtain(srv_h, sid, true, false), 0);
+        wait_report(0b10100);
         let mut curtain_ev = 255u8;
         assert_eq!(crate::ffi::vibe_server_pop_privacy_curtain_event(srv_h, &mut curtain_ev), 0);
         assert_eq!(crate::ffi::vibe_server_is_privacy_screen_locked(srv_h), 0);
@@ -561,6 +574,8 @@ fn test_ffi_privacy_screen_lock_unlock_and_abrupt_drop_grace() {
         assert_eq!(crate::ffi::vibe_server_pop_privacy_curtain_event(srv_h, &mut curtain_ev), 1);
         assert_eq!(curtain_ev, 1);
         assert_eq!(crate::ffi::vibe_server_display_mode(srv_h, sid), 0x202);
+        assert_eq!(crate::ffi::vibe_server_report_privacy_curtain(srv_h, sid, true, true), 0);
+        wait_report(0b11101);
         assert_eq!(crate::ffi::vibe_client_set_privacy_curtain(cli_h, false), 0);
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(crate::ffi::vibe_server_pop_privacy_curtain_event(srv_h, &mut curtain_ev), 0);
@@ -579,6 +594,8 @@ fn test_ffi_privacy_screen_lock_unlock_and_abrupt_drop_grace() {
         assert_ne!(cli_h2, 0);
         assert_ne!(crate::ffi::vibe_client_host_display_mode(cli_h2) & (1u64 << 48), 0);
         let sid2 = crate::ffi::vibe_server_active_media_session_id(srv_h);
+        assert_eq!(crate::ffi::vibe_server_report_privacy_curtain(srv_h, sid, false, false), -1);
+        assert_eq!(crate::ffi::vibe_client_host_display_mode(cli_h2) >> 48, 1);
         assert_eq!(crate::ffi::vibe_server_display_mode(srv_h, sid2), 0x202);
         while crate::ffi::vibe_server_pop_privacy_curtain_event(srv_h, &mut curtain_ev) == 1 {}
         assert_eq!(crate::ffi::vibe_client_set_privacy_screen(cli_h2, false, false), 0);

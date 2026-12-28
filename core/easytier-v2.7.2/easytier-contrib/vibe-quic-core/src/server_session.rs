@@ -6,11 +6,11 @@ use std::sync::atomic::Ordering;
 use quinn::Connection;
 
 use crate::crypto_pair::DeviceGrant;
+use crate::desktop_media;
 use crate::ffi_types::VibeCReconfigureEvent;
 use crate::gcc::{LossRecoveryAction, VibeGccController};
 use crate::media_caps::{
-    CHROMA_420, CODEC_H264, MediaCapabilityCatalog, TRANSFER_ST2084_PQ,
-    negotiate_media_capabilities,
+    CHROMA_420, CODEC_H264, TRANSFER_ST2084_PQ, negotiate_media_capabilities,
 };
 use crate::net_policy::VspMtuPolicy;
 use crate::protocol::{
@@ -28,15 +28,33 @@ impl VibeQuicServer {
         grant: DeviceGrant,
         mut req: StartSessionRequest,
     ) -> StartSessionResponse {
-        let host = state.performance_options.load(Ordering::Acquire);
+        let (host, caps) = {
+            let boot = state.bootstrap.read().unwrap();
+            (state.performance_options.load(Ordering::Acquire), boot.capabilities.clone())
+        };
         let policy = crate::performance_options::requested_policy(
             host,
             crate::performance_options::requested(req.client_media_catalog.as_ref()),
         );
-        let chosen=crate::performance_options::choose_codec(policy,&req);
-        let mut host_cat = {
-            let bootstrap = state.bootstrap.read().unwrap();
-            let caps = &bootstrap.capabilities;
+        let requested_hdr = req.enable_hdr10;
+        let desktop = host & desktop_media::DESKTOP != 0;
+        let (host_cat, accelerated) = if desktop {
+            req.enable_hdr10 &= caps.hdr10_capable;
+            let Some((codec, accelerated)) = desktop_media::choose(&caps, policy, &req) else {
+                return StartSessionResponse {
+                    error_message: "no shared desktop video format".into(),
+                    ..Default::default()
+                };
+            };
+            req.codec = codec;
+            let mut catalog = caps.media_catalog.unwrap();
+            catalog.video_profiles.retain(|p| p.codec == codec);
+            if !req.enable_hdr10 {
+                catalog.video_profiles.retain(|p| p.bit_depth == 8);
+            }
+            (catalog, accelerated)
+        } else {
+            let chosen = crate::performance_options::choose_codec(policy, &req);
             req.enable_hdr10 &= caps.hdr10_capable;
             if !req.enable_hdr10
                 && chosen.is_none()
@@ -54,16 +72,16 @@ impl VibeQuicServer {
                 }
                 req.codec = CODEC_H264;
             }
-            caps.media_catalog.clone()
-                .unwrap_or_else(MediaCapabilityCatalog::default_desktop_host_catalog)
-        };
-        if !req.enable_hdr10 {
-            if let Some(codec)=chosen.or_else(|| (policy >> 16 != 0).then_some(CODEC_H264)) {
-                req.codec=codec;
-                req.enable_hdr10=false;
-                host_cat.video_profiles=vec![crate::performance_options::profile(codec)];
+            let mut catalog = caps.media_catalog.unwrap_or_default();
+            if !req.enable_hdr10 {
+                if let Some(codec) = chosen.or_else(|| (policy >> 16 != 0).then_some(CODEC_H264)) {
+                    req.codec = codec;
+                    req.enable_hdr10 = false;
+                    catalog.video_profiles = vec![crate::performance_options::profile(codec)];
+                }
             }
-        }
+            (catalog, chosen.is_some())
+        };
         let max_dgram = conn
             .max_datagram_size()
             .map_or(VspMtuPolicy::SERVER_INITIAL_MAX_DGRAM_FALLBACK_BYTES, |n| {
@@ -84,8 +102,9 @@ impl VibeQuicServer {
             req.relay_max_bitrate_kbps,
         );
 
-        let mic_allowed = req.request_mic_uplink && (grant.permissions_mask & PERM_MIC_UPLINK) != 0;
-        let (neg_video, neg_audio) = negotiate_media_capabilities(
+        let mic_allowed = req.app_id != 0 && req.request_mic_uplink
+            && (grant.permissions_mask & PERM_MIC_UPLINK) != 0;
+        let (neg_video, mut neg_audio) = negotiate_media_capabilities(
             &host_cat,
             req.client_media_catalog.as_ref(),
             req.width,
@@ -95,8 +114,13 @@ impl VibeQuicServer {
             req.enable_hdr10,
             mic_allowed,
         );
-        req.enable_hdr10 =
-            req.enable_hdr10 && neg_video.bit_depth >= 10 && neg_video.color_transfer == TRANSFER_ST2084_PQ;
+        req.enable_hdr10 = req.enable_hdr10
+            && neg_video.bit_depth >= 10
+            && neg_video.color_transfer == TRANSFER_ST2084_PQ;
+        if desktop {
+            desktop_media::match_downlink(&host_cat, req.client_media_catalog.as_ref(), &mut neg_audio);
+            state.active_downlink_frame_us.store(neg_audio.downlink_frame_duration_us, Ordering::Release);
+        }
 
         state.active_codec.store(neg_video.codec, Ordering::Release);
         state
@@ -171,11 +195,11 @@ impl VibeQuicServer {
             applist_etag: state.bootstrap.read().unwrap().applist_etag.clone(),
         });
         let peer = crate::performance_options::offered(req.client_media_catalog.as_ref());
-        let center = crate::performance_options::center_allowed(policy,peer,&req);
+        let center = !requested_hdr && crate::performance_options::center_allowed(policy,peer,&req);
         let desktop_patches = !center && req.app_id != 0 && !req.enable_hdr10 &&
             crate::server_patch::negotiate(state, conn, req.client_media_catalog.as_ref(), policy & peer);
         let mut performance_flags = crate::performance_options::negotiate(policy, peer, desktop_patches);
-        if chosen.is_some() { performance_flags |= crate::performance_options::CODEC; }
+        if accelerated { performance_flags |= crate::performance_options::CODEC; }
         if center { performance_flags |= crate::performance_options::CENTER; }
         let req_pscreen = req.client_media_catalog.as_ref().is_some_and(|cat| {
             cat.extensions.iter().any(|e| {
@@ -218,21 +242,11 @@ impl VibeQuicServer {
              (req.width | req.height) & 1 != 0) {
             return ReconfigureSessionResponse { applied: false, ..Default::default() };
         }
-        let hdr10_capable = state.bootstrap.read().unwrap().capabilities.hdr10_capable;
-        if plan & u64::from(crate::performance_options::CODEC) != 0 ||
-            (plan != 0 && state.performance_options.load(Ordering::Acquire) >> 16 != 0 &&
-             (!hdr10_capable || !req.enable_hdr10)) {
-            req.codec = ((plan>>8)&255) as u32;
-            req.enable_hdr10 = false;
-            req.bit_depth = 8;
-            req.chroma_subsampling = CHROMA_420;
-        } else if state.bootstrap.read().unwrap().capabilities.video_codecs_mask == 1 << (CODEC_H264 - 1) {
-            req.codec = CODEC_H264;
-            req.enable_hdr10 = false;
-            req.bit_depth = 8;
-            req.chroma_subsampling = CHROMA_420;
-        } else {
-            req.enable_hdr10 &= hdr10_capable;
+        if !desktop_media::constrain_resize(state, plan, &mut req) {
+            return ReconfigureSessionResponse {
+                error_message: "unsupported desktop video format".into(),
+                ..Default::default()
+            };
         }
         let prev_codec = state.active_codec.load(Ordering::Acquire);
         let prev_depth = state.active_bit_depth.load(Ordering::Acquire);
@@ -498,6 +512,11 @@ impl VibeQuicServer {
             }
             // An explicit empty catalog means the last published app was deleted.
             b.apps = apps;
+            if !b.capabilities.hdr10_capable {
+                for app in &mut b.apps {
+                    app.hdr_supported = false;
+                }
+            }
             b.running_app_id = running_app_id;
             b.running_app_title = b
                 .apps

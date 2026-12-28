@@ -4,11 +4,11 @@
 use std::ffi::CStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::sync::LazyLock;
 
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jint, jlong, jstring};
-use once_cell::sync::Lazy;
 
 use vibe_quic_core::{
     vibe_client_pop_host_file_offer_json, vibe_file_list_dir_json, vibe_file_mkdir,
@@ -41,7 +41,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeFileSe
     client_identity_handle: jlong,
     pinned_ed25519_hex: JString,
 ) -> jlong {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     catch_unwind(AssertUnwindSafe(|| {
         if client_identity_handle <= 0 {
             return 0;
