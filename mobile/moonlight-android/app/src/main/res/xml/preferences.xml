@@ -857,7 +857,7 @@
             android:title="@string/title_import_special_button"
             app:iconSpaceReserved="false" />
         <com.limelight.preferences.WebLauncherPreference
-            url="https://github.com/ClassicOldSong/moonlight-android/wiki/Custom-Special-Keys"
+            url="@string/vv_help_custom_keys_url"
             android:key="option_help_custom_keys"
             android:summary="@string/summary_special_key_help"
             android:title="@string/title_special_key_help"

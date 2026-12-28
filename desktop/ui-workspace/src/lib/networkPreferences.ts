@@ -1,4 +1,11 @@
 import { tr } from '@/i18n';
+export type EasyTierTransportPolicy = 'auto' | 'strict_p2p' | 'force_relay';
+export type EasyTierRelayTransportMode = 'auto' | 'tcp_ws_only';
+
+export function isTcpOrWsPeerUri(uri: string): boolean {
+  return /^(?:tcp|ws|wss):\/\//i.test(uri.trim());
+}
+
 export type StreamRoute =
   | { mode: 'system' }
   | { mode: 'direct'; interface_index: number }
@@ -8,18 +15,16 @@ export type WebRoute =
   | { mode: 'system' | 'direct' }
   | { mode: 'http' | 'socks5'; server: string };
 
-export type EasyTierTransportPolicy = 'auto' | 'strict_p2p' | 'force_relay';
-export type EasyTierRelayTransportMode = 'auto' | 'tcp_ws_only';
-
 export interface NetworkPreferences {
   stream: StreamRoute;
   web: WebRoute;
   background_checks: boolean;
+  allow_overlay_adapters?: boolean;
 }
 
 export interface NetworkSnapshot {
   preferences: NetworkPreferences;
-  adapters: { name: string; index: number; virtual_adapter: boolean }[];
+  adapters: { name: string; index: number; virtual_adapter: boolean; overlay_adapter?: boolean }[];
   web_restart: boolean;
   can_disable_web_proxy: boolean;
 }
@@ -28,6 +33,7 @@ export const defaultNetworkPreferences: NetworkPreferences = {
   stream: { mode: 'system' },
   web: { mode: 'system' },
   background_checks: false,
+  allow_overlay_adapters: false,
 };
 
 export const proxyExample = '127.0.0.1:7890';
@@ -48,32 +54,19 @@ export function normalizeProxyAddress(raw: string): string {
   throw new Error(tr('routing.invalidProxy'));
 }
 
-export function isTcpOrWsPeerUri(uri: string): boolean {
-  return /^(?:tcp|ws|wss):\/\//i.test(uri.trim());
-}
-
-export function meshTransportSummary(hostConfig?: Record<string, unknown> | null): string | null {
-  if (!hostConfig) return null;
-  const policy = String(hostConfig.easytier_transport_policy ?? 'auto');
-  const mode = String(hostConfig.easytier_relay_transport_mode ?? 'auto');
-  if (policy === 'force_relay' && mode === 'tcp_ws_only') return tr('network.forceRelayTcpWs');
-  if (policy === 'force_relay') return tr('network.forceRelay');
-  if (mode === 'tcp_ws_only') return tr('network.tcpWsOnly');
-  return null;
-}
-
-export function streamLabel(snapshot: NetworkSnapshot, hostConfig?: Record<string, unknown> | null) {
+export function streamLabel(snapshot: NetworkSnapshot) {
   const route = snapshot.preferences.stream;
-  const relaySuffix = meshTransportSummary(hostConfig);
-  const base = route.mode === 'socks5'
-    ? tr('routing.socks')
-    : route.mode === 'direct'
-      ? (() => {
-        const device = snapshot.adapters.find((adapter) => adapter.index === route.interface_index && !adapter.virtual_adapter);
-        return device ? tr('routing.direct', device.name) : tr('network.unavailable');
-      })()
-      : tr('network.systemRoute');
-  return relaySuffix ? `${base} · ${relaySuffix}` : base;
+  if (route.mode === 'socks5') return tr('routing.socks');
+  if (route.mode === 'direct') {
+    const allowOverlay = Boolean(snapshot.preferences.allow_overlay_adapters);
+    const device = snapshot.adapters.find(
+      (adapter) =>
+        adapter.index === route.interface_index &&
+        (!adapter.virtual_adapter || (allowOverlay && Boolean(adapter.overlay_adapter))),
+    );
+    return device ? tr('routing.direct', device.name) : tr('network.unavailable');
+  }
+  return tr('network.systemRoute');
 }
 
 export const webLabels: Record<WebRoute['mode'], string> = {

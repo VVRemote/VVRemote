@@ -1,4 +1,4 @@
-use crate::fleet_discovery::{NatDiagnosticsReport, validate_easytier_bootstrap_uris};
+use crate::fleet_discovery::validate_easytier_bootstrap_uris;
 use serde_json::{Value, json};
 
 fn is_tcp_ws_uri(uri: &str) -> bool {
@@ -9,16 +9,6 @@ fn is_tcp_ws_uri(uri: &str) -> bool {
 
 /// Only the effective server list can reach Stage. Catalog metadata stays local.
 pub(crate) fn stage_mesh(host_cfg: &Value, name: &str) -> String {
-    stage_mesh_with_nat(host_cfg, name, None)
-}
-
-/// Builds the Stage worker `PeerPipeConfig` JSON, optionally applying automatic
-/// `UdpBlocked` TCP/WSS Force-Relay fallback when an authorized TCP/WSS relay peer exists.
-pub(crate) fn stage_mesh_with_nat(
-    host_cfg: &Value,
-    name: &str,
-    nat: Option<&NatDiagnosticsReport>,
-) -> String {
     let et_on = host_cfg
         .get("easytier_enabled")
         .and_then(Value::as_bool)
@@ -72,11 +62,6 @@ pub(crate) fn stage_mesh_with_nat(
             .unwrap_or("auto")
             .trim()
             .to_ascii_lowercase();
-        let disable_dscp = host_cfg
-            .get("easytier_disable_dscp")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-
         let tcp_ws_relay_peers: Vec<_> = relay_peers
             .iter()
             .filter(|uri| is_tcp_ws_uri(uri))
@@ -93,23 +78,19 @@ pub(crate) fn stage_mesh_with_nat(
                 .and_then(Value::as_bool)
                 == Some(false);
 
-        let udp_blocked_fallback = !relay_disallowed
-            && !tcp_ws_relay_peers.is_empty()
-            && (nat.is_some_and(|report| report.fallback_recommended)
-                || host_cfg
-                    .get("easytier_udp_blocked_fallback")
-                    .and_then(Value::as_bool)
-                    == Some(true));
-
-        let explicit_force_relay = !relay_disallowed && policy == "force_relay" && !relay_peers.is_empty();
-        let explicit_tcp_ws_only = !relay_disallowed && requested_mode == "tcp_ws_only";
-        let force_relay = explicit_force_relay || udp_blocked_fallback || (explicit_tcp_ws_only && !tcp_ws_relay_peers.is_empty());
-        let tcp_ws_only = explicit_tcp_ws_only
-            || udp_blocked_fallback
-            || (explicit_force_relay && !tcp_ws_relay_peers.is_empty());
-
-        let direct_only = !force_relay && (relay_peers.is_empty() || relay_disallowed);
-        let (effective_bootstrap_peers, effective_relay_peers) = if tcp_ws_only {
+        // Route preferences never confer consent for a session. The player asks
+        // for that separately, after the authenticated route has been selected.
+        let requested_force = !relay_disallowed && policy == "force_relay"
+            && host_cfg.get("easytier_enable_relay").and_then(Value::as_bool) == Some(true);
+        let tcp_ws_only = requested_force && requested_mode == "tcp_ws_only"
+            && !tcp_ws_relay_peers.is_empty();
+        let force_relay = requested_force && !relay_peers.is_empty()
+            && (requested_mode == "auto" || tcp_ws_only);
+        let direct_only = relay_disallowed || relay_peers.is_empty()
+            || (policy == "force_relay" && !force_relay);
+        let (effective_bootstrap_peers, effective_relay_peers) = if direct_only {
+            (uri_rep.valid_uris, Vec::new())
+        } else if tcp_ws_only {
             (tcp_ws_relay_peers.clone(), tcp_ws_relay_peers)
         } else if force_relay {
             (relay_peers.clone(), relay_peers)
@@ -144,13 +125,12 @@ pub(crate) fn stage_mesh_with_nat(
             "relay_peers": effective_relay_peers,
             "listen_port": 0,
             "enable_ipv6": host_cfg.get("easytier_enable_ipv6").and_then(Value::as_bool).unwrap_or(true),
-            "enable_upnp": host_cfg.get("easytier_enable_upnp").and_then(Value::as_bool).unwrap_or(true),
+            "enable_upnp": !force_relay && host_cfg.get("easytier_enable_upnp").and_then(Value::as_bool) == Some(true),
             "need_p2p": need_p2p,
             "sym_hole_punching": sym_hole_punching,
             "latency_first": host_cfg.get("easytier_latency_first").and_then(Value::as_bool).unwrap_or(true),
             "strict_p2p_only": direct_only,
             "relay_transport_mode": relay_transport_mode,
-            "disable_dscp": disable_dscp,
         }).to_string();
     }
     String::new()
@@ -159,19 +139,6 @@ pub(crate) fn stage_mesh_with_nat(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn udp_blocked_nat() -> NatDiagnosticsReport {
-        NatDiagnosticsReport {
-            nat_tier_code: 6,
-            nat_tier_label: "Tier 6".into(),
-            detected_port_stride: 0,
-            punch_strategy: "TCP/WSS relay".into(),
-            upnp_pcp_status: "none".into(),
-            ipv6_global_available: false,
-            fallback_recommended: true,
-            recommended_transport_mode: Some("tcp_ws_only".into()),
-        }
-    }
 
     #[test]
     fn stage_never_grants_a_disabled_or_official_node() {
@@ -212,50 +179,43 @@ mod tests {
             },
             "easytier_transport_policy": "force_relay",
             "easytier_relay_transport_mode": "tcp_ws_only",
-            "easytier_disable_dscp": true
+            "easytier_enable_relay": true
         });
         let wire: Value = serde_json::from_str(&stage_mesh(&config, "stage")).unwrap();
         assert_eq!(wire["need_p2p"], false);
         assert_eq!(wire["sym_hole_punching"], false);
         assert_eq!(wire["strict_p2p_only"], false);
         assert_eq!(wire["relay_transport_mode"], "tcp_ws_only");
-        assert_eq!(wire["disable_dscp"], true);
+        assert_eq!(wire["enable_upnp"], false);
         assert_eq!(wire["bootstrap_peers"], json!([tcp_relay, wss_relay]));
         assert_eq!(wire["relay_peers"], json!([tcp_relay, wss_relay]));
     }
 
     #[test]
-    fn udp_blocked_nat_triggers_automatic_tcp_ws_force_relay_when_eligible() {
+    fn stale_force_policy_never_grants_relay_or_maps_a_port() {
         let official = crate::ssot_constants::DEFAULT_EASYTIER_BOOTSTRAP_PEER;
-        let tcp_relay = "tcp://relay.example:11010";
-        let config = json!({
-            "easytier_enabled": true,
-            "easytier_network_name": "hotel",
-            "easytier_peers": format!("{official}, {tcp_relay}"),
-            "easytier_server_relay_rules": {(official): true, (tcp_relay): true},
-            "easytier_transport_policy": "auto",
-            "easytier_relay_transport_mode": "auto"
+        let relay = "tcp://relay.example:11010";
+        let mut config = json!({
+            "easytier_enabled": true, "easytier_network_name": "test",
+            "easytier_peers": format!("{official}, {relay}"),
+            "easytier_server_relay_rules": {(official): true, (relay): true},
+            "easytier_transport_policy": "force_relay",
+            "easytier_relay_transport_mode": "tcp_ws_only",
         });
-        let nat = udp_blocked_nat();
-        let wire: Value = serde_json::from_str(&stage_mesh_with_nat(&config, "stage", Some(&nat))).unwrap();
-        assert_eq!(wire["need_p2p"], false);
-        assert_eq!(wire["sym_hole_punching"], false);
-        assert_eq!(wire["strict_p2p_only"], false);
-        assert_eq!(wire["relay_transport_mode"], "tcp_ws_only");
-        assert_eq!(wire["bootstrap_peers"], json!([tcp_relay]));
-        assert_eq!(wire["relay_peers"], json!([tcp_relay]));
-
-        // Official-only config must never be promoted to relay even on UdpBlocked.
-        let official_only = json!({
-            "easytier_enabled": true,
-            "easytier_network_name": "hotel",
-            "easytier_peers": official,
-            "easytier_server_relay_rules": {(official): true}
-        });
-        let wire_off: Value =
-            serde_json::from_str(&stage_mesh_with_nat(&official_only, "stage", Some(&nat))).unwrap();
-        assert_eq!(wire_off["strict_p2p_only"], true);
-        assert_eq!(wire_off["relay_peers"], json!([]));
-        assert_eq!(wire_off["relay_transport_mode"], "auto");
+        for case in 0..3 {
+            if case == 1 {
+                config["easytier_enable_relay"] = json!(true);
+                config["easytier_p2p_only"] = json!(true);
+            } else if case == 2 {
+                config["easytier_p2p_only"] = json!(false);
+                config["easytier_peers"] = json!(official);
+            }
+            let wire: Value = serde_json::from_str(&stage_mesh(&config,"stage")).unwrap();
+            assert_eq!(wire["enable_upnp"], false);
+            assert_eq!(wire["strict_p2p_only"], true);
+            assert_eq!(wire["relay_peers"], json!([]));
+            assert_eq!(wire["need_p2p"], true);
+            assert_eq!(wire["relay_transport_mode"], "auto");
+        }
     }
 }

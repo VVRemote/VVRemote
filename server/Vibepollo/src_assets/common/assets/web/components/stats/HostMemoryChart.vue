@@ -258,7 +258,7 @@ function value(value: number | null | undefined): string {
 }
 .host-memory-chart__axis {
   fill: var(--vs-color-text-muted);
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 .host-memory-chart__y-axis {
   position: absolute;

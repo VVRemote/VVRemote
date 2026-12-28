@@ -44,9 +44,9 @@ async function mockHost(page: Page, platform = 'linux', nvidia = true, trueHdrSu
 }
 
 async function open(page: Page, ui: 'classic' | 'v2') {
-  if (ui === 'v2') await page.goto(`/v2/library/${uuid}`);
+  if (ui === 'v2') await page.goto(`/library/${uuid}`);
   else {
-    await page.goto('http://127.0.0.1:5174/applications');
+    await page.goto('http://127.0.0.1:5174/classic/applications');
     await page.getByRole('button', { name, exact: false }).click();
   }
 }
@@ -97,10 +97,10 @@ for (const ui of ['classic', 'v2'] as const) {
     await open(page, ui);
     await expect(page.getByRole('heading', { name: /^RTX HDR/ })).toHaveCount(0);
     if (ui === 'v2') {
-      await page.goto('/v2/settings?category=video');
+      await page.goto('/settings?category=video');
       await expect(page.locator('#settings-group-video-video_rtx_hdr')).toHaveCount(0);
     } else {
-      await page.goto('http://127.0.0.1:5174/settings?sec=capture');
+      await page.goto('http://127.0.0.1:5174/classic/settings?sec=capture');
       await expect(page.getByRole('heading', { name: 'RTX HDR (AI SDR → HDR)', exact: true })).toHaveCount(0);
     }
   });
@@ -108,13 +108,13 @@ for (const ui of ['classic', 'v2'] as const) {
   test(`${ui} exposes Linux global RTX HDR tuning`, async ({ page }) => {
     await mockHost(page);
     if (ui === 'v2') {
-      await page.goto('/v2/settings?category=video');
+      await page.goto('/settings?category=video');
       const section = page.locator('#settings-group-video-video_rtx_hdr');
       await expect(section).toBeVisible();
       await section.locator('summary').click();
       await expect(section.getByText('Peak Brightness (nits)', { exact: true })).toBeVisible();
     } else {
-      await page.goto('http://127.0.0.1:5174/settings?sec=capture');
+      await page.goto('http://127.0.0.1:5174/classic/settings?sec=capture');
       await expect(
         page.getByRole('heading', { name: 'RTX HDR (AI SDR → HDR)', exact: true }),
       ).toBeVisible();

@@ -3,6 +3,7 @@ package com.limelight.utils;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -128,6 +129,22 @@ public class TvChannelHelper {
         return bitmap;
     }
 
+    // Only the selected TV launcher receives a read grant. A device without
+    // a selected home can still publish the program without a poster.
+    private Uri readablePoster(ComputerDetails computer, NvApp app) {
+        Uri poster = PosterContentProvider.createBoxArtUri(computer.uuid, Integer.toString(app.getAppId()));
+        if (poster == null) return null;
+        try {
+            Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+            ComponentName home = intent.resolveActivity(context.getPackageManager());
+            if (home == null || "android".equals(home.getPackageName())) return null;
+            context.grantUriPermission(home.getPackageName(), poster, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            return poster;
+        } catch (SecurityException denied) {
+            return null;
+        }
+    }
+
     void addGameToChannel(ComputerDetails computer, NvApp app) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (!isAndroidTV()) {
@@ -145,7 +162,7 @@ public class TvChannelHelper {
                     .setType(TYPE_GAME)
                     .setTitle(app.getAppName())
                     .setPosterArtAspectRatio(ASPECT_RATIO_MOVIE_POSTER)
-                    .setPosterArtUri(PosterContentProvider.createBoxArtUri(computer.uuid, ""+app.getAppId()))
+                    .setPosterArtUri(readablePoster(computer, app))
                     .setIntent(ServerHelper.createAppShortcutIntent(context, computer, app))
                     .setInternalProviderId(""+app.getAppId())
                     // Weight should increase each time we run the game
@@ -184,6 +201,10 @@ public class TvChannelHelper {
             }
 
             context.getContentResolver().delete(TvContract.buildChannelUri(channelId), null, null);
+            Uri hostPosters = PosterContentProvider.hostPosters(computer.uuid);
+            if (hostPosters != null) {
+                context.revokeUriPermission(hostPosters, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
         }
     }
 
@@ -205,6 +226,8 @@ public class TvChannelHelper {
             }
 
             context.getContentResolver().delete(TvContract.buildPreviewProgramUri(programId), null, null);
+            Uri poster = PosterContentProvider.createBoxArtUri(computer.uuid, Integer.toString(app.getAppId()));
+            if (poster != null) context.revokeUriPermission(poster, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
     }
 

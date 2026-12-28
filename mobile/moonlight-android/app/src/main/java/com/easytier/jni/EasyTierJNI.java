@@ -179,6 +179,4 @@ public final class EasyTierJNI {
 
     @Nullable
     public static native String collectDiagnosticEvents(long sinceSeq, int maxEvents);
-
-    public static native void clearDiagnosticEvents();
 }

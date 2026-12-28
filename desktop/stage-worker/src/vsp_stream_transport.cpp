@@ -5,7 +5,6 @@
  */
 #include "vsp_stream_transport.h"
 #include "stage_media_catalog.h"
-#include "stage_mesh_transport_policy.h"
 #if defined(VIBE_WITH_EASYTIER_FFI)
   #include "../../../server/Vibepollo/src/easytier/easytier_ffi.h"
 #endif
@@ -61,26 +60,28 @@ namespace vibe::stage {
       p[1] = static_cast<uint8_t>((v >> 8U) & 0xFFU);
     }
 
+    [[maybe_unused]] P2pStartupDiagnostic snapshot_pipe_p2p_diagnostic(uint64_t pipe_handle, bool strict_p2p, int err_kind) {
+#if defined(VIBE_WITH_EASYTIER_FFI)
+      return snapshot_pipe_p2p_diagnostic_with(pipe_handle, strict_p2p, err_kind, easytier_pipe_status_json, free_string);
+#else
+      (void) pipe_handle;
+      return parse_p2p_startup_diagnostic_from_pipe_status({}, strict_p2p, err_kind);
+#endif
+    }
 
   }  // namespace
 
   std::vector<uint8_t> build_frame_with_hdr_sideband_tlv(
-    std::span<const uint8_t> annex_b_bitstream,
-    SidebandHdrKind kind,
-    uint16_t max_cll_nits,
-    uint16_t max_fall_nits,
-    std::span<const uint8_t> dynamic_payload
+    std::span<const uint8_t> annex_b_bitstream, SidebandHdrKind kind,
+    uint16_t max_cll_nits, uint16_t max_fall_nits, std::span<const uint8_t> dynamic_payload
   ) {
-    const auto clamped_meta_len =
-      static_cast<uint16_t>(std::min<std::size_t>(dynamic_payload.size(), 4096U));
+    const auto clamped_meta_len = static_cast<uint16_t>(std::min<std::size_t>(dynamic_payload.size(), 4096U));
     std::vector<uint8_t> out;
     out.reserve(annex_b_bitstream.size() + clamped_meta_len + kSidebandFooterBytes);
     out.insert(out.end(), annex_b_bitstream.begin(), annex_b_bitstream.end());
     out.insert(out.end(), dynamic_payload.begin(), dynamic_payload.begin() + clamped_meta_len);
-
     std::array<uint8_t, kSidebandFooterBytes> footer {};
     footer[0] = static_cast<uint8_t>(kind);
-    footer[1] = 0U;
     write_u16_le(&footer[2], max_cll_nits);
     write_u16_le(&footer[4], max_fall_nits);
     write_u16_le(&footer[6], clamped_meta_len);
@@ -115,6 +116,14 @@ namespace vibe::stage {
     bool live_network_connect
   ) {
     teardown();
+    relay_granted_ = false;
+    last_p2p_diagnostic_ = {};
+    const auto connect_start = std::chrono::steady_clock::now();
+    [[maybe_unused]] const auto emit_progress = [&](std::string_view phase) {
+      if (!progress_cb_) return;
+      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - connect_start).count();
+      progress_cb_(phase, ms > 0 ? static_cast<uint64_t>(ms) : 0ULL);
+    };
     if (cfg.target_endpoint.empty() || cfg.width == 0U || cfg.height == 0U || cfg.fps_x100 == 0U) {
       return VIBE_ERR_EINVAL;
     }
@@ -135,8 +144,6 @@ namespace vibe::stage {
     if (!cfg.target_supports_vsp1 || cfg.pinned_server_ed25519_hex.empty()) {
       return VSP_CONNECT_ERR_SECURITY_PIN_REJECTED;
     }
-    const auto mesh_flags = parse_mesh_transport_flags(cfg.easytier_pipe_json);
-    relay_granted_ = mesh_flags.allow_initial_relay();
 
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
     if (live_network_connect) {
@@ -172,10 +179,10 @@ namespace vibe::stage {
           stage_easytier_pipe_handle_ = static_cast<uint64_t>(ph);
           if (cfg.target_endpoint.starts_with("10.144.") || cfg.target_endpoint.starts_with("10.126.") ||
               cfg.target_endpoint.starts_with("[fd56:5350:0100:")) {
-            // Run STUN concurrently with mesh discovery unless TCP/WSS or forced relay skips UDP probing.
-            if (!mesh_flags.skip_udp_prewarm()) {
+            emit_progress("mesh_route_discovery");
+            // Run STUN concurrently with mesh discovery. This call never waits for a reply.
+            if (pipe_option(cfg.easytier_pipe_json, "need_p2p", true))
               (void)vibe_client_prewarm_mesh(cfg.target_endpoint.c_str(), cfg.pinned_server_ed25519_hex.c_str());
-            }
             const auto target_ip = std::string_view(cfg.target_endpoint).substr(0, cfg.target_endpoint.find(':'));
             for (int w = 0; w < 60; ++w) {
               const char *st_json = nullptr;
@@ -192,14 +199,11 @@ namespace vibe::stage {
       }
 #endif
 
-      // Offer the optional LAN rectangle format only to an SDR session.
       auto catalog = nlohmann::json::parse(desktop_media_catalog(cfg.width, cfg.height, cfg.enable_hdr10));
       const auto local = cfg.monitor.valid() ? cfg.monitor : DisplayPixels{cfg.width, cfg.height};
       cfg.preferences.apply(catalog, cfg.enable_hdr10, cfg.enable_duplex_mic, local.width, local.height);
-      // Relay eligibility is only pre-granted on initial connect when force-relay or tcp_ws_only is active.
-      relay_granted_ = mesh_flags.allow_initial_relay();
-      apply_initial_relay_catalog_flag(catalog, mesh_flags);
       const auto caps = catalog.dump();
+      emit_progress("quic_handshake");
       client_handle_ = vibe_client_connect_and_launch_with_catalog(
         cfg.target_endpoint.c_str(), identity_handle_, cfg.pinned_server_ed25519_hex.c_str(),
         cfg.app_id, cfg.width, cfg.height, cfg.fps_x100, cfg.target_max_bitrate_kbps,
@@ -207,8 +211,12 @@ namespace vibe::stage {
       );
       const auto signed_handle = static_cast<int64_t>(client_handle_);
       if (signed_handle <= 0) {
+        const int err_kind = (client_handle_ == 0U) ? vibe_take_last_connect_error_kind() : VIBE_CONNECT_ERR_KIND_NONE;
         const bool sec_rej = (signed_handle == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED) ||
                              (client_handle_ == 0U && vibe_take_last_connect_security_rejected() > 0);
+        last_p2p_diagnostic_ = snapshot_pipe_p2p_diagnostic(
+          stage_easytier_pipe_handle_, pipe_json_is_strict_p2p_only(cfg.easytier_pipe_json), err_kind
+        );
         client_handle_ = 0U;
         teardown();
         return sec_rej ? VSP_CONNECT_ERR_SECURITY_PIN_REJECTED
@@ -387,7 +395,7 @@ namespace vibe::stage {
   }
 
   int VspStreamTransport::set_remote_privacy_curtain(bool enabled) noexcept {
-    if (remote_privacy_screen_enabled_ && !enabled) {
+    if (remote_privacy_screen_enabled() && !enabled) {
       return VIBE_ERR_EINVAL;
     }
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
@@ -448,12 +456,12 @@ namespace vibe::stage {
     const uint32_t app_id = base_cfg.app_id;
     const std::string target_ep = base_cfg.target_endpoint;
     const std::string pinned_hex = base_cfg.pinned_server_ed25519_hex;
-    const auto mesh_flags = parse_mesh_transport_flags(base_cfg.easytier_pipe_json);
-    const bool allow_relay = (relay_granted_ || mesh_flags.allow_initial_relay()) &&
-      !base_cfg.easytier_pipe_json.empty() && !mesh_flags.strict_p2p_only;
+    [[maybe_unused]] const uint64_t pipe_handle = stage_easytier_pipe_handle_;
+    [[maybe_unused]] const bool strict_p2p = pipe_json_is_strict_p2p_only(base_cfg.easytier_pipe_json);
+    [[maybe_unused]] const bool allow_relay = relay_granted_ && !base_cfg.easytier_pipe_json.empty() && !strict_p2p;
 
     return std::async(std::launch::async, [=]() -> ReconnectAttemptOutcome {
-      ReconnectAttemptOutcome out {0U, 0U, req_kbps, req_w, req_h, req_fps, VIBE_ERR_EINVAL};
+      ReconnectAttemptOutcome out {0U, 0U, req_kbps, req_w, req_h, req_fps, VIBE_ERR_EINVAL, {}};
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
       if (id_handle == 0U || target_ep.empty() || pinned_hex.empty()) return out;
       auto catalog = nlohmann::json::parse(desktop_media_catalog(req_w, req_h, req_hdr));
@@ -466,10 +474,13 @@ namespace vibe::stage {
       );
       const auto sh = static_cast<int64_t>(h);
       if (sh < 0) {
+        out.p2p_diagnostic = snapshot_pipe_p2p_diagnostic(pipe_handle, strict_p2p, VIBE_CONNECT_ERR_KIND_NONE);
         out.err_code = static_cast<int>(sh);
         return out;
       }
       if (h == 0U) {
+        const int err_kind = vibe_take_last_connect_error_kind();
+        out.p2p_diagnostic = snapshot_pipe_p2p_diagnostic(pipe_handle, strict_p2p, err_kind);
         out.err_code = vibe_take_last_connect_security_rejected() > 0
           ? VSP_CONNECT_ERR_SECURITY_PIN_REJECTED
           : VSP_ERR_CONNECTION_TIMED_OUT;
@@ -481,7 +492,7 @@ namespace vibe::stage {
       live_prefs.resolve_launch_profile(vibe_client_active_route_cost(h), vibe_client_host_display_mode(h),
         monitor.width, monitor.height, out.plan, out.width, out.height, out.fps_x100, out.target_bitrate_kbps);
 #else
-      (void) id_handle; (void) live_prefs; (void) req_hdr; (void) req_mic; (void) app_id; (void) allow_relay;
+      (void) id_handle; (void) live_prefs; (void) req_hdr; (void) req_mic; (void) app_id;
 #endif
       return out;
     });
@@ -559,15 +570,20 @@ namespace vibe::stage {
     return 0;
   }
 
-  void VspStreamTransport::teardown() noexcept {
+  void VspStreamTransport::teardown_impl(bool abrupt) noexcept {
     plan_ = 0;
 #if defined(VIBE_HAS_FFMPEG)
     av_buffer_unref(&receive_buffer_);
     av_buffer_pool_uninit(&video_pool_);
 #endif
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
-    if (client_handle_ != 0U) { vibe_client_close(client_handle_); client_handle_ = 0U; }
+    if (client_handle_ != 0U) {
+      if (abrupt) vibe_client_drop_abrupt(client_handle_); else vibe_client_close(client_handle_);
+      client_handle_ = 0U;
+    }
     if (identity_handle_ != 0U) { vibe_identity_destroy(identity_handle_); identity_handle_ = 0U; }
+#else
+    (void) abrupt;
 #endif
 #if defined(VIBE_WITH_EASYTIER_FFI)
     if (stage_easytier_pipe_handle_ != 0U) { easytier_pipe_stop(stage_easytier_pipe_handle_); stage_easytier_pipe_handle_ = 0U; }
@@ -575,20 +591,7 @@ namespace vibe::stage {
     mode_ = TransportProtocolMode::Disconnected;
   }
 
-  void VspStreamTransport::teardown_abrupt() noexcept {
-    plan_ = 0;
-#if defined(VIBE_HAS_FFMPEG)
-    av_buffer_unref(&receive_buffer_);
-    av_buffer_pool_uninit(&video_pool_);
-#endif
-#if defined(VIBE_WITH_VSP_QUIC_FFI)
-    if (client_handle_ != 0U) { vibe_client_drop_abrupt(client_handle_); client_handle_ = 0U; }
-    if (identity_handle_ != 0U) { vibe_identity_destroy(identity_handle_); identity_handle_ = 0U; }
-#endif
-#if defined(VIBE_WITH_EASYTIER_FFI)
-    if (stage_easytier_pipe_handle_ != 0U) { easytier_pipe_stop(stage_easytier_pipe_handle_); stage_easytier_pipe_handle_ = 0U; }
-#endif
-    mode_ = TransportProtocolMode::Disconnected;
-  }
+  void VspStreamTransport::teardown() noexcept { teardown_impl(false); }
+  void VspStreamTransport::teardown_abrupt() noexcept { teardown_impl(true); }
 
 }  // namespace vibe::stage

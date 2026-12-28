@@ -11,10 +11,6 @@
 
 namespace vibe::host_daemon {
 
-  bool WinlogonSharedCapturer::is_secure_desktop_via_broker() noexcept {
-    return platf::winlogon_broker::WinlogonBrokerClient::instance().query_secure_desktop_active_fast();
-  }
-
   bool WinlogonSharedCapturer::is_broker_desktop_available() noexcept {
     return platf::winlogon_broker::WinlogonBrokerClient::instance().query_broker_desktop_available_fast();
   }

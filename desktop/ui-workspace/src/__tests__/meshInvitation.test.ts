@@ -80,3 +80,87 @@ it('imports only active addresses and never inherits a grant from a different ro
   expect(cfg.easytier_p2p_only).toBe(true);
   expect(cfg.easytier_enable_relay).toBe(false);
 });
+
+describe('live mesh join phases and failure diagnostics', () => {
+  it('emits ordered join phases from applying_config through pairing_rpc', async () => {
+    vi.useFakeTimers();
+    try {
+      const previous = { ...host, easytier_network_name: 'old' };
+      const state = {
+        hostConfig: { ...previous },
+        dirtyConfigPatch: {},
+        commitScopedConfigPatch: async (patch: object) => { Object.assign(state.hostConfig, patch); },
+      } as unknown as WorkbenchStore;
+      rpc
+        .mockResolvedValueOnce({ host_diagnostics: { easytier_running: false } })
+        .mockResolvedValueOnce({ host_diagnostics: { easytier_running: true, easytier_route_sync_pending: true, easytier_peers: [] } })
+        .mockResolvedValueOnce({ host_diagnostics: { easytier_running: true, easytier_route_sync_pending: false, easytier_peers: [] } })
+        .mockResolvedValueOnce({ host_diagnostics: { easytier_running: true, easytier_peers: [{ virtual_ipv4: '10.144.8.5' }] } });
+      const phases: string[] = [];
+      const pending = pairMeshInvitation(
+        () => state,
+        full,
+        async () => ({ ok: true, message: 'ok' }),
+        p => phases.push(p.phase),
+      );
+      await vi.advanceTimersByTimeAsync(2000);
+      const res = await pending;
+      expect(res.ok).toBe(true);
+      expect(phases).toEqual([
+        'applying_config',
+        'starting_mesh',
+        'syncing_routes',
+        'discovering_peer',
+        'pairing_rpc',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('short-circuits on easytier_error and rolls back previous config', async () => {
+    const previous = { ...host, easytier_network_name: 'old' };
+    const state = {
+      hostConfig: { ...previous },
+      dirtyConfigPatch: {},
+      commitScopedConfigPatch: async (patch: object) => { Object.assign(state.hostConfig, patch); },
+    } as unknown as WorkbenchStore;
+    rpc.mockResolvedValueOnce({
+      host_diagnostics: { easytier_running: true, easytier_error: 'bootstrap handshake refused' },
+    });
+    const res = await pairMeshInvitation(() => state, full, async () => ({ ok: true, message: 'ok' }));
+    expect(res.ok).toBe(false);
+    expect(res.message).not.toContain('bootstrap handshake refused');
+    expect(res.message.length).toBeGreaterThan(0);
+    expect(state.hostConfig).toEqual(previous);
+  });
+
+  it('reports stalled route sync on timeout and rolls back config', async () => {
+    vi.useFakeTimers();
+    try {
+      const previous = { ...host, easytier_network_name: 'old' };
+      const state = {
+        hostConfig: { ...previous },
+        dirtyConfigPatch: {},
+        commitScopedConfigPatch: async (patch: object) => { Object.assign(state.hostConfig, patch); },
+      } as unknown as WorkbenchStore;
+      rpc.mockResolvedValue({
+        host_diagnostics: {
+          easytier_running: true,
+          easytier_route_sync_pending: true,
+          easytier_route_sync_stalled: true,
+          easytier_peers: [],
+        },
+      });
+      const pending = pairMeshInvitation(() => state, full, async () => ({ ok: true, message: 'ok' }));
+      await vi.advanceTimersByTimeAsync(21000);
+      const res = await pending;
+      expect(res.ok).toBe(false);
+      expect(res.message.toLowerCase()).toMatch(/stall|停滞/);
+      expect(state.hostConfig).toEqual(previous);
+    } finally {
+      rpc.mockReset();
+      vi.useRealTimers();
+    }
+  });
+});

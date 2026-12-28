@@ -46,7 +46,7 @@ def package(extra=(), omit=()):
     stream = io.BytesIO()
     names = deploy.FIXED | {
         f'usr/bin/vibepollo-{VERSION}', 'usr/share/vibepollo/web/index.html',
-        'usr/share/vibepollo/web/v2/index.html',
+        'usr/share/vibepollo/web/classic/index.html',
         'usr/src/vibeshine-drm-1.19.0/vibeshine_drm_version.h',
     }
     names.update('usr/src/vibeshine-drm-1.19.0/' + name for name in

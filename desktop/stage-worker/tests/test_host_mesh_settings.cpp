@@ -6,7 +6,6 @@
 #include "host_lan_selection.h"
 #include "host_pairing_status.h"
 #include "host_client_records.h"
-#include "stage_mesh_transport_policy.h"
 #include "src/easytier/peer_pipe_config_ast.h"
 
 namespace {
@@ -209,28 +208,5 @@ int main() {
   config.peers.pop_back();
   const auto disabled = vibe::easytier::EasyTierPipeSpecCompiler::compile_pipe_json(config);
   if (!disabled || !json::parse(*disabled).at("relay_peers").empty()) return 9;
-  {
-    using namespace vibe::stage;
-    const auto tcp_ws_flags = parse_mesh_transport_flags(
-      R"({"need_p2p":false,"strict_p2p_only":false,"relay_transport_mode":"tcp_ws_only","relay_peers":["tcp://relay.example:11010"]})"
-    );
-    if (!tcp_ws_flags.tcp_ws_only || !tcp_ws_flags.skip_udp_prewarm() || !tcp_ws_flags.allow_initial_relay()) return 14;
-    json catalog = json::object();
-    apply_initial_relay_catalog_flag(catalog, tcp_ws_flags);
-    if (!catalog.value("allowSingleSessionRelay", false)) return 15;
-
-    const auto force_relay_flags = parse_mesh_transport_flags(
-      R"({"need_p2p":false,"strict_p2p_only":false,"relay_transport_mode":"auto","relay_peers":["wss://edge.example:443"]})"
-    );
-    if (!force_relay_flags.force_relay || !force_relay_flags.skip_udp_prewarm() || !force_relay_flags.allow_initial_relay()) return 16;
-
-    const auto auto_p2p_flags = parse_mesh_transport_flags(
-      R"({"need_p2p":true,"strict_p2p_only":false,"relay_transport_mode":"auto","relay_peers":["tcp://relay.example:11010"]})"
-    );
-    if (auto_p2p_flags.skip_udp_prewarm() || auto_p2p_flags.allow_initial_relay()) return 17;
-    json p2p_catalog = json::object();
-    apply_initial_relay_catalog_flag(p2p_catalog, auto_p2p_flags);
-    if (p2p_catalog.contains("allowSingleSessionRelay")) return 18;
-  }
   return 0;
 }

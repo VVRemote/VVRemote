@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useSystemStore } from '@/stores/system';
+import { useScrollPaddingOverlay } from '@/composables/useScrollPaddingOverlay';
 import { ApiError, apiGet, apiPatch, apiPost } from '@/api/client';
 import {
   AppButton,
@@ -44,6 +45,8 @@ const route = useRoute();
 const router = useRouter();
 const { locale, t } = useI18n();
 const system = useSystemStore();
+const libraryToolbar = ref<HTMLElement | null>(null);
+useScrollPaddingOverlay(libraryToolbar, { edge: 'top' });
 const apps = ref<AppRecord[]>([]);
 const restorableSystemApps = ref<{ id: string; name: string }[]>([]);
 const restoringSystemApp = ref('');
@@ -651,7 +654,7 @@ function libraryRequest(
       </template>
     </InlineAlert>
 
-    <section class="library-toolbar" :aria-label="t('ui.library.controls.region')">
+    <section ref="libraryToolbar" class="library-toolbar" :aria-label="t('ui.library.controls.region')">
       <label class="library-search">
         <span class="vs-sr-only">{{ t('ui.library.search.label') }}</span>
         <UiIcon name="search" :size="16" aria-hidden="true" />
@@ -759,9 +762,8 @@ function libraryRequest(
         ref="collection"
         class="library-collection"
         :class="`library-collection--${viewMode}`"
-        role="listbox"
+        role="region"
         :aria-label="t('ui.library.collection.label')"
-        aria-multiselectable="true"
         @keydown.escape="onCollectionEscape"
       >
         <article
@@ -777,14 +779,11 @@ function libraryRequest(
           <button
             class="library-item__open"
             type="button"
-            role="option"
             data-library-item
             :data-uuid="appUuid(app)"
             :tabindex="
               focusedUuid === appUuid(app) || (!focusedUuid && app === visibleApps[0]) ? 0 : -1
             "
-            :aria-label="displayName(app)"
-            :aria-selected="selectedUuids.has(appUuid(app))"
             @focus="focusedUuid = appUuid(app)"
             @click="openApp(app)"
             @keydown="onItemKeydown($event, app)"
@@ -1182,13 +1181,13 @@ function libraryRequest(
 }
 .library-item__monogram {
   color: color-mix(in srgb, var(--vs-color-accent-default) 70%, var(--vs-color-text-muted));
-  font-size: 56px;
+  font-size: 3.5rem;
   line-height: 1.2;
   font-weight: var(--vs-type-weight-medium);
   letter-spacing: -0.06em;
 }
 .library-collection--list .library-item__monogram {
-  font-size: 24px;
+  font-size: 1.5rem;
 }
 .library-collection--list .library-item__artwork-fallback > span:last-child {
   display: none;

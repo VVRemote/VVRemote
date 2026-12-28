@@ -62,20 +62,21 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
     hostConfig.easytier_sym_hole_punching !== false,
   );
   const [enableIpv6Draft, setEnableIpv6Draft] = useState(hostConfig.easytier_enable_ipv6 !== false);
+  const [enableUpnpDraft, setEnableUpnpDraft] = useState(hostConfig.easytier_enable_upnp === true);
   const [latencyFirstDraft, setLatencyFirstDraft] = useState(
     hostConfig.easytier_latency_first !== false,
   );
   const [transportPolicyDraft, setTransportPolicyDraft] = useState<EasyTierTransportPolicy>(() => {
+    if ((hostConfig.easytier_p2p_only === true || hostConfig.easytier_enable_relay === false) &&
+        original.some(s => s.enabled && s.allowRelay)) return 'strict_p2p';
     const raw = String(hostConfig.easytier_transport_policy ?? 'auto');
     return raw === 'strict_p2p' || raw === 'force_relay' ? raw : 'auto';
   });
   const [relayTransportModeDraft, setRelayTransportModeDraft] = useState<EasyTierRelayTransportMode>(() =>
-    hostConfig.easytier_relay_transport_mode === 'tcp_ws_only' ? 'tcp_ws_only' : 'auto',
-  );
-  const [disableDscpDraft, setDisableDscpDraft] = useState(
-    Boolean(hostConfig.easytier_disable_dscp),
+    transportPolicyDraft === 'force_relay' && hostConfig.easytier_relay_transport_mode === 'tcp_ws_only' ? 'tcp_ws_only' : 'auto',
   );
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const joinedDraftUris = useMemo(() => [
     ...(officialEnabled ? [DEFAULT_EASYTIER_BOOTSTRAP_PEER] : []),
@@ -112,78 +113,93 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
 
   const handleConfirmJoin = async () => {
     setSubmitError(null);
-    if (!canSubmit) return;
-    const saved = servers.map(({id, name, uri, enabled, allowRelay}) => ({id, name, uri, enabled, allowRelay}));
-    const grants = (rows: MeshServer[]) => rows.filter(row => row.enabled && row.allowRelay)
-      .map(row => row.uri).sort().join('\n');
-    const metadataOnly = initialPeers === joinedDraftUris && grants(original) === grants(servers) &&
-      meshNameDraft === initialMeshName && !secretTouched && JSON.stringify(original) !== JSON.stringify(servers) &&
-      parsedPort === (hostConfig.easytier_listener_port ?? DEFAULT_EASYTIER_LISTENER_PORT) &&
-      needP2pDraft === (hostConfig.easytier_need_p2p !== false) &&
-      symHolePunchDraft === (hostConfig.easytier_sym_hole_punching !== false) &&
-      enableIpv6Draft === (hostConfig.easytier_enable_ipv6 !== false) &&
-      latencyFirstDraft === (hostConfig.easytier_latency_first !== false) &&
-      transportPolicyDraft === String(hostConfig.easytier_transport_policy ?? 'auto') &&
-      relayTransportModeDraft === (hostConfig.easytier_relay_transport_mode === 'tcp_ws_only' ? 'tcp_ws_only' : 'auto') &&
-      disableDscpDraft === Boolean(hostConfig.easytier_disable_dscp);
-    if (metadataOnly) {
-      await commitScopedConfigPatch({easytier_saved_servers: saved});
-      onClose();
-      return;
-    }
-    if (disabling) {
-      const patch: Record<string, unknown> = {
-        easytier_saved_servers: saved, easytier_enabled: false, easytier_peers: '', easytier_network_name: meshNameDraft.trim(),
-        easytier_server_relay_rules: {}, easytier_enable_relay: false, easytier_p2p_only: true,
-      };
-      if (secretTouched) patch.easytier_network_secret = meshSecretDraft.trim();
-      await commitScopedConfigPatch(patch);
-      onClose();
-      return;
-    }
-    const verified = await validateBootstrapUris(joinedDraftUris);
-    if (verified.rejected_entries.length > 0 || verified.valid_uris.length === 0) {
-      setSubmitError(tr('join.invalid'));
-      return;
-    }
-
-    const relayRules: Record<string, boolean> = {};
-    if (officialEnabled) relayRules[DEFAULT_EASYTIER_BOOTSTRAP_PEER] = false;
-    for (const row of servers) {
-      if (!row.enabled) continue;
-      const trimmed = row.uri.trim();
-      if (!trimmed) continue;
-      for (const norm of validateEasyTierUrisLocal(trimmed).valid_uris) {
-        relayRules[norm] = row.allowRelay && !isOfficial(norm);
+    if (!canSubmit || submitting) return;
+    setSubmitting(true);
+    try {
+      const saved = servers.map(({id, name, uri, enabled, allowRelay}) => ({id, name, uri, enabled, allowRelay}));
+      const grants = (rows: MeshServer[]) => rows.filter(row => row.enabled && row.allowRelay)
+        .map(row => row.uri).sort().join('\n');
+      const metadataOnly = initialPeers === joinedDraftUris && grants(original) === grants(servers) &&
+        meshNameDraft === initialMeshName && !secretTouched && JSON.stringify(original) !== JSON.stringify(servers) &&
+        parsedPort === (hostConfig.easytier_listener_port ?? DEFAULT_EASYTIER_LISTENER_PORT) &&
+        needP2pDraft === (hostConfig.easytier_need_p2p !== false) &&
+        symHolePunchDraft === (hostConfig.easytier_sym_hole_punching !== false) &&
+        enableIpv6Draft === (hostConfig.easytier_enable_ipv6 !== false) &&
+        enableUpnpDraft === (hostConfig.easytier_enable_upnp === true) &&
+        latencyFirstDraft === (hostConfig.easytier_latency_first !== false) &&
+        transportPolicyDraft === String(hostConfig.easytier_transport_policy ?? 'auto') &&
+        relayTransportModeDraft === (hostConfig.easytier_relay_transport_mode === 'tcp_ws_only' ? 'tcp_ws_only' : 'auto');
+      if (metadataOnly) {
+        await commitScopedConfigPatch({easytier_saved_servers: saved});
+        onClose();
+        return;
       }
-    }
-    const anyRelayEnabled = Object.values(relayRules).some(Boolean);
-    const strictP2pSelected = transportPolicyDraft === 'strict_p2p';
-    const effectiveForceRelay = !strictP2pSelected && anyRelayEnabled &&
-      (transportPolicyDraft === 'force_relay' || relayTransportModeDraft === 'tcp_ws_only');
+      if (disabling) {
+        const patch: Record<string, unknown> = {
+          easytier_saved_servers: saved, easytier_enabled: false, easytier_peers: '', easytier_network_name: meshNameDraft.trim(),
+          easytier_server_relay_rules: {}, easytier_enable_relay: false, easytier_p2p_only: true,
+          easytier_enable_upnp: false, easytier_transport_policy: 'auto', easytier_relay_transport_mode: 'auto',
+        };
+        if (secretTouched) patch.easytier_network_secret = meshSecretDraft.trim();
+        await commitScopedConfigPatch(patch);
+        onClose();
+        return;
+      }
+      const verified = await validateBootstrapUris(joinedDraftUris);
+      if (verified.rejected_entries.length > 0 || verified.valid_uris.length === 0) {
+        setSubmitError(tr('join.invalid'));
+        return;
+      }
 
-    const meshPatch: Record<string, unknown> = {
-      easytier_saved_servers: saved,
-      easytier_enabled: true,
-      easytier_network_name: meshNameDraft.trim(),
-      easytier_peers: verified.valid_uris.join(', '),
-      easytier_server_relay_rules: relayRules,
-      easytier_enable_relay: anyRelayEnabled && !strictP2pSelected,
-      easytier_p2p_only: strictP2pSelected || !anyRelayEnabled,
-      easytier_listener_port: parsedPort,
-      easytier_need_p2p: effectiveForceRelay ? false : (strictP2pSelected || !anyRelayEnabled || needP2pDraft),
-      easytier_sym_hole_punching: effectiveForceRelay ? false : symHolePunchDraft,
-      easytier_enable_ipv6: enableIpv6Draft,
-      easytier_latency_first: latencyFirstDraft,
-      easytier_transport_policy: transportPolicyDraft,
-      easytier_relay_transport_mode: relayTransportModeDraft,
-      easytier_disable_dscp: disableDscpDraft,
-    };
-    if (secretTouched) {
-      meshPatch.easytier_network_secret = meshSecretDraft.trim();
+      const relayRules: Record<string, boolean> = {};
+      if (officialEnabled) relayRules[DEFAULT_EASYTIER_BOOTSTRAP_PEER] = false;
+      for (const row of servers) {
+        if (!row.enabled) continue;
+        const trimmed = row.uri.trim();
+        if (!trimmed) continue;
+        for (const norm of validateEasyTierUrisLocal(trimmed).valid_uris) {
+          if (verified.valid_uris.includes(norm)) relayRules[norm] = row.allowRelay && !isOfficial(norm);
+        }
+      }
+      const anyRelayEnabled = Object.values(relayRules).some(Boolean);
+      if (transportPolicyDraft === 'force_relay' && !Object.entries(relayRules).some(
+        ([uri, granted]) => granted && (relayTransportModeDraft !== 'tcp_ws_only' || isTcpOrWsPeerUri(uri)))) {
+        setSubmitError(tr(relayTransportModeDraft === 'tcp_ws_only' ? 'join.tcpWsRelayRequired' : 'join.forceRelayRequired'));
+        return;
+      }
+      const strictP2pSelected = transportPolicyDraft === 'strict_p2p';
+      const effectiveForceRelay = !strictP2pSelected && anyRelayEnabled &&
+        (transportPolicyDraft === 'force_relay' || relayTransportModeDraft === 'tcp_ws_only');
+
+      const meshPatch: Record<string, unknown> = {
+        easytier_saved_servers: saved,
+        easytier_enabled: true,
+        easytier_network_name: meshNameDraft.trim(),
+        easytier_peers: verified.valid_uris.join(', '),
+        easytier_server_relay_rules: relayRules,
+        easytier_enable_relay: anyRelayEnabled && !strictP2pSelected,
+        easytier_p2p_only: strictP2pSelected || !anyRelayEnabled,
+        easytier_listener_port: parsedPort,
+        easytier_need_p2p: effectiveForceRelay ? false : (strictP2pSelected || !anyRelayEnabled || needP2pDraft),
+        easytier_sym_hole_punching: effectiveForceRelay ? false : symHolePunchDraft,
+        easytier_enable_ipv6: enableIpv6Draft,
+        easytier_enable_upnp: enableUpnpDraft,
+        easytier_latency_first: latencyFirstDraft,
+        easytier_transport_policy: transportPolicyDraft,
+        easytier_relay_transport_mode: relayTransportModeDraft,
+      };
+      if (secretTouched) {
+        meshPatch.easytier_network_secret = meshSecretDraft.trim();
+      }
+      await commitScopedConfigPatch(meshPatch);
+      onClose();
+    } catch {
+      setSubmitError(
+        useWorkbenchStore.getState().hostMutationError ?? tr('host.serviceStopped'),
+      );
+    } finally {
+      setSubmitting(false);
     }
-    await commitScopedConfigPatch(meshPatch);
-    onClose();
   };
 
   return (
@@ -197,9 +213,9 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
           <Button
             variant="primary"
             size="sm"
-            disabled={!canSubmit}
+            disabled={!canSubmit || submitting}
             onClick={() => void handleConfirmJoin()}
-          >{tr(disabling ? 'join.disableMesh' : 'join.join')}</Button>
+          >{submitting ? tr('network.saving') : tr(disabling ? 'join.disableMesh' : 'join.join')}</Button>
         </>
       }
     >
@@ -211,7 +227,9 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
           onBlur={() => setNameTouched(true)}
           onChange={(e) => { setNameTouched(true); setMeshNameDraft(e.target.value); }}
           placeholder={tr('join.example')}
-          className="bg-vd-container font-mono text-xs"
+          surfaceClass="bg-vd-container text-vd-fg"
+          textSize="xs"
+          className="font-mono"
         />
       </label>
       {nameInvalid && <p id={`${id}-name-error`} role="alert" className="text-xs text-vd-error">{tr('join.nameRequired')}</p>}
@@ -229,7 +247,9 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
               setSecretTouched(true);
             }}
             placeholder={tr('join.optionalSecret')}
-            className="bg-vd-container pr-11 font-mono text-xs [&::-ms-reveal]:hidden"
+            surfaceClass="bg-vd-container text-vd-fg"
+            textSize="xs"
+            className="pr-11 font-mono [&::-ms-reveal]:hidden"
           />
           <button
             type="button"
@@ -273,7 +293,11 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
               id={`${id}-policy`}
               ariaLabel={tr('join.transportPolicy')}
               value={transportPolicyDraft}
-              onChange={(v) => setTransportPolicyDraft(v as EasyTierTransportPolicy)}
+              onChange={(v) => {
+                setTransportPolicyDraft(v as EasyTierTransportPolicy);
+                if (v !== 'force_relay') setRelayTransportModeDraft('auto');
+                if (v === 'auto') { setNeedP2pDraft(true); setSymHolePunchDraft(true); }
+              }}
               options={[
                 { value: 'auto', label: tr('join.policyAuto') },
                 { value: 'strict_p2p', label: tr('join.policyStrictP2p') },
@@ -289,15 +313,10 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
             <Switch
               ariaLabel={tr('join.tcpWsOnly')}
               checked={relayTransportModeDraft === 'tcp_ws_only'}
-              onCheckedChange={(on) => setRelayTransportModeDraft(on ? 'tcp_ws_only' : 'auto')}
-            />
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-xs text-vd-muted">{tr('join.disableDscp')}</span>
-            <Switch
-              ariaLabel={tr('join.disableDscp')}
-              checked={disableDscpDraft}
-              onCheckedChange={setDisableDscpDraft}
+              onCheckedChange={(on) => {
+                setRelayTransportModeDraft(on ? 'tcp_ws_only' : 'auto');
+                if (on) setTransportPolicyDraft('force_relay');
+              }}
             />
           </div>
           {tcpWsRelayMissing && <p role="alert" className="text-xs text-vd-error">{tr('join.tcpWsRelayRequired')}</p>}
@@ -323,17 +342,19 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
           {advancedOpen && (
             <div id={`${id}-advanced`} className="border-t border-vd-border px-3 py-2.5 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-3">
-                <label htmlFor={`${id}-port`} className="text-xs text-vd-muted">{tr('join.port')}{VSP_PORT_MIN}..{EASYTIER_LISTENER_PORT_MAX})</label>
+                <label htmlFor={`${id}-port`} className="text-xs text-vd-muted">{tr('join.port', VSP_PORT_MIN, EASYTIER_LISTENER_PORT_MAX)}</label>
                 <Input
                   id={`${id}-port`} required aria-invalid={!portValid}
                   aria-describedby={!portValid ? `${id}-port-error` : undefined}
-                  aria-label={tr('mesh.port')}
                   type="number"
                   min={VSP_PORT_MIN}
                   max={EASYTIER_LISTENER_PORT_MAX}
                   value={listenPortDraft}
                   onChange={(e) => setListenPortDraft(e.target.value)}
-                  className="h-8 w-28 bg-vd-low font-mono text-right text-xs tabular-nums"
+                  size="sm"
+                  widthClass="w-28"
+                  surfaceClass="bg-vd-low text-vd-fg"
+                  className="font-mono text-right tabular-nums"
                 />
               </div>
               <div className="flex items-center justify-between gap-3">
@@ -347,6 +368,10 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs text-vd-muted">{tr('join.ipv6')}</span>
                 <Switch ariaLabel={tr('join.ipv6')} checked={enableIpv6Draft} onCheckedChange={setEnableIpv6Draft} />
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-vd-muted">{tr('join.upnp')}</span>
+                <Switch ariaLabel={tr('join.upnp')} checked={enableUpnpDraft} onCheckedChange={setEnableUpnpDraft} />
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs text-vd-muted">{tr('join.lowLatency')}</span>

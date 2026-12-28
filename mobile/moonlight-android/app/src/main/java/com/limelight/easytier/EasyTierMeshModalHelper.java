@@ -89,10 +89,9 @@ public final class EasyTierMeshModalHelper {
                 TextView selfRouteTv = selfRow.findViewById(R.id.etPeerRouteLabel);
 
                 selfHostTv.setText(config.hostname);
-                String localVip = !snap.localVirtualIpv4.isEmpty()
-                        ? snap.localVirtualIpv4
-                        : "Route A+ Pipe";
-                selfIpTv.setText(localVip + " · <1 ms");
+                // The local row has no remote path or measured round-trip time.
+                selfIpTv.setText(snap.localVirtualIpv4);
+                selfIpTv.setVisibility(snap.localVirtualIpv4.isEmpty() ? View.GONE : View.VISIBLE);
                 selfRouteTv.setText(R.string.vibe_route_self_node);
                 selfRouteTv.setTextColor(ContextCompat.getColor(ctx, R.color.vibe_secondary));
                 selfRow.setOnClickListener(v -> onOpenPeersDiagnostics.run());

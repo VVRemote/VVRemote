@@ -108,7 +108,7 @@ pub struct PeerPipeConfig {
     pub listen_port: u16,
     #[serde(default = "default_true")]
     pub enable_ipv6: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub enable_upnp: bool,
     #[serde(default = "default_true")]
     pub need_p2p: bool,
@@ -120,8 +120,6 @@ pub struct PeerPipeConfig {
     pub strict_p2p_only: bool,
     #[serde(default = "default_relay_transport_mode")]
     pub relay_transport_mode: String,
-    #[serde(default)]
-    pub disable_dscp: bool,
 }
 
 impl Default for PeerPipeConfig {
@@ -135,13 +133,12 @@ impl Default for PeerPipeConfig {
             relay_peers: None,
             listen_port: 0,
             enable_ipv6: true,
-            enable_upnp: true,
+            enable_upnp: false,
             need_p2p: true,
             sym_hole_punching: true,
             latency_first: true,
             strict_p2p_only: false,
             relay_transport_mode: default_relay_transport_mode(),
-            disable_dscp: false,
         }
     }
 }
@@ -485,7 +482,9 @@ impl PeerPipeConfig {
             }
             self.need_p2p = false;
             self.sym_hole_punching = false;
-            self.strict_p2p_only = false;
+            self.enable_upnp = false;
+            let grants = self.relay_peers.as_ref().unwrap();
+            sanitized.retain(|uri| grants.contains(uri));
         } else if (!sanitized.is_empty() && self.relay_peers.is_none())
             || self.relay_peers.as_ref().is_some_and(Vec::is_empty) {
             self.strict_p2p_only = true;
@@ -532,15 +531,14 @@ impl PeerPipeConfig {
         // Note: EasyTier `ListenerManager::prepare_listeners()` automatically adds an optional
         // (`must_succ = false`) `udp://[::]:<port>` listener whenever `flags.enable_ipv6 == true`.
         // Do not push a second mandatory `udp://[::]:<port>` listener here.
-        let mut v4_listen = Url::parse(if tcp_ws_only {
-            "tcp://0.0.0.0:0"
+        if tcp_ws_only {
+            // An outbound-only relay needs no new listening port.
+            loader.set_listeners(Vec::new());
         } else {
-            "udp://0.0.0.0:0"
-        })
-        .map_err(|e| e.to_string())?;
-        let _ = v4_listen.set_port(Some(self.listen_port));
-        loader.set_listeners(vec![v4_listen]);
-
+            let mut v4_listen = Url::parse("udp://0.0.0.0:0").map_err(|e| e.to_string())?;
+            let _ = v4_listen.set_port(Some(self.listen_port));
+            loader.set_listeners(vec![v4_listen]);
+        }
         let mut peers = Vec::with_capacity(self.bootstrap_peers.len() + extra_peers.len());
         for peer_str in &self.bootstrap_peers {
             if tcp_ws_only && !is_tcp_ws_scheme(peer_str) {
@@ -559,7 +557,7 @@ impl PeerPipeConfig {
             });
         }
         for uri in extra_peers {
-            if tcp_ws_only && !is_tcp_ws_scheme(uri.as_str()) {
+            if tcp_ws_only {
                 continue;
             }
             if !peers.iter().any(|p| &p.uri == uri) {
@@ -594,7 +592,7 @@ impl PeerPipeConfig {
         (flags.enable_quic_proxy, flags.disable_quic_input) = (false, true);
         (flags.enable_exit_node, flags.accept_dns, flags.multi_thread) = (false, false, true);
         (flags.enable_ipv6, flags.disable_upnp, flags.latency_first) =
-            (self.enable_ipv6, !self.enable_upnp, self.latency_first);
+            (!tcp_ws_only && self.enable_ipv6, tcp_ws_only || !self.enable_upnp, self.latency_first);
         let effective_need_p2p = !tcp_ws_only && self.need_p2p;
         (flags.need_p2p, flags.disable_p2p) = (effective_need_p2p, !effective_need_p2p);
         (flags.p2p_only, flags.disable_relay_data) = (self.strict_p2p_only, self.strict_p2p_only);
@@ -695,7 +693,6 @@ mod official_bootstrap_tests {
                 "wss://edge.example:443/et".into(),
             ]),
             relay_transport_mode: RELAY_TRANSPORT_MODE_TCP_WS_ONLY.into(),
-            disable_dscp: true,
             ..Default::default()
         };
         cfg.validate_and_sanitize().unwrap();
@@ -720,8 +717,9 @@ mod official_bootstrap_tests {
         assert!(flags.disable_sym_hole_punching);
         assert!(flags.disable_tcp_hole_punching);
         let listeners = toml.get_listeners().unwrap();
-        assert_eq!(listeners.len(), 1);
-        assert_eq!(listeners[0].scheme(), "tcp");
+        assert!(listeners.is_empty());
+        assert!(flags.disable_upnp && !flags.enable_ipv6);
+        assert_eq!(cfg.bootstrap_peers, cfg.relay_peers.clone().unwrap());
         assert!(toml.get_peers().iter().all(|p| p.uri.scheme() != "udp"));
     }
 
@@ -753,6 +751,5 @@ mod official_bootstrap_tests {
         )
         .unwrap();
         assert_eq!(legacy.relay_transport_mode, RELAY_TRANSPORT_MODE_AUTO);
-        assert!(!legacy.disable_dscp);
     }
 }
