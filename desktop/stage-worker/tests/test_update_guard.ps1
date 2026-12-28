@@ -2,10 +2,11 @@
 # a service whose configured executable does not match that directory.
 param([Parameter(Mandatory)][string]$Guard, [string]$Mode = '')
 $ErrorActionPreference = 'Stop'
+$fixture = @('vv-remote.exe','vv-host-daemon.exe','vv-stage-worker.exe','avcodec-62.dll','avformat-62.dll','unrelated.txt')
 if ($Mode) {
     $folder = Join-Path $env:TEMP "vv-update-test-$Mode-$PID"
     New-Item -ItemType Directory -Path $folder | Out-Null
-    foreach ($f in 'vv-remote.exe','vv-host-daemon.exe','vv-stage-worker.exe','avcodec-62.dll','unrelated.txt') {
+    foreach ($f in $fixture) {
         [IO.File]::WriteAllText((Join-Path $folder $f), "old $f")
     }
     function Invoke-TestGuard([string]$Action) {
@@ -13,7 +14,7 @@ if ($Mode) {
         if (!$helper.WaitForExit(15000) -or $helper.ExitCode -ne 0) { throw "guard $Action failed" }
     }
     Invoke-TestGuard begin
-    foreach ($f in 'vv-remote.exe','avcodec-62.dll','unrelated.txt') {
+    foreach ($f in 'vv-remote.exe','avcodec-62.dll','avformat-62.dll','unrelated.txt') {
         [IO.File]::WriteAllText((Join-Path $folder $f), "new $f")
     }
     if ($Mode -eq 'commit') { Invoke-TestGuard finish }
@@ -29,11 +30,11 @@ foreach ($test in 'abort','commit') {
     do {
         Start-Sleep -Milliseconds 80
         $files = @(Get-ChildItem -Force -LiteralPath $base)
-    } while ($files.Count -ne 5 -and [DateTime]::UtcNow -lt $deadline)
-    if ($files.Count -ne 5) { throw ("unexpected recovery files " + ($files.Name -join ', ')) }
-    foreach ($f in 'vv-remote.exe','vv-host-daemon.exe','vv-stage-worker.exe','avcodec-62.dll','unrelated.txt') {
+    } while ($files.Count -ne $fixture.Count -and [DateTime]::UtcNow -lt $deadline)
+    if ($files.Count -ne $fixture.Count) { throw ("unexpected recovery files " + ($files.Name -join ', ')) }
+    foreach ($f in $fixture) {
         $expect = "old $f"
-        if ($f -eq 'unrelated.txt' -or ($test -eq 'commit' -and $f -in 'vv-remote.exe','avcodec-62.dll')) {
+        if ($f -eq 'unrelated.txt' -or ($test -eq 'commit' -and $f -in 'vv-remote.exe','avcodec-62.dll','avformat-62.dll')) {
             $expect = "new $f"
         }
         $file = Join-Path $base $f
