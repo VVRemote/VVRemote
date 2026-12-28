@@ -1,0 +1,12 @@
+only_rules:
+  - class_delegate_protocol
+  - duplicate_imports
+  - dynamic_inline
+  - force_try
+  - legacy_cggeometry_functions
+  - legacy_constructor
+  - legacy_nsgeometry_functions
+  - nslocalizedstring_key
+  - orphaned_doc_comment
+  - redundant_discardable_let
+  - void_return

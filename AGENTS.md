@@ -53,6 +53,6 @@
   - C++（`clang-format==20.*`）：`find server/Vibepollo/src desktop/stage-worker/src -type f \( -name '*.cpp' -o -name '*.cc' -o -name '*.c' -o -name '*.h' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --style=file:server/Vibepollo/.clang-format --sort-includes=false --dry-run --Werror`
   - Python（`flake8==7.3.0`）：`flake8 --config server/Vibepollo/.flake8 .github/ci`、`flake8 --config server/Vibepollo/.flake8 --extend-ignore=E203,E501 server/Vibepollo`
   - Android（`mobile/moonlight-android`）：`./gradlew :app:lintNonRoot_gameRelease`
-  - Apple（macOS）：`swiftlint lint --strict mobile/apple/Sources mobile/apple/Tests`（保留 `.github/ci/apple_tablet.sh` 中的 `plutil -lint`）
+  - Apple（macOS）：`swiftlint lint --strict --config mobile/apple/.swiftlint.yml mobile/apple/Sources mobile/apple/Tests`（保留 `.github/ci/apple_tablet.sh` 中的 `plutil -lint`）
 - 验证原生程序和协议时，使用实际构建的库与配套程序。Windows 和 Linux 分别执行 CTest、Rust 测试与安装包核验。Linux 用 [desktop_linux_deps.py](.github/ci/desktop_linux_deps.py) 从实际二进制生成依赖清单，检查 DEB、RPM 与安装模拟结果。安卓执行 Debug、Release 单元测试、资源检查、ABI 和签名校验。首次安装要与保留数据的升级分开验证。
 - 重要改动同步更新对应测试。按仓库检查约束拆分过长文件。失败、跳过、未实测和通过应分别说明。发布前确认安装包来自目标源码、版本与签名一致、校验值可复算。[第三方许可](THIRD_PARTY.md)与[品牌声明](TRADEMARKS.md)和代码一起维护。

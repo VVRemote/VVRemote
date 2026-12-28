@@ -229,7 +229,7 @@ jobs:
         if: matrix.platform == 'ipad'
         run: |
           command -v swiftlint || brew install swiftlint
-          swiftlint lint --strict mobile/apple/Sources mobile/apple/Tests
+          swiftlint lint --strict --config mobile/apple/.swiftlint.yml mobile/apple/Sources mobile/apple/Tests
       - name: iPad device build and simulator tests
         if: matrix.platform == 'ipad'
         env:
