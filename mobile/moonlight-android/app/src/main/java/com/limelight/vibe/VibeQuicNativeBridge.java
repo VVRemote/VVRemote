@@ -373,7 +373,7 @@ public final class VibeQuicNativeBridge {
         MicUplinkActiveInterceptor interceptor = sMicUplinkActiveInterceptorForTest;
         if (interceptor != null) return interceptor.isMicUplinkActive(clientHandle);
         if (!isNativeLoaded()) return false;
-        return nativeIsMicUplinkActive(clientHandle) == 1;
+        return nativeMicUplinkActive(clientHandle);
     }
 
     public static int sendUplinkMicWithFlags(
@@ -559,8 +559,6 @@ public final class VibeQuicNativeBridge {
             long clientHandle, int clientDecodeQueueUs, int clientDecodeDurUs, int targetFrameBudgetUs);
 
     // ---- Full-Duplex Bidirectional Audio Mic Uplink (Opus / G.711 VM + Explicit Flags & AEC) ----
-
-    public static native int nativeIsMicUplinkActive(long clientHandle);
 
     public static native int nativeSendUplinkMicWithFlags(
             long clientHandle, int micSeq, int micFlags,

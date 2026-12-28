@@ -837,7 +837,7 @@ fn exercise_live_display_capability(capable: bool) {
 
 #[test]
 fn jni_mic_uplink_active_reflects_host_capability() {
-    use crate::vibe_jni_media_obs::Java_com_limelight_vibe_VibeQuicNativeBridge_nativeIsMicUplinkActive;
+    use crate::vibe_jni::Java_com_limelight_vibe_VibeQuicNativeBridge_nativeMicUplinkActive;
 
     let mut jni_harness = MockJniHarness::new();
     let srv_cn = CString::new("jni-mic-cap-srv").unwrap();
@@ -862,12 +862,12 @@ fn jni_mic_uplink_active_reflects_host_capability() {
     }
 
     assert_eq!(
-        Java_com_limelight_vibe_VibeQuicNativeBridge_nativeIsMicUplinkActive(
+        Java_com_limelight_vibe_VibeQuicNativeBridge_nativeMicUplinkActive(
             jni_harness.env(),
             JClass::default(),
             0,
         ),
-        0
+        JNI_FALSE
     );
 
     let catalog_c = CString::new(
@@ -895,12 +895,12 @@ fn jni_mic_uplink_active_reflects_host_capability() {
             )
         };
         assert!((cli_h as i64) > 0);
-        let active = Java_com_limelight_vibe_VibeQuicNativeBridge_nativeIsMicUplinkActive(
+        let active = Java_com_limelight_vibe_VibeQuicNativeBridge_nativeMicUplinkActive(
             jni_harness.env(),
             JClass::default(),
             cli_h as jlong,
         );
-        assert_eq!(active, i32::from(capable));
+        assert_eq!(active, if capable != 0 { JNI_TRUE } else { JNI_FALSE });
         vibe_client_close(cli_h);
         std::thread::sleep(Duration::from_millis(50));
     }

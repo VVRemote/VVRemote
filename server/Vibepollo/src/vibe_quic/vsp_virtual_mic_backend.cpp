@@ -382,119 +382,20 @@ namespace vibe::audio {
         close_locked();
 
         const HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        com_initialized_ = SUCCEEDED(com_hr);
-
-        Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
-        if (FAILED(CoCreateInstance(
-              __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-              __uuidof(IMMDeviceEnumerator), reinterpret_cast<void **>(enumerator.GetAddressOf()))) ||
-            !enumerator) {
-          last_error_ = "Failed to create MMDeviceEnumerator";
-          close_locked();
+        if (SUCCEEDED(com_hr)) {
+          com_initialized_ = true;
+          com_init_thread_id_ = GetCurrentThreadId();
+        } else if (com_hr != RPC_E_CHANGED_MODE) {
+          last_error_ = "CoInitializeEx failed";
           return false;
         }
 
-        Microsoft::WRL::ComPtr<IMMDeviceCollection> coll;
-        if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &coll)) || !coll) {
-          last_error_ = "Failed to enumerate active WASAPI render endpoints";
+        if (!open_wasapi_locked(cfg)) {
+          // All local ComPtr instances in open_wasapi_locked() are destroyed
+          // before close_locked() resets member interfaces and uninitializes COM.
           close_locked();
           return false;
         }
-
-        const std::string preferred_lower = to_lower_ascii(resolve_preferred_device(cfg));
-        UINT count = 0;
-        (void) coll->GetCount(&count);
-        Microsoft::WRL::ComPtr<IMMDevice> best_dev;
-        int best_score = -1;
-        std::string best_name;
-        std::string best_id;
-
-        for (UINT i = 0; i < count; ++i) {
-          Microsoft::WRL::ComPtr<IMMDevice> dev;
-          if (FAILED(coll->Item(i, &dev)) || !dev) continue;
-
-          std::string friendly;
-          Microsoft::WRL::ComPtr<IPropertyStore> props;
-          if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &props)) && props) {
-            PROPVARIANT pv {};
-            PropVariantInit(&pv);
-            if (SUCCEEDED(props->GetValue(kMicPkeyDeviceFriendlyName, &pv)) &&
-                pv.vt == VT_LPWSTR && pv.pwszVal != nullptr) {
-              friendly = wide_to_utf8(pv.pwszVal);
-            }
-            PropVariantClear(&pv);
-          }
-          if (friendly.empty()) continue;
-
-          const int sc = score_windows_loopback_mic_candidate(to_lower_ascii(friendly), preferred_lower);
-          if (sc > best_score) {
-            LPWSTR raw_id = nullptr;
-            std::string dev_id;
-            if (SUCCEEDED(dev->GetId(&raw_id)) && raw_id != nullptr) {
-              dev_id = wide_to_utf8(raw_id);
-              CoTaskMemFree(raw_id);
-            }
-            best_score = sc;
-            best_dev = dev;
-            best_name = std::move(friendly);
-            best_id = std::move(dev_id);
-          }
-        }
-
-        if (!best_dev) {
-          last_error_ = "No virtual microphone loopback render device detected (install VB-Cable)";
-          close_locked();
-          return false;
-        }
-
-        if (FAILED(best_dev->Activate(
-              __uuidof(IAudioClient), CLSCTX_ALL, nullptr,
-              reinterpret_cast<void **>(audio_client_.GetAddressOf()))) || !audio_client_) {
-          last_error_ = "IAudioClient activation failed";
-          close_locked();
-          return false;
-        }
-
-        const DWORD stream_flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-        auto try_init = [&](WORD ch) -> bool {
-          WAVEFORMATEX fmt {};
-          fmt.wFormatTag = WAVE_FORMAT_PCM;
-          fmt.nChannels = ch;
-          fmt.nSamplesPerSec = 48000;
-          fmt.wBitsPerSample = 16;
-          fmt.nBlockAlign = static_cast<WORD>(ch * 2U);
-          fmt.nAvgBytesPerSec = fmt.nSamplesPerSec * fmt.nBlockAlign;
-          fmt.cbSize = 0;
-          return SUCCEEDED(audio_client_->Initialize(
-            AUDCLNT_SHAREMODE_SHARED, stream_flags, 400000 /*40 ms*/, 0, &fmt, nullptr
-          ));
-        };
-
-        if (try_init(1)) {
-          opened_channels_ = 1U;
-        } else if (try_init(2)) {
-          opened_channels_ = 2U;
-        } else {
-          last_error_ = "IAudioClient::Initialize failed for 48 kHz s16le";
-          close_locked();
-          return false;
-        }
-
-        if (FAILED(audio_client_->GetBufferSize(&buffer_frames_)) || buffer_frames_ == 0U ||
-            FAILED(audio_client_->GetService(
-              __uuidof(IAudioRenderClient), reinterpret_cast<void **>(render_client_.GetAddressOf()))) ||
-            !render_client_ ||
-            FAILED(audio_client_->Start())) {
-          last_error_ = "IAudioRenderClient startup failed";
-          close_locked();
-          return false;
-        }
-
-        device_name_ = std::move(best_name);
-        device_id_ = std::move(best_id);
-        last_error_.clear();
-        ready_.store(true, std::memory_order_release);
-        set_active_virtual_mic_device_id(device_id_);
         return true;
       }
 
@@ -578,6 +479,115 @@ namespace vibe::audio {
       }
 
     private:
+      bool open_wasapi_locked(const VirtualMicConfig &cfg) noexcept {
+        Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+        if (FAILED(CoCreateInstance(
+              __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+              __uuidof(IMMDeviceEnumerator), reinterpret_cast<void **>(enumerator.GetAddressOf()))) ||
+            !enumerator) {
+          last_error_ = "Failed to create MMDeviceEnumerator";
+          return false;
+        }
+
+        Microsoft::WRL::ComPtr<IMMDeviceCollection> coll;
+        if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &coll)) || !coll) {
+          last_error_ = "Failed to enumerate active WASAPI render endpoints";
+          return false;
+        }
+
+        const std::string preferred_lower = to_lower_ascii(resolve_preferred_device(cfg));
+        UINT count = 0;
+        (void) coll->GetCount(&count);
+        Microsoft::WRL::ComPtr<IMMDevice> best_dev;
+        int best_score = -1;
+        std::string best_name;
+        std::string best_id;
+
+        for (UINT i = 0; i < count; ++i) {
+          Microsoft::WRL::ComPtr<IMMDevice> dev;
+          if (FAILED(coll->Item(i, &dev)) || !dev) continue;
+
+          std::string friendly;
+          Microsoft::WRL::ComPtr<IPropertyStore> props;
+          if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &props)) && props) {
+            PROPVARIANT pv {};
+            PropVariantInit(&pv);
+            if (SUCCEEDED(props->GetValue(kMicPkeyDeviceFriendlyName, &pv)) &&
+                pv.vt == VT_LPWSTR && pv.pwszVal != nullptr) {
+              friendly = wide_to_utf8(pv.pwszVal);
+            }
+            PropVariantClear(&pv);
+          }
+          if (friendly.empty()) continue;
+
+          const int sc = score_windows_loopback_mic_candidate(to_lower_ascii(friendly), preferred_lower);
+          if (sc > best_score) {
+            LPWSTR raw_id = nullptr;
+            std::string dev_id;
+            if (SUCCEEDED(dev->GetId(&raw_id)) && raw_id != nullptr) {
+              dev_id = wide_to_utf8(raw_id);
+              CoTaskMemFree(raw_id);
+            }
+            best_score = sc;
+            best_dev = dev;
+            best_name = std::move(friendly);
+            best_id = std::move(dev_id);
+          }
+        }
+
+        if (!best_dev) {
+          last_error_ = "No virtual microphone loopback render device detected (install VB-Cable)";
+          return false;
+        }
+
+        if (FAILED(best_dev->Activate(
+              __uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+              reinterpret_cast<void **>(audio_client_.GetAddressOf()))) || !audio_client_) {
+          last_error_ = "IAudioClient activation failed";
+          return false;
+        }
+
+        const DWORD stream_flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        auto try_init = [&](WORD ch) -> bool {
+          WAVEFORMATEX fmt {};
+          fmt.wFormatTag = WAVE_FORMAT_PCM;
+          fmt.nChannels = ch;
+          fmt.nSamplesPerSec = 48000;
+          fmt.wBitsPerSample = 16;
+          fmt.nBlockAlign = static_cast<WORD>(ch * 2U);
+          fmt.nAvgBytesPerSec = fmt.nSamplesPerSec * fmt.nBlockAlign;
+          fmt.cbSize = 0;
+          return SUCCEEDED(audio_client_->Initialize(
+            AUDCLNT_SHAREMODE_SHARED, stream_flags, 400000 /*40 ms*/, 0, &fmt, nullptr
+          ));
+        };
+
+        if (try_init(1)) {
+          opened_channels_ = 1U;
+        } else if (try_init(2)) {
+          opened_channels_ = 2U;
+        } else {
+          last_error_ = "IAudioClient::Initialize failed for 48 kHz s16le";
+          return false;
+        }
+
+        if (FAILED(audio_client_->GetBufferSize(&buffer_frames_)) || buffer_frames_ == 0U ||
+            FAILED(audio_client_->GetService(
+              __uuidof(IAudioRenderClient), reinterpret_cast<void **>(render_client_.GetAddressOf()))) ||
+            !render_client_ ||
+            FAILED(audio_client_->Start())) {
+          last_error_ = "IAudioRenderClient startup failed";
+          return false;
+        }
+
+        device_name_ = std::move(best_name);
+        device_id_ = std::move(best_id);
+        last_error_.clear();
+        ready_.store(true, std::memory_order_release);
+        set_active_virtual_mic_device_id(device_id_);
+        return true;
+      }
+
       void close_locked() noexcept {
         ready_.store(false, std::memory_order_release);
         if (!device_id_.empty() && active_virtual_mic_device_id() == device_id_) {
@@ -593,14 +603,18 @@ namespace vibe::audio {
         device_name_.clear();
         device_id_.clear();
         if (com_initialized_) {
-          CoUninitialize();
+          if (GetCurrentThreadId() == com_init_thread_id_) {
+            CoUninitialize();
+          }
           com_initialized_ = false;
+          com_init_thread_id_ = 0;
         }
       }
 
       mutable std::mutex mu_;
       std::atomic<bool> ready_ {false};
       bool com_initialized_ = false;
+      DWORD com_init_thread_id_ = 0;
       Microsoft::WRL::ComPtr<IAudioClient> audio_client_;
       Microsoft::WRL::ComPtr<IAudioRenderClient> render_client_;
       UINT32 buffer_frames_ = 0U;
