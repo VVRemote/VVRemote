@@ -2,7 +2,7 @@
  * @file desktop/stage-worker/src/stage_file_bridge.h
  * @brief Non-blocking Desktop Controller file bridge:
  *        1. Polls incoming Host-pushed file/folder offers (`NOTICE_HOST_FILE_OFFER`) into `<Downloads>/VVRemote`
- *           and renders the non-focus-stealing bottom-left `Win32FileTransferToast` progress & open buttons;
+ *           and delivers native file notifications;
  *        2. Enqueues files/folders dropped onto the live `vv-stage-worker` window (`SDL_DROPFILE`).
  */
 #pragma once
@@ -34,9 +34,7 @@ namespace vibe::stage {
 
       (void) vibe_client_poll_host_offers_into_dir(client_handle, download_dir.c_str());
       while (char *notice_js = vibe_client_pop_file_notice_json(client_handle)) {
-  #if defined(_WIN32)
         toast_.notify_from_json(notice_js);
-  #endif
         vibe_free_string(notice_js);
       }
     }
@@ -50,9 +48,7 @@ namespace vibe::stage {
 
   private:
     std::chrono::steady_clock::time_point last_poll_ {};
-  #if defined(_WIN32)
     vibe::host_daemon::Win32FileTransferToast toast_ {true};
-  #endif
   };
 
 }  // namespace vibe::stage

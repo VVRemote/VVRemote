@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 
 import { UiIcon } from '@/components/ui';
+import { useScrollPaddingOverlay } from '@/composables/useScrollPaddingOverlay';
 import { useSystemStore } from '@/stores/system';
 import LocaleSwitcher from './LocaleSwitcher.vue';
 import UpdateNotice from './UpdateNotice.vue';
@@ -100,7 +101,9 @@ function onKeydown(event: KeyboardEvent): void {
 
 watch(() => route.fullPath, closeMobileNavigation);
 let hostTimer: number | undefined;
+const mobileBar = ref<HTMLElement | null>(null);
 const navigation = ref<HTMLElement | null>(null);
+useScrollPaddingOverlay(mobileBar, { edge: 'top', active: isMobile });
 let navInvoker: HTMLElement | null = null;
 let previousOverflow: string | null = null;
 function restoreScroll(): void {
@@ -153,7 +156,7 @@ onBeforeUnmount(() => {
     <a class="vs-skip-link" href="#main-content" :inert="system.mobileNavOpen || undefined">{{
       t('ui.app.skip_to_content')
     }}</a>
-    <header class="mobile-bar" :inert="system.mobileNavOpen || undefined">
+    <header ref="mobileBar" class="mobile-bar" :inert="system.mobileNavOpen || undefined">
       <button
         class="icon-button"
         type="button"
@@ -190,7 +193,11 @@ onBeforeUnmount(() => {
       :aria-label="t('ui.shell.primary_navigation')"
     >
       <div class="sidebar__header">
-        <RouterLink class="brand" to="/" :aria-label="t('ui.shell.brand_overview')">
+        <RouterLink
+          class="brand"
+          to="/"
+          :aria-label="compactNavigation ? t('ui.shell.brand_overview') : undefined"
+        >
           <img :src="`${baseUrl}images/logo-apollo-45.png`" alt="" width="32" height="32" />
           <span class="sidebar__label">
             <span class="brand__name">Vibepollo</span>
@@ -262,7 +269,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
-        <a class="sidebar__legacy" href="/" :title="t('ui.shell.classic_interface')">
+        <a class="sidebar__legacy" href="/classic" :title="t('ui.shell.classic_interface')">
           <UiIcon name="external-link" :size="16" />
           <span class="sidebar__label">{{ t('ui.shell.classic_interface') }}</span>
         </a>

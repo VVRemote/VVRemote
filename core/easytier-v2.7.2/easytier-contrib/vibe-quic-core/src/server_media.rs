@@ -379,6 +379,18 @@ impl VibeQuicServer {
         {
             return Ok(0);
         }
+        if self.state.performance_options.load(Ordering::Acquire) & crate::desktop_media::DESKTOP
+            != 0
+        {
+            let negotiated = self.state.active_downlink_frame_us.load(Ordering::Acquire);
+            if negotiated == 0
+                || frame_duration_us != negotiated
+                || channels_mask != 3
+                || !spatial_objects.is_empty()
+            {
+                return Ok(0);
+            }
+        }
         let seq = self
             .state
             .downlink_audio_seq
@@ -420,7 +432,7 @@ impl VibeQuicServer {
     }
 
     pub fn pop_latest_uplink_mic(&self) -> Option<AlignedUplinkMicPacket> {
-        self.state.recent_uplink_mic.lock().unwrap().pop_front()
+        self.state.mic_queue(None)?.pop_front()
     }
 
     pub fn track_decoder_sync_snapshot(

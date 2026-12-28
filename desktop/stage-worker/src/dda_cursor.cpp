@@ -1,10 +1,9 @@
 #include "dda_cursor.h"
 #if defined(_WIN32)
+  #include "d3d11_shader.h"
   #include "host_cursor_bitmap.h"
   #include "host_win_session.h"
   #include "src/platform/windows/winlogon_broker_client.h"
-
-  #include <d3dcompiler.h>
 
 namespace vibe::host_daemon {
   bool DdaCursor::prepare(ID3D11Device *device, D3D11_TEXTURE2D_DESC desc) {
@@ -26,11 +25,8 @@ namespace vibe::host_daemon {
         image.GetDimensions(w,h);
         return image.Load(int3(uint2(p.uv*float2(w,h)),0));
       })";
-    Ptr<ID3DBlob> v, p;
-    if (FAILED(D3DCompile(source, sizeof(source) - 1, nullptr, nullptr, nullptr, "vert", "vs_4_0", 0, 0, &v, nullptr)) ||
-        FAILED(D3DCompile(source, sizeof(source) - 1, nullptr, nullptr, nullptr, "pixel", "ps_4_0", 0, 0, &p, nullptr)) ||
-        FAILED(device->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vs_)) ||
-        FAILED(device->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps_))) {
+    if (!d3d11::create_vertex_shader(device, source, "vert", vs_, "vs_4_0", nullptr, 0) ||
+        !d3d11::create_pixel_shader(device, source, "pixel", ps_, "ps_4_0", nullptr, 0)) {
       return false;
     }
     D3D11_BLEND_DESC blend {};

@@ -58,6 +58,9 @@ impl VibeQuicServer {
                 permissions_mask: effective_mask,
             },
         );
+        if effective_mask & crate::protocol::PERM_MIC_UPLINK == 0 {
+            self.state.revoke_mic(&pubkey);
+        }
         if (effective_mask & crate::protocol::PERM_INPUT) == 0 {
             self.release_revoked_client_inputs(&pubkey);
         }
@@ -74,6 +77,7 @@ impl VibeQuicServer {
     pub fn revoke_ed25519_pubkey(&self, pubkey: &[u8; 32]) {
         self.state.authorized_ed25519.remove(pubkey);
         self.state.device_activity.remove(pubkey);
+        self.state.revoke_mic(pubkey);
         self.release_revoked_client_inputs(pubkey);
         self.end_revoked_stream(pubkey);
         self.state.hybrid_socket.remove_prflx_paired_secrets(pubkey);
@@ -180,6 +184,9 @@ impl VibeQuicServer {
         self.state.device_activity.clear();
         if let Some(client) = self.state.active_connection.read().unwrap().as_ref() {
             client.media_session_id.store(0, Ordering::Release);
+            let mut queue = self.state.recent_uplink_mic.lock().unwrap();
+            client.stop_mic();
+            queue.clear();
         }
         self.state.hybrid_socket.clear_prflx_paired_secrets();
     }

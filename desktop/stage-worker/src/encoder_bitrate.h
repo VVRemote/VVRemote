@@ -107,7 +107,9 @@ namespace vibe::host_daemon {
       if (now - pending_ < settle || now - changed_ < hold) {
         return Change::None;
       }
-      return encoder.ends_with("_amf") || encoder.ends_with("_mf") || fixed_driver_ ? Change::Reopen : Change::Update;
+      // FFmpeg submits the VAAPI rate-control parameters when opening the
+      // hardware context. Updating AVCodecContext alone leaves the old cap.
+      return encoder.ends_with("_amf") || encoder.ends_with("_mf") || encoder.ends_with("_vaapi") || fixed_driver_ ? Change::Reopen : Change::Update;
     }
 
     void updated(uint32_t rate, uint64_t now) noexcept {

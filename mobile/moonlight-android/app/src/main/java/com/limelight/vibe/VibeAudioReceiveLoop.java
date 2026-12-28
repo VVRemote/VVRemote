@@ -136,7 +136,7 @@ public final class VibeAudioReceiveLoop {
                 int len = VibeQuicNativeBridge.popAudioFrame(handle, opusBuf, meta2);
                 if (len == 0) {
                     int w = VibeQuicNativeBridge.waitAudio(handle, 20);
-                    if (w == VibeQuicNativeBridge.ERR_SYMBOL_UNAVAILABLE) {
+                    if (w == VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE) {
                         Thread.sleep(10L);
                     } else if (w < 0) {
                         break;
@@ -144,7 +144,7 @@ public final class VibeAudioReceiveLoop {
                     continue;
                 }
                 if (len < 0) {
-                    if (len == VibeQuicNativeBridge.ERR_SYMBOL_UNAVAILABLE) {
+                    if (len == VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE) {
                         break;
                     }
                     Thread.sleep(10L);

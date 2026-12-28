@@ -170,6 +170,11 @@ impl TwSeqArrivalTracker {
         self.pending_received
     }
 
+    #[inline]
+    pub fn has_observed_media(&self) -> bool {
+        self.max_tw_seq.is_some()
+    }
+
     /// Drains `(received_packets_window, lost_packets_window, bounded_samples)` up to `max_samples`.
     pub fn drain_window_snapshot(
         &mut self,

@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vibe::host_daemon {
   enum class DisplayMode : int {
@@ -133,7 +134,18 @@ namespace vibe::host_daemon {
   public:
     HostSessionDisplay();
     ~HostSessionDisplay();
-    static std::array<uint32_t, 3> physical_mode();
+    static std::array<uint32_t, 3> physical_mode(const std::string &name = {});
+    static StreamViewport output_viewport(const std::string &name);
+    static std::vector<std::string> output_names();
+#if !defined(_WIN32)
+    void set_output_name(const std::string &name);
+
+    const std::string &output_name() const {
+      return resolved_output_;
+    }
+
+    bool resize_physical(uint32_t w, uint32_t h, uint32_t fps);
+#endif
     bool configure(DisplayMode requested, uint32_t width, uint32_t height, uint32_t fps, bool stretch = false, const std::function<bool()> &still_active = {}, bool force_virtual = false, const std::array<uint8_t, 16> *preferred_guid = nullptr);
     bool keep_alive() noexcept;
     void revalidate_after_resume() noexcept;
@@ -156,7 +168,16 @@ namespace vibe::host_daemon {
     }
 #endif
     bool display_scale(int percent, uint32_t output, DisplayScaleSnapshot &state) noexcept {
-      return scale_ && scale_->request(percent, output, state);
+      state = {};
+      if (!scale_ || !scale_->request(percent, output, state)) {
+        return false;
+      }
+#if !defined(_WIN32)
+      if (percent) {
+        display_refresh_at_ = {};
+      }
+#endif
+      return true;
     }
 
   private:
@@ -172,9 +193,13 @@ namespace vibe::host_daemon {
     bool force_virtual_ = false;
 #if defined(_WIN32)
     std::chrono::steady_clock::time_point retry_private_after_ {};
-#elif defined(__APPLE__)
+#else
     std::chrono::steady_clock::time_point display_refresh_at_ {};
+    std::string selected_output_, resolved_output_;
+    uint32_t output_id_ = 0;
+  #if defined(__APPLE__)
     uint32_t mac_display_id_ = 0;
+  #endif
 #endif
     // Must be restored before removing a virtual target or resetting its mode.
     std::unique_ptr<HostDisplayScale> scale_;

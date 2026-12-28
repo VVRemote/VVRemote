@@ -32,7 +32,7 @@ namespace cbs::policy {
     if (sps == nullptr || !sps->vui_parameters_present_flag || !sps->vui.bitstream_restriction_flag) {
       return false;
     }
-    const int max_allowed_dpb = (std::max) (1, static_cast<int>(sps->max_num_ref_frames));
+    const int max_allowed_dpb = (std::max)(1, static_cast<int>(sps->max_num_ref_frames));
     return sps->vui.max_num_reorder_frames == 0 &&
            static_cast<int>(sps->vui.max_dec_frame_buffering) <= max_allowed_dpb;
   }
@@ -108,7 +108,7 @@ namespace cbs::policy {
     vui.log2_max_mv_length_horizontal = 16;
     vui.log2_max_mv_length_vertical = 16;
     vui.max_num_reorder_frames = 0;
-    vui.max_dec_frame_buffering = (std::max) (1, static_cast<int>(sps.max_num_ref_frames));
+    vui.max_dec_frame_buffering = (std::max)(1, static_cast<int>(sps.max_num_ref_frames));
   }
 
   /**
@@ -132,11 +132,11 @@ namespace cbs::policy {
     sps.profile_tier_level.general_profile_compatibility_flag[4] = 1;
 
     const int max_sub = std::clamp(static_cast<int>(sps.sps_max_sub_layers_minus1), 0, kHevcMaxSubLayers - 1);
-    const uint8_t max_buf_minus1 = static_cast<uint8_t>((std::max) (1, configured_refs));
+    const uint8_t max_buf_minus1 = static_cast<uint8_t>((std::max)(1, configured_refs));
     for (int i = 0; i <= max_sub; ++i) {
       sps.sps_max_num_reorder_pics[i] = 0;
       sps.sps_max_dec_pic_buffering_minus1[i] =
-        (std::min) (static_cast<uint8_t>(sps.sps_max_dec_pic_buffering_minus1[i]), max_buf_minus1);
+        (std::min)(static_cast<uint8_t>(sps.sps_max_dec_pic_buffering_minus1[i]), max_buf_minus1);
     }
 
     const bool had_orig_vui = (sps.vui_parameters_present_flag != 0);

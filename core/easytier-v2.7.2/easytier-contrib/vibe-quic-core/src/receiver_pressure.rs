@@ -94,8 +94,12 @@ impl crate::gcc::VibeGccController {
         srtt: u64,
         host_us: u64,
     ) -> crate::gcc::VibeAbrDecision {
-        let base = self.current_min_rtt_us().map_or(srtt, |v| v.min(srtt));
+        let clean_rtt = srtt.max(1_000);
+        self.last_quic_rtt_us = Some(clean_rtt);
+        let base = self
+            .current_min_rtt_us()
+            .map_or(clean_rtt, |v| v.min(clean_rtt));
         self.min_quic_rtt_us = Some(base);
-        self.apply_feedback_at(fb, Some(srtt.saturating_sub(base)), host_us)
+        self.apply_feedback_at(fb, Some(clean_rtt.saturating_sub(base)), host_us)
     }
 }

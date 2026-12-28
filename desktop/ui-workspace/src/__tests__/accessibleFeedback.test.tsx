@@ -83,6 +83,46 @@ describe('workbench contrast and user scaling', () => {
       expect(css).toContain('min-' + axis + ': max(24px, 1.5rem)');
     }
   });
+
+  it('prevents flex compression on labeled buttons and avoids clipping advanced settings selects', () => {
+    const sizes = ['xs', 'sm', 'md', 'lg', 'icon', 'compactIcon'] as const;
+    const { unmount } = render(
+      <>
+        {sizes.map((size) => (
+          <Button key={size} size={size} aria-label={`btn-${size}`}>
+            {size}
+          </Button>
+        ))}
+        <Button size="md" className="shrink" aria-label="btn-override">
+          override
+        </Button>
+      </>,
+    );
+    for (const size of sizes) {
+      expect(screen.getByRole('button', { name: `btn-${size}` })).toHaveClass('shrink-0', 'whitespace-nowrap');
+    }
+    const overridden = screen.getByRole('button', { name: 'btn-override' });
+    expect(overridden).toHaveClass('shrink');
+    expect(overridden).not.toHaveClass('shrink-0');
+    unmount();
+
+    store.setState({ fleet: [fixture.fleet[0]] });
+    const transfer = render(<DeviceTransferView />);
+    const macInput = screen.getByLabelText(tr('transfer.targetMac'));
+    expect(macInput).toHaveClass('min-w-0', 'flex-1');
+    expect(screen.getByRole('button', { name: tr('transfer.wake') })).toHaveClass('shrink-0');
+    transfer.unmount();
+
+    store.setState({ hostStatus: fixture.host_status, hostConfig: fixture.host_config });
+    render(<HostAdvancedCatalogPanel />);
+    fireEvent.click(screen.getByRole('button', { name: tr('encoder.section') }));
+    const selects = screen.getAllByRole('combobox');
+    expect(selects.length).toBeGreaterThan(0);
+    for (const select of selects) {
+      expect(select).toHaveClass('w-full', 'sm:w-auto', 'sm:min-w-64', 'sm:max-w-sm');
+      expect(select).not.toHaveClass('sm:w-56');
+    }
+  });
 });
 
 describe('names, state changes and live feedback', () => {
@@ -104,8 +144,27 @@ describe('names, state changes and live feedback', () => {
     for (const button of screen.getAllByRole('button')) expect(button).toHaveAccessibleName();
   });
 
-  it('names collapsed navigation actions and exposes the active device layout and route', () => {
-    store.setState({ sidebarCollapsed: true, fleet: [fixture.fleet[0]], fleetViewMode: 'cards', hostStatus: { ...fixture.host_status, client_connected: true } });
+  it('names collapsed navigation actions and exposes the active device layout and visible route badges', () => {
+    const routes = [
+      { route_badge: 'lan_direct' as const, id: 'host-lan', name: 'Host LAN', rtt_ms: 1, expected: tr('devices.lan') },
+      { route_badge: 'p2p_hole_punched' as const, id: 'host-p2p', name: 'Host P2P', rtt_ms: 14, expected: tr('devices.p2p') },
+      { route_badge: 'mesh_pending' as const, id: 'host-mesh', name: 'Host Mesh', rtt_ms: 22, expected: tr('devices.checking') },
+      { route_badge: 'relay_pending_auth' as const, id: 'host-relay', name: 'Host Relay', rtt_ms: 36, expected: tr('devices.relay') },
+      { route_badge: 'socks5' as const, id: 'host-socks', name: 'Host Proxy', rtt_ms: 0, expected: tr('devices.proxy') },
+    ];
+    store.setState({
+      sidebarCollapsed: true,
+      fleet: routes.map((r) => ({
+        ...fixture.fleet[0],
+        device_id: r.id,
+        display_name: r.name,
+        route_badge: r.route_badge,
+        rtt_ms: r.rtt_ms,
+        paired: true,
+      })),
+      fleetViewMode: 'cards',
+      hostStatus: { ...fixture.host_status, client_connected: true },
+    });
     render(
       <>
         <WorkspaceSidebar />
@@ -116,9 +175,16 @@ describe('names, state changes and live feedback', () => {
     for (const item of within(screen.getByRole('navigation')).getAllByRole('button')) {
       expect(item).toHaveAttribute('aria-label');
     }
-    fireEvent.click(screen.getByRole('button', { name: tr('connection.wall'), pressed: false }));
+    fireEvent.click(screen.getByRole('button', { name: tr('connection.compact'), pressed: false }));
+    expect(screen.getByRole('button', { name: tr('connection.compact'), pressed: true })).toBeEnabled();
     expect(screen.getByRole('button', { name: tr('connection.cards'), pressed: false })).toBeEnabled();
-    expect(screen.getByRole('img', { name: tr('devices.lan') })).toBeInTheDocument();
+    for (const r of routes) {
+      const card = screen.getByRole('article', { name: r.name });
+      expect(within(card).getByText(r.expected)).toBeVisible();
+      expect(within(card).queryByRole('img', { name: r.expected })).toBeNull();
+    }
+    const proxyCard = screen.getByRole('article', { name: 'Host Proxy' });
+    expect(within(proxyCard).queryByText(/^SOCKS5\s*·/)).toBeNull();
   });
 
   it('exposes the advanced settings disclosure and associates the expanded region', () => {
@@ -217,13 +283,44 @@ describe('names, state changes and live feedback', () => {
     expect(progress).not.toBeInTheDocument();
   });
 
-  it('names system check icons and announces only probe results, not changing telemetry', async () => {
+  it('names system check icons, renders a visible latency legend, and announces only probe results', async () => {
     store.setState({ fleet: [fixture.fleet[0]], hostStatus: fixture.host_status, telemetry: fixture.telemetry, probeMeshNodes: async () => ({ ok: false, note: 'No route', probed_count: 0, nodes: [] }) });
     render(<NetworkDiagnosticsView />);
     expect(screen.getByRole('img', { name: tr('diagnostics.checkOk', 'UDP') })).toBeInTheDocument();
-    const stage = screen.getByRole('img', { name: new RegExp(tr('diagnostics.capture')) });
-    expect(stage.closest('[role=status],[aria-live]')).toBeNull();
+    const captureBar = screen.getByRole('img', { name: `${tr('diagnostics.capture')} 1.12 ms` });
+    const encodeBar = screen.getByRole('img', { name: `${tr('encoder.section')} 2.34 ms` });
+    expect(captureBar.closest('[role=status],[aria-live]')).toBeNull();
+    expect(encodeBar).toHaveClass('vd-latency-stripe');
+    const legend = screen.getByRole('list');
+    expect(legend.closest('[role=status],[aria-live]')).toBeNull();
+    const items = within(legend).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent(`${tr('diagnostics.capture')}1.12 ms (32%)`);
+    expect(items[1]).toHaveTextContent(`${tr('encoder.section')}2.34 ms (68%)`);
+    expect(items[1].querySelector('[aria-hidden="true"]')).toHaveClass('vd-latency-stripe');
     fireEvent.click(screen.getByRole('button', { name: tr('diagnostics.testDevice', fixture.fleet[0].display_name) }));
     expect(await screen.findByRole('alert')).toHaveTextContent('No route');
+  });
+
+  it('filters latency legend to active stages and hides it when processing time is zero or inactive', () => {
+    store.setState({
+      fleet: [fixture.fleet[0]],
+      hostStatus: fixture.host_status,
+      telemetry: { ...fixture.telemetry, capture_dur_us: 1500, encode_dur_us: 0, host_processing_us: 1500 },
+    });
+    const view = render(<NetworkDiagnosticsView />);
+    const items = within(screen.getByRole('list')).getAllByRole('listitem');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveTextContent(`${tr('diagnostics.capture')}1.50 ms (100%)`);
+    expect(screen.queryByRole('img', { name: new RegExp(tr('encoder.section')) })).toBeNull();
+
+    act(() =>
+      store.setState({
+        telemetry: { capture_dur_us: 0, encode_dur_us: 0, host_processing_us: 0 },
+      }),
+    );
+    view.rerender(<NetworkDiagnosticsView />);
+    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.queryByRole('img', { name: new RegExp(tr('diagnostics.capture')) })).toBeNull();
   });
 });

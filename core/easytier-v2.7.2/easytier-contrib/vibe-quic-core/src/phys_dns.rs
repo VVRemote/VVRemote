@@ -12,10 +12,9 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use once_cell::sync::Lazy;
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::pki_types::{CertificateDer, ServerName};
 
@@ -23,8 +22,8 @@ use crate::crypto_pair::ring_crypto_provider;
 use crate::net_policy::{VspSyntheticFirewallPolicy, VspTraversalPolicy};
 use crate::phys_net::{bind_physical_udp_socket, connect_physical_tcp_stream, is_fake_ip_range};
 
-static OS_ROOT_TLS_CONFIG: Lazy<Option<Arc<rustls::ClientConfig>>> =
-    Lazy::new(build_os_dot_tls_config);
+static OS_ROOT_TLS_CONFIG: LazyLock<Option<Arc<rustls::ClientConfig>>> =
+    LazyLock::new(build_os_dot_tls_config);
 
 fn decode_pem_certificates(pem_bytes: &[u8], roots: &mut rustls::RootCertStore) {
     const BEGIN: &str = "-----BEGIN CERTIFICATE-----";

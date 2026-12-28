@@ -59,10 +59,10 @@ def main():
         "web-legacy/src/main.js": b"legacy source code",
     }
     built_web = {
-        "web/index.html": b"built legacy page",
-        "web/assets/legacy.js": b"built legacy script",
-        "web/v2/index.html": b"built v2 page",
-        "web/v2/assets/v2.js": b"built v2 script",
+        "web/index.html": b"built v2 page",
+        "web/assets/v2.js": b"built v2 script",
+        "web/classic/index.html": b"built classic page",
+        "web/classic/assets/classic.js": b"built classic script",
     }
 
     # Spaces in the source, build and destination paths exercise CMake quoting.

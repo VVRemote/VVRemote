@@ -32,7 +32,7 @@ namespace platf::frame_push {
       }
 
       Access wait(std::uint32_t timeout_ms) override {
-        const auto result = WaitForSingleObject(handles_[5], (std::min) (timeout_ms, 100u));
+        const auto result = WaitForSingleObject(handles_[5], (std::min)(timeout_ms, 100u));
         return result == WAIT_OBJECT_0 ? Access::Acquired : result == WAIT_TIMEOUT ? Access::Timeout :
                                                                                      Access::Lost;
       }

@@ -134,6 +134,7 @@ namespace platf::linux_private_display {
 
     bool broker_socket_ready() {
       struct stat attributes {};
+
       return lstat("/run/vibeshine/vkms-control.sock", &attributes) == 0 &&
              S_ISSOCK(attributes.st_mode) && attributes.st_uid == 0 &&
              (attributes.st_mode & 0007) == 0;

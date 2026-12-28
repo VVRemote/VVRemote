@@ -6,11 +6,82 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
+
+const LOCAL_LAN_SUBNET_CACHE_TTL: Duration = Duration::from_secs(2);
+
+struct CachedLanSubnets {
+    subnets: Vec<(Ipv4Addr, u8)>,
+    refreshed_at: Instant,
+    generation: u64,
+}
+
+#[derive(Default)]
+struct LanSubnetCache {
+    current: ArcSwap<Option<CachedLanSubnets>>,
+    generation: AtomicU64,
+    refresh: Mutex<()>,
+}
+
+static LOCAL_LAN_SUBNET_CACHE: LazyLock<LanSubnetCache> = LazyLock::new(LanSubnetCache::default);
+
+impl LanSubnetCache {
+    fn invalidate(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn fresh(&self, entry: &CachedLanSubnets) -> bool {
+        entry.generation == self.generation.load(Ordering::Acquire)
+            && entry.refreshed_at.elapsed() < LOCAL_LAN_SUBNET_CACHE_TTL
+    }
+
+    // Route signatures force an OS scan and publish the same result used by
+    // subsequent physical-LAN checks. Readers inside the TTL take no mutex.
+    fn with_subnets<R>(
+        &self,
+        force: bool,
+        probe: impl FnOnce() -> Vec<(Ipv4Addr, u8)>,
+        read: impl FnOnce(&[(Ipv4Addr, u8)]) -> R,
+    ) -> R {
+        if !force
+            && let Some(entry) = self.current.load().as_ref()
+            && self.fresh(entry)
+        {
+            return read(&entry.subnets);
+        }
+        let _refresh = self.refresh.lock().unwrap_or_else(|e| e.into_inner());
+        if !force
+            && let Some(entry) = self.current.load().as_ref()
+            && self.fresh(entry)
+        {
+            return read(&entry.subnets);
+        }
+        let generation = self.generation.load(Ordering::Acquire);
+        let subnets = probe();
+        // A network change during enumeration makes the snapshot unusable,
+        // even for this caller. The next lookup retries on the new network.
+        if self.generation.load(Ordering::Acquire) != generation {
+            return read(&[]);
+        }
+        let result = read(&subnets);
+        self.current.store(Arc::new(Some(CachedLanSubnets {
+            subnets,
+            refreshed_at: Instant::now(),
+            generation,
+        })));
+        result
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn lan_cache_generation() -> u64 {
+    LOCAL_LAN_SUBNET_CACHE.generation.load(Ordering::Acquire)
+}
 
 pub const VSP_LAN_BEACON_PORT: u16 = 47998;
 pub const VSP_LAN_MULTICAST_V4: Ipv4Addr = Ipv4Addr::new(239, 255, 86, 83);
@@ -363,10 +434,13 @@ fn collect_os_lan_ipv4_subnets(mut push: impl FnMut(Ipv4Addr, u8)) {
 )))]
 fn collect_os_lan_ipv4_subnets(_push: impl FnMut(Ipv4Addr, u8)) {}
 
-/// Enumerates physical non-TUN LAN `(Ipv4Addr, prefix_len)` subnets sorted best-first,
-/// discovering active hotspot subnets (`172.16..31.x.x`, `172.20.10.x/28`, `192.168.43/137.x`)
-/// even when Clash/Mihomo TUN (`198.18.0.0/15`) or Android VPN owns the system default route.
-pub fn enumerate_local_lan_ipv4_subnets() -> Vec<(Ipv4Addr, u8)> {
+/// Invalidates the process-wide local LAN IPv4 subnet cache so the next lookup
+/// probes fresh OS interfaces immediately (for example, after network handover).
+pub fn invalidate_local_lan_subnet_cache() {
+    LOCAL_LAN_SUBNET_CACHE.invalidate();
+}
+
+fn probe_local_lan_ipv4_subnets_uncached() -> Vec<(Ipv4Addr, u8)> {
     let mut candidates: Vec<(i32, Ipv4Addr, u8)> = Vec::new();
     let mut push_v4 = |v4: Ipv4Addr, pfx: u8| {
         let sc = score_lan_ipv4(v4);
@@ -414,27 +488,36 @@ pub fn enumerate_local_lan_ipv4_subnets() -> Vec<(Ipv4Addr, u8)> {
         .collect()
 }
 
+fn with_cached_local_lan_ipv4_subnets<R>(read: impl FnOnce(&[(Ipv4Addr, u8)]) -> R) -> R {
+    LOCAL_LAN_SUBNET_CACHE.with_subnets(false, probe_local_lan_ipv4_subnets_uncached, read)
+}
+
+/// Enumerates physical non-TUN LAN `(Ipv4Addr, prefix_len)` subnets sorted best-first,
+/// discovering active hotspot subnets (`172.16..31.x.x`, `172.20.10.x/28`, `192.168.43/137.x`)
+/// even when Clash/Mihomo TUN (`198.18.0.0/15`) or Android VPN owns the system default route.
+/// Reuses a process-wide 2-second TTL snapshot to avoid synchronous OS probes on hot paths.
+pub fn enumerate_local_lan_ipv4_subnets() -> Vec<(Ipv4Addr, u8)> {
+    with_cached_local_lan_ipv4_subnets(|subnets| subnets.to_vec())
+}
+
 /// Returns `true` iff `peer_ip` belongs to any active physical local LAN / hotspot IPv4 subnet.
 pub fn local_lan_contains_ipv4(peer_ip: Ipv4Addr) -> bool {
     if score_lan_ipv4(peer_ip) <= 0 {
         return false;
     }
     let peer_u32 = u32::from_be_bytes(peer_ip.octets());
-    enumerate_local_lan_ipv4_subnets()
-        .into_iter()
-        .any(|(net, pfx)| {
+    with_cached_local_lan_ipv4_subnets(|subnets| {
+        subnets.iter().any(|&(net, pfx)| {
             let p = pfx.clamp(8, 30);
             let mask = u32::MAX << (32 - p);
             (peer_u32 & mask) == (u32::from_be_bytes(net.octets()) & mask)
         })
+    })
 }
 
 /// Enumerates physical non-Clash-TUN LAN IPv4 addresses sorted best-first (`192.168.x.x` > `10.x.x.x`).
 pub fn enumerate_local_lan_ipv4s() -> Vec<Ipv4Addr> {
-    enumerate_local_lan_ipv4_subnets()
-        .into_iter()
-        .map(|(ip, _)| ip)
-        .collect()
+    with_cached_local_lan_ipv4_subnets(|subnets| subnets.iter().map(|&(ip, _)| ip).collect())
 }
 
 /// Detects the primary outbound physical LAN IPv4 address without picking Clash TUN (`198.18.0.0/15`).
@@ -446,7 +529,11 @@ pub fn detect_primary_lan_ipv4() -> Option<Ipv4Addr> {
 /// Changes immediately whenever the host or controller switches Wi-Fi, Ethernet, Hotspot, cellular, or VPN.
 pub fn outbound_route_signature() -> u64 {
     use std::hash::{Hash, Hasher};
-    let mut lan_ips = enumerate_local_lan_ipv4s();
+    let mut lan_ips: Vec<Ipv4Addr> = LOCAL_LAN_SUBNET_CACHE.with_subnets(
+        true,
+        probe_local_lan_ipv4_subnets_uncached,
+        |subnets| subnets.iter().map(|&(ip, _)| ip).collect(),
+    );
     lan_ips.sort_unstable();
     let mut default_locals: Vec<IpAddr> = Vec::with_capacity(2);
     for (bind_sa, target_sa) in [
@@ -650,5 +737,71 @@ mod tests {
             assert!((8..=30).contains(&pfx));
             assert!(local_lan_contains_ipv4(ip));
         }
+    }
+
+    #[test]
+    fn local_lan_subnet_cache_hits_ttl_and_refreshes_on_invalidation_and_route_signature() {
+        // Own the cache and the simulated OS probe, so concurrent network
+        // tests cannot perturb exact call counts or consume a mock snapshot.
+        let cache = LanSubnetCache::default();
+        let probes = std::cell::Cell::new(0);
+        let probe = || {
+            probes.set(probes.get() + 1);
+            vec![(Ipv4Addr::new(192, 168, 1, 50), 24)]
+        };
+        let lookup = |force| cache.with_subnets(force, probe, |s| s.len());
+        for _ in 0..1000 {
+            assert_eq!(lookup(false), 1);
+        }
+        assert_eq!(probes.get(), 1);
+        cache.invalidate();
+        assert_eq!(lookup(false), 1);
+        assert_eq!(probes.get(), 2);
+        assert_eq!(lookup(true), 1);
+        assert_eq!(lookup(false), 1);
+        assert_eq!(probes.get(), 3);
+        cache.current.store(Arc::new(Some(CachedLanSubnets {
+            subnets: Vec::new(),
+            refreshed_at: Instant::now() - LOCAL_LAN_SUBNET_CACHE_TTL,
+            generation: cache.generation.load(Ordering::Acquire),
+        })));
+        assert_eq!(lookup(false), 1);
+        assert_eq!(probes.get(), 4);
+
+        let changed = cache.with_subnets(
+            true,
+            || {
+                cache.invalidate();
+                probe()
+            },
+            |s| s.len(),
+        );
+        assert_eq!(changed, 0);
+        assert_eq!(lookup(false), 1);
+        assert_eq!(probes.get(), 6);
+
+        let before = lan_cache_generation();
+        crate::nat_rendezvous::invalidate_observations();
+        assert_ne!(lan_cache_generation(), before);
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_local_lan_contains_ipv4_1000_calls() {
+        invalidate_local_lan_subnet_cache();
+        let probe_ip = Ipv4Addr::new(192, 168, 1, 50);
+        let started = Instant::now();
+        let mut hits = 0usize;
+        for _ in 0..1000 {
+            if local_lan_contains_ipv4(probe_ip) {
+                hits += 1;
+            }
+        }
+        let elapsed = started.elapsed();
+        println!(
+            "BENCH local_lan_contains_ipv4 x1000: total={:?} ({:.3} us/call), hits={hits}",
+            elapsed,
+            elapsed.as_secs_f64() * 1_000_000.0 / 1000.0
+        );
     }
 }

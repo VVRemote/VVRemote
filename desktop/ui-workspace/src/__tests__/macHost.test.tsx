@@ -49,6 +49,7 @@ describe('Mac host', () => {
   it('filters unsupported settings in categories and search', () => {
     useWorkbenchStore.setState({ hostStatus });
     render(<HostAdvancedCatalogPanel />);
+    fireEvent.click(screen.getByRole('switch', { name: '显示配置键' }));
     expect(screen.getByText('max_bitrate')).toBeVisible();
     expect(screen.queryByRole('button', { name: '画面采集' })).toBeNull();
     const search = screen.getByRole('textbox');
@@ -85,6 +86,7 @@ it('keeps Windows startup independent of stream permissions and removes the reti
   expect(screen.queryByText('管理员权限')).toBeNull();
   devices.unmount();
   render(<HostAdvancedCatalogPanel />);
+  fireEvent.click(screen.getByRole('switch', { name: '显示配置键' }));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'winlogon' } });
   expect(screen.queryByText('vsp_allow_winlogon_secure_desktop')).toBeNull();
   expect(screen.queryByText(/允许操作 UAC/)).toBeNull();

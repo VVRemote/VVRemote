@@ -219,13 +219,29 @@ pub(crate) async fn run_lan_direct_upgrade_attempt(
     if !attempt.still_current(&ctrl) || observed_sig == 0 {
         return;
     }
-    ctrl.record_lan_signature(observed_sig);
     let route_changed = prev_sig != 0 && observed_sig != prev_sig;
     if route_changed {
         crate::nat_rendezvous::invalidate_observations();
-    } else if !force_lan_probe
-        || (current_phys.is_some_and(is_physical_lan_peer)
-            && (!allow_same_addr_rebind || !attempt.needs_repair(&ctrl).await))
+        // Route/address changes often arrive in a burst. Confirm the actual
+        // outbound route off the media thread, and ignore a transient NIC.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if tokio::task::spawn_blocking(outbound_route_signature)
+            .await
+            .ok()
+            != Some(observed_sig)
+            || !attempt.still_current(&ctrl)
+        {
+            return;
+        }
+    }
+    ctrl.record_lan_signature(observed_sig);
+    if !route_changed && !force_lan_probe {
+        return;
+    }
+    // A second adapter changing the default route does not invalidate a
+    // working LAN or hotspot. Check both directions before replacing it.
+    if current_phys.is_some_and(is_physical_lan_peer)
+        && (!(route_changed || allow_same_addr_rebind) || !attempt.needs_repair(&ctrl).await)
     {
         return;
     }
@@ -250,7 +266,7 @@ pub(crate) async fn run_lan_direct_upgrade_attempt(
         return;
     }
     let Some((verified_sock, lan_addr, rtt_us, physical_if_index)) = hit_opt else {
-        if route_changed {
+        if route_changed && (attempt.acks_before.is_some() || attempt.needs_repair(&ctrl).await) {
             ctrl.rebind_for_external_route_change(attempt);
         }
         return;
@@ -320,6 +336,95 @@ mod tests {
         assert!(probe_verified_lan_socket([0x55; 32], 0, None, false).is_none());
     }
 
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn desktop_overlay_repairs_once_per_current_os_change_without_rebinding_the_nic() {
+        use crate::congestion::KeepAliveTier;
+        use crate::ffi::{
+            vibe_client_notify_path_handover_ex, vibe_client_pending_network_handover,
+        };
+        use crate::transport::{InMemoryTunnelPair, TransportLinkClass};
+
+        let host = VibeIdentity::generate("overlay-host").unwrap();
+        let viewer = VibeIdentity::generate("overlay-client").unwrap();
+        let (server_tun, client_tun) =
+            InMemoryTunnelPair::new_pair(7, 8, TransportLinkClass::PunchedP2p);
+        let server = VibeQuicServer::bind_with_tunnel(
+            "127.0.0.1:0".parse().unwrap(),
+            host.clone(),
+            crate::tests::build_test_bootstrap(),
+            Some(server_tun),
+        )
+        .unwrap();
+        server.authorize_ed25519_pubkey(viewer.ed25519_pubkey, PERM_ALL_DEFAULT);
+        let client = Arc::new(
+            VibeQuicClient::connect_pinned_over_tunnel(
+                client_tun.clone(),
+                7,
+                &viewer,
+                host.ed25519_pubkey,
+                KeepAliveTier::ActiveStream,
+            )
+            .await
+            .unwrap(),
+        );
+        let handle = crate::NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
+        crate::CLIENTS.insert(handle, client.clone());
+        let ctrl = &client.dual_path_race;
+        let poll = || vibe_client_pending_network_handover(handle);
+        let notify = |epoch| unsafe {
+            vibe_client_notify_path_handover_ex(handle, 0, epoch, std::ptr::null())
+        };
+        let rebinds = ctrl.hybrid_socket.physical_rebind_count();
+        let before = ctrl.hybrid_socket.current_tunnel_epoch();
+        assert_eq!(poll(), 0);
+        let mut active = LanAttempt::new(ctrl, None);
+        assert!(!active.needs_repair(ctrl).await);
+        ctrl.rebind_for_external_route_change(active);
+        assert_eq!(poll(), 0);
+        // Drop the in-memory tunnel's packets without changing its P2P tier.
+        client_tun.set_simulated_path_mtu(Some(0));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let mut attempt = LanAttempt::new(ctrl, None);
+        assert!(attempt.needs_repair(ctrl).await);
+        ctrl.configure_stream(true);
+        ctrl.rebind_for_external_route_change(attempt);
+        let stale = poll();
+        assert_ne!(stale, 0);
+        ctrl.record_lan_signature(11);
+        assert_eq!(poll(), 0);
+        ctrl.rebind_for_external_route_change(attempt);
+        let current = poll();
+        assert_ne!(current, 0);
+        assert_ne!(current, stale);
+        assert_eq!(notify(stale), -1);
+        assert_eq!(ctrl.hybrid_socket.current_tunnel_epoch(), before);
+        assert_eq!(poll(), current);
+        {
+            let _busy = ctrl.hybrid_socket.route_change.lock().unwrap();
+            assert_eq!(notify(current), -1);
+            assert_eq!(poll(), current);
+        }
+        ctrl.breakout_in_flight.store(true, Ordering::Release);
+        assert_eq!(poll(), 0);
+        ctrl.breakout_in_flight.store(false, Ordering::Release);
+        assert_eq!(poll(), current);
+        assert_eq!(notify(current), 0);
+        client_tun.set_simulated_path_mtu(None);
+        let after = ctrl.hybrid_socket.current_tunnel_epoch();
+        assert_ne!(after, before);
+        assert_eq!(poll(), 0);
+        assert_eq!(notify(current), -1);
+        assert_eq!(ctrl.hybrid_socket.current_tunnel_epoch(), after);
+        assert_eq!(ctrl.hybrid_socket.physical_rebind_count(), rebinds);
+        assert_eq!(client.last_network_hint.load(Ordering::Acquire), 0);
+        crate::CLIENTS.remove(&handle);
+        assert_eq!(poll(), 0);
+        assert_eq!(notify(current + 1), -1);
+        client.close();
+        server.shutdown();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn idle_lan_ack_cancels_same_address_repair_without_rotating_the_port() {
         let host = VibeIdentity::generate("lan-host").unwrap();
@@ -349,6 +454,8 @@ mod tests {
             assert!(ctrl.connection.stats().frame_rx.acks > attempt.acks_before.unwrap());
             assert!(!attempt.still_current(ctrl));
             assert!(initial.still_current(ctrl));
+            ctrl.rebind_for_external_route_change(attempt);
+            assert_eq!(ctrl.pending_overlay_repair(None), 0);
             assert_eq!(ctrl.hybrid_socket.physical_rebind_count(), rebinds);
         }
         // Stale discovery results cannot override a more recent handover,

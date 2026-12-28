@@ -25,10 +25,10 @@ namespace pyrowave::bandwidth {
     if (t.critical_fec_percentage <= 0) {
       return result;
     }
-    for (std::size_t critical = 1; critical <= (std::min) (packets, std::size_t(255)); ++critical) {
-      const auto parity = (std::max) ((critical * std::size_t(t.critical_fec_percentage) + 99) / 100, t.min_parity_shards);
+    for (std::size_t critical = 1; critical <= (std::min)(packets, std::size_t(255)); ++critical) {
+      const auto parity = (std::max)((critical * std::size_t(t.critical_fec_percentage) + 99) / 100, t.min_parity_shards);
       if (critical + parity <= 255) {
-        result = (std::max) (result, parity);
+        result = (std::max)(result, parity);
       }
     }
     return result;
@@ -80,7 +80,7 @@ namespace pyrowave::bandwidth {
   }
 
   inline std::uint64_t pacing_link_bps(std::uint64_t host, std::uint64_t receiver) {
-    return host && receiver ? (std::min) (host, receiver) : (std::max) (host, receiver);
+    return host && receiver ? (std::min)(host, receiver) : (std::max)(host, receiver);
   }
 
   inline double paced_link_mbps(double measured_mbps, const transport_t &t) {

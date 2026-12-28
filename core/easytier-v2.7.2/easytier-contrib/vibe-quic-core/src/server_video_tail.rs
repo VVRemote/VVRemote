@@ -16,7 +16,7 @@ pub(crate) const MAX_KEYFRAMES: usize = 2;
 #[derive(Default)]
 pub(crate) struct KeyframeWindow {
     anchors: Mutex<VecDeque<Weak<Notify>>>,
-    predictions: Arc<Notify>,
+    predictions: Mutex<Option<(u32, Arc<Notify>)>>,
 }
 
 impl KeyframeWindow {
@@ -40,13 +40,29 @@ impl KeyframeWindow {
     }
 
     pub(crate) fn supersede_predictions(&self) {
-        self.predictions.notify_waiters();
+        if let Some((_, token)) = self.predictions.lock().unwrap().take() {
+            token.notify_waiters();
+        }
     }
 
-    // Called before spawning the ACK task, under the same lock as admission.
-    // notify_waiters also covers a future which has not been polled yet.
-    pub(crate) fn prediction(&self) -> OwnedNotified {
-        self.predictions.clone().notified_owned()
+    pub(crate) fn supersede_predictions_for_epoch(&self, media_epoch: u32) {
+        let mut pending = self.predictions.lock().unwrap();
+        if let Some((_, token)) = pending.take_if(|(epoch, _)| *epoch != media_epoch) {
+            token.notify_waiters();
+        }
+    }
+
+    // Admission and finish share the queue lock. Keep just one token for the
+    // current epoch; cancelling a live P-frame solely for reaching a tail-count
+    // limit would orphan predictions which still depend on it. notify_waiters
+    // covers futures constructed before the first poll, too.
+    pub(crate) fn prediction(&self, media_epoch: u32) -> OwnedNotified {
+        let mut pending = self.predictions.lock().unwrap();
+        if let Some((_, token)) = pending.take_if(|(epoch, _)| *epoch != media_epoch) {
+            token.notify_waiters();
+        }
+        let (_, token) = pending.get_or_insert_with(|| (media_epoch, Arc::new(Notify::new())));
+        token.clone().notified_owned()
     }
 }
 
@@ -86,10 +102,10 @@ mod tests {
     #[tokio::test]
     async fn prediction_cancellation_covers_unpolled_tails_but_not_new_references() {
         let window = KeyframeWindow::default();
-        let first = window.prediction();
-        let second = window.prediction();
+        let first = window.prediction(1);
+        let second = window.prediction(1);
         window.supersede_predictions();
-        let next = window.prediction();
+        let next = window.prediction(1);
         tokio::time::timeout(Duration::from_millis(50), first)
             .await
             .unwrap();
@@ -101,6 +117,36 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn newer_epoch_supersedes_only_older_epoch_predictions_and_bounds_tail_tracker() {
+        let window = KeyframeWindow::default();
+        let old_ep = window.prediction(1);
+        let cur_ep = window.prediction(2);
+        window.supersede_predictions_for_epoch(2);
+        tokio::time::timeout(Duration::from_millis(50), old_ep)
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1), cur_ep)
+                .await
+                .is_err()
+        );
+
+        let mut tails: Vec<_> = (0..128).map(|_| window.prediction(3)).collect();
+        window.supersede_predictions_for_epoch(3);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1), tails.remove(0))
+                .await
+                .is_err()
+        );
+        window.supersede_predictions_for_epoch(4);
+        for tail in tails {
+            tokio::time::timeout(Duration::from_millis(50), tail)
+                .await
+                .unwrap();
+        }
     }
 
     #[tokio::test]

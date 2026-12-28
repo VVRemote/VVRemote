@@ -100,7 +100,9 @@ namespace platf::display_power::borrow_protocol {
           memcpy(&preview, buffer, sizeof(preview));
         }
         if (type == DISPLAY_BORROW_ACK && preview.type == DISPLAY_BORROW_ACK && descriptors.size() == (mutation_ ? 1u : 2u) && !(m.msg_flags & (MSG_TRUNC | MSG_CTRUNC))) {
-          struct stat st {}, native {};
+          struct stat st {
+          }, native {};
+
           if (!fstat(descriptors.front(), &st) && S_ISREG(st.st_mode) && st.st_uid == 0 && st.st_nlink == 1 && (st.st_mode & 0777) == 0600 &&
               (mutation_ || (!fstat(descriptors[1], &native) && S_ISSOCK(native.st_mode)))) {
             kernel_fd_ = descriptors.front();

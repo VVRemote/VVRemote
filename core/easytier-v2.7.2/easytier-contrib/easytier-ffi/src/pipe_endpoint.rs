@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::future::poll_fn;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,6 @@ use easytier_core::{
         PeerPacketFilter, PeerPacketFilterResult, peer_manager::PeerManagerCore as PeerManager,
     },
 };
-use once_cell::sync::Lazy;
 use url::Url;
 use vibe_quic_core::transport::TunnelTrafficClass;
 
@@ -423,9 +422,9 @@ impl Drop for EasyTierRawPipe {
 
 static NEXT_PIPE_HANDLE: AtomicU64 = AtomicU64::new(1);
 static DEFAULT_PIPE_HANDLE: AtomicU64 = AtomicU64::new(0);
-static PIPE_REGISTRY: Lazy<DashMap<u64, Arc<EasyTierRawPipe>>> = Lazy::new(DashMap::new);
-static PIPE_NAME_TO_HANDLE: Lazy<DashMap<String, u64>> = Lazy::new(DashMap::new);
-static PIPE_START_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+static PIPE_REGISTRY: LazyLock<DashMap<u64, Arc<EasyTierRawPipe>>> = LazyLock::new(DashMap::new);
+static PIPE_NAME_TO_HANDLE: LazyLock<DashMap<String, u64>> = LazyLock::new(DashMap::new);
+static PIPE_START_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 fn collect_in_process_sibling_peers(raw_cfg: &PeerPipeConfig) -> Vec<Url> {
     let (target_inst, target_net) = (raw_cfg.instance_name.trim(), raw_cfg.network_name.trim());

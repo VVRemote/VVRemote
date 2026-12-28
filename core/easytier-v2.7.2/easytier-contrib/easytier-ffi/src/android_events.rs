@@ -1,13 +1,12 @@
 use std::ffi::c_int;
 use std::net::Ipv4Addr;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use dashmap::DashMap;
 use easytier::common::global_ctx::GlobalCtxEvent;
 use easytier::instance::factory::{NativeInstanceManager, native_instance_manager_with_runtime};
-use once_cell::sync::Lazy;
 
 use crate::{
     android_diagnostics::{DIAG_LEVEL_ERROR, DIAG_LEVEL_INFO, DIAG_LEVEL_WARN, DIAGNOSTIC_RING},
@@ -15,14 +14,15 @@ use crate::{
     pipe_endpoint::list_active_raw_pipes,
 };
 
-pub(crate) static INSTANCE_NAME_ID_MAP: Lazy<DashMap<String, uuid::Uuid>> = Lazy::new(DashMap::new);
-pub(crate) static INSTANCE_LOCAL_VIP_MAP: Lazy<DashMap<String, LocalVipContext>> =
-    Lazy::new(DashMap::new);
-pub(crate) static INSTANCE_MANAGER: Lazy<NativeInstanceManager> =
-    Lazy::new(|| native_instance_manager_with_runtime(FFI_HELPER_RUNTIME.handle().clone()));
-pub(crate) static LIFECYCLE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+pub(crate) static INSTANCE_NAME_ID_MAP: LazyLock<DashMap<String, uuid::Uuid>> =
+    LazyLock::new(DashMap::new);
+pub(crate) static INSTANCE_LOCAL_VIP_MAP: LazyLock<DashMap<String, LocalVipContext>> =
+    LazyLock::new(DashMap::new);
+pub(crate) static INSTANCE_MANAGER: LazyLock<NativeInstanceManager> =
+    LazyLock::new(|| native_instance_manager_with_runtime(FFI_HELPER_RUNTIME.handle().clone()));
+pub(crate) static LIFECYCLE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
-pub(crate) static FFI_HELPER_RUNTIME: Lazy<tokio::runtime::Runtime> = Lazy::new(|| {
+pub(crate) static FFI_HELPER_RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .thread_name("et-ffi-helper")

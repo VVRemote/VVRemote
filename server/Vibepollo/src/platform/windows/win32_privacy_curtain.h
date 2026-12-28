@@ -220,12 +220,10 @@ namespace platf::privacy_curtain {
     /// Updates baseline host preference (`vsp_privacy_curtain_enabled`) from `sunshine.conf`.
     void set_configured_preference(bool enabled) noexcept {
       std::lock_guard<std::mutex> lk(mutex_);
-      configured_enabled_.store(enabled, std::memory_order_release);
-      if (!enabled) {
-        client_requested_override_ = false;
-        has_client_override_ = false;
-      } else {
-        local_hotkey_latched_off_.store(false, std::memory_order_release);
+      // Reapplying unrelated host settings must not dismiss a remote curtain
+      // or override an emergency local release.
+      if (configured_enabled_.exchange(enabled, std::memory_order_acq_rel) == enabled) {
+        return;
       }
       reconcile_locked(CurtainTransitionSource::InitialConfig);
     }
@@ -253,7 +251,7 @@ namespace platf::privacy_curtain {
       self_loopback_blocked_.store(false, std::memory_order_release);
       local_hotkey_latched_off_.store(false, std::memory_order_release);
       const bool was_grace_held = grace_hold_active_.exchange(false, std::memory_order_acq_rel);
-      if (!was_grace_held) {
+      if (!was_grace_held && !(session_active_.load() && client_requested_override_)) {
         has_client_override_ = false;
       }
       session_active_.store(true, std::memory_order_release);

@@ -7,7 +7,9 @@ use quinn::AsyncUdpSocket;
 use serde::{Deserialize, Serialize};
 
 use crate::net_policy::VspSyntheticFirewallPolicy as Policy;
-use crate::phys_net::{bind_socket_to_physical_if, suppress_windows_udp_connreset};
+use crate::phys_net::{
+    allow_overlay_adapters, bind_socket_to_direct_if, suppress_windows_udp_connreset,
+};
 use crate::socks5_udp::Socks5Udp;
 use crate::transport::VibeHybridUdpSocket;
 
@@ -67,10 +69,16 @@ impl ControllerRoute {
     }
 
     pub async fn check(self) -> Result<(), String> {
+        self.check_with_overlay(allow_overlay_adapters()).await
+    }
+
+    pub async fn check_with_overlay(self, allow_overlay: bool) -> Result<(), String> {
         self.validate()?;
         match self {
             Self::System => Ok(()),
-            Self::Direct { interface_index } => bind_direct(interface_index, false).map(drop),
+            Self::Direct { interface_index } => {
+                bind_direct(interface_index, false, allow_overlay).map(drop)
+            }
             Self::Socks5 { server, .. } => crate::socks5_udp::check(server)
                 .await
                 .map_err(|e| format!("SOCKS5 UDP 协商失败，{e}")),
@@ -117,11 +125,17 @@ impl ControllerRoute {
         match self.for_peer(peer) {
             Self::System => Ok((base, false)),
             Self::Direct { interface_index } => {
-                if Policy::is_rfc2544_fake_ip(peer.ip()) {
+                if Policy::is_rfc2544_fake_ip(peer.ip())
+                    || Policy::is_os_forbidden_synthetic_ip(peer.ip())
+                {
                     return Err("直连无法使用虚拟网卡的合成地址，请填写目标的真实地址".into());
                 }
-                base.adopt_physical_socket(bind_direct(interface_index, peer.is_ipv6())?)
-                    .map_err(|e| format!("无法绑定所选网卡，{e}"))?;
+                base.adopt_physical_socket(bind_direct(
+                    interface_index,
+                    peer.is_ipv6(),
+                    allow_overlay_adapters(),
+                )?)
+                .map_err(|e| format!("无法绑定所选网卡，{e}"))?;
                 Ok((base, false))
             }
             Self::Socks5 { server, .. } => {
@@ -139,11 +153,11 @@ impl ControllerRoute {
     }
 }
 
-fn bind_direct(index: u32, ipv6: bool) -> Result<UdpSocket, String> {
+fn bind_direct(index: u32, ipv6: bool, allow_overlay: bool) -> Result<UdpSocket, String> {
     let socket =
         UdpSocket::bind(if ipv6 { "[::]:0" } else { "0.0.0.0:0" }).map_err(|e| e.to_string())?;
     suppress_windows_udp_connreset(&socket);
-    bind_socket_to_physical_if(&socket, index, ipv6)
+    bind_socket_to_direct_if(&socket, index, ipv6, allow_overlay)
         .map_err(|e| format!("无法使用所选网卡，请重新选择，{e}"))?;
     Ok(socket)
 }
@@ -186,6 +200,19 @@ mod tests {
             ControllerRoute::Direct { interface_index: 0 }
                 .validate()
                 .is_err()
+        );
+        let direct = ControllerRoute::Direct { interface_index: 7 };
+        assert_eq!(
+            direct.for_peer("100.64.12.34:47999".parse().unwrap()),
+            direct
+        );
+        assert_eq!(
+            direct.for_peer("198.19.254.1:47999".parse().unwrap()),
+            ControllerRoute::System
+        );
+        assert_eq!(
+            direct.for_peer("[fd56:5350:0100::1]:47999".parse().unwrap()),
+            ControllerRoute::System
         );
         for invalid in [
             "0.0.0.0:7890",

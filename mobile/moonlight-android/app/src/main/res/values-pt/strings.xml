@@ -20,9 +20,6 @@
     <string name="pcview_menu_send_wol">Enviar requisição Wake-On-LAN</string>
     <string name="pcview_menu_delete_pc">Deletar PC</string>
     <string name="pcview_menu_test_network">Testar Conexão com a Internet</string>
-    <string name="nettest_text_waiting">VV Remote está testando sua conexão com a rede para determinar se o NVIDIA GameStream está bloqueado.
-\n
-\nEste processo pode demorar alguns segundos…</string>
     <string name="pacing_balanced">Balanceado</string>
     <string name="nettest_text_success">A sua rede não parece estar a bloquear o VV Remote. Se ainda tiver problemas a se conectar, verifique as configurações de firewall do seu PC.</string>
     <string name="nettest_text_failure">A conexão de rede atual do seu aparelho parece estar a bloquear o VV Remote. A transmissão pela Internet pode não funcionar enquanto estiver conectado a esta rede.
@@ -36,27 +33,18 @@
     <string name="unpair_fail">Falha ao desparear</string>
     <string name="title_decoding_error">Decodificador de Vídeo Crashou</string>
     <string name="title_decoding_reset">Resetar Configurações de Vídeo</string>
-    <string name="message_decoding_error">VV Remote crashou devido a uma incompatibilidade com o decodificador de vídeo deste aparelho. Certifique-se de que o GeForce Experience esteja atualizado à versão mais recente no seu PC. Tente ajustar as configurações de transmissão se as falhas continuarem.</string>
     <string name="unable_to_pin_shortcut">O seu launcher atual não permite a criação de atalhos fixados.</string>
     <string name="video_decoder_init_failed">Falha ao iniciar o decodificador de vídeo. O seu aparelho pode não suportar a resolução ou taxa de quadros selecionada.</string>
     <string name="frame_conversion_error">O PC host relatou um erro fatal de codificação de vídeo.
 \n
 \nTente desativar o modo HDR, alterar a resolução de streaming ou alterar a resolução do PC host.</string>
-    <string name="early_termination_error">Algo deu errado no seu PC ao iniciar a transmissão.
-\n
-\nCertifique-se de não ter nenhum conteúdo protegido por DRM aberto no seu PC. Também pode tentar reiniciar ele.
-\n
-\nSe o problema persistir, tente reinstalar os drivers da GPU e o GeForce Experience.</string>
     <string name="conn_metered">Aviso: A sua conexão de rede atual é limitada!</string>
     <string name="conn_client_latency">Latência média de decodificação de quadros:</string>
     <string name="conn_client_latency_hw">latência do decodificador de hardware:</string>
     <string name="conn_error_msg">Falha ao iniciar</string>
     <string name="conn_terminated_title">Conexão Encerrada</string>
     <string name="conn_terminated_msg">A conexão foi encerrada</string>
-    <string name="ip_hint">Endereço de IP do PC GeForce</string>
-    <string name="searching_pc">Procurando por PCs a executar o GameStream...
-\n
-\nCertifique-se de que o GameStream esteja ativado nas configurações do SHIELD do GeForce Experience.</string>
+    <string name="searching_pc">A procurar PCs anfitriões na sua rede local…\n\nCertifique-se de que o VV Remote está em execução no PC anfitrião.</string>
     <string name="perf_overlay_renderingfps">Taxa de quadros renderizando: %1$.2f FPS</string>
     <string name="perf_overlay_netdrops">Quadros dropados pela rede: %1$.2f%%</string>
     <string name="perf_overlay_netlatency">Latência média da rede: %1$d ms (variação: %2$d ms)</string>
@@ -66,13 +54,6 @@
     <string name="applist_quit_app">Saindo</string>
     <string name="applist_quit_success">Saiu com sucesso</string>
     <string name="applist_quit_fail">Falha ao sair</string>
-    <string name="text_native_res_dialog">Os modos de resolução nativa não são oficialmente suportados pelo GeForce Experience, portanto, ele não definirá a resolução da ecrã do host. Precisará configurá-lo manualmente durante o jogo.
-\n
-\nSe optar por criar uma resolução personalizada no Painel de controle da NVIDIA para corresponder à resolução do seu aparelho, certifique-se de ter lido e entendido o aviso da NVIDIA sobre possíveis danos ao monitor, instabilidade do PC e outros problemas potenciais.
-\n
-\nNão nos responsabilizamos por quaisquer problemas resultantes da criação de uma resolução personalizada no seu PC.
-\n
-\nPor fim, o seu aparelho ou PC host pode não suportar transmissões na resolução nativa. Se não funcionar no seu aparelho, está sem sorte, infelizmente.</string>
     <string name="suffix_seekbar_bitrate_mbps">Mbps</string>
     <string name="resolution_prefix_native_landscape">(Paisagem)</string>
     <string name="resolution_prefix_native_portrait">(Retrato)</string>

@@ -3857,7 +3857,9 @@ namespace proc {
       if (root_descriptor < 0) {
         return std::nullopt;
       }
+
       struct stat root_attributes {};
+
       const bool safe_root = fstat(root_descriptor, &root_attributes) == 0 &&
                              S_ISDIR(root_attributes.st_mode) &&
                              (root_attributes.st_mode & 07777) ==
@@ -3870,11 +3872,13 @@ namespace proc {
       }
 
       const auto relative_string = relative->string();
+
       const struct open_how how {
         .flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW,
         .resolve = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS |
                    RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV,
       };
+
       int descriptor = static_cast<int>(syscall(
         SYS_openat2,
         root_descriptor,
@@ -3896,7 +3900,9 @@ namespace proc {
         return std::nullopt;
       }
 
-      struct stat before {}, after {};
+      struct stat before {
+      }, after {};
+
       if (fstat(descriptor, &before) != 0 || !S_ISREG(before.st_mode) || before.st_size < 8 || static_cast<std::uint64_t>(before.st_size) > maximum_machine_cover_bytes || (before.st_mode & 07777) != (immutable_assets ? 0644 : 0600) || (immutable_assets ? before.st_uid != 0 : before.st_uid != geteuid())) {
         close(descriptor);
         return std::nullopt;

@@ -6,7 +6,9 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use vibe_quic_core::controller_route::ControllerRoute;
-use vibe_quic_core::phys_net::is_tunnel_or_vpn_interface_name;
+use vibe_quic_core::phys_net::{
+    is_blocked_virtual_interface_name, is_overlay_interface_name, set_allow_overlay_adapters,
+};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
@@ -48,13 +50,15 @@ pub struct NetworkPreferences {
     pub stream: ControllerRoute,
     pub web: WebRoute,
     pub background_checks: bool,
+    pub allow_overlay_adapters: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Adapter {
     name: String,
     index: u32,
     virtual_adapter: bool,
+    overlay_adapter: bool,
 }
 
 fn adapters() -> Vec<Adapter> {
@@ -69,28 +73,44 @@ fn adapters() -> Vec<Adapter> {
                     !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast()
                 })
         })
-        .map(|n| Adapter {
-            virtual_adapter: is_tunnel_or_vpn_interface_name(&n.name)
-                || n.addr.iter().any(|a| {
-                    vibe_quic_core::net_policy::VspSyntheticFirewallPolicy::is_synthetic_tunnel_ip(
-                        a.ip(),
+        .map(|n| {
+            let has_synthetic_or_fake_ip = n.addr.iter().any(|a| {
+                let ip = a.ip();
+                vibe_quic_core::net_policy::VspSyntheticFirewallPolicy::is_synthetic_tunnel_ip(ip)
+                    || vibe_quic_core::net_policy::VspSyntheticFirewallPolicy::is_rfc2544_fake_ip(
+                        ip,
                     )
-                }),
-            name: n.name,
-            index: n.index,
+                    || vibe_quic_core::net_policy::VspSyntheticFirewallPolicy::is_os_forbidden_synthetic_ip(
+                        ip,
+                    )
+            });
+            let blocked = is_blocked_virtual_interface_name(&n.name) || has_synthetic_or_fake_ip;
+            let overlay_adapter = !blocked && is_overlay_interface_name(&n.name);
+            let virtual_adapter = blocked || overlay_adapter;
+            Adapter {
+                virtual_adapter,
+                overlay_adapter,
+                name: n.name,
+                index: n.index,
+            }
         })
         .collect::<Vec<_>>();
-    entries.sort_by_key(|item| (item.virtual_adapter, item.index));
+    entries.sort_by_key(|item| (item.virtual_adapter, !item.overlay_adapter, item.index));
     entries
 }
 
 impl NetworkPreferences {
     fn validate(self) -> Result<(), String> {
+        self.validate_with_adapters(&adapters())
+    }
+
+    fn validate_with_adapters(self, available: &[Adapter]) -> Result<(), String> {
         self.stream.validate()?;
         if let ControllerRoute::Direct { interface_index } = self.stream
-            && !adapters()
-                .iter()
-                .any(|n| n.index == interface_index && !n.virtual_adapter)
+            && !available.iter().any(|n| {
+                n.index == interface_index
+                    && (!n.virtual_adapter || (self.allow_overlay_adapters && n.overlay_adapter))
+            })
         {
             return Err(crate::ui_language::adapter_gone().into());
         }
@@ -117,6 +137,7 @@ impl NetworkSettings {
             .and_then(|bytes| serde_json::from_slice::<NetworkPreferences>(&bytes).ok())
             .filter(|settings| settings.stream.validate().is_ok() && settings.web.url().is_ok())
             .unwrap_or_default();
+        set_allow_overlay_adapters(initial.allow_overlay_adapters);
         let _ = initial.stream.install();
         Self {
             file,
@@ -156,6 +177,7 @@ impl NetworkSettings {
             .saved
             .lock()
             .map_err(|_| crate::ui_language::network_unavailable())?;
+        set_allow_overlay_adapters(next.allow_overlay_adapters);
         next.stream.install()?;
         *saved = next;
         Ok(())
@@ -221,10 +243,12 @@ pub async fn save_controller_network(
     let network = state.network.clone();
     let peers = state.stage_sup.peers.clone();
     let nat = state.cached_nat.clone();
+    let file_sessions = state.file_sessions.clone();
     let snapshot = tokio::task::spawn_blocking(move || {
         let _guard = permit;
         network.save(preferences)?;
         peers.invalidate();
+        file_sessions.close_all();
         if let Ok(mut cached) = nat.lock() {
             *cached = None;
         }
@@ -243,7 +267,10 @@ pub async fn test_controller_network(preferences: NetworkPreferences) -> Result<
         .await
         .map_err(|e| e.to_string())??;
     let mut report = Vec::new();
-    preferences.stream.check().await?;
+    preferences
+        .stream
+        .check_with_overlay(preferences.allow_overlay_adapters)
+        .await?;
     report.push(match preferences.stream {
         ControllerRoute::Socks5 { .. } => crate::ui_language::socks_forwarding(),
         ControllerRoute::Direct { .. } => crate::ui_language::adapter_bound(),
@@ -270,6 +297,7 @@ mod tests {
     fn controller_settings_default_does_not_contact_saved_devices() {
         let defaults = NetworkPreferences::default();
         assert!(!defaults.background_checks);
+        assert!(!defaults.allow_overlay_adapters);
         assert_eq!(defaults.stream, ControllerRoute::System);
         assert_eq!(defaults.web, WebRoute::System);
         assert_eq!(WebRoute::Direct.url().unwrap(), None);
@@ -308,15 +336,72 @@ mod tests {
                 server: "[::1]:7891".parse().unwrap(),
             },
             background_checks: false,
+            allow_overlay_adapters: true,
         };
         persist(&path, NetworkPreferences::default()).unwrap();
         persist(&path, prefs).unwrap();
         let read: NetworkPreferences = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(prefs, read);
+        assert!(read.allow_overlay_adapters);
         assert_eq!(
             read.web.url().unwrap().unwrap().as_str(),
             "http://[::1]:7891/"
         );
         fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn direct_route_accepts_overlay_adapter_only_when_opted_in() {
+        let list = [
+            Adapter {
+                name: "eth0".into(),
+                index: 1,
+                virtual_adapter: false,
+                overlay_adapter: false,
+            },
+            Adapter {
+                name: "tailscale0".into(),
+                index: 2,
+                virtual_adapter: true,
+                overlay_adapter: true,
+            },
+            Adapter {
+                name: "clash0".into(),
+                index: 3,
+                virtual_adapter: true,
+                overlay_adapter: false,
+            },
+        ];
+
+        // Physical adapter is always accepted.
+        let phys = NetworkPreferences {
+            stream: ControllerRoute::Direct { interface_index: 1 },
+            ..Default::default()
+        };
+        assert!(phys.validate_with_adapters(&list).is_ok());
+
+        // Overlay adapter is rejected by default (allow_overlay_adapters = false).
+        let overlay_off = NetworkPreferences {
+            stream: ControllerRoute::Direct { interface_index: 2 },
+            allow_overlay_adapters: false,
+            ..Default::default()
+        };
+        assert!(overlay_off.validate_with_adapters(&list).is_err());
+
+        // Overlay adapter is accepted when opted in (allow_overlay_adapters = true).
+        let overlay_on = NetworkPreferences {
+            stream: ControllerRoute::Direct { interface_index: 2 },
+            allow_overlay_adapters: true,
+            ..Default::default()
+        };
+        assert!(overlay_on.validate_with_adapters(&list).is_ok());
+
+        // Blocked virtual adapter (Clash/Docker/EasyTier) is always rejected even with opt-in.
+        let blocked = NetworkPreferences {
+            stream: ControllerRoute::Direct { interface_index: 3 },
+            allow_overlay_adapters: true,
+            ..Default::default()
+        };
+        assert!(blocked.validate_with_adapters(&list).is_err());
     }
 }

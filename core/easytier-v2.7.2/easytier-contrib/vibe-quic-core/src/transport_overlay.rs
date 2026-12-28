@@ -23,13 +23,12 @@ use std::collections::VecDeque;
 use std::io::IoSliceMut;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
 use bytes::Bytes;
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 use quinn::udp::RecvMeta;
 
 use crate::net_policy::{VspEpochRingPolicy, VspMigrationPolicy, VspMtuPolicy};
@@ -50,13 +49,13 @@ pub(crate) struct LegacyInboxState {
     pub recv_waker: Option<Waker>,
 }
 
-pub(crate) static LEGACY_OVERLAY_BUS: Lazy<DashMap<SocketAddr, Arc<LegacyInbox>>> =
-    Lazy::new(DashMap::new);
-pub(crate) static EXTERNAL_OVERLAY_SINK: Lazy<Mutex<Option<ExternalOverlaySink>>> =
-    Lazy::new(|| Mutex::new(None));
+pub(crate) static LEGACY_OVERLAY_BUS: LazyLock<DashMap<SocketAddr, Arc<LegacyInbox>>> =
+    LazyLock::new(DashMap::new);
+pub(crate) static EXTERNAL_OVERLAY_SINK: LazyLock<Mutex<Option<ExternalOverlaySink>>> =
+    LazyLock::new(|| Mutex::new(None));
 pub(crate) static NEXT_OVERLAY_PORT: AtomicU16 = AtomicU16::new(40_000);
 pub(crate) static EXTERNAL_SINK_ACTIVE: AtomicBool = AtomicBool::new(false);
-static FILTER_BOOT_MONO: Lazy<Instant> = Lazy::new(Instant::now);
+static FILTER_BOOT_MONO: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 #[inline]
 pub(crate) fn filter_mono_ns() -> u64 {

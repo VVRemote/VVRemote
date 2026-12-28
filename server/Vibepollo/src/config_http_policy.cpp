@@ -6,8 +6,76 @@
 #include <boost/asio/ip/address_v4.hpp>
 #include <boost/system/error_code.hpp>
 #include <stdexcept>
+#include <utility>
 
 namespace confighttp::policy {
+  namespace {
+    bool has_path_prefix_segment(std::string_view path, std::string_view prefix) {
+      if (path == prefix) {
+        return true;
+      }
+      return path.size() > prefix.size() && path.starts_with(prefix) && path[prefix.size()] == '/';
+    }
+
+    bool reserved_web_path(std::string_view path) {
+      // Match whole segments so /api-tokens remains a browser route.
+      static constexpr std::array<std::string_view, 4> prefixes {"/api", "/assets", "/covers", "/images"};
+      return std::ranges::any_of(prefixes, [path](std::string_view prefix) {
+        return has_path_prefix_segment(path, prefix);
+      });
+    }
+
+    bool has_control_character(std::string_view text) {
+      return std::ranges::any_of(text, [](unsigned char ch) {
+        return ch < 0x20 || ch == 0x7f;
+      });
+    }
+
+    WebUiRouteDecision redirect_web_ui(std::string_view path, std::string_view query) {
+      // Only emit a single root-relative path. Keep reserved endpoints out of
+      // redirects, and never copy control characters into the Location header.
+      if (!path.starts_with('/') || path.starts_with("//") || path.find('\\') != path.npos ||
+          reserved_web_path(path) || has_control_character(path) || has_control_character(query)) {
+        return {WebUiRouteAction::NotFound, {}};
+      }
+      std::string location {path};
+      if (!query.empty()) {
+        location.push_back('?');
+        location.append(query);
+      }
+      return {WebUiRouteAction::RedirectFound, std::move(location)};
+    }
+  }  // namespace
+
+  WebUiRouteDecision resolve_web_ui_route(std::string_view path, std::string_view query_string) {
+    // Missing files must not receive an HTML fallback. Inspect the URL directly
+    // so this decision remains independent of native filesystem encodings.
+    const auto filename = path.substr(path.rfind('/') + 1);
+    if (!path.starts_with('/') || reserved_web_path(path) ||
+        filename.find('.', 1) != filename.npos) {
+      return {WebUiRouteAction::NotFound, {}};
+    }
+
+    if (has_path_prefix_segment(path, "/v2")) {
+      return redirect_web_ui(path == "/v2" ? "/" : path.substr(3), query_string);
+    }
+
+    if (has_path_prefix_segment(path, "/classic")) {
+      if (reserved_web_path(path.substr(8))) {
+        return {WebUiRouteAction::NotFound, {}};
+      }
+      return {WebUiRouteAction::ServeFile, "classic/index.html"};
+    }
+
+    // Keep classic-only bookmarks working when the default interface changes.
+    for (const auto route : {"/applications", "/clients", "/troubleshooting", "/changelog"}) {
+      if (path == route || (path.ends_with('/') && path.substr(0, path.size() - 1) == route)) {
+        return redirect_web_ui("/classic" + std::string {path}, query_string);
+      }
+    }
+    return {WebUiRouteAction::ServeFile, "index.html"};
+  }
+
   bool is_token_route_eligible(std::string_view path) {
     return path.rfind("/api/", 0) == 0 && path.rfind("/api/auth/", 0) != 0;
   }

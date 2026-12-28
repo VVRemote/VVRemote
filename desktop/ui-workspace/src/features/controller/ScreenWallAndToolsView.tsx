@@ -2,20 +2,16 @@ import { renderUiText, tr, type UiText } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { CloudUpload, Download, FolderPlus, Power, Send, Upload } from 'lucide-react';
 import { Badge, Button, Card, Input, LiveNotice, ModalDialog, Textarea } from '@/components/ui/Primitives';
+import { ErrorBanner } from '@/components/ui/ErrorBanner';
 import { CONTROLLER_NATIVE_DROP_EVENT, takeNativeDrop } from '@/features/host/useDesktopFileDropRouter';
 import { hasTauriInternals, invokeDesktopCommand, type PickedFileEntry } from '@/lib/tauriBridge';
+import { fromCommandError, type DisplayError } from '@/lib/uiErrors';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { formatBytesLabel, RemoteFilePicker } from './RemoteFilePicker';
-interface TransferQueueItem {
-  id: string;
-  name: string | UiText;
-  detail: UiText;
-  done: boolean;
-  failed?: boolean;
-}
+import { BoundedTaskQueue, MAX_CONCURRENT_FILE_UPLOADS, type TransferQueueItem } from './transferQueue';
 
 export function DeviceTransferView() {
-  const device = useWorkbenchStore((s) => s.fleet.find((d) => d.device_id === s.deviceSubView.deviceId) ?? s.fleet.find((d) => !d.is_self_host) ?? null);
+  const device = useWorkbenchStore((s) => (s.deviceSubView.deviceId ? s.fleet.find((d) => d.device_id === s.deviceSubView.deviceId && !d.is_self_host) : s.fleet.find((d) => !d.is_self_host)));
   const streamPreset = useWorkbenchStore((s) => s.streamPreset);
   const wolMacs = useWorkbenchStore((s) => s.wolMacs);
   const { saveDeviceWolMac, sendWakeOnLan, sendRemoteUtf8Text, pickTransferFiles, queueRemoteFileTransfer, pushRemoteClipboard, pullRemoteClipboard } = useWorkbenchStore.getState();
@@ -23,12 +19,13 @@ export function DeviceTransferView() {
   const isLiveTauri = hasTauriInternals();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadQueueRef = useRef(new BoundedTaskQueue(MAX_CONCURRENT_FILE_UPLOADS));
   const [clipboardSnippet, setClipboardSnippet] = useState(isLiveTauri ? '' : 'https://vvremote.local/join?room=studio-mesh-prod');
-  const [syncNotice, setSyncNotice] = useState<{ message: UiText; isError: boolean }>(() => ({
+  const [syncNotice, setSyncNotice] = useState<{ message: UiText; isError: boolean; error?: DisplayError }>(() => ({
     message: { id: isLiveTauri ? 'transfer.clipboardHint' : 'transfer.exampleLastSync' },
     isError: false,
   }));
-  const setSyncDirectionNote = (message: UiText, isError = false) => setSyncNotice({ message, isError });
+  const setSyncDirectionNote = (message: UiText, isError = false, error?: DisplayError) => setSyncNotice({ message, isError, error });
   const [cursorTextModal, setCursorTextModal] = useState(false);
   const [cursorText, setCursorText] = useState('');
   const [wolMac, setWolMac] = useState(() => (device ? (wolMacs[device.device_id] ?? (isLiveTauri ? '' : 'AA:BB:CC:11:22:33')) : ''));
@@ -60,25 +57,29 @@ export function DeviceTransferView() {
   const enqueueTransfer = async (label: string, sizeLabel: string, sourcePath?: string) => {
     const txId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setQueue((prev) => [{ id: txId, name: label, detail: { id: 'transfer.sending', args: [sizeLabel] }, done: false }, ...prev]);
-    const res = await queueRemoteFileTransfer(device.endpoint, label, sizeLabel, sourcePath, device.ed25519_pubkey_hex).catch(() => null);
-    if (res?.ok && typeof res.throughput_mb_s === 'number') {
-      setThroughputBadge(`${res.throughput_mb_s.toFixed(1)} MB/s`);
-    }
+    const res = await uploadQueueRef.current.enqueue(() => queueRemoteFileTransfer(device.endpoint, label, sizeLabel, sourcePath, device.ed25519_pubkey_hex).catch(() => null));
+    if (res?.ok && typeof res.throughput_mb_s === 'number') setThroughputBadge(`${res.throughput_mb_s.toFixed(1)} MB/s`);
     setQueue((prev) =>
-      prev.map((item) =>
-        item.id === txId
-          ? {
-              ...item,
-              done: Boolean(res?.ok),
-              failed: !res?.ok,
-              detail: res?.ok
-                ? { id: 'transfer.sent', args: [res.size_label ?? sizeLabel, res.throughput_mb_s ? ` (${res.throughput_mb_s.toFixed(1)} MB/s)` : ''] }
-                : res?.message
-                  ? { raw: res.message }
-                  : { id: 'transfer.failed', args: [sizeLabel] },
-            }
-          : item,
-      ),
+      prev.map((item) => {
+        if (item.id !== txId) return item;
+        if (res?.ok) {
+          return {
+            ...item,
+            done: true,
+            failed: false,
+            error: undefined,
+            detail: { id: 'transfer.sent', args: [res.size_label ?? sizeLabel, res.throughput_mb_s ? ` (${res.throughput_mb_s.toFixed(1)} MB/s)` : ''] },
+          };
+        }
+        const display = res?.error ? fromCommandError(res, 'transfer.failed') : undefined;
+        return {
+          ...item,
+          done: false,
+          failed: true,
+          error: display,
+          detail: display ? { raw: display.message } : res?.message ? { raw: res.message } : { id: 'transfer.failed', args: [sizeLabel] },
+        };
+      }),
     );
   };
 
@@ -86,7 +87,8 @@ export function DeviceTransferView() {
 
   const handlePickAndSendFiles = async () => {
     if (isLiveTauri) {
-      for (const entry of await pickTransferFiles()) await enqueueTransfer(entry.file_name, entry.size_label, entry.path);
+      const picked = await pickTransferFiles();
+      await Promise.all(picked.map((entry) => enqueueTransfer(entry.file_name, entry.size_label, entry.path)));
       return;
     }
     fileInputRef.current?.click();
@@ -116,17 +118,20 @@ export function DeviceTransferView() {
       setSyncDirectionNote({ id: 'transfer.noText' });
       return;
     }
-    const res = await pushRemoteClipboard(device.endpoint, localText, device.ed25519_pubkey_hex).catch(() => ({ ok: false, text: '', message: '' }));
+    const res = await pushRemoteClipboard(device.endpoint, localText, device.ed25519_pubkey_hex).catch(() => ({ ok: false, text: '', message: '', error: undefined }));
     if (res.ok) {
       setClipboardSnippet(res.text);
       setSyncDirectionNote({ id: 'transfer.clipboardSent', args: [device.display_name] });
+    } else if (res.error) {
+      const display = fromCommandError(res, 'clipboard.invalid');
+      setSyncDirectionNote({ raw: display.message }, true, display);
     } else {
       setSyncDirectionNote(res.message ? { raw: res.message } : { id: 'transfer.pushFailure' }, true);
     }
   };
 
   const handlePullClipboard = async () => {
-    const res = await pullRemoteClipboard(device.endpoint, device.ed25519_pubkey_hex).catch(() => ({ ok: false, text: '', message: '' }));
+    const res = await pullRemoteClipboard(device.endpoint, device.ed25519_pubkey_hex).catch(() => ({ ok: false, text: '', message: '', error: undefined }));
     if (res.ok) {
       setClipboardSnippet(res.text);
       try {
@@ -137,6 +142,9 @@ export function DeviceTransferView() {
         return;
       }
       setSyncDirectionNote({ id: 'transfer.justReceived' });
+    } else if (res.error) {
+      const display = fromCommandError(res, 'clipboard.invalid');
+      setSyncDirectionNote({ raw: display.message }, true, display);
     } else {
       setSyncDirectionNote(res.message ? { raw: res.message } : { id: 'transfer.pullFailure' }, true);
     }
@@ -145,9 +153,14 @@ export function DeviceTransferView() {
   const submitCursorText = async () => {
     const payload = cursorText.trim();
     if (!payload) return;
-    const ok = await sendRemoteUtf8Text(device.endpoint, payload, device.ed25519_pubkey_hex).catch(() => false);
-    setClipboardSnippet(payload);
-    setSyncDirectionNote({ id: ok ? 'transfer.textSent' : 'transfer.offline' }, !ok);
+    const res = await sendRemoteUtf8Text(device.endpoint, payload, device.ed25519_pubkey_hex).catch(() => null);
+    if (res?.ok) {
+      setClipboardSnippet(payload);
+      setSyncDirectionNote({ id: 'transfer.textSent' });
+    } else {
+      const display = fromCommandError(res, 'ime.failed');
+      setSyncDirectionNote({ raw: display.message }, true, display);
+    }
     setCursorText('');
     setCursorTextModal(false);
   };
@@ -163,9 +176,13 @@ export function DeviceTransferView() {
         <Card className="p-4 flex flex-col gap-4">
           <h2 className="font-display text-sm font-semibold text-vd-fg">{tr('transfer.clipboard')}</h2>
           <div className="rounded-[6px] border border-vd-border bg-vd-lowest p-3 flex flex-col gap-2">
-            <LiveNotice isError={syncNotice.isError} className="text-vd-muted">
-              {renderUiText(syncNotice.message)}
-            </LiveNotice>
+            {syncNotice.isError && syncNotice.error ? (
+              <ErrorBanner compact error={syncNotice.error} />
+            ) : (
+              <LiveNotice isError={syncNotice.isError} tone="muted">
+                {renderUiText(syncNotice.message)}
+              </LiveNotice>
+            )}
             <pre className="font-mono text-xs text-vd-fg whitespace-pre-wrap break-all m-0">{clipboardSnippet || tr('transfer.empty')}</pre>
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -199,7 +216,9 @@ export function DeviceTransferView() {
                 setWolNotice(null);
               }}
               placeholder="AA:BB:CC:11:22:33"
-              className="font-mono text-xs tabular-nums"
+              textSize="xs"
+              widthClass="min-w-0 flex-1"
+              className="font-mono tabular-nums"
             />
             <Button
               variant="secondary"
@@ -316,7 +335,7 @@ export function DeviceTransferView() {
               <div role={item.failed ? 'alert' : 'status'} className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <span className="block truncate text-sm font-semibold text-vd-fg">{typeof item.name === 'string' ? item.name : renderUiText(item.name)}</span>
-                  <span className="font-mono text-xs text-vd-muted tabular-nums">{renderUiText(item.detail)}</span>
+                  {item.failed && item.error ? <ErrorBanner compact announce={false} error={item.error} className="mt-0.5" /> : <span className="font-mono text-xs text-vd-muted tabular-nums">{renderUiText(item.detail)}</span>}
                 </div>
                 {item.failed ? (
                   <span className="shrink-0 text-xs font-medium text-vd-error">{tr('transfer.failure')}</span>
@@ -325,8 +344,8 @@ export function DeviceTransferView() {
                 ) : null}
               </div>
               {!item.done && !item.failed && (
-                // biome-ignore lint/a11y/useAriaPropsForRole: indeterminate progressbar has no known value
-                // biome-ignore lint/a11y/useFocusableInteractive: status progressbar is not interactive
+                // biome-ignore lint/a11y/useFocusableInteractive: indeterminate transfer status bar is non-interactive
+                // biome-ignore lint/a11y/useAriaPropsForRole: indeterminate progressbar has no numeric aria-valuenow
                 <div role="progressbar" aria-label={tr('transfer.progressFor', typeof item.name === 'string' ? item.name : renderUiText(item.name))} className="h-1.5 w-full overflow-hidden rounded-full bg-vd-highest">
                   {/* The host only reports completion, not a byte count. */}
                   <div className="h-full w-full animate-pulse rounded-full bg-vd-primary" />

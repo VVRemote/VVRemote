@@ -1,5 +1,5 @@
 import { renderUiText, tr, type UiText } from '@/i18n';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { hasTauriInternals } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { dispatchHostFilesToController } from './dispatchHostFiles';
@@ -41,11 +41,35 @@ export interface DropOverlayBanner {
 export function useDesktopFileDropRouter() {
   const [dragging, setDragging] = useState(false);
   const [bannerState, setBannerState] = useState<{ msg: UiText; isError?: boolean } | null>(null);
+  const timerRef = useRef<number | null>(null);
+
+  const clearBannerTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const dismissBanner = useCallback(() => {
+    clearBannerTimer();
+    setBannerState(null);
+  }, [clearBannerTimer]);
 
   useEffect(() => {
     if (!hasTauriInternals()) return;
     let disposed = false;
     const unlisteners = [useWorkbenchStore.subscribe(discardUnrelatedDrop)];
+
+    const showBanner = (msg: UiText, isError?: boolean) => {
+      clearBannerTimer();
+      setBannerState({ msg, isError });
+      if (!isError) {
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          setBannerState(null);
+        }, 4200);
+      }
+    };
 
     void import('@tauri-apps/api/event').then(async ({ listen }) => {
       if (disposed) return;
@@ -72,8 +96,7 @@ export function useDesktopFileDropRouter() {
         if (st.hostStatus?.client_connected) {
           const res = await dispatchHostFilesToController(paths);
           if (disposed) return;
-          setBannerState({ msg: { raw: res.text }, isError: res.isError });
-          window.setTimeout(() => setBannerState(null), 4200);
+          showBanner({ raw: res.text }, res.isError);
           return;
         }
 
@@ -85,11 +108,7 @@ export function useDesktopFileDropRouter() {
           return;
         }
 
-        setBannerState({
-          msg: { id: 'drop.noConnection' },
-          isError: true,
-        });
-        window.setTimeout(() => setBannerState(null), 4200);
+        showBanner({ id: 'drop.noConnection' }, true);
       });
       if (disposed) return unDrop();
       unlisteners.push(unDrop);
@@ -98,9 +117,10 @@ export function useDesktopFileDropRouter() {
     return () => {
       disposed = true;
       pendingDrop = undefined;
+      clearBannerTimer();
       for (const fn of unlisteners) fn();
     };
-  }, []);
+  }, [clearBannerTimer]);
 
   const dragHint = useWorkbenchStore((s) =>
     !dragging
@@ -113,5 +133,5 @@ export function useDesktopFileDropRouter() {
   );
 
   const banner: DropOverlayBanner | null = bannerState ? { text: renderUiText(bannerState.msg), isError: bannerState.isError } : null;
-  return { dragging, dragHint, banner };
+  return { dragging, dragHint, banner, dismissBanner };
 }

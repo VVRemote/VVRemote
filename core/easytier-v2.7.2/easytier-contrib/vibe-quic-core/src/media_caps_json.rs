@@ -297,12 +297,14 @@ impl MediaCapabilityCatalog {
 
         let mut extensions = Vec::new();
         extensions.extend(requested);
-        if snap.desktop_options != 0 {
-            let preferred = if named_codec == 0 {
-                snap.preferred_desktop_codec
-            } else {
-                named_codec as u8
-            };
+        let preferred = if named_codec == 0 {
+            snap.preferred_desktop_codec
+        } else {
+            named_codec as u8
+        };
+        // Keep an explicit codec preference even when this decoder does not
+        // offer any desktop optimizations. This does not grant hardware support.
+        if snap.desktop_options != 0 || (1..=3).contains(&preferred) {
             extensions.push(crate::performance_options::offer(
                 snap.desktop_options,
                 preferred,

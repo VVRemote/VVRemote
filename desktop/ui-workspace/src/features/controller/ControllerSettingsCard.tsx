@@ -1,34 +1,16 @@
 import { tr } from '@/i18n';
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useId, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ControllerExperiments } from './ControllerExperiments';
 import { DeviceDefaultsDialog } from './DeviceDefaultsDialog';
+import { moveSelection } from './controllerSettingsUtils';
 import { Badge, Button, Card, Input, ModalDialog, SelectField, Switch } from '@/components/ui/Primitives';
+import { ErrorBanner } from '@/components/ui/ErrorBanner';
 import { useWorkbenchStore, type StreamPresetState } from '@/store/useWorkbenchStore';
 import type { TierFpsChoice, TierResolutionChoice } from '@/store/workbenchTypes';
 
 type Flag = { [K in keyof StreamPresetState]: StreamPresetState[K] extends boolean ? K : never }[keyof StreamPresetState];
 type RouteTierTab = 'lan' | 'p2p' | 'relay';
-
-function moveSelection(event: KeyboardEvent<HTMLDivElement>) {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
-  const radio = event.currentTarget.getAttribute('role') === 'radiogroup';
-  const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(radio ? 'button[role=radio]:enabled' : 'button[role=tab]:enabled'));
-  const index = choices.indexOf(event.target as HTMLButtonElement);
-  if (index < 0) return;
-  const { key } = event;
-  let next = index;
-  if (key === 'Home') next = 0;
-  else if (key === 'End') next = choices.length - 1;
-  else if (key === 'ArrowLeft' || (radio && key === 'ArrowUp')) next--;
-  else if (key === 'ArrowRight' || (radio && key === 'ArrowDown')) next++;
-  else return;
-  event.preventDefault();
-  const item = choices[(next + choices.length) % choices.length];
-  if (item === choices[index]) return;
-  item.focus();
-  item.click();
-}
 
 export function ControllerSettingsCard() {
   const { fleet, localOs, streamPreset, devicePresets, deviceOverrides, deviceCapabilities, settingsTarget, settingsError, editControllerSettings, updateStreamPreset, resetStreamPresetDefaults } = useWorkbenchStore(
@@ -150,11 +132,7 @@ export function ControllerSettingsCard() {
           )}
         </div>
       </div>
-      {settingsError && (
-        <p role="alert" className="text-xs text-vd-error">
-          {tr('stream.saveFailure', settingsError)}
-        </p>
-      )}
+      <ErrorBanner error={settingsError} />
 
       <div role="tablist" aria-label={tr('stream.routeSettings')} onKeyDown={moveSelection} className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-vd-border bg-vd-surface p-1 self-start">
         {tierTabs.map((t) => {
@@ -234,8 +212,7 @@ export function ControllerSettingsCard() {
             min={1.5}
             max={250}
             step={0.5}
-            aria-label={tr('stream.bitrate')}
-            className={followsLanBitrate ? 'bg-vd-high text-vd-muted' : ''}
+            surfaceClass={followsLanBitrate ? 'bg-vd-high text-vd-muted' : undefined}
             value={bitrateDraft ?? displayBitrateKbps / 1000}
             onChange={(e) => setBitrateDraft(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -315,6 +292,36 @@ export function ControllerSettingsCard() {
               </button>
             );
           })}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-vd-border/60 pt-3">
+        <div>
+          <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('stream.viewportMode')}</span>
+          <span className="text-xs text-vd-muted">{tr('stream.viewportModeHint')}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <SelectField
+            ariaLabel={tr('stream.viewportMode')}
+            value={current.viewportMode}
+            onChange={(mode) => updateStreamPreset({ viewportMode: mode as StreamPresetState['viewportMode'] })}
+            options={[
+              { value: 'auto', label: tr('stream.viewportAuto') },
+              { value: 'fit', label: tr('stream.viewportFit') },
+              { value: 'actual', label: tr('stream.viewportActual') },
+              { value: 'stretch', label: tr('stream.viewportStretch') },
+              { value: 'custom', label: tr('stream.viewportCustom') },
+            ]}
+          />
+          {current.viewportMode === 'custom' && (
+            <SelectField
+              ariaLabel={tr('stream.viewportZoom')}
+              value={String(current.viewportZoomPercent)}
+              onChange={(value) => updateStreamPreset({ viewportZoomPercent: Number(value) })}
+              options={Array.from(new Set([50, 75, 100, 125, 150, 175, 200, current.viewportZoomPercent]))
+                .sort((a, b) => a - b)
+                .map((value) => ({ value: String(value), label: value + '%' }))}
+            />
+          )}
         </div>
       </div>
       <div className="grid gap-x-6 md:grid-cols-2">

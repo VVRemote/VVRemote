@@ -26,9 +26,7 @@ namespace vibe::stage {
     StagePreferences prefs_;
     StageClipboard clipboard_;
     StageFileBridge files_;
-  #if defined(_WIN32)
     StageFilePicker picker_;
-  #endif
     StageRemoteFiles remote_files_;
     StageDebugLog debug_log_;
     bool probe_started_ = false, started_ = false, debug_ = false, debug_pending_ = false, clipboard_pending_ = false;
@@ -79,10 +77,6 @@ namespace vibe::stage {
 
     bool has_quality_hint() const {
       return quality_ != 0 || debug_log_.active();
-    }
-
-    bool stretch() const {
-      return prefs_.stretch;
     }
 
     bool privacy_screen() const {
@@ -145,6 +139,7 @@ namespace vibe::stage {
 
     void save_curtain(bool enabled);
     void save_privacy_screen(bool enabled);
+    void startup_privacy_released(uint64_t client);
     void save_audio_output_mode(uint32_t mode);
     void suspend_for_reconnect();
     void rebind_client(uint64_t next_client);
@@ -165,7 +160,7 @@ namespace vibe::stage {
       local_muted_ = !local_muted_;
     }
 
-    void toggle_fit();
+    void save_viewport(const ViewportState &view);
 
     double presented_fps() const {
       return presented_fps_;

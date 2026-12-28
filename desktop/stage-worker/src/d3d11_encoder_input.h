@@ -17,7 +17,7 @@ namespace vibe::host_daemon {
     D3D11EncoderInput(const D3D11EncoderInput &) = delete;
     D3D11EncoderInput &operator=(const D3D11EncoderInput &) = delete;
 
-    bool open(AVCodecContext &ctx, ID3D11Texture2D *src, bool fuse = false, bool spatial = false);
+    bool open(AVCodecContext &ctx, ID3D11Texture2D *src, bool fuse = false, bool spatial = false, bool qsv = false);
     bool matches(ID3D11Texture2D *src) const noexcept;
     AVFrame *convert(AVCodecContext &ctx, ID3D11Texture2D *src, bool stretch, float white, uint32_t logical_width, uint32_t logical_height);
 
@@ -26,6 +26,13 @@ namespace vibe::host_daemon {
     }
 
   private:
+    struct Slot {
+      AVFrame *texture = nullptr;
+      AVFrame *mapped = nullptr;
+    };
+
+    AVFrame *prepare_slot(AVCodecContext &ctx, Slot &slot) noexcept;
+
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
@@ -37,7 +44,8 @@ namespace vibe::host_daemon {
     ScRgbToSdr fallback_sdr_;
     FusedColor fused_;
     video::VideoProcessor converter_;
-    std::array<AVFrame *, 4> slots_ {};
+    AVBufferRef *d3d11_frames_ = nullptr;
+    std::array<Slot, 4> slots_ {};
   };
 
 }  // namespace vibe::host_daemon

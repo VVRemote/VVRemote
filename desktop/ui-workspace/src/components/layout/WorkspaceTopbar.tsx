@@ -1,7 +1,7 @@
 import { tr } from '@/i18n';
 import { useEffect } from 'react';
 import { ThemeMenu } from './ThemeMenu';
-import { ArrowLeft, Monitor, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Loader2, Monitor, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/Primitives';
 import { useWorkbenchStore, type WorkbenchSection } from '@/store/useWorkbenchStore';
 
@@ -22,6 +22,7 @@ export function WorkspaceTopbar() {
   const activeSection = useWorkbenchStore((s) => s.activeSection);
   const deviceSubView = useWorkbenchStore((s) => s.deviceSubView);
   const activeDevice = useWorkbenchStore((s) => (s.deviceSubView.mode === 'none' ? null : s.fleet.find((d) => d.device_id === s.deviceSubView.deviceId)));
+  const launchingSession = useWorkbenchStore((s) => s.launchingSession);
   const { closeDeviceSubView, connectToRemoteDevice, bootstrap } = useWorkbenchStore.getState();
   const page = deviceSubView.mode === 'none' ? sectionTitle(activeSection) : { apps: tr('nav.applications'), transfer: tr('nav.files'), settings: tr('nav.streamSettings') }[deviceSubView.mode];
   const heading = activeDevice ? tr('nav.devicePage', page, activeDevice.display_name) : page;
@@ -55,9 +56,18 @@ export function WorkspaceTopbar() {
         <ThemeMenu />
 
         {activeDevice && deviceSubView.mode !== 'none' ? (
-          <Button variant="primary" size="sm" disabled={!activeDevice.connectable} onClick={() => void connectToRemoteDevice(activeDevice, 1)}>
-            <Monitor className="h-3.5 w-3.5" />
-            {tr('nav.openDesktop')}
+          <Button variant="primary" size="sm" disabled={!activeDevice.connectable || Boolean(launchingSession)} onClick={() => void connectToRemoteDevice(activeDevice, 1)}>
+            {launchingSession?.deviceId === activeDevice.device_id ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {tr('connection.connecting')}
+              </>
+            ) : (
+              <>
+                <Monitor className="h-3.5 w-3.5" />
+                {tr('nav.openDesktop')}
+              </>
+            )}
           </Button>
         ) : (
           <Button variant="outline" size="icon" onClick={() => void bootstrap()} aria-label={tr('nav.refreshStatus')} title={tr('nav.refresh')}>

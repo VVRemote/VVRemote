@@ -50,8 +50,8 @@ use crate::transport_overlay::AtomicPeerEpochFilter;
 use crate::transport_ula::{is_tunnel_control_sentinel_epoch, normalize_tunnel_epoch};
 use crate::{
     VIBE_ERR_EINVAL, VibeCReconfigureEvent, VibeCServerGamepadEvent, VibeCUplinkMicInfo,
-    vibe_client_close, vibe_client_connect_and_launch, vibe_client_reconfigure_session_ex,
-    vibe_client_send_quick_input, vibe_client_send_uplink_mic,
+    vibe_client_close, vibe_client_connect_and_launch_with_catalog,
+    vibe_client_reconfigure_session_ex, vibe_client_send_quick_input, vibe_client_send_uplink_mic,
     vibe_client_send_uplink_mic_with_flags, vibe_free_string, vibe_identity_destroy,
     vibe_identity_generate, vibe_server_active_client_permissions, vibe_server_authorize_ed25519,
     vibe_server_pop_gamepad_event, vibe_server_pop_reconfigure_event, vibe_server_pop_uplink_mic,
@@ -461,7 +461,7 @@ async fn test_p1_4_cpace_short_pin_vs_128bit_token_burn_and_phase2_c_abi_exports
     let srv_c = CString::new(srv_hex).unwrap();
     let mut init_kbps = 0u32;
     let cli_h = unsafe {
-        vibe_client_connect_and_launch(
+        vibe_client_connect_and_launch_with_catalog(
             addr_c.as_ptr(),
             cli_ih,
             srv_c.as_ptr(),
@@ -470,6 +470,7 @@ async fn test_p1_4_cpace_short_pin_vs_128bit_token_burn_and_phase2_c_abi_exports
             1080,
             6_000,
             25_000,
+            cr#"{"requestMicUplink":true,"supportsDuplexMicVm":true,"videoProfiles":[{"codec":1}]}"#.as_ptr(),
             &mut init_kbps,
         )
     };

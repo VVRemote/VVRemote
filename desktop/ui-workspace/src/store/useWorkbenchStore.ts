@@ -1,9 +1,10 @@
 import { tr, openLanguageSettings } from '@/i18n';
 import { create } from 'zustand';
 import type { NetworkSnapshot } from '@/lib/networkPreferences';
+import { toDisplayError } from '@/lib/uiErrors';
 import { createProfileActions, pendingPreferences, restoreProfiles } from './controllerPreferences';
-import { retainSnapshot, sharedRefresh } from './refresh';
-import { type FleetDeviceCard, type RemoteAppTile, type NatDiagnosticsReport, hasTauriInternals, type HostRuntimePollPayload, invokeDesktopCommand, validateEasyTierUrisLocal, type WorkbenchBootstrapPayload } from '@/lib/tauriBridge';
+import { retainSnapshot, sanitizeBootstrapError, sanitizeBootstrapWarnings, sharedRefresh } from './refresh';
+import { type FleetDeviceCard, type RemoteAppTile, type NatDiagnosticsReport, hasTauriInternals, type HostRuntimePollPayload, invokeDesktopCommand, type WorkbenchBootstrapPayload } from '@/lib/tauriBridge';
 import { createControllerActionsSlice, stageResult } from '@/store/controllerStoreSlice';
 import { createHostActionsSlice } from '@/store/hostStoreSlice';
 import {
@@ -16,13 +17,14 @@ import {
   DEFAULT_STREAM_PRESET,
   type DeviceSubViewState,
   type FleetViewMode,
+  type SettingsTab,
   type StreamPresetState,
   type UiScalePreset,
   type WorkbenchSection,
   type WorkbenchStore,
 } from '@/store/workbenchTypes';
 
-export type { DeviceSubViewState, FleetViewMode, StreamPresetState, UiScalePreset, WorkbenchSection };
+export type { DeviceSubViewState, FleetViewMode, SettingsTab, StreamPresetState, UiScalePreset, WorkbenchSection };
 
 let networkGeneration = 0;
 let discovery: Promise<void> | undefined;
@@ -62,19 +64,24 @@ function pruneCommittedDirtyPatch(dirty: Record<string, unknown>, saved: Record<
 export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   ready: false,
   controllerReady: false,
+  bootstrapping: false,
+  bootstrapError: null,
+  bootstrapWarnings: [],
   prewarmEnabled: false,
   controllerNetwork: null,
   activeSection: openLanguageSettings() ? 'settings' : 'controller',
+  settingsTab: 'general',
   fleetViewMode: 'cards',
   deviceSubView: { mode: 'none', deviceId: null },
   sidebarCollapsed: false,
   theme: 'system',
   uiScale: 'auto',
-  ipcEndpoint: '',
   hostStatus: null,
   hostDiagnostics: null,
   hostConfig: {},
   dirtyConfigPatch: {},
+  hostMutationPending: {},
+  hostMutationError: null,
   pairedClients: [],
   hostApps: [],
   telemetry: {},
@@ -86,13 +93,14 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   lastProbeLabel: tr('errors.notChecked'),
   natDiagnostics: null,
   stageStatus: null,
+  launchingSession: null,
+  lastFailedLaunch: null,
   autostartStatus: null,
   hostAudioDriver: null,
   pairingTicket: null,
   pairingDeviceName: '',
   issuingInvitation: false,
   invitationResult: null,
-  uriReport: { valid_uris: [], stripped_loopback_or_synthetic: [], rejected_entries: [] },
   streamPreset: { ...DEFAULT_STREAM_PRESET },
   devicePresets: {},
   deviceOverrides: {},
@@ -103,7 +111,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   shortcutPreview: null,
   customAppsByHost: {},
 
-  setActiveSection: (activeSection) => set({ activeSection, settingsTarget: null, deviceSubView: { mode: 'none', deviceId: null } }),
+  setActiveSection: (activeSection) => set({ activeSection, settingsTab: 'general', settingsTarget: null, deviceSubView: { mode: 'none', deviceId: null } }),
+  setSettingsTab: (settingsTab) => set({ settingsTab }),
   setFleetViewMode: (fleetViewMode) => set({ fleetViewMode }),
   openDeviceSubView: (deviceId, mode) => set({ activeSection: 'controller', settingsTarget: null, deviceSubView: { mode, deviceId } }),
   closeDeviceSubView: () => set({ settingsTarget: null, deviceSubView: { mode: 'none', deviceId: null } }),
@@ -118,7 +127,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       void invokeDesktopCommand('set_desktop_theme', { theme: choice }).catch((error) => {
         if (get().theme !== choice) return;
         applyThemeToDom(previous);
-        set({ theme: previous, settingsError: String(error) });
+        set({ theme: previous, settingsError: toDisplayError(error, 'settings.saveFailed') });
       });
   },
 
@@ -244,10 +253,14 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
     return task;
   },
 
+  dismissBootstrapWarnings: () => set({ bootstrapWarnings: [] }),
+  clearBootstrapError: () => set({ bootstrapError: null }),
+
   bootstrap: sharedRefresh(async (superseded) => {
     const generation = ++bootstrapGeneration;
     const wasReady = get().ready;
     ++networkGeneration;
+    set({ bootstrapping: true });
     let paintedCache = false;
     if (!wasReady && hasTauriInternals()) {
       void invokeDesktopCommand<Pick<WorkbenchBootstrapPayload, 'fleet' | 'p2p_prewarm'>>('cached_controller_fleet')
@@ -261,49 +274,58 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
           /* The complete bootstrap can still populate the workbench. */
         });
     }
-    const preferences = pendingPreferences();
-    await preferences;
-    const data = await invokeDesktopCommand<WorkbenchBootstrapPayload>('get_workbench_bootstrap');
-    if (superseded()) return;
-    if (preferences !== pendingPreferences()) {
-      // Keep optimistic edits made while the snapshot was being read.
-      void get().bootstrap('changed');
-      return;
+    try {
+      const preferences = pendingPreferences();
+      await preferences;
+      const data = await invokeDesktopCommand<WorkbenchBootstrapPayload>('get_workbench_bootstrap');
+      if (superseded()) return;
+      if (preferences !== pendingPreferences()) {
+        // Keep optimistic edits made while the snapshot was being read.
+        void get().bootstrap('changed');
+        return;
+      }
+      const savedDir = String(data.default_download_dir ?? '').trim() || String(data.host_config.vsp_file_transfer_dir ?? data.host_config.download_dir ?? '').trim() || String(data.host_diagnostics?.download_dir ?? '').trim();
+      const warnings = sanitizeBootstrapWarnings(data.bootstrap_warnings);
+      set((s) => {
+        const nextDirty = wasReady ? pruneCommittedDirtyPatch(s.dirtyConfigPatch, data.host_config) : {};
+        const baseFleet = paintedCache ? s.fleet : data.fleet.filter((c) => !c.is_self_host);
+        return {
+          ready: true,
+          controllerReady: true,
+          bootstrapError: null,
+          bootstrapWarnings: warnings,
+          hostStatus: data.host_status,
+          ...invitationResult(s, data.host_status),
+          hostDiagnostics: data.host_diagnostics ?? null,
+          hostConfig: data.host_config,
+          dirtyConfigPatch: nextDirty,
+          pairedClients: data.paired_clients,
+          hostApps: data.host_apps,
+          telemetry: data.telemetry,
+          fleet: baseFleet,
+          runningAppIds: paintedCache ? s.runningAppIds : (data.running_app_ids ?? {}),
+          wolMacs: data.wol_macs ?? s.wolMacs,
+          nodeProbeMetrics: { ...buildInitialProbeMap(data.fleet), ...s.nodeProbeMetrics },
+          natDiagnostics: paintedCache && s.natDiagnostics ? s.natDiagnostics : data.nat_diagnostics,
+          autostartStatus: data.autostart_status === undefined ? s.autostartStatus : data.autostart_status,
+          hostAudioDriver: data.host_audio_driver ?? s.hostAudioDriver,
+          ...restoreProfiles(data, s, savedDir || s.streamPreset.downloadDir),
+          ...stageResult(data.stage_status, baseFleet),
+        };
+      });
+      if (mayPoll(get()))
+        void get()
+          .refreshControllerAdapterSnapshot()
+          .catch(() => null);
+      if (!paintedCache) void get().refreshControllerNetwork(Boolean(data.p2p_prewarm));
+    } catch (error) {
+      if (superseded() || generation !== bootstrapGeneration) return;
+      set({ bootstrapError: sanitizeBootstrapError(error, tr('bootstrap.unknownError')) });
+    } finally {
+      if (!superseded() && generation === bootstrapGeneration) {
+        set({ bootstrapping: false });
+      }
     }
-    const savedDir = String(data.host_config.vsp_file_transfer_dir ?? data.host_config.download_dir ?? '').trim() || String(data.default_download_dir ?? '').trim() || String(data.host_diagnostics?.download_dir ?? '').trim();
-    set((s) => {
-      const nextDirty = wasReady ? pruneCommittedDirtyPatch(s.dirtyConfigPatch, data.host_config) : {};
-      const peersSource = 'easytier_peers' in nextDirty ? nextDirty.easytier_peers : data.host_config.easytier_peers;
-      const baseFleet = paintedCache ? s.fleet : data.fleet.filter((c) => !c.is_self_host);
-      return {
-        ready: true,
-        controllerReady: true,
-        ipcEndpoint: data.ipc_endpoint,
-        hostStatus: data.host_status,
-        ...invitationResult(s, data.host_status),
-        hostDiagnostics: data.host_diagnostics ?? null,
-        hostConfig: data.host_config,
-        dirtyConfigPatch: nextDirty,
-        pairedClients: data.paired_clients,
-        hostApps: data.host_apps,
-        telemetry: data.telemetry,
-        fleet: baseFleet,
-        runningAppIds: paintedCache ? s.runningAppIds : (data.running_app_ids ?? {}),
-        wolMacs: data.wol_macs ?? s.wolMacs,
-        nodeProbeMetrics: { ...buildInitialProbeMap(data.fleet), ...s.nodeProbeMetrics },
-        natDiagnostics: paintedCache && s.natDiagnostics ? s.natDiagnostics : data.nat_diagnostics,
-        autostartStatus: data.autostart_status ?? s.autostartStatus,
-        hostAudioDriver: data.host_audio_driver ?? s.hostAudioDriver,
-        uriReport: validateEasyTierUrisLocal(String(peersSource ?? '')),
-        ...restoreProfiles(data, s, savedDir || s.streamPreset.downloadDir),
-        ...stageResult(data.stage_status, baseFleet),
-      };
-    });
-    if (mayPoll(get()))
-      void get()
-        .refreshControllerAdapterSnapshot()
-        .catch(() => null);
-    if (!paintedCache) void get().refreshControllerNetwork(Boolean(data.p2p_prewarm));
   }),
 
   pollHostRuntimeState: sharedRefresh(async (superseded) => {
@@ -315,7 +337,6 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
     try {
       const snap = await invokeDesktopCommand<HostRuntimePollPayload>('get_host_runtime_poll', {
         includeDiagnostics,
-        include_diagnostics: includeDiagnostics,
       });
       if (superseded() || generation !== bootstrapGeneration || get().hostConfig !== before.hostConfig) return;
       set((s) => {

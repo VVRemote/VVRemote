@@ -1,20 +1,26 @@
 //! Zero-Dependency Clean-Room Gateway Port Mapper (`60 B` RFC 6887 PCP v2 -> `12 B` RFC 6886 NAT-PMP
 //! -> Minimal SSDP/SOAP UPnP-IGD `WANIPConnection:2|1` / `WANPPPConnection:1` Waterfall) with Strict
-//! RFC 6598 CGNAT (`100.64.0.0/10`) & Bogon Rejection (`< 565` lines, 100% Clean-Room IETF RFCs).
+//! RFC 6598 CGNAT (`100.64.0.0/10`) & Bogon Rejection.
 //!
 //! Single implementation backing `vibe_server_start_gateway_port_mapper` and
 //! `vibe_server_query_mapped_wan_endpoint` so `Vibepollo` requires zero C++ port-mapping code.
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ring::rand::{SecureRandom, SystemRandom};
 
-use crate::net_policy::VspTraversalPolicy;
+use crate::net_policy::{VspSyntheticFirewallPolicy, VspTraversalPolicy};
 use crate::phys_net::suppress_windows_udp_connreset;
+use std::net::ToSocketAddrs;
+
+/// Bounded refresh TTL for resolved manual WAN DDNS hostnames (`120 s`).
+pub const MANUAL_WAN_DDNS_REFRESH_TTL: Duration = Duration::from_secs(120);
+/// Retry interval when a manual WAN DDNS lookup fails or returns only non-routable IPs (`30 s`).
+pub const MANUAL_WAN_DDNS_RETRY_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Ordered UPnP-IGD WAN service URNs covering IGDv2 (`WANIPConnection:2`), IGDv1 (`WANIPConnection:1`),
 /// and residential PPPoE fiber/DSL home gateways (`WANPPPConnection:1`).
@@ -63,6 +69,30 @@ pub const fn is_globally_routable_wan_ipv4(ip: Ipv4Addr) -> bool {
         return false; // TEST-NET-3 203.0.113.0/24
     }
     true
+}
+
+/// Strictly validates that `ip` is a globally routable public WAN IPv6 address (`2000::/3`),
+/// rejecting loopback, unspecified, link-local, ULA (`fc00::/7`), synthetic overlay ULA
+/// (`fd56:5350:0100::/48`), multicast, and RFC 3849 documentation space (`2001:db8::/32`).
+#[inline]
+pub fn is_globally_routable_wan_ipv6(ip: Ipv6Addr) -> bool {
+    if VspSyntheticFirewallPolicy::is_forbidden_physical_stun_ip(IpAddr::V6(ip)) {
+        return false;
+    }
+    let segs = ip.segments();
+    (segs[0] & 0xE000) == 0x2000 && !(segs[0] == 0x2001 && segs[1] == 0x0DB8)
+}
+
+/// Strictly validates that `ip` (IPv4 or IPv6) is a globally routable public WAN address.
+#[inline]
+pub fn is_globally_routable_wan_ip(ip: IpAddr) -> bool {
+    if VspSyntheticFirewallPolicy::is_forbidden_physical_stun_ip(ip) {
+        return false;
+    }
+    match ip {
+        IpAddr::V4(v4) => is_globally_routable_wan_ipv4(v4),
+        IpAddr::V6(v6) => is_globally_routable_wan_ipv6(v6),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -467,13 +497,200 @@ pub fn execute_gateway_portmap_waterfall(
     try_minimal_upnp_igd(local_v4, udp_port, eff_lease)
 }
 
+#[derive(Debug, Clone, Default)]
+struct ManualWanOverrideState {
+    host: String,
+    external_port: u16,
+    is_literal_ip: bool,
+    cached_ip: Option<IpAddr>,
+    resolved_at: Option<Instant>,
+    generation: u64,
+}
+
+impl ManualWanOverrideState {
+    fn set(&mut self, raw_host: &str, external_port: u16) -> Result<bool, String> {
+        if external_port != 0 && external_port < 1024 {
+            return Err(format!(
+                "external_port must be 0 or in 1024..=65535, got {}",
+                external_port
+            ));
+        }
+        let cleaned = normalize_manual_wan_host(raw_host)?;
+        let changed = self.host != cleaned || self.external_port != external_port;
+        if cleaned.is_empty() {
+            self.host.clear();
+            self.external_port = 0;
+            self.is_literal_ip = false;
+            self.cached_ip = None;
+            self.resolved_at = None;
+            if changed {
+                self.generation = self.generation.wrapping_add(1);
+            }
+            return Ok(false);
+        }
+        let host_changed = self.host != cleaned;
+        self.host = cleaned;
+        self.external_port = external_port;
+        if let Ok(ip) = self.host.parse::<IpAddr>() {
+            self.is_literal_ip = true;
+            self.cached_ip = is_globally_routable_wan_ip(ip).then_some(ip);
+            self.resolved_at = Some(Instant::now());
+            if changed {
+                self.generation = self.generation.wrapping_add(1);
+            }
+            return Ok(false);
+        }
+        self.is_literal_ip = false;
+        if host_changed {
+            self.cached_ip = None;
+            self.resolved_at = None;
+        }
+        if changed {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        Ok(true)
+    }
+
+    fn effective_port(&self, fallback_port: u16) -> Option<u16> {
+        let port = if self.external_port != 0 {
+            self.external_port
+        } else {
+            fallback_port
+        };
+        (port >= 1024).then_some(port)
+    }
+
+    fn needs_ddns_refresh(&self, now: Instant) -> bool {
+        if self.host.is_empty() || self.is_literal_ip {
+            return false;
+        }
+        match self.resolved_at {
+            None => true,
+            Some(ts) => {
+                let ttl = if self.cached_ip.is_some() {
+                    MANUAL_WAN_DDNS_REFRESH_TTL
+                } else {
+                    MANUAL_WAN_DDNS_RETRY_INTERVAL
+                };
+                now.saturating_duration_since(ts) >= ttl
+            }
+        }
+    }
+
+    fn cached_endpoint(&self, fallback_port: u16) -> Option<SocketAddr> {
+        if self.host.is_empty() || self.needs_ddns_refresh(Instant::now()) {
+            return None;
+        }
+        let ip = self
+            .cached_ip
+            .filter(|ip| is_globally_routable_wan_ip(*ip))?;
+        let port = self.effective_port(fallback_port)?;
+        Some(SocketAddr::new(ip, port))
+    }
+}
+
+fn normalize_manual_wan_host(raw_host: &str) -> Result<String, String> {
+    let trimmed = raw_host.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed)
+        .trim();
+    if unbracketed.is_empty()
+        || unbracketed.len() > 253
+        || unbracketed
+            .chars()
+            .any(|c| c.is_whitespace() || c == '/' || c == '?')
+    {
+        return Err(format!("invalid manual WAN host '{}'", trimmed));
+    }
+    if unbracketed.parse::<IpAddr>().is_ok() {
+        return Ok(unbracketed.to_string());
+    }
+    if !unbracketed.contains('.')
+        || unbracketed.split('.').any(|part| {
+            part.is_empty()
+                || part.len() > 63
+                || part.starts_with('-')
+                || part.ends_with('-')
+                || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        || unbracketed.contains(':')
+        || unbracketed.starts_with('.')
+        || unbracketed.contains("..")
+        || VspSyntheticFirewallPolicy::is_non_canonical_whatwg_ipv4_alias(unbracketed)
+    {
+        return Err(format!("invalid manual WAN hostname '{}'", trimmed));
+    }
+    Ok(unbracketed.to_string())
+}
+
+fn select_globally_routable_ip(addrs: &[SocketAddr]) -> Option<IpAddr> {
+    addrs
+        .iter()
+        .map(|sa| sa.ip())
+        .find(|ip| matches!(ip, IpAddr::V4(_)) && is_globally_routable_wan_ip(*ip))
+        .or_else(|| {
+            addrs
+                .iter()
+                .map(|sa| sa.ip())
+                .find(|ip| is_globally_routable_wan_ip(*ip))
+        })
+}
+
+fn resolve_manual_wan_state_with<F>(
+    slot: &Mutex<ManualWanOverrideState>,
+    fallback_port: u16,
+    now: Instant,
+    resolver: F,
+) -> Option<SocketAddr>
+where
+    F: FnOnce(&str, u16) -> Result<Vec<SocketAddr>, String>,
+{
+    let (host, lookup_port, expected_gen, should_resolve, cached) = {
+        let g = slot.lock().unwrap_or_else(|p| p.into_inner());
+        if g.host.is_empty() {
+            return None;
+        }
+        let cached = g.cached_endpoint(fallback_port);
+        let should_resolve = g.needs_ddns_refresh(now);
+        let lookup_port = g
+            .effective_port(fallback_port)
+            .unwrap_or(VspTraversalPolicy::DEFAULT_VSP_UDP_PORT);
+        (
+            g.host.clone(),
+            lookup_port,
+            g.generation,
+            should_resolve,
+            cached,
+        )
+    };
+    if !should_resolve {
+        return cached;
+    }
+    let resolved_ip = resolver(&host, lookup_port)
+        .ok()
+        .and_then(|addrs| select_globally_routable_ip(&addrs));
+    let mut g = slot.lock().unwrap_or_else(|p| p.into_inner());
+    if g.generation == expected_gen && g.host == host {
+        g.cached_ip = resolved_ip;
+        g.resolved_at = Some(now);
+    }
+    g.cached_endpoint(fallback_port)
+}
+
 struct GlobalGatewayMapperState {
     worker_started: AtomicBool,
+    auto_enabled: AtomicBool,
     target_port: AtomicU16,
     target_lease: AtomicU32,
     wakeup_gen: Mutex<u64>,
     wakeup_cv: Condvar,
     latest_mapping: Mutex<Option<GatewayWanMapping>>,
+    manual_wan: Mutex<ManualWanOverrideState>,
 }
 
 static GLOBAL_MAPPER: OnceLock<GlobalGatewayMapperState> = OnceLock::new();
@@ -481,12 +698,112 @@ static GLOBAL_MAPPER: OnceLock<GlobalGatewayMapperState> = OnceLock::new();
 fn global_mapper() -> &'static GlobalGatewayMapperState {
     GLOBAL_MAPPER.get_or_init(|| GlobalGatewayMapperState {
         worker_started: AtomicBool::new(false),
+        auto_enabled: AtomicBool::new(false),
         target_port: AtomicU16::new(VspTraversalPolicy::DEFAULT_VSP_UDP_PORT),
         target_lease: AtomicU32::new(VspTraversalPolicy::DEFAULT_GATEWAY_LEASE_SECS),
         wakeup_gen: Mutex::new(0),
         wakeup_cv: Condvar::new(),
         latest_mapping: Mutex::new(None),
+        manual_wan: Mutex::new(ManualWanOverrideState::default()),
     })
+}
+
+fn ensure_portmap_worker_started(st: &'static GlobalGatewayMapperState) {
+    if !st.worker_started.swap(true, Ordering::AcqRel) {
+        let _ = std::thread::Builder::new()
+            .name("vsp-portmap".to_string())
+            .spawn(move || {
+                loop {
+                    let observed_gen = st.wakeup_gen.lock().unwrap_or_else(|p| p.into_inner());
+                    let gen_snapshot = *observed_gen;
+                    drop(observed_gen);
+
+                    let port = st.target_port.load(Ordering::Acquire);
+                    let lease = st.target_lease.load(Ordering::Acquire);
+                    let auto_on = st.auto_enabled.load(Ordering::Acquire);
+
+                    let mut next_sleep_secs: Option<u64> = None;
+
+                    let has_ddns_host = {
+                        let mg = st.manual_wan.lock().unwrap_or_else(|p| p.into_inner());
+                        !mg.host.is_empty() && !mg.is_literal_ip
+                    };
+                    if has_ddns_host {
+                        let resolved = resolve_manual_wan_state_with(
+                            &st.manual_wan,
+                            port,
+                            Instant::now(),
+                            |host, port| {
+                                (host, port)
+                                    .to_socket_addrs()
+                                    .map(|it| it.collect())
+                                    .map_err(|e| e.to_string())
+                            },
+                        );
+                        let ddns_sleep = if resolved.is_some() {
+                            MANUAL_WAN_DDNS_REFRESH_TTL.as_secs()
+                        } else {
+                            MANUAL_WAN_DDNS_RETRY_INTERVAL.as_secs()
+                        };
+                        next_sleep_secs = Some(ddns_sleep);
+                    }
+
+                    if auto_on
+                        && st.auto_enabled.load(Ordering::Acquire)
+                        && st.target_port.load(Ordering::Acquire) == port
+                    {
+                        let res = execute_gateway_portmap_waterfall(port, lease);
+                        let auto_sleep = match res {
+                            Some(m) => {
+                                if st.auto_enabled.load(Ordering::Acquire)
+                                    && st.target_port.load(Ordering::Acquire) == port
+                                    && let Ok(mut g) = st.latest_mapping.lock()
+                                {
+                                    *g = Some(m);
+                                }
+                                (u64::from(m.lease_secs) / 2).clamp(60, 1_800)
+                            }
+                            None => {
+                                if st.target_port.load(Ordering::Acquire) == port
+                                    && let Ok(mut g) = st.latest_mapping.lock()
+                                {
+                                    *g = None;
+                                }
+                                45
+                            }
+                        };
+                        next_sleep_secs =
+                            Some(next_sleep_secs.map_or(auto_sleep, |s| s.min(auto_sleep)));
+                    }
+
+                    let guard = st.wakeup_gen.lock().unwrap_or_else(|p| p.into_inner());
+                    if *guard == gen_snapshot {
+                        match next_sleep_secs {
+                            Some(secs) => {
+                                let _ = st.wakeup_cv.wait_timeout_while(
+                                    guard,
+                                    Duration::from_secs(secs),
+                                    |cur_gen| *cur_gen == gen_snapshot,
+                                );
+                            }
+                            None => {
+                                drop(
+                                    st.wakeup_cv
+                                        .wait_while(guard, |cur_gen| *cur_gen == gen_snapshot),
+                                );
+                            }
+                        }
+                    }
+                }
+            });
+    }
+}
+
+fn wake_portmap_worker(st: &GlobalGatewayMapperState) {
+    if let Ok(mut gen_guard) = st.wakeup_gen.lock() {
+        *gen_guard = gen_guard.wrapping_add(1);
+        st.wakeup_cv.notify_all();
+    }
 }
 
 /// Starts or updates the single background gateway port-mapper worker for `udp_port`.
@@ -502,64 +819,67 @@ pub fn start_global_gateway_port_mapper(udp_port: u16, lease_secs: u32) -> Resul
     let st = global_mapper();
     let prev_port = st.target_port.swap(udp_port, Ordering::AcqRel);
     st.target_lease.store(eff_lease, Ordering::Release);
+    st.auto_enabled.store(true, Ordering::Release);
     if prev_port != udp_port
         && let Ok(mut g) = st.latest_mapping.lock()
         && g.is_some_and(|m| m.internal_port != udp_port)
     {
         *g = None;
     }
-    if let Ok(mut gen_guard) = st.wakeup_gen.lock() {
-        *gen_guard = gen_guard.wrapping_add(1);
-        st.wakeup_cv.notify_all();
+    wake_portmap_worker(st);
+    ensure_portmap_worker_started(st);
+    Ok(())
+}
+
+/// Stops automatic router UPnP/NAT-PMP/PCP gateway port-mapping and clears any cached automatic lease.
+/// Any configured manual WAN override remains active.
+pub fn stop_global_gateway_port_mapper() {
+    let st = global_mapper();
+    st.auto_enabled.store(false, Ordering::Release);
+    if let Ok(mut g) = st.latest_mapping.lock() {
+        *g = None;
     }
+    wake_portmap_worker(st);
+}
 
-    if !st.worker_started.swap(true, Ordering::AcqRel) {
-        let _ = std::thread::Builder::new()
-            .name("vsp-portmap".to_string())
-            .spawn(move || {
-                loop {
-                    let observed_gen = st.wakeup_gen.lock().unwrap_or_else(|p| p.into_inner());
-                    let gen_snapshot = *observed_gen;
-                    drop(observed_gen);
-
-                    let port = st.target_port.load(Ordering::Acquire);
-                    let lease = st.target_lease.load(Ordering::Acquire);
-                    let res = execute_gateway_portmap_waterfall(port, lease);
-                    let sleep_secs = match res {
-                        Some(m) => {
-                            if st.target_port.load(Ordering::Acquire) == port
-                                && let Ok(mut g) = st.latest_mapping.lock()
-                            {
-                                *g = Some(m);
-                            }
-                            (u64::from(m.lease_secs) / 2).clamp(60, 1_800)
-                        }
-                        None => {
-                            if st.target_port.load(Ordering::Acquire) == port
-                                && let Ok(mut g) = st.latest_mapping.lock()
-                            {
-                                *g = None;
-                            }
-                            45
-                        }
-                    };
-                    let guard = st.wakeup_gen.lock().unwrap_or_else(|p| p.into_inner());
-                    if *guard == gen_snapshot {
-                        let _ = st.wakeup_cv.wait_timeout_while(
-                            guard,
-                            Duration::from_secs(sleep_secs),
-                            |cur_gen| *cur_gen == gen_snapshot,
-                        );
-                    }
-                }
-            });
+/// Configures or clears the manual WAN IP/DDNS override (`vsp_external_wan_host` + `vsp_external_wan_port`).
+///
+/// - Passing an empty `host` clears the manual override and restores automatic gateway mapping.
+/// - `external_port` must be `0` (use `fallback_internal_port` / bound QUIC port) or in `1024..=65535`.
+/// - Literal IPv4/IPv6 addresses are validated immediately without DNS; DDNS hostnames are resolved
+///   asynchronously on the dedicated `vsp-portmap` background OS thread (never blocking Tokio workers).
+pub fn set_global_manual_wan_override(
+    host: &str,
+    external_port: u16,
+    fallback_internal_port: u16,
+) -> Result<(), String> {
+    let st = global_mapper();
+    if fallback_internal_port >= 1024 {
+        st.target_port
+            .store(fallback_internal_port, Ordering::Release);
+    }
+    let needs_bg_dns = {
+        let mut mg = st.manual_wan.lock().unwrap_or_else(|p| p.into_inner());
+        match mg.set(host, external_port) {
+            Ok(background) => background,
+            Err(err) => {
+                mg.set("", 0)?;
+                wake_portmap_worker(st);
+                return Err(err);
+            }
+        }
+    };
+    wake_portmap_worker(st);
+    if needs_bg_dns {
+        ensure_portmap_worker_started(st);
     }
     Ok(())
 }
 
-/// Queries the currently active globally-routable WAN mapping matching `target_port` (`None` if unmapped or behind CGNAT).
-pub fn query_global_mapped_wan_endpoint() -> Option<SocketAddrV4> {
-    let st = global_mapper();
+fn query_auto_gateway_mapping_v4(st: &GlobalGatewayMapperState) -> Option<SocketAddrV4> {
+    if !st.auto_enabled.load(Ordering::Acquire) {
+        return None;
+    }
     let expected_port = st.target_port.load(Ordering::Acquire);
     st.latest_mapping
         .lock()
@@ -570,3 +890,33 @@ pub fn query_global_mapped_wan_endpoint() -> Option<SocketAddrV4> {
         })
         .filter(|sa| is_globally_routable_wan_ipv4(*sa.ip()) && sa.port() != 0)
 }
+
+/// Non-blocking query for the effective globally-routable WAN endpoint (manual WAN IP/DDNS override
+/// if configured and resolved, otherwise active automatic gateway mapping).
+pub fn query_global_effective_wan_endpoint(fallback_port: u16) -> Option<SocketAddr> {
+    let st = global_mapper();
+    let eff_fallback = if fallback_port >= 1024 {
+        fallback_port
+    } else {
+        st.target_port.load(Ordering::Acquire)
+    };
+    {
+        let mg = st.manual_wan.lock().unwrap_or_else(|p| p.into_inner());
+        if !mg.host.is_empty() {
+            return mg.cached_endpoint(eff_fallback);
+        }
+    }
+    query_auto_gateway_mapping_v4(st).map(SocketAddr::V4)
+}
+
+/// IPv4 compatibility view of the current, already resolved mapping.
+pub fn query_global_mapped_wan_endpoint() -> Option<SocketAddrV4> {
+    match query_global_effective_wan_endpoint(0) {
+        Some(SocketAddr::V4(v4)) => Some(v4),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[path = "manual_wan_tests.rs"]
+mod manual_wan_tests;

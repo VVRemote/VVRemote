@@ -431,6 +431,7 @@ namespace egl {
 
     input_t &source_input(const surface_descriptor_t &source, input_t &temporary) {
       struct stat identity {};
+
       if (source.fds[1] >= 0 || source.fds[2] >= 0 || source.fds[3] >= 0 ||
           fstat(source.fds[0], &identity) != 0 || !identity.st_ino) {
         return temporary;

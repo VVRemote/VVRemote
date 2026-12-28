@@ -428,9 +428,9 @@ namespace platf::display_recovery {
     if (mode == CrossSessionDisplayMode::IsolateVirtual) {
       if (force_cleanup_stale || !is_owner_process_alive(st.owner_pid)) {
         unplug_sudovda_guid_best_effort(st.guid);
-        (void) restore_physical_displays();
-        write_cross_session_display_state(CrossSessionDisplayMode::Clean);
-        return true;
+        const bool restored = restore_physical_displays();
+        write_cross_session_display_state(restored ? CrossSessionDisplayMode::Clean : CrossSessionDisplayMode::RestorePhysicalNeeded);
+        return restored;
       }
       const bool emergency_combo =
         (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 &&
@@ -451,9 +451,9 @@ namespace platf::display_recovery {
     if (mode == CrossSessionDisplayMode::EmergencyUnlockRequested &&
         (force_cleanup_stale || !is_owner_process_alive(st.owner_pid))) {
       unplug_sudovda_guid_best_effort(st.guid);
-      (void) restore_physical_displays();
-      write_cross_session_display_state(CrossSessionDisplayMode::Clean);
-      return true;
+      const bool restored = restore_physical_displays();
+      write_cross_session_display_state(restored ? CrossSessionDisplayMode::Clean : CrossSessionDisplayMode::RestorePhysicalNeeded);
+      return restored;
     }
     if (mode == CrossSessionDisplayMode::RestorePhysicalNeeded) {
       unplug_sudovda_guid_best_effort(st.guid);

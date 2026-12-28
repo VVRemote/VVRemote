@@ -32,7 +32,7 @@ extern "C" {
 // There aren't that many DRM_FORMAT I need to use, so define them here
 //
 // They aren't likely to change any time soon.
-#define fourcc_code(a, b, c, d) ((std::uint32_t) (a) | ((std::uint32_t) (b) << 8) | ((std::uint32_t) (c) << 16) | ((std::uint32_t) (d) << 24))
+#define fourcc_code(a, b, c, d) ((std::uint32_t)(a) | ((std::uint32_t)(b) << 8) | ((std::uint32_t)(c) << 16) | ((std::uint32_t)(d) << 24))
 #define fourcc_mod_code(vendor, val) ((((uint64_t) vendor) << 56) | ((val) & 0x00ffffffffffffffULL))
 #define DRM_FORMAT_MOD_INVALID fourcc_mod_code(0, ((1ULL << 56) - 1))
 #define DRM_FORMAT_ARGB8888 fourcc_code('A', 'R', '2', '4')
@@ -805,7 +805,9 @@ namespace egl {
       return std::nullopt;
     }
     const auto mapped_size = offset + row_bytes * (height - 1) + active_bytes;
+
     struct stat backing {};
+
     if (fstat(xrgb.fds[0], &backing) || backing.st_size < 0 || static_cast<std::uintmax_t>(backing.st_size) < mapped_size) {
       return std::nullopt;
     }

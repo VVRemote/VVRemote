@@ -12,6 +12,8 @@ export function AuthorizedDeviceName({ device }: { device: PairedClientRecord })
   const [failed, setFailed] = useState(false);
   const errorId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const restoreFocus = useRef(false);
   const close = () => {
     restoreFocus.current = true;
@@ -24,6 +26,13 @@ export function AuthorizedDeviceName({ device }: { device: PairedClientRecord })
       trigger.current?.focus();
     }
   }, [draft]);
+  useLayoutEffect(() => {
+    if (draft === null || busy || !failed || document.querySelector('dialog[open]')) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || formRef.current?.contains(active)) {
+      inputRef.current?.focus();
+    }
+  }, [busy, failed, draft]);
   if (draft === null)
     return (
       <>
@@ -43,6 +52,7 @@ export function AuthorizedDeviceName({ device }: { device: PairedClientRecord })
   const value = draft.trim();
   return (
     <form
+      ref={formRef}
       className="flex flex-wrap items-center gap-1.5"
       onSubmit={async (e) => {
         e.preventDefault();
@@ -56,10 +66,13 @@ export function AuthorizedDeviceName({ device }: { device: PairedClientRecord })
       }}
     >
       <Input
+        ref={inputRef}
         autoFocus
         aria-label={tr('access.editName')}
-        className="w-44 max-w-full text-sm"
+        textSize="sm"
+        widthClass="w-44 max-w-full"
         maxLength={64}
+        aria-invalid={failed || undefined}
         aria-describedby={failed ? errorId : undefined}
         required
         disabled={busy}

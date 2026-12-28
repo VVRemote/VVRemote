@@ -1,11 +1,12 @@
 /**
  * @file desktop/stage-worker/src/host_os_bridge.h
- * @brief OS-level input injection (`SendInput` / `XTest` / Quartz), clipboard sync, incoming file chunk assembler,
+ * @brief OS-level input injection (`SendInput` / `XTest` / Quartz), incoming file chunk assembler,
  *        app launcher, and user data/downloads path helpers for `vv-host-daemon`.
  */
 #pragma once
 
 #include "host_gamepad.h"
+#include "host_input_preferences.h"
 #include "host_session_display.h"
 #include "host_touch_input.h"
 #include "src/vsp_session_bridge.h"
@@ -14,6 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -48,7 +50,11 @@ namespace vibe::host_daemon {
       return pointer_update_.exchange(false, std::memory_order_relaxed);
     }
 
+    void configure_input(bool gamepad, bool native_touch, bool smooth_scroll);
+
     void bind_gamepad_session(uint64_t id) {
+      std::lock_guard guard(touch_mutex_);
+      preferences_.reset_scroll();
       gamepads_.bind(id);
     }
 
@@ -82,11 +88,8 @@ namespace vibe::host_daemon {
     /// Pumps Windows stationary touch contact keepalives and OS-native typematic key auto-repeat.
     void tick_held_inputs() noexcept;
 
-    /// Clears held typematic key repeat state when no active client session is bound.
+    /// Stop typematic repeat and release host input still owned by the session.
     void clear_held_inputs() noexcept;
-
-    [[nodiscard]] std::string read_clipboard_utf8();
-    bool write_clipboard_utf8(const std::string &utf8_text);
 
     bool ingest_file_chunk(
       uint64_t transfer_id,
@@ -110,6 +113,7 @@ namespace vibe::host_daemon {
     bool emit_touch(const HostTouchInput::Contacts &contacts) noexcept;
     void emit_os_keyboard_key(uint16_t modcode, bool release, uint8_t flags) noexcept;
     HostTouchInput touch_;
+    HostInputPreferences preferences_;  // protected by touch_mutex_
     HostGamepad gamepads_;
     StreamViewport viewport_;
     std::mutex viewport_mutex_;
@@ -128,8 +132,7 @@ namespace vibe::host_daemon {
 #if defined(__APPLE__)
     mac::Input mac_input_;
 #elif !defined(_WIN32) && defined(VIBE_HAS_X11)
-    void *x_display_ = nullptr;
-    int wheel_x_ = 0, wheel_y_ = 0;
+    std::unique_ptr<class HostX11Input> x_input_;
 #endif
   };
 

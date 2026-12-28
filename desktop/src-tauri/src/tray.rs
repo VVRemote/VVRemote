@@ -174,49 +174,61 @@ pub mod tauri_tray {
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let st = app_clone.state::<AppDaemonState>();
-                    let cur = st
-                        .host_ipc
-                        .call_or_shadow("host.get_status", json!({}))
-                        .await;
-                    let active = cur
-                        .get("privacy_curtain_active")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    let _ = st
-                        .host_ipc
-                        .call_or_shadow("host.set_privacy_curtain", json!({ "enabled": !active }))
-                        .await;
-                    crate::ui_events::emit_sync(&app_clone, "host");
+                    let res = match st.host_ipc.call_raw_ipc("host.get_status", json!({})).await {
+                        Ok(cur) => {
+                            let active = cur
+                                .get("privacy_curtain_active")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                            st.host_ipc
+                                .call_raw_ipc(
+                                    "host.set_privacy_curtain",
+                                    json!({ "enabled": !active }),
+                                )
+                                .await
+                        }
+                        Err(err) => Err(err),
+                    };
+                    crate::ui_events::emit_sync(
+                        &app_clone,
+                        if res.is_ok() { "host" } else { "host_error" },
+                    );
                 });
             }
             MENU_PAUSE_INPUT => {
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let st = app_clone.state::<AppDaemonState>();
-                    let cur = st
-                        .host_ipc
-                        .call_or_shadow("host.get_status", json!({}))
-                        .await;
-                    let paused = cur
-                        .get("input_paused")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    let _ = st
-                        .host_ipc
-                        .call_or_shadow("host.set_pause_input", json!({ "paused": !paused }))
-                        .await;
-                    crate::ui_events::emit_sync(&app_clone, "host");
+                    let res = match st.host_ipc.call_raw_ipc("host.get_status", json!({})).await {
+                        Ok(cur) => {
+                            let paused = cur
+                                .get("input_paused")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                            st.host_ipc
+                                .call_raw_ipc("host.set_pause_input", json!({ "paused": !paused }))
+                                .await
+                        }
+                        Err(err) => Err(err),
+                    };
+                    crate::ui_events::emit_sync(
+                        &app_clone,
+                        if res.is_ok() { "host" } else { "host_error" },
+                    );
                 });
             }
             MENU_KICK_CLIENT => {
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let st = app_clone.state::<AppDaemonState>();
-                    let _ = st
+                    let res = st
                         .host_ipc
-                        .call_or_shadow("host.kick_session", json!({ "reason": "tray_kick" }))
+                        .call_raw_ipc("host.kick_session", json!({ "reason": "tray_kick" }))
                         .await;
-                    crate::ui_events::emit_sync(&app_clone, "host");
+                    crate::ui_events::emit_sync(
+                        &app_clone,
+                        if res.is_ok() { "host" } else { "host_error" },
+                    );
                 });
             }
             MENU_RESTART => {

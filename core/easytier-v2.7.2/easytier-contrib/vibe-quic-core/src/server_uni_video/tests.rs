@@ -46,7 +46,9 @@ async fn drain(w: &Writer) {
 #[tokio::test]
 async fn expired_idr_discards_dependents_and_rearms_recovery_without_a_new_capture() {
     let (server, client, _, _) = connect().await;
+    let peer = server.state.streaming_client().unwrap();
     enqueue(&server, 10, true);
+    assert!(peer.primary_anchor.lock().unwrap().is_some());
     enqueue(&server, 11, false);
     enqueue(&server, 12, false);
     let w = writer(&server);
@@ -59,11 +61,23 @@ async fn expired_idr_discards_dependents_and_rearms_recovery_without_a_new_captu
             .unwrap()
             .is_empty()
     );
+    assert!(peer.primary_anchor.lock().unwrap().is_none());
     assert_eq!(
         server.state.network_debug.expired.load(Ordering::Relaxed),
         1
     );
     assert_eq!(server.uni_video_preempt_reset_count(), 2);
+    assert_eq!(
+        server.poll_track_recovery_action(0),
+        LossRecoveryAction::ColdStartIdrFallback
+    );
+    // Clearing primary_anchor also unblocks incoming peer repair feedback.
+    let mut peer_repair = server.poll_abr_decision();
+    peer_repair.recovery_action = LossRecoveryAction::ColdStartIdrFallback;
+    server.state.latest_abr.write().unwrap().recovery_action = LossRecoveryAction::None;
+    server
+        .state
+        .publish_peer_feedback(peer.conn.stable_id(), peer_repair, None);
     assert_eq!(
         server.poll_track_recovery_action(0),
         LossRecoveryAction::ColdStartIdrFallback
@@ -74,6 +88,124 @@ async fn expired_idr_discards_dependents_and_rearms_recovery_without_a_new_captu
         server.poll_track_recovery_action(0),
         LossRecoveryAction::None
     );
+}
+
+#[tokio::test]
+async fn open_uni_error_releases_serialization_lease_and_transport_failure_schedules_recovery() {
+    let (server, client, _, _) = connect().await;
+    let peer = server.state.streaming_client().unwrap();
+    enqueue(&server, 40, true);
+    enqueue(&server, 41, false);
+    let w = writer(&server);
+    let job = w.disp.queue.lock().unwrap().pop_front().unwrap();
+    // Simulate a transport failure on a live connection (e.g. write error):
+    // clears primary_anchor, flushes dependent P-frames, and schedules recovery.
+    w.failed(&job, Failure::Transport);
+    assert!(peer.primary_anchor.lock().unwrap().is_none());
+    assert!(w.disp.queue.lock().unwrap().is_empty());
+    assert_eq!(server.uni_video_preempt_reset_count(), 1);
+    assert_eq!(
+        server.poll_track_recovery_action(0),
+        LossRecoveryAction::ColdStartIdrFallback
+    );
+
+    // Exhaust peer uni-stream credit so conn.open_uni().await blocks, then close
+    // from the client side so conn.open_uni().await returns Err(ConnectionError).
+    let mut held = Vec::new();
+    while let Ok(Ok(s)) = tokio::time::timeout(Duration::from_millis(5), peer.conn.open_uni()).await
+    {
+        held.push(s);
+        if held.len() >= 512 {
+            break;
+        }
+    }
+    let cancel = Arc::new(tokio::sync::Notify::new());
+    let mut fresh_job = job;
+    fresh_job.queued_at = Instant::now();
+    let dispatch_fut = w.dispatch(&fresh_job, Instant::now(), cancel);
+    let closer = async {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        client
+            .connection
+            .close(VarInt::from_u32(0), b"test-open-uni-error");
+    };
+    let (err, ()) = tokio::join!(dispatch_fut, closer);
+    drop(held);
+    assert!(matches!(err, Err(Failure::Transport)));
+    assert!(!server.state.pacing_handle.is_video_uni_cwnd_elevated());
+    drain(&w).await;
+}
+
+#[tokio::test]
+async fn pushing_two_keyframes_into_unsent_queue_retains_only_newest_keyframe() {
+    let (server, _client, _, _) = connect().await;
+    enqueue(&server, 50, true);
+    enqueue(&server, 51, true);
+    let w = writer(&server);
+    let queued: Vec<u32> = w
+        .disp
+        .queue
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|j| j.frame_id)
+        .collect();
+    assert_eq!(queued, vec![51]);
+    assert_eq!(server.uni_video_preempt_reset_count(), 1);
+    drain(&w).await;
+}
+
+#[tokio::test]
+async fn finished_non_idr_stream_resets_with_superseded_on_new_keyframe_and_new_epoch() {
+    let (server, _client, _, _) = connect().await;
+    let peer = server.state.streaming_client().unwrap();
+    enqueue(&server, 60, true);
+    let w = writer(&server);
+    drain(&w).await;
+    let base_resets = server.uni_video_preempt_reset_count();
+    let epoch1 = server.state.media_epoch.load(Ordering::Acquire);
+    let tail_pacing = Arc::new(crate::congestion::SharedGccPacingHandle::new(50_000));
+
+    // Scenario 1: Finished non-IDR stream in await_ack resets on a new keyframe.
+    let mut s1 = peer.conn.open_uni().await.unwrap();
+    s1.write_all(&vec![0xAA; 64 * 1024]).await.unwrap();
+    s1.finish().unwrap();
+    let tail1 = w.disp.keyframe_tails.prediction(epoch1);
+    let guard1 = tail_pacing.enter_video_uni_tail_ack();
+    assert!(tail_pacing.is_video_uni_tail_ack_pending());
+    enqueue(&server, 61, true);
+    await_ack(
+        s1,
+        guard1,
+        (Instant::now() + Duration::from_secs(1)).into(),
+        tail1,
+        server.state.uni_video_preempt_resets.clone(),
+    )
+    .await;
+    assert_eq!(server.uni_video_preempt_reset_count(), base_resets + 1);
+    assert!(!tail_pacing.is_video_uni_tail_ack_pending());
+    drain(&w).await;
+
+    // Scenario 2: Finished non-IDR stream in await_ack resets when a newer media_epoch arrives.
+    let mut s2 = peer.conn.open_uni().await.unwrap();
+    s2.write_all(&vec![0xBB; 64 * 1024]).await.unwrap();
+    s2.finish().unwrap();
+    let tail2 = w.disp.keyframe_tails.prediction(epoch1);
+    let guard2 = tail_pacing.enter_video_uni_tail_ack();
+    assert!(tail_pacing.is_video_uni_tail_ack_pending());
+    server.state.media_epoch.fetch_add(1, Ordering::AcqRel);
+    enqueue(&server, 62, false);
+    await_ack(
+        s2,
+        guard2,
+        (Instant::now() + Duration::from_secs(1)).into(),
+        tail2,
+        server.state.uni_video_preempt_resets.clone(),
+    )
+    .await;
+    assert_eq!(server.uni_video_preempt_reset_count(), base_resets + 2);
+    assert!(!tail_pacing.is_video_uni_tail_ack_pending());
+    drain(&w).await;
 }
 
 #[tokio::test]

@@ -49,6 +49,8 @@ pub const VSP_ERR_HOST_DISCONNECTED: i32 = -410;
 pub const QUIC_CLOSE_HOST_UPDATING: u32 = 411;
 pub const VSP_ERR_HOST_UPDATING: i32 = -411;
 pub const VSP_ERR_PRIVACY_UNAVAILABLE: i32 = -412;
+pub const VSP_ERR_APP_UNAVAILABLE: i32 = -413;
+pub const VSP_ERR_DISPLAY_UNAVAILABLE: i32 = -414;
 pub(crate) const PRIVACY_UNAVAILABLE: &str = "host cannot provide the requested privacy mode";
 
 /// Structured protocol & security error taxonomy across `VibeQuicClient` and `VibeQuicServer`.
@@ -162,6 +164,12 @@ pub struct PrivacyScreenMode {
     pub restore_curtain: bool,
     #[prost(bool, tag = "3")]
     pub applied: bool,
+    /// Optional session binding on requests, echoed by hosts supporting state reports.
+    #[prost(uint64, tag = "4")]
+    pub session: u64,
+    /// Host ordering shared with the asynchronous window visibility reports.
+    #[prost(uint64, tag = "5")]
+    pub revision: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, prost::Message)]
@@ -212,6 +220,9 @@ pub const NOTICE_PRIVILEGE_DESKTOP_BLOCKED: u32 = 6;
 /// Live Quick-Sidebar toggle for Windows host `WDA_EXCLUDEFROMCAPTURE` / black privacy curtain (`extra_payload = [0|1]`).
 pub const NOTICE_SET_PRIVACY_CURTAIN: u32 = 7;
 pub const NOTICE_HOST_FILE_OFFER: u32 = 8;
+pub const NOTICE_HOST_PRIVACY_STATE: u32 = 9;
+/// Host to client only. extra_payload is the revoked media session ID (u64 LE).
+pub const NOTICE_HOST_MIC_STOPPED: u32 = 10;
 
 pub const PRIV_BLOCK_WINLOGON_SECURE_DESKTOP: u8 = 1;
 pub const PRIV_BLOCK_UIPI_ELEVATED_FOREGROUND: u8 = 2;

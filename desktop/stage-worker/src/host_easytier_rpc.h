@@ -5,7 +5,7 @@
 #pragma once
 
 #include "host_mesh_status.h"
-#include "qt_free_compat.h"
+#include "secure_memory.h"
 #include "src/easytier/easytier_runtime.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
 #include "ui_messages.h"

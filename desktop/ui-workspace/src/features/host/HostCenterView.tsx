@@ -1,7 +1,7 @@
 import { tr } from '@/i18n';
 import { useEffect, useState } from 'react';
 import { useHostPinStatus } from './useHostPinStatus';
-import { Camera, Check, EyeOff, KeyRound, PauseCircle, Power, QrCode, ShieldCheck, UserX } from 'lucide-react';
+import { Camera, Check, EyeOff, KeyRound, PauseCircle, Power, QrCode, ShieldCheck, UserX, X } from 'lucide-react';
 import { Badge, Button, Card, Input, LiveNotice, Switch } from '@/components/ui/Primitives';
 import { HostClientsAndAppsPanel } from '@/features/host/HostClientsAndAppsPanel';
 import { HostFilePushCard } from '@/features/host/HostFilePushCard';
@@ -33,16 +33,42 @@ export function HostCenterView() {
   const pairingDeviceName = useWorkbenchStore((s) => s.pairingDeviceName);
   const invitationResult = useWorkbenchStore((s) => s.invitationResult);
   const issuingInvitation = useWorkbenchStore((s) => s.issuingInvitation);
+  const hostMutationPending = useWorkbenchStore((s) => s.hostMutationPending);
+  const hostMutationError = useWorkbenchStore((s) => s.hostMutationError);
   const { ensureLocalHostDaemon, toggleAutostart, captureLocalHostPreview, toggleHostMasterSwitch, armCpacePairing, kickActiveRemoteClient, togglePauseRemoteInput, togglePrivacyCurtain, recoverVirtualDisplay } =
     useWorkbenchStore.getState();
 
   const uiActive = useActiveVisibility();
   const [shareMesh, setShareMesh] = useState(false);
-  const { controllerPin, setControllerPin, pinNotice, submit, submitting } = useHostPinStatus();
+  const { controllerPin, setControllerPin, pinNotice, dismissNotice, submit, submitting } = useHostPinStatus();
+  const handleDismissPinNotice = () => {
+    dismissNotice();
+    const pinInput = document.getElementById('controller-pin');
+    if (pinInput instanceof HTMLInputElement && pinInput.isConnected && !pinInput.disabled) {
+      pinInput.focus({ preventScroll: true });
+    } else {
+      document.getElementById('workspace-main')?.focus({ preventScroll: true });
+    }
+  };
   const [autoStartingDaemon, setAutoStartingDaemon] = useState(false);
   const mac = hostStatus?.os_family === 'macos';
   const linux = hostStatus?.os_family === 'linux';
   const loginOnly = linux || mac;
+  const [displayPending, setDisplayPending] = useState(false);
+  const [displayFailure, setDisplayFailure] = useState<'host.curtainFailed' | 'host.restoreFailed'>();
+  async function changeDisplay(curtain?: boolean) {
+    setDisplayPending(true);
+    setDisplayFailure(undefined);
+    try {
+      if (curtain === undefined) await recoverVirtualDisplay('golden_snapshot');
+      else await togglePrivacyCurtain(curtain);
+    } catch {
+      setDisplayFailure(curtain === undefined ? 'host.restoreFailed' : 'host.curtainFailed');
+    } finally {
+      setDisplayPending(false);
+    }
+  }
+  const liveCurtain = hostStatus?.client_connected || hostStatus?.privacy_screen_locked || hostStatus?.vdd_phase === 2;
 
   useEffect(() => {
     if (!uiActive || !hasTauriInternals() || hostStatus?.ipc_connected !== false || !hostStatus?.host_enabled) {
@@ -83,7 +109,7 @@ export function HostCenterView() {
   return (
     <div className="flex flex-col gap-6">
       {hostStatus?.ipc_connected === false && !autoStartingDaemon && (
-        <Card className="border-vd-tertiary/45 bg-vd-tertiary/10 p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <Card surfaceClass="border-vd-tertiary/45 bg-vd-tertiary/10 text-vd-fg" className="p-3.5 flex flex-wrap items-center justify-between gap-3">
           <p role="alert" className="text-xs text-vd-fg">
             {tr('host.serviceStopped')}
           </p>
@@ -112,9 +138,11 @@ export function HostCenterView() {
 
           <div className="flex items-center gap-3">
             <span className="text-[0.8125rem] font-medium text-vd-fg">{tr('host.allowRemote')}</span>
-            <Switch ariaLabel={tr('host.allowRemote')} checked={Boolean(hostStatus?.host_enabled)} onCheckedChange={(en) => void toggleHostMasterSwitch(en)} />
+            <Switch ariaLabel={tr('host.allowRemote')} disabled={Boolean(hostMutationPending.masterSwitch)} checked={Boolean(hostStatus?.host_enabled)} onCheckedChange={(en) => void toggleHostMasterSwitch(en).catch(() => undefined)} />
           </div>
         </div>
+
+        <LiveNotice isError>{hostMutationError ?? undefined}</LiveNotice>
 
         {hostStatus?.client_connected && (
           <div className="rounded-[6px] border border-vd-secondary/40 bg-vd-secondary/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -129,11 +157,11 @@ export function HostCenterView() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" size="sm" onClick={() => void togglePauseRemoteInput(!hostStatus.input_paused)}>
+              <Button variant="secondary" size="sm" disabled={Boolean(hostMutationPending.pauseInput)} onClick={() => void togglePauseRemoteInput(!hostStatus.input_paused).catch(() => undefined)}>
                 <PauseCircle className="h-3.5 w-3.5 text-vd-tertiary" />
                 {hostStatus.input_paused ? tr('host.resumeInput') : tr('host.pauseInput')}
               </Button>
-              <Button variant="danger" size="sm" onClick={() => void kickActiveRemoteClient()}>
+              <Button variant="danger" size="sm" disabled={Boolean(hostMutationPending.kickSession)} onClick={() => void kickActiveRemoteClient().catch(() => undefined)}>
                 <UserX className="h-3.5 w-3.5" />
                 {tr('host.disconnect')}
               </Button>
@@ -166,7 +194,8 @@ export function HostCenterView() {
                 disabled={submitting || issuingInvitation}
                 aria-describedby={refreshForName ? 'refresh-name-hint' : undefined}
                 onChange={(e) => useWorkbenchStore.setState({ pairingDeviceName: e.target.value, invitationResult: null })}
-                className="flex-1 min-w-[150px] text-sm"
+                textSize="sm"
+                widthClass="flex-1 min-w-[150px]"
                 placeholder={tr('access.nameOptional')}
               />
             </label>
@@ -220,10 +249,10 @@ export function HostCenterView() {
                 }}
               >
                 <Input
-                  aria-label={tr('host.controllerPin')}
                   id="controller-pin"
                   required
                   aria-describedby="controller-pin-status"
+                  aria-description={tr('host.controllerPin')}
                   aria-invalid={pinNotice?.invalid}
                   disabled={submitting}
                   autoComplete="off"
@@ -232,15 +261,31 @@ export function HostCenterView() {
                   value={controllerPin}
                   onChange={(e) => setControllerPin(e.target.value)}
                   placeholder={tr('host.pinPlaceholder')}
-                  className="font-mono text-xs tracking-wider tabular-nums flex-1 min-w-[160px]"
+                  textSize="xs"
+                  widthClass="flex-1 min-w-[160px]"
+                  className="font-mono tracking-wider tabular-nums"
                 />
                 <Button type="submit" variant="secondary" size="sm" disabled={submitting || controllerPin.length !== 6}>
                   {tr('host.confirm')}
                 </Button>
               </form>
-              <LiveNotice id="controller-pin-status" isError={pinNotice?.isError}>
-                {pinNotice?.text}
-              </LiveNotice>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1 py-1">
+                  <LiveNotice id="controller-pin-status" isError={pinNotice?.isError}>
+                    {pinNotice?.text}
+                  </LiveNotice>
+                </div>
+                {pinNotice?.isError && (
+                  <button
+                    type="button"
+                    aria-label={tr('common.dismissNotice')}
+                    onClick={handleDismissPinNotice}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-vd-muted transition-colors duration-120 hover:bg-vd-high hover:text-vd-fg cursor-pointer"
+                  >
+                    <X aria-hidden="true" className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </Card>
@@ -273,16 +318,25 @@ export function HostCenterView() {
                 <div className="min-w-0">
                   <span className="block text-[0.8125rem] font-medium text-vd-fg">{tr('host.blank')}</span>
                   <span id="blank-hint" className="text-xs text-vd-muted">
-                    {linux ? tr('host.linuxBlankUnavailable') : tr('host.blankHint')}
+                    {linux ? tr('host.linuxBlankUnavailable') : hostStatus?.privacy_screen_locked ? tr('host.curtainLocked') : liveCurtain ? tr('host.blankHint') : tr('host.curtainIdle')}
                   </span>
                 </div>
-                <Switch ariaLabel={tr('host.blank')} aria-describedby="blank-hint" disabled={linux} checked={Boolean(hostStatus?.privacy_curtain_active)} onCheckedChange={(en) => void togglePrivacyCurtain(en)} />
+                <Switch
+                  ariaLabel={tr('host.blank')}
+                  aria-describedby="blank-hint"
+                  disabled={linux || displayPending || hostStatus?.privacy_screen_locked}
+                  checked={Boolean(liveCurtain ? hostStatus?.privacy_curtain_active : hostStatus?.privacy_curtain_configured)}
+                  onCheckedChange={(en) => void changeDisplay(en)}
+                />
               </div>
             )}
 
             <div className="flex items-center justify-between gap-3 rounded-[6px] border border-vd-border bg-vd-container p-3">
               <div className="min-w-0">
-                <span className="block text-[0.8125rem] font-medium text-vd-fg">{loginOnly ? tr('host.loginStartup') : tr('settings.startup')}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[0.8125rem] font-medium text-vd-fg">{loginOnly ? tr('host.loginStartup') : tr('settings.startup')}</span>
+                  {autostartStatus?.service_registered && <Badge tone="emerald">{tr('settings.serviceRegistered')}</Badge>}
+                </div>
                 <span id="host-startup-hint" className="text-xs text-vd-muted">
                   {mac ? tr('host.macLoginHint') : linux ? tr('host.loginStartupHint') : tr('settings.startupHint')}
                 </span>
@@ -301,10 +355,15 @@ export function HostCenterView() {
                       {tr('host.keepFor')} {hostStatus?.vdd_disconnect_grace_sec ?? 300} {tr('host.seconds')}
                     </span>
                   </div>
-                  <Button variant="secondary" size="xs" onClick={() => void recoverVirtualDisplay('golden_snapshot')}>
+                  <Button variant="secondary" size="xs" disabled={displayPending} onClick={() => void changeDisplay()}>
                     {tr('host.restore')}
                   </Button>
                 </div>
+                {displayFailure && (
+                  <p role="alert" className="text-xs text-vd-error">
+                    {tr(displayFailure)}
+                  </p>
+                )}
                 <HostVirtualAudioDriverCard />
               </>
             )}

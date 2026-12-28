@@ -219,10 +219,10 @@ namespace platf::win32_uipi {
     }
     tl_sm.vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
     tl_sm.vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    tl_sm.vw = (std::max) (1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
-    tl_sm.vh = (std::max) (1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
-    tl_sm.pw = (std::max) (1, GetSystemMetrics(SM_CXSCREEN));
-    tl_sm.ph = (std::max) (1, GetSystemMetrics(SM_CYSCREEN));
+    tl_sm.vw = (std::max)(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+    tl_sm.vh = (std::max)(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    tl_sm.pw = (std::max)(1, GetSystemMetrics(SM_CXSCREEN));
+    tl_sm.ph = (std::max)(1, GetSystemMetrics(SM_CYSCREEN));
     tl_sm.expires_tick = now + 100ULL;
     tl_sm.epoch = cur_epoch;
     return tl_sm;

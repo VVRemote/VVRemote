@@ -56,6 +56,7 @@ namespace {
     }
 
     struct stat dir_stat {};
+
     if (fstat(dir_fd, &dir_stat) < 0 || !S_ISDIR(dir_stat.st_mode) || dir_stat.st_uid != geteuid()) {
       close(dir_fd);
       return std::nullopt;
@@ -68,6 +69,7 @@ namespace {
     }
 
     struct stat file_stat {};
+
     if (fstat(file_fd, &file_stat) < 0 || !S_ISREG(file_stat.st_mode) || file_stat.st_uid != geteuid() || file_stat.st_size < 0 || static_cast<std::size_t>(file_stat.st_size) > max_environment_size) {
       close(file_fd);
       return std::nullopt;

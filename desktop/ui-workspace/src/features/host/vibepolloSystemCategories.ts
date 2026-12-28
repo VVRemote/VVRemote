@@ -14,6 +14,13 @@ export function getVibepolloSystemAndIoCategories(): DesktopSettingCategory[] {
           subtitle: tr('capture.hint'),
           fields: [
             {
+              key: 'output_name',
+              label: tr('capture.output'),
+              description: tr('capture.outputHint'),
+              kind: 'select',
+              keywords: 'X11 XRandR Linux output',
+            },
+            {
               key: 'capture',
               label: tr('capture.api'),
               description: tr('capture.apiHint'),
@@ -23,7 +30,6 @@ export function getVibepolloSystemAndIoCategories(): DesktopSettingCategory[] {
                 { value: 'auto', label: tr('encoder.auto') },
                 { value: 'ddx', label: tr('capture.dda') },
                 { value: 'wgc', label: tr('capture.wgc') },
-                { value: 'kms', label: 'Linux KMS / X11' },
               ],
             },
             {
@@ -32,13 +38,6 @@ export function getVibepolloSystemAndIoCategories(): DesktopSettingCategory[] {
               description: tr('capture.gpuDirectHint'),
               kind: 'boolean',
               keywords: tr('capture.gpuKeywords'),
-            },
-            {
-              key: 'frame_limiter_enable',
-              label: tr('capture.limit'),
-              description: tr('capture.limitHint'),
-              kind: 'boolean',
-              keywords: tr('capture.limitKeywords'),
             },
           ],
         },
@@ -61,30 +60,11 @@ export function getVibepolloSystemAndIoCategories(): DesktopSettingCategory[] {
               keywords: tr('audio.soundKeywords'),
             },
             {
-              key: 'audio_format',
-              label: tr('audio.codec'),
-              description: tr('audio.codecHint'),
-              kind: 'select',
-              keywords: tr('audio.codecKeywords'),
-              options: [
-                { value: 'opus', label: tr('audio.opus') },
-                { value: 'ac3', label: 'Dolby AC-3' },
-                { value: 'eac3', label: 'Dolby E-AC-3' },
-              ],
-            },
-            {
               key: 'vsp_duplex_mic_aec',
               label: tr('audio.microphone'),
               description: tr('audio.microphoneHint'),
               kind: 'boolean',
               keywords: tr('audio.micKeywords'),
-            },
-            {
-              key: 'vsp_spatial_audio_objects',
-              label: tr('audio.surround'),
-              description: tr('audio.surroundHint'),
-              kind: 'boolean',
-              keywords: tr('audio.surroundKeywords'),
             },
           ],
         },
@@ -99,18 +79,6 @@ export function getVibepolloSystemAndIoCategories(): DesktopSettingCategory[] {
           title: tr('input.devices'),
           subtitle: tr('input.hint'),
           fields: [
-            {
-              key: 'keyboard_mouse_backend',
-              label: tr('input.driver'),
-              description: tr('input.driverHint'),
-              kind: 'select',
-              keywords: tr('input.keywords'),
-              options: [
-                { value: 'auto', label: tr('encoder.auto') },
-                { value: 'sendinput', label: tr('input.system') },
-                { value: 'vhf', label: tr('input.virtual') },
-              ],
-            },
             {
               key: 'controller',
               label: tr('input.gamepad'),
@@ -154,6 +122,25 @@ export function getVibepolloSystemAndIoCategories(): DesktopSettingCategory[] {
               max: VSP_QUIC_PORT_MAX,
               step: 1,
               keywords: tr('security.portKeywords'),
+            },
+            {
+              key: 'vsp_external_wan_host',
+              label: tr('security.wanHost'),
+              description: tr('security.wanHostHint'),
+              kind: 'text',
+              monospace: true,
+              keywords: tr('security.wanHostKeywords'),
+            },
+            {
+              key: 'vsp_external_wan_port',
+              label: tr('security.wanPort'),
+              description: tr('security.wanPortHint', VSP_PORT_MIN, VSP_QUIC_PORT_MAX),
+              kind: 'number',
+              min: VSP_PORT_MIN,
+              max: VSP_QUIC_PORT_MAX,
+              step: 1,
+              allowZero: true,
+              keywords: tr('security.wanPortKeywords'),
             },
             {
               key: 'vsp_zero_tax_dynamic_fec',
@@ -222,30 +209,9 @@ export function getVibepolloSystemAndIoCategories(): DesktopSettingCategory[] {
               kind: 'text',
               keywords: tr('logs.nameKeywords'),
             },
-            {
-              key: 'vsp_wire_e2e_timestamps',
-              label: tr('logs.stats'),
-              description: tr('logs.statsHint'),
-              kind: 'boolean',
-              keywords: tr('logs.statsKeywords'),
-            },
-            {
-              key: 'min_log_level',
-              label: tr('logs.level'),
-              description: tr('logs.levelHint'),
-              kind: 'select',
-              keywords: tr('logs.keywords'),
-              options: [
-                { value: '1', label: tr('logs.debug') },
-                { value: '2', label: tr('logs.info') },
-                { value: '3', label: tr('logs.warning') },
-              ],
-            },
           ],
         },
       ],
     },
   ];
 }
-
-export const VIBEPOLLO_SYSTEM_AND_IO_CATEGORIES = getVibepolloSystemAndIoCategories();

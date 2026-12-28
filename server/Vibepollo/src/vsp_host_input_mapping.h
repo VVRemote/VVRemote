@@ -136,8 +136,8 @@ namespace vibe::coordinator {
     const int32_t cy = std::clamp<int32_t>(abs_y, 0, 65535);
     if (snap.active && snap.monitor_width > 0 && snap.monitor_height > 0 &&
         snap.env_width > 0 && snap.env_height > 0) {
-      const float rx = (static_cast<float>(cx) * static_cast<float>((std::max) (0, snap.monitor_width - 1))) / 65535.0f;
-      const float ry = (static_cast<float>(cy) * static_cast<float>((std::max) (0, snap.monitor_height - 1))) / 65535.0f;
+      const float rx = (static_cast<float>(cx) * static_cast<float>((std::max)(0, snap.monitor_width - 1))) / 65535.0f;
+      const float ry = (static_cast<float>(cy) * static_cast<float>((std::max)(0, snap.monitor_height - 1))) / 65535.0f;
       return MappedAbsMouseTarget {snap.offset_x, snap.offset_y, snap.env_width, snap.env_height, rx, ry};
     }
     return MappedAbsMouseTarget {0, 0, 65536, 65536, static_cast<float>(cx), static_cast<float>(cy)};

@@ -6,7 +6,7 @@ use vibe_desktop_lib::fleet_discovery::{
     merge_discovered_and_saved_fleet, validate_easytier_bootstrap_uris,
 };
 use vibe_desktop_lib::host_ipc_client::HostIpcClient;
-use vibe_desktop_lib::ssot_constants::{VSP_PERM_ALL_DEFAULT, VSP_PERM_RESERVED};
+use vibe_desktop_lib::ssot_constants::VSP_PERM_RESERVED;
 use vibe_desktop_lib::stage_supervisor::{
     StageLaunchRequest, StageLifecyclePhase, StageSupervisor,
 };
@@ -128,39 +128,57 @@ fn easytier_uri_and_wol_validation() {
 }
 
 #[tokio::test]
-async fn ipc_range_clamping_and_loopback_guard() {
+async fn offline_mutations_are_not_acknowledged_and_loopback_is_blocked() {
     let ipc = HostIpcClient::new("/nonexistent/test-shadow.sock");
-    let clamped = ipc
-        .call_or_shadow(
+    let config = ipc.call_or_shadow("host.get_config", json!({})).await;
+    let clients = ipc.call_or_shadow("host.list_clients", json!({})).await;
+
+    // The C++ IPC roundtrip checks clamping and permission masks on a live
+    // backend. Without a service the same writes must never appear successful.
+    for (method, params) in [
+        (
             "host.save_config",
             json!({
                 "vsp_quic_port": -999,
                 "easytier_listener_port": 99999,
                 "vsp_vdd_disconnect_grace_sec": 86400
             }),
-        )
-        .await;
-    assert_eq!(clamped["vsp_quic_port"], 1024);
-    assert_eq!(clamped["easytier_listener_port"], 65534);
-    assert_eq!(clamped["vsp_vdd_disconnect_grace_sec"], 3600);
-
-    let perms = ipc
-        .call_or_shadow(
+        ),
+        (
             "host.update_client_permissions",
             json!({
                 "ed25519_pubkey_hex": "33".repeat(32),
                 "permissions_mask": 0xFFFFu32
             }),
-        )
-        .await;
-    assert_eq!(perms["permissions_mask"], VSP_PERM_ALL_DEFAULT);
-    let retired_only = ipc
-        .call_or_shadow(
+        ),
+        (
             "host.update_client_permissions",
-            json!({"ed25519_pubkey_hex": "33".repeat(32), "permissions_mask": VSP_PERM_RESERVED}),
-        )
-        .await;
-    assert_eq!(retired_only["permissions_mask"], 0);
+            json!({
+                "ed25519_pubkey_hex": "33".repeat(32),
+                "permissions_mask": VSP_PERM_RESERVED
+            }),
+        ),
+    ] {
+        assert!(
+            ipc.call_live_mutation(method, params.clone())
+                .await
+                .is_err()
+        );
+        let unavailable = ipc.call_or_shadow(method, params).await;
+        assert_eq!(unavailable["ipc_connected"], false);
+        assert_eq!(unavailable["ok"], false);
+        assert!(unavailable["error"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(unavailable.get("permissions_mask").is_none());
+        assert!(unavailable.get("vsp_quic_port").is_none());
+    }
+    assert_eq!(
+        ipc.call_or_shadow("host.get_config", json!({})).await,
+        config
+    );
+    assert_eq!(
+        ipc.call_or_shadow("host.list_clients", json!({})).await,
+        clients
+    );
 
     let sup = StageSupervisor::default();
     let st = sup

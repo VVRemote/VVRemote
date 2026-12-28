@@ -9,13 +9,13 @@ export interface MeshInvite {
   peers: string;
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally rejects ASCII control characters
+// biome-ignore lint/suspicious/noControlCharactersInRegex: reject control characters in mesh invite text
 const validText = (value: string, limit: number) => value.length <= limit && !/[\u0000-\u001f\u007f]/.test(value);
 function normalize(settings: MeshInvite): MeshInvite | null {
   const { mesh, room, secret, peers } = settings;
   const octets = mesh.split('.');
   if (octets.length !== 4 || !octets.every((v) => /^(0|[1-9]\d{0,2})$/.test(v) && +v < 256) || !(mesh.startsWith('10.144.') || mesh.startsWith('10.126.'))) return null;
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally rejects NUL byte in peer URIs
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: reject NUL bytes in peer URI list
   if (!room.trim() || !validText(room, 128) || !validText(secret, 512) || !peers || peers.length > 1400 || /[@\\#\u0000]/.test(peers)) return null;
   const report = validateEasyTierUrisLocal(peers);
   if (!report.valid_uris.length || report.valid_uris.length > 8 || report.rejected_entries.length || report.stripped_loopback_or_synthetic.length) return null;
@@ -77,8 +77,31 @@ export function parseMeshInvite(raw: string) {
 export const hasMeshInvite = (s: string) => s.trim().startsWith('vsp://') && /[?&]mesh=/.test(s);
 let joining = false;
 
-export async function pairMeshInvitation(get: () => WorkbenchStore, raw: string, pair: (clean: string) => Promise<{ ok: boolean; message: string }>) {
-  const failed = () => ({ ok: false, message: tr('connection.meshJoinFailed') });
+export type MeshJoinPhase = 'applying_config' | 'starting_mesh' | 'syncing_routes' | 'discovering_peer' | 'pairing_rpc';
+
+export interface MeshJoinProgress {
+  phase: MeshJoinPhase;
+  elapsedMs: number;
+}
+
+export function formatMeshJoinProgress(progress: MeshJoinProgress): string {
+  const sec = String(Math.floor(progress.elapsedMs / 1000));
+  switch (progress.phase) {
+    case 'applying_config':
+      return tr('connection.meshPhaseApplying', sec);
+    case 'starting_mesh':
+      return tr('connection.meshPhaseStarting', sec);
+    case 'syncing_routes':
+      return tr('connection.meshPhaseSyncing', sec);
+    case 'discovering_peer':
+      return tr('connection.meshPhaseDiscovering', sec);
+    case 'pairing_rpc':
+      return tr('connection.meshPhasePairing', sec);
+  }
+}
+
+export async function pairMeshInvitation(get: () => WorkbenchStore, raw: string, pair: (clean: string) => Promise<{ ok: boolean; message: string }>, onProgress?: (progress: MeshJoinProgress) => void) {
+  const failed = (key: Parameters<typeof tr>[0] = 'connection.meshJoinFailed') => ({ ok: false, message: tr(key) });
   let invitation: ReturnType<typeof parseMeshInvite>;
   try {
     invitation = parseMeshInvite(raw);
@@ -108,32 +131,58 @@ export async function pairMeshInvitation(get: () => WorkbenchStore, raw: string,
   const change = !matches();
   joining = true;
   let paired = false;
-  let result = failed();
+  const startedAt = performance.now();
+  const report = (phase: MeshJoinPhase) => onProgress?.({ phase, elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)) });
+  let lastPhase: MeshJoinPhase = 'starting_mesh';
+  let routeSyncStalled = false;
   try {
-    if (change) await get().commitScopedConfigPatch(patch);
+    if (change) {
+      report('applying_config');
+      await get().commitScopedConfigPatch(patch);
+    }
     const end = performance.now() + 20000;
     while (performance.now() < end) {
       const state = await invokeDesktopCommand<HostRuntimePollPayload>('get_host_runtime_poll', {
         includeDiagnostics: true,
-        include_diagnostics: true,
       });
-      if (state.host_diagnostics?.easytier_peers?.some((p) => p.virtual_ipv4 === mesh)) {
+      const diag = state.host_diagnostics;
+      if (diag?.easytier_error?.trim()) {
+        return failed('connection.meshBootstrapError');
+      }
+      if (diag?.easytier_peers?.some((p) => p.virtual_ipv4 === mesh)) {
+        report('pairing_rpc');
         const res = await pair(request);
         paired = res.ok;
-        result = res;
-        break;
+        return res;
       }
+      routeSyncStalled = false;
+      if (!diag?.easytier_running) {
+        lastPhase = 'starting_mesh';
+      } else if (diag.easytier_route_sync_stalled) {
+        lastPhase = 'syncing_routes';
+        routeSyncStalled = true;
+      } else if (diag.easytier_route_sync_pending) {
+        lastPhase = 'syncing_routes';
+      } else {
+        lastPhase = 'discovering_peer';
+      }
+      report(lastPhase);
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
+    if (routeSyncStalled) return failed('connection.meshRouteStalled');
+    if (lastPhase === 'starting_mesh') return failed('connection.meshStartFailed');
+    if (lastPhase === 'syncing_routes') return failed('connection.meshRouteSyncTimeout');
+    return failed('connection.meshPeerNotFound');
   } catch {
-    result = failed();
-  }
-  try {
-    if (!paired && change && matches()) await get().commitScopedConfigPatch(previous);
-  } catch {
-    return { ok: false, message: tr('connection.checkMesh') };
+    return failed();
   } finally {
-    joining = false;
+    try {
+      if (!paired && change && matches()) await get().commitScopedConfigPatch(previous);
+    } catch {
+      // biome-ignore lint/correctness/noUnsafeFinally: report rollback failure when config restore throws
+      return { ok: false, message: tr('connection.checkMesh') };
+    } finally {
+      joining = false;
+    }
   }
-  return result;
 }

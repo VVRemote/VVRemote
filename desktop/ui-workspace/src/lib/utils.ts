@@ -1,9 +1,8 @@
 import { tr } from '@/i18n';
 import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
 
 export function cn(...inputs: ClassValue[]): string {
-  return twMerge(clsx(inputs));
+  return clsx(inputs);
 }
 
 export function formatEd25519Fingerprint(hex64: string): string {

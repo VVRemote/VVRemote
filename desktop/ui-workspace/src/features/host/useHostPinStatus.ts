@@ -111,10 +111,14 @@ export function useHostPinStatus() {
   }, [pending, pollHostRuntimeState, finish]);
 
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || notice.isError) return;
     const timeout = window.setTimeout(() => setNotice(null), 6000);
     return () => window.clearTimeout(timeout);
   }, [notice]);
+
+  const dismissNotice = useCallback(() => {
+    setNotice(null);
+  }, []);
 
   function setControllerPin(value: string) {
     const digits = normalizeControllerPin(value);
@@ -158,5 +162,5 @@ export function useHostPinStatus() {
         invalid: message === 'errors.invalidPin' || message === 'pair.pinFailed',
       }
     : null;
-  return { controllerPin, setControllerPin, submitting: !!pending, pinNotice, submit };
+  return { controllerPin, setControllerPin, submitting: !!pending, pinNotice, dismissNotice, submit };
 }

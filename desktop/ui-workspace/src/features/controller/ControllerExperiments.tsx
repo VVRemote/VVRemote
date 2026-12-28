@@ -50,7 +50,7 @@ export function ControllerExperiments({
             <div key={bit} className="flex items-center justify-between gap-4 border-b border-vd-border/60 py-3">
               <div>
                 <span className="text-[0.8125rem] font-medium text-vd-fg">
-                  {i + 1}. {name} · bate
+                  {i + 1}. {name} · Beta
                 </span>
                 {unsupported ? (
                   <span className="ml-2 text-xs text-vd-muted">{tr('experiments.unsupported')}</span>

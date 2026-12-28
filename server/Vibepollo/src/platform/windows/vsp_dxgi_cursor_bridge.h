@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace platf::dxgi {
@@ -18,6 +19,21 @@ namespace platf::dxgi {
   inline constexpr uint32_t kDxgiPtrTypeMonochrome = 1U;
   inline constexpr uint32_t kDxgiPtrTypeColor = 2U;
   inline constexpr uint32_t kDxgiPtrTypeMaskedColor = 4U;
+
+  [[nodiscard]] inline bool should_forward_dxgi_pointer_update(
+    uint32_t pointer_shape_buffer_size,
+    bool mouse_updated,
+    bool visible,
+    const std::optional<bool> &last_forwarded_visible
+  ) noexcept {
+    if (pointer_shape_buffer_size > 0U) {
+      return true;
+    }
+    if (!mouse_updated) {
+      return false;
+    }
+    return !last_forwarded_visible.has_value() || *last_forwarded_visible != visible;
+  }
 
   [[nodiscard]] inline uint64_t fnv1a_cursor_rgba_hash(
     uint32_t w,
@@ -88,9 +104,9 @@ namespace platf::dxgi {
                 r = g = b = 0U;
               } else if (a < 255U) {
                 const uint32_t ua = a;
-                r = static_cast<uint8_t>((std::min) (255U, (static_cast<uint32_t>(r) * 255U + ua / 2U) / ua));
-                g = static_cast<uint8_t>((std::min) (255U, (static_cast<uint32_t>(g) * 255U + ua / 2U) / ua));
-                b = static_cast<uint8_t>((std::min) (255U, (static_cast<uint32_t>(b) * 255U + ua / 2U) / ua));
+                r = static_cast<uint8_t>((std::min)(255U, (static_cast<uint32_t>(r) * 255U + ua / 2U) / ua));
+                g = static_cast<uint8_t>((std::min)(255U, (static_cast<uint32_t>(g) * 255U + ua / 2U) / ua));
+                b = static_cast<uint8_t>((std::min)(255U, (static_cast<uint32_t>(b) * 255U + ua / 2U) / ua));
               }
             }
             dst[x * 4U + 0U] = r;

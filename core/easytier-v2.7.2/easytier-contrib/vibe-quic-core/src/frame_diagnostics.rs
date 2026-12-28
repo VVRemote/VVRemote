@@ -167,9 +167,7 @@ impl VibeQuicClient {
             .recent_frame_spans
             .lock()
             .unwrap()
-            .iter()
-            .rev()
-            .find(|s| s.frame_id == frame.id && s.track_id == frame.track && s.epoch == frame.epoch)
+            .get(frame.epoch, frame.track, frame.id)
             .map(|s| s.first_recv_us);
         self.timing.history.lock().unwrap().presented(frame, first);
     }

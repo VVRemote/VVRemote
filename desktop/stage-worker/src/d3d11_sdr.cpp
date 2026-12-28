@@ -1,7 +1,8 @@
 #include "d3d11_sdr.h"
 
 #if defined(_WIN32)
-  #include <d3dcompiler.h>
+  #include "d3d11_shader.h"
+
   #include <dxgi1_6.h>
   #include <vector>
 
@@ -67,11 +68,8 @@ namespace vibe::host_daemon {
         return float4(srgb, 1);
       }
     )";
-    ComPtr<ID3DBlob> vs, ps;
-    if (FAILED(D3DCompile(source, sizeof(source) - 1, nullptr, nullptr, nullptr, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, nullptr)) ||
-        FAILED(D3DCompile(source, sizeof(source) - 1, nullptr, nullptr, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps, nullptr)) ||
-        FAILED(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &vertex_)) ||
-        FAILED(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &pixel_))) {
+    if (!d3d11::create_vertex_shader(device, source, "vs", vertex_) ||
+        !d3d11::create_pixel_shader(device, source, "ps", pixel_)) {
       return false;
     }
     D3D11_BUFFER_DESC cb {};

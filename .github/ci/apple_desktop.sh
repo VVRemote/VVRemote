@@ -22,10 +22,19 @@ if [[ ! -s "$build/$file" ]] || ! check; then
 fi
 check
 tar -xzf "$build/$file" -C "$sdk" --strip-components=1 ffmpeg/include ffmpeg/lib ffmpeg/share/licenses
-cmake -S desktop/stage-worker -B "$build/native" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+compile_flags=(-DCMAKE_BUILD_TYPE=Release)
+if [[ "${VV_USE_SCCACHE:-0}" == 1 ]]; then
+  compile_flags+=(-DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+                  -DCMAKE_OBJC_COMPILER_LAUNCHER=sccache -DCMAKE_OBJCXX_COMPILER_LAUNCHER=sccache)
+fi
+cmake -S desktop/stage-worker -B "$build/native" -G Ninja "${compile_flags[@]}" \
     -DFFMPEG_ROOT="$sdk" -DEASYTIER_FFI_STATIC_LIB="$lib" -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
     -DVIBE_STAGE_BUILD_TESTS=ON -DVIBE_BUILD_HOST_DAEMON=ON -DVIBE_BUILD_VIBEPOLLO_IPC_AND_E2E_TESTS=ON
 cmake --build "$build/native" --parallel 4 -- -k 0
+if [[ "${VV_USE_SCCACHE:-0}" == 1 ]]; then
+  sccache --show-stats --stats-format=json > "$build/sccache.json"
+  sccache --stop-server
+fi
 # Exercise the tablet adapter against an actual VSP server with no pairing or screen access to a user device.
 xcrun --sdk macosx clang++ -target "arm64-apple-macos$MACOSX_DEPLOYMENT_TARGET" -std=c++20 \
     mobile/apple/Bridge/VVBridge.cpp mobile/apple/Tests/Session/loopback.cc "$lib" \
@@ -37,7 +46,7 @@ ctest --test-dir "$build/native" --output-on-failure --timeout 90 --no-tests=err
 for bin in vv-host-daemon vv-stage-worker; do
   install -m 755 "$build/native/$bin" "desktop/src-tauri/binaries/$bin-aarch64-apple-darwin"
 done
-(cd desktop/ui-workspace && npm ci --no-fund --no-audit && npm test && npm run build)
+(cd desktop/ui-workspace && npm ci --prefer-offline --no-fund --no-audit && npm test && npm run build)
 (
   cd desktop/src-tauri
   cargo test --locked --release
@@ -56,6 +65,7 @@ for bin in vv-stage-worker vv-host-daemon vv-remote; do
     echo "Missing bundled executable: $bin" >&2
     exit 1
   fi
+  lipo "$tool" -verify_arch arm64
   if [[ "$bin" != vv-remote ]]; then "$tool" --version; fi
   # otool prints the inspected binary's absolute path before its indented
   # install names. Only the latter describe runtime dependencies.

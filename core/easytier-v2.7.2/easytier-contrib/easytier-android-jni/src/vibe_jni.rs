@@ -5,11 +5,11 @@
 use std::ffi::{CStr, CString};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::sync::LazyLock;
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jlong, jstring};
-use once_cell::sync::Lazy;
 
 pub use crate::vibe_jni_file::*;
 pub use crate::vibe_jni_input::*;
@@ -75,7 +75,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeLoadOr
     common_name: JString,
     saved_pkcs8_hex: JString,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     catch_unwind(AssertUnwindSafe(|| {
         let Some(cn) = read_jstr(&mut env, &common_name) else {
             return ptr::null_mut();
@@ -170,7 +170,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWi
     pin: JString,
     network_handle: jlong,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     catch_unwind(AssertUnwindSafe(|| {
         if identity_handle <= 0 {
             return ptr::null_mut();
@@ -218,7 +218,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePairWi
     device_uuid: JString,
     network_handle: jlong,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     catch_unwind(AssertUnwindSafe(|| {
         if identity_handle <= 0 {
             return ptr::null_mut();
@@ -268,7 +268,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeConnec
     target_max_bitrate_kbps: jint,
     client_catalog_json: JString,
 ) -> jlong {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     catch_unwind(AssertUnwindSafe(|| {
         if identity_handle <= 0 {
             return 0;
@@ -489,6 +489,15 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeReques
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeMicUplinkActive(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jboolean {
+    u8::from(handle > 0 && vibe_quic_core::vibe_client_mic_uplink_active(handle as u64) == 1)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePerformancePlan(
     _env: JNIEnv,
     _class: JClass,
@@ -579,7 +588,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeHostDi
     _class: JClass,
     handle: jlong,
 ) -> jlong {
-    // Keep the lock bit and display fields identical to the Windows controller.
+    // Pass through the physical mode and privacy flags at bits 48..52 unchanged.
     vibe_quic_core::ffi::vibe_client_host_display_mode(handle as u64) as jlong
 }
 
@@ -718,7 +727,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeProbeD
     physical_if_index: jint,
     timeout_ms: jint,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     catch_unwind(AssertUnwindSafe(|| {
         let Some(target) = read_jstr(&mut env, &target_endpoint) else {
             return -1;
@@ -748,7 +757,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeProbeH
     physical_if_index: jint,
     timeout_ms: jint,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     catch_unwind(AssertUnwindSafe(|| {
         let Some(target) = read_jstr(&mut env, &target_endpoint) else {
             return ptr::null_mut();

@@ -159,9 +159,9 @@ pub trait InProcessTunnelEndpoint: Send + Sync + 'static {
     }
 }
 
-static DEFAULT_CLIENT_TUNNEL: once_cell::sync::Lazy<
+static DEFAULT_CLIENT_TUNNEL: std::sync::LazyLock<
     RwLock<Option<Arc<dyn InProcessTunnelEndpoint>>>,
-> = once_cell::sync::Lazy::new(|| RwLock::new(None));
+> = std::sync::LazyLock::new(|| RwLock::new(None));
 
 pub fn register_default_client_tunnel(tunnel: Option<Arc<dyn InProcessTunnelEndpoint>>) {
     if let Ok(mut guard) = DEFAULT_CLIENT_TUNNEL.write() {

@@ -61,6 +61,22 @@ describe('Controller network routes', () => {
     expect(screen.getByText(/Wi-Fi 直连/)).toHaveTextContent('P2P 预热已开启');
   });
 
+  it('hides third-party overlay adapters by default and lets opted-in users bind Tailscale while keeping EasyTier blocked', async () => {
+    render(<ControllerNetworkCard />);
+    await screen.findByText(/串流 跟随系统路由/);
+    fireEvent.click(screen.getByText('网络设置'));
+    fireEvent.change(screen.getByLabelText('串流连接'), { target: { value: 'direct' } });
+    expect(screen.queryByRole('option', { name: 'Tailscale' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'EasyTier' })).toBeNull();
+    fireEvent.click(screen.getByLabelText('允许第三方组网网卡'));
+    expect(screen.getByRole('option', { name: 'Tailscale' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'EasyTier' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('直连网卡'), { target: { value: '3' } });
+    fireEvent.click(screen.getByText('保存'));
+    await screen.findByText('已保存');
+    expect(screen.getByText(/Tailscale 直连/)).toBeInTheDocument();
+  });
+
   it('publishes cached devices before discovery and discards a delayed previous refresh', async () => {
     vi.spyOn(bridge, 'hasTauriInternals').mockReturnValue(true);
     let complete: (v: bridge.FleetDeviceCard[]) => void = () => {};
@@ -111,5 +127,42 @@ describe('Controller network routes', () => {
     expect(useWorkbenchStore.getState().ready).toBe(true);
     expect(useWorkbenchStore.getState().fleet[0].display_name).toBe('Refreshed');
     expect(useWorkbenchStore.getState().runningAppIds).toEqual({ lab: 5 });
+  });
+  it('renders an actionable UdpBlocked fallback control in ControllerNetworkCard and activates TCP/WSS Force-Relay', async () => {
+    const commit = vi.fn(async (_patch: Record<string, unknown>) => {});
+    const prev = useWorkbenchStore.getState();
+    const tcpRelay = 'tcp://relay.example:11010';
+    useWorkbenchStore.setState({
+      natDiagnostics: {
+        nat_tier_code: 6,
+        nat_tier_label: 'Tier 6',
+        detected_port_stride: 0,
+        punch_strategy: 'TCP/WSS relay',
+        upnp_pcp_status: 'none',
+        ipv6_global_available: false,
+        fallback_recommended: true,
+        recommended_transport_mode: 'tcp_ws_only',
+      },
+      hostConfig: {
+        easytier_peers: tcpRelay,
+        easytier_server_relay_rules: { [tcpRelay]: true },
+      },
+      commitScopedConfigPatch: commit,
+    });
+    render(<ControllerNetworkCard />);
+    expect(await screen.findByText(/可能阻断了 UDP/)).toBeInTheDocument();
+    const fallbackBtn = screen.getByRole('button', { name: '一键启用 TCP / WSS 强制中转' });
+    fireEvent.click(fallbackBtn);
+    await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+    expect(commit.mock.calls[0][0]).toMatchObject({
+      easytier_transport_policy: 'force_relay',
+      easytier_relay_transport_mode: 'tcp_ws_only',
+      easytier_need_p2p: false,
+      easytier_sym_hole_punching: false,
+      easytier_p2p_only: false,
+      easytier_enable_relay: true,
+    });
+    cleanup();
+    useWorkbenchStore.setState(prev, true);
   });
 });

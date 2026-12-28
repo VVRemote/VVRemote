@@ -10,6 +10,7 @@ struct PairComputer: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var store: VVAppStore
     @ObservedObject private var mesh = VVMeshService.shared
     @State private var session = VVSession()
     @State private var joiningMesh = false
@@ -128,6 +129,7 @@ struct PairComputer: View {
                     }
                 }
             }
+            .vvAppEnvironment(store)
         }
     }
 

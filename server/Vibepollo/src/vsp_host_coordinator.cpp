@@ -13,8 +13,8 @@
  *       async `SessionTeardownGuard::drop` runs on tokio).
  *     - Calls `bridge_->release_all_held_inputs()` on disconnect so keys, mouse buttons, gamepads,
  *       and multi-touch contacts never remain stuck DOWN after abrupt drop or graceful teardown.
- *     - Dismisses the physical privacy curtain in `0 ms`, and releases `SudoVDA` in `0 ms` on
- *       `NOTICE_CLIENT_TEARDOWN` (`graceful == true`) or holds layout for `300 s` on unexpected drop.
+ *     - Releases the display on teardown or after the configured reconnect period.
+ *       A persistent privacy lock requires an explicit release.
  */
 #include "vsp_host_coordinator.h"
 
@@ -78,6 +78,18 @@ namespace vibe::coordinator {
     gateway_port_mapper_active_.store(started, std::memory_order_release);
   }
 
+  void VspHostCoordinator::sync_manual_wan_endpoint_for_port(uint16_t udp_port) noexcept {
+    std::string host;
+    uint16_t external_port = policy::kDefaultVspExternalWanPort;
+    {
+      std::lock_guard<std::mutex> lk(manual_wan_mutex_);
+      host = manual_wan_host_;
+      external_port = manual_wan_port_;
+    }
+    manual_wan_override_configured_.store(!host.empty(), std::memory_order_release);
+    (void) vibe::quic::VspServerRuntime::set_manual_wan_endpoint(host, external_port, udp_port);
+  }
+
   void VspHostCoordinator::configure_gateway_port_mapper(
     bool enable_gateway_mapper,
     uint32_t lease_secs
@@ -89,6 +101,7 @@ namespace vibe::coordinator {
     gateway_port_mapper_enabled_.store(enable_gateway_mapper, std::memory_order_release);
     if (!enable_gateway_mapper) {
       gateway_port_mapper_active_.store(false, std::memory_order_release);
+      (void) vibe::quic::VspServerRuntime::stop_gateway_port_mapper();
       return;
     }
     if (is_active()) {
@@ -96,8 +109,35 @@ namespace vibe::coordinator {
     }
   }
 
+  void VspHostCoordinator::configure_manual_wan_endpoint(
+    std::string host,
+    uint16_t external_port
+  ) noexcept {
+    try {
+      const auto first = host.find_first_not_of(" \t\r\n");
+      if (first == std::string::npos) {
+        host.clear();
+      } else {
+        const auto last = host.find_last_not_of(" \t\r\n");
+        host = host.substr(first, last - first + 1U);
+      }
+      const uint16_t clamped_port = policy::clamp_vsp_external_wan_port(external_port);
+      {
+        std::lock_guard<std::mutex> lk(manual_wan_mutex_);
+        manual_wan_host_ = std::move(host);
+        manual_wan_port_ = clamped_port;
+      }
+      if (is_active()) {
+        sync_manual_wan_endpoint_for_port(bound_port());
+      }
+    } catch (...) {
+    }
+  }
+
   std::string VspHostCoordinator::mapped_wan_endpoint() const noexcept {
-    if (!is_active() || !gateway_port_mapper_active_.load(std::memory_order_acquire)) {
+    if (!is_active() ||
+        (!gateway_port_mapper_active_.load(std::memory_order_acquire) &&
+         !manual_wan_override_configured_.load(std::memory_order_acquire))) {
       return {};
     }
     return vibe::quic::VspServerRuntime::query_mapped_wan_endpoint();
@@ -111,7 +151,9 @@ namespace vibe::coordinator {
     snap.quic_bound_port = bound_port();
     snap.gateway_port_mapper_active =
       snap.quic_running && gateway_port_mapper_active_.load(std::memory_order_acquire);
-    if (snap.gateway_port_mapper_active) {
+    if (snap.quic_running &&
+        (snap.gateway_port_mapper_active ||
+         manual_wan_override_configured_.load(std::memory_order_acquire))) {
       snap.mapped_wan_endpoint = vibe::quic::VspServerRuntime::query_mapped_wan_endpoint();
     }
     snap.client_connected = client_connected_.load(std::memory_order_acquire);
@@ -121,7 +163,7 @@ namespace vibe::coordinator {
     snap.privacy_screen_locked = privacy_curtain_.is_privacy_screen_locked();
     snap.privacy_curtain_hotkey_latched_off = privacy_curtain_.is_local_hotkey_latched_off();
     snap.vdd_disconnect_grace_sec = vdd_snap.configured_grace_sec;
-    snap.vdd_phase = static_cast<uint32_t>(vdd_snap.phase);
+    snap.vdd_phase = vdd_snap.virtual_display_allocated ? static_cast<uint32_t>(vdd_snap.phase) : 0U;
     snap.uplink_mic_frames_decoded = mic_stats.vm_mulaw_frames_decoded + mic_stats.opus_frames_decoded;
     return snap;
   }
@@ -146,6 +188,11 @@ namespace vibe::coordinator {
   ) noexcept {
     privacy_curtain_.set_configured_preference(privacy_curtain_enabled);
     vdd_lifecycle_.configure_policy(vdd_disconnect_grace_sec, auto_mute_host_speakers);
+#if defined(VIBE_WITH_VSP_QUIC_FFI) || defined(VIBE_WITH_EASYTIER_FFI)
+    if (const auto rt = current_runtime()) {
+      vibe_server_wake_host_pump(rt->raw_server_handle());
+    }
+#endif
   }
 
   void VspHostCoordinator::notify_desktop_idle_state(bool is_sleeping) noexcept {
@@ -203,6 +250,8 @@ namespace vibe::coordinator {
     }
 #endif
     gateway_port_mapper_active_.store(false, std::memory_order_release);
+    (void) vibe::quic::VspServerRuntime::stop_gateway_port_mapper();
+    (void) vibe::quic::VspServerRuntime::set_manual_wan_endpoint({}, 0, 0);
     runtime_snapshot_.store(nullptr, std::memory_order_release);
     std::thread worker_to_join;
     std::unique_ptr<vibe::bridge::VspSessionBridge> bridge_to_destroy;
@@ -292,6 +341,7 @@ namespace vibe::coordinator {
           }
         }
         sync_gateway_port_mapper_for_port(runtime_->bound_port());
+        sync_manual_wan_endpoint_for_port(runtime_->bound_port());
         return true;
       }
     }
@@ -313,6 +363,7 @@ namespace vibe::coordinator {
       worker_stop_.store(false, std::memory_order_release);
       active_.store(true, std::memory_order_release);
       sync_gateway_port_mapper_for_port(rt->bound_port());
+      sync_manual_wan_endpoint_for_port(rt->bound_port());
 
       if (spawn_background_pump) {
         pump_thread_ = std::thread([this]() {
@@ -366,9 +417,12 @@ namespace vibe::coordinator {
       config::easytier_vsp.vsp_privacy_curtain_enabled,
       policy::clamp_vdd_disconnect_grace_sec(config::easytier_vsp.vsp_vdd_disconnect_grace_sec)
     );
-    const bool enable_gateway_mapper =
-      config::easytier_vsp.easytier_enable_upnp || config::sunshine.flags[config::flag::UPNP];
+    const bool enable_gateway_mapper = config::easytier_vsp.easytier_enable_upnp;
     configure_gateway_port_mapper(enable_gateway_mapper, policy::kDefaultGatewayPortMapLeaseSec);
+    configure_manual_wan_endpoint(
+      config::easytier_vsp.vsp_external_wan_host,
+      policy::clamp_vsp_external_wan_port(config::easytier_vsp.vsp_external_wan_port)
+    );
 
     const uint16_t clamped_port = policy::clamp_vsp_quic_port(config::easytier_vsp.vsp_quic_port);
     vibe::quic::VspServerConfig cfg {};
@@ -591,7 +645,7 @@ namespace vibe::coordinator {
         runtime_->set_desktop_idle(false);
       }
       dir = runtime_->tick(now_us);
-      const uint8_t rec_fec = runtime_->latest_recommended_fec_pct();
+      const uint8_t rec_fec = fec_target(runtime_->latest_recommended_fec_pct());
       vibe::abr::set_session_dynamic_fec_active(
         dynamic_fec_enabled_.load(std::memory_order_relaxed) && (live_perms != 0U),
         rec_fec
@@ -687,7 +741,6 @@ namespace vibe::coordinator {
     if (!rt || !rt->is_running()) {
       return 0;
     }
-    const bool fec_enabled = dynamic_fec_enabled_.load(std::memory_order_relaxed);
 
     // Neither periodic frame numbers nor reference invalidation establish
     // which reference the encoder actually retained or used for prediction.
@@ -698,7 +751,7 @@ namespace vibe::coordinator {
     if (pending_idle_wake_flag_.exchange(false, std::memory_order_acq_rel)) {
       flags |= VSP_VIDEO_FLAG_DESKTOP_IDLE_WAKE;
     }
-    const uint8_t fec_pct = fec_enabled ? rt->latest_recommended_fec_pct() : 0U;
+    const uint8_t fec_pct = fec_target(rt->latest_recommended_fec_pct());
     const uint8_t min_parity = (fec_pct > 0U && is_idr) ? 1U : 0U;
     return rt->send_video_frame_packetized_ex(
       track_id,

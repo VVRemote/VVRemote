@@ -394,4 +394,43 @@ public class ShadowMoonBridge {
     public static int getPendingAudioDuration() {
         return 0;
     }
+
+    @Implementation
+    public static int testClientConnectivity(String testServerHostName, int referencePort, int testFlags) {
+        return MoonBridge.ML_TEST_RESULT_INCONCLUSIVE;
+    }
+
+    @Implementation
+    public static int getPortFlagsFromTerminationErrorCode(int errorCode) {
+        return 0;
+    }
+
+    @Implementation
+    public static String stringifyPortFlags(int portFlags, String separator) {
+        if (portFlags == 0) {
+            return "";
+        }
+        String sep = separator != null ? separator : "\n";
+        StringBuilder sb = new StringBuilder();
+        if ((portFlags & MoonBridge.ML_PORT_FLAG_TCP_47984) != 0) {
+            sb.append("TCP 47984");
+        }
+        if ((portFlags & MoonBridge.ML_PORT_FLAG_TCP_47989) != 0) {
+            if (sb.length() > 0) sb.append(sep);
+            sb.append("TCP 47989");
+        }
+        if ((portFlags & MoonBridge.ML_PORT_FLAG_UDP_47998) != 0) {
+            if (sb.length() > 0) sb.append(sep);
+            sb.append("UDP 47998");
+        }
+        if ((portFlags & MoonBridge.ML_PORT_FLAG_UDP_47999) != 0) {
+            if (sb.length() > 0) sb.append(sep);
+            sb.append("UDP 47999");
+        }
+        if ((portFlags & MoonBridge.ML_PORT_FLAG_UDP_48000) != 0) {
+            if (sb.length() > 0) sb.append(sep);
+            sb.append("UDP 48000");
+        }
+        return sb.length() > 0 ? sb.toString() : ("0x" + Integer.toHexString(portFlags));
+    }
 }

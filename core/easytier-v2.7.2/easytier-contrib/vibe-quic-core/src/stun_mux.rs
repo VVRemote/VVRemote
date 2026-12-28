@@ -565,8 +565,8 @@ pub fn encode_stun_binding_request_stack(
 
 /// Builds a **`76 B` strict zero-amplification (`resp_len <= req_len` across both IPv4 & IPv6)**
 /// RFC 5389 STUN Binding Request carrying comprehension-optional `0x8056 ("VP01")` + `0x8022` pad
-/// and IEEE CRC-32 `0x8028 FINGERPRINT` (100% interoperable with public STUN servers AND accepted
-/// by VSP `47999/udp`'s zero-amplification gate).
+/// + IEEE CRC-32 `0x8028 FINGERPRINT` (100% interoperable with public STUN servers AND accepted
+///   by VSP `47999/udp`'s zero-amplification gate).
 pub fn encode_vsp_zero_amp_stun_request_stack(
     tx_id: &[u8; 12],
     prflx: PrflxProbePayload,
@@ -887,8 +887,8 @@ pub(crate) fn ensure_physical_stun_target_allowed(target: SocketAddr) -> Result<
 
 type ClientPunchSecretEntry = (Option<SocketAddr>, [u8; 32], [u8; 32]);
 
-static CLIENT_PAIRED_PUNCH_SECRETS: once_cell::sync::Lazy<RwLock<Vec<ClientPunchSecretEntry>>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(Vec::new()));
+static CLIENT_PAIRED_PUNCH_SECRETS: std::sync::LazyLock<RwLock<Vec<ClientPunchSecretEntry>>> =
+    std::sync::LazyLock::new(|| RwLock::new(Vec::new()));
 
 /// Records a client-side non-public `32 B` `pair_punch_secret` (exporter or Curve25519 static ECDH)
 /// associated with `host_ed25519` and optional `server_addr` so `probe_stun_binding_sync` authenticates

@@ -278,20 +278,53 @@ impl VibeQuicClient {
         handover_epoch: u32,
         new_server_addr: Option<SocketAddr>,
     ) -> Result<u8, String> {
+        self.apply_handover(
+            network_generation_hint,
+            handover_epoch,
+            new_server_addr,
+            false,
+        )
+    }
+
+    pub(crate) fn apply_handover(
+        &self,
+        network_generation_hint: u64,
+        handover_epoch: u32,
+        new_server_addr: Option<SocketAddr>,
+        desktop_repair: bool,
+    ) -> Result<u8, String> {
         let _rt_enter = if tokio::runtime::Handle::try_current().is_err() {
             Some(crate::vibe_runtime().enter())
         } else {
             None
         };
-        let _transition = self.hybrid_socket.route_change.lock().unwrap();
+        let _transition = if desktop_repair {
+            self.hybrid_socket
+                .route_change
+                .try_lock()
+                .map_err(|_| "path transition busy")?
+        } else {
+            self.hybrid_socket.route_change.lock().unwrap()
+        };
         // Check before changing the platform binding, address, socket or
         // probe generation. Zero is reserved for an unnumbered notification.
+        // Stage tickets are validated against their own per-session sequence.
         let previous = self.last_handover_epoch.load(Ordering::Acquire);
-        if handover_epoch != 0
+        if !desktop_repair
+            && handover_epoch != 0
             && previous != 0
             && !crate::seq_arith::seq_gt_u32(handover_epoch, previous)
         {
             return Err("stale handover epoch".into());
+        }
+        if desktop_repair
+            && (!self.is_currently_overlay_routed()
+                || self
+                    .dual_path_race
+                    .pending_overlay_repair(Some(handover_epoch))
+                    == 0)
+        {
+            return Err("obsolete desktop route repair".into());
         }
         let effective_hint = if network_generation_hint != 0 {
             self.last_network_hint
@@ -303,7 +336,7 @@ impl VibeQuicClient {
         } else {
             self.last_network_hint.load(Ordering::Acquire)
         };
-        if handover_epoch != 0 {
+        if !desktop_repair && handover_epoch != 0 {
             self.last_handover_epoch
                 .store(handover_epoch, Ordering::Release);
         }
@@ -312,7 +345,7 @@ impl VibeQuicClient {
 
         let peer_id = self.tunnel_server_peer_id.load(Ordering::Acquire);
         if self.can_advance_unconfirmed_epoch() && self.try_acquire_source_rotation_slot() {
-            let _ = self.execute_source_and_epoch_rotation(peer_id, true, true)?;
+            let _ = self.execute_source_and_epoch_rotation(peer_id, !desktop_repair, true)?;
         } else {
             // Coalescing socket rotations must still invalidate stale background probes.
             self.handover_gen.fetch_add(1, Ordering::AcqRel);
@@ -333,7 +366,11 @@ impl VibeQuicClient {
             crate::nat_rendezvous::invalidate_observations();
             self.dual_path_race.reset_anti_flap_for_network_change();
         }
-        self.spawn_overlay_physical_breakout_if_needed();
+        // The topology monitor already drives any direct-path retry and
+        // owns its backoff. A tunnel repair must not start a second race.
+        if !desktop_repair {
+            self.spawn_overlay_physical_breakout_if_needed();
+        }
         Ok(self.hybrid_socket.current_tunnel_epoch())
     }
 

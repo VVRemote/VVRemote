@@ -365,7 +365,7 @@ namespace vibe::bridge {
     if (!sinks_.on_keyboard_key || count == 0) {
       return;
     }
-    const uint32_t capped = (std::min) (count, kMaxSurroundingDeleteChars);
+    const uint32_t capped = (std::min)(count, kMaxSurroundingDeleteChars);
     for (uint32_t i = 0; i < capped; ++i) {
       sinks_.on_keyboard_key(track_id, kVkBack, false, 0U);
       sinks_.on_keyboard_key(track_id, kVkBack, true, 0U);

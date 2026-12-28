@@ -81,7 +81,9 @@ namespace pipewire {
 
   struct stream_data_t {
     struct pw_stream *stream = nullptr;
+
     struct spa_hook stream_listener {};
+
     struct spa_video_info format {};
     struct pw_buffer *current_buffer = nullptr;
     uint64_t drm_format = 0;
@@ -416,6 +418,7 @@ namespace pipewire {
     struct pw_thread_loop *loop;
     struct pw_context *context = nullptr;
     struct pw_core *core = nullptr;
+
     struct spa_hook core_listener {};
     struct stream_data_t stream_data;
     int fd = -1;

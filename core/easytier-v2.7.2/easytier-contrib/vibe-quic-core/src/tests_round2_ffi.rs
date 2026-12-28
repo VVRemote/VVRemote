@@ -77,6 +77,26 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
         // results must no longer be able to commit their chosen path.
         cli.notify_path_handover(78).unwrap();
         assert!(cli.handover_gen.load(std::sync::atomic::Ordering::Acquire) > previous);
+        // A caller that never took a desktop ticket can still submit an
+        // explicitly numbered OS handover without changing hint or address.
+        let cli = std::sync::Arc::new(cli);
+        let handle = crate::NEXT_HANDLE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        CLIENTS.insert(handle, cli.clone());
+        assert_eq!(
+            unsafe { vibe_client_notify_path_handover_ex(handle, 0, 7, std::ptr::null()) },
+            0
+        );
+        assert_eq!(
+            cli.last_handover_epoch
+                .load(std::sync::atomic::Ordering::Acquire),
+            7
+        );
+        assert_eq!(
+            cli.last_network_hint
+                .load(std::sync::atomic::Ordering::Acquire),
+            78
+        );
+        CLIENTS.remove(&handle);
         cli.close();
         srv.shutdown();
     });

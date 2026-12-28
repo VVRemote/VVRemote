@@ -173,7 +173,7 @@ namespace platf::frame_push {
       pending_.reset();
       return false;
     }
-    if (!pending_->wait((std::min) (timeout_ms, 250u))) {
+    if (!pending_->wait((std::min)(timeout_ms, 250u))) {
       io_->cancel(pending_);
       error = error_timeout;
       return false;  // native completion retains heap buffers and resource hold

@@ -4,11 +4,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 #[cfg(unix)]
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{LazyLock, Mutex, RwLock};
 use std::time::Instant;
 
 use chrono::{SecondsFormat, Utc};
-use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tracing::{Event as TracingEvent, Level, Subscriber, field::Visit};
@@ -24,7 +23,7 @@ pub const DIAG_LEVEL_ERROR: c_int = 3;
 
 pub(crate) const DIAGNOSTIC_RING_CAPACITY: usize = 256;
 
-pub(crate) static PROCESS_BOOT_MONO: Lazy<Instant> = Lazy::new(Instant::now);
+pub(crate) static PROCESS_BOOT_MONO: LazyLock<Instant> = LazyLock::new(Instant::now);
 pub(crate) static MIN_DIAG_LEVEL: AtomicI32 = AtomicI32::new(DIAG_LEVEL_INFO);
 static TRACING_INSTALLED: AtomicBool = AtomicBool::new(false);
 
@@ -179,28 +178,28 @@ impl DiagnosticRing {
     }
 }
 
-pub(crate) static DIAGNOSTIC_RING: Lazy<DiagnosticRing> = Lazy::new(DiagnosticRing::new);
-pub(crate) static ERROR_MSG: Lazy<Mutex<String>> = Lazy::new(|| Mutex::new(String::new()));
-pub(crate) static LAST_ERROR_EVENT: Lazy<Mutex<Option<DiagnosticEvent>>> =
-    Lazy::new(|| Mutex::new(None));
+pub(crate) static DIAGNOSTIC_RING: LazyLock<DiagnosticRing> = LazyLock::new(DiagnosticRing::new);
+pub(crate) static ERROR_MSG: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new(String::new()));
+pub(crate) static LAST_ERROR_EVENT: LazyLock<Mutex<Option<DiagnosticEvent>>> =
+    LazyLock::new(|| Mutex::new(None));
 
 pub(crate) struct SecretRedactor;
 
-static ACTIVE_SECRETS: Lazy<RwLock<Vec<String>>> = Lazy::new(|| RwLock::new(Vec::new()));
+static ACTIVE_SECRETS: LazyLock<RwLock<Vec<String>>> = LazyLock::new(|| RwLock::new(Vec::new()));
 
-static SECRET_KV_RE: Lazy<Regex> = Lazy::new(|| {
+static SECRET_KV_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?i)\b(network_secret|local_private_key|group_secret|private_key|passphrase|password|secret|token)\b(\s*[:=]\s*)("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\]|\\.)*"|'[^'\r\n]*'|[^\s,;\]\}]+)"#,
     )
     .expect("valid secret kv regex")
 });
 
-static URI_USERINFO_RE: Lazy<Regex> = Lazy::new(|| {
+static URI_USERINFO_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"([A-Za-z][A-Za-z0-9+.-]*://)(?:([^/\s:@'"]+):([^@\s/'"]+)|([^/\s:@'"]+))(@)"#)
         .expect("valid uri userinfo regex")
 });
 
-static SECRET_EXTRACT_RE: Lazy<Regex> = Lazy::new(|| {
+static SECRET_EXTRACT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         "^(?im)(?:\\s*(?:[A-Za-z0-9_.-]+\\.)?|.*[\"\\s,{])(network_secret|local_private_key|group_secret|private_key|passphrase|password|secret|token)\"?\\s*[:=]\\s*(?:\"\"\"([\\s\\S]*?)\"\"\"|'''([\\s\\S]*?)'''|\"((?:[^\"\\\\]|\\\\.)*)\"|'([^'\\r\\n]*)'|([^\\s#,\\]\\}]+))",
     )
@@ -402,7 +401,7 @@ fn ensure_crypto_provider_initialized() {
 pub fn init_native_diagnostics_internal(min_level: c_int) -> c_int {
     let clamped = min_level.clamp(DIAG_LEVEL_INFO, DIAG_LEVEL_ERROR);
     MIN_DIAG_LEVEL.store(clamped, Ordering::Relaxed);
-    let _ = Lazy::force(&PROCESS_BOOT_MONO);
+    let _ = LazyLock::force(&PROCESS_BOOT_MONO);
     ensure_sigpipe_ignored();
     ensure_crypto_provider_initialized();
 

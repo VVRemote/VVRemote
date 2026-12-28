@@ -7,6 +7,8 @@
 #include "stage_controls.h"
 #include "stage_display_transition.h"
 #include "stage_drawer_layout.h"
+#include "stage_minimap.h"
+#include "stage_privacy_recovery.h"
 #include "stage_relay_consent.h"
 #include "stage_video_output.h"
 #include "ui_messages.h"
@@ -175,7 +177,11 @@ namespace vibe::stage {
       }
       io.FontGlobalScale = 1.f;
     #else
-      hud.set_dpi_scale(ImGuiStageHud::compute_recommended_dpi_scale(static_cast<uint32_t>(std::max(1, out_rw)), static_cast<uint32_t>(std::max(1, out_rh)), os_scale));
+      hud.set_dpi_scale(ImGuiStageHud::compute_recommended_dpi_scale(
+        static_cast<uint32_t>(std::max(1, out_rw)),
+        static_cast<uint32_t>(std::max(1, out_rh)),
+        os_scale
+      ));
       if (load_font) {
         atlas_dpi = hud.dpi_scale();
         load_system_cjk_font_if_present(io, std::round(16.f * atlas_dpi));
@@ -205,11 +211,9 @@ namespace vibe::stage {
     video::FrameBudget frame_budget(launch_cfg.fps_x100 / 100U);
     bool ready = false;
     auto last_display_phase = StageDisplayTransition::Off;
-    bool link_stalled = false, host_updating = false;
-    bool reconnecting = false;
+    bool link_stalled = false, host_updating = false, reconnecting = false;
     int retry_seconds = 0;
-    Clock::time_point reconnect_deadline {};
-    Clock::time_point next_reconnect_attempt_at {};
+    Clock::time_point reconnect_deadline {}, next_reconnect_attempt_at {};
     std::future<VspStreamTransport::ReconnectAttemptOutcome> reconnect_dial;
     StageRelayConsent relay_choice(launch_cfg.easytier_pipe_json);
     unsigned first_frame_retries = 0;
@@ -226,8 +230,7 @@ namespace vibe::stage {
     bool drew_hud = false;
     int result = 0;
     const DecodedVideoSurface *surface = nullptr;
-    uint32_t tex_w = 0U;
-    uint32_t tex_h = 0U;
+    uint32_t tex_w = 0U, tex_h = 0U;
 
     StageFfmpegAudioDecoder audio_decoder;
     std::vector<uint8_t> opus_buf(4096U);
@@ -237,6 +240,7 @@ namespace vibe::stage {
     HudTelemetryModel hud_model = hud.telemetry();
   #if defined(VIBE_WITH_VSP_QUIC_FFI)
     StageControls controls(transport, launch_cfg);
+    StagePrivacyRecovery privacy;
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
   #endif
     hud_model.privacy_curtain_active = transport.remote_privacy_curtain_enabled();
@@ -244,36 +248,25 @@ namespace vibe::stage {
     hud.update_telemetry(hud_model);
 
     bool is_fullscreen = false;
+    auto viewport = launch_cfg.preferences.viewport;
   #if defined(VIBE_HAS_DEAR_IMGUI)
     StageSessionPanel menu;
+    StageMinimap minimap;
     panel::Picture picture;
     bool resume_capture = false, menu_was_open = false;
     uint64_t presented_frames = 0;
   #endif
-    bool relative_mouse_locked = false;
-    bool was_window_paused = false;
-    bool top_hover = false;
-    uint32_t input_seq = 1U;
-    uint32_t key_sync_seq = 1U;
+    bool relative_mouse_locked = false, was_window_paused = false, top_hover = false;
+    uint32_t input_seq = 1U, key_sync_seq = 1U;
     uint8_t key_edge_gen = 1U;
     uint32_t mouse_buttons = 0U;
-    int32_t last_abs_x = 32768;
-    int32_t last_abs_y = 32768;
-    int32_t cum_rel_x = 0;
-    int32_t cum_rel_y = 0;
-    int16_t cum_wheel_v = 0;
-    int16_t cum_wheel_h = 0;
+    int32_t last_abs_x = 32768, last_abs_y = 32768;
+    int32_t cum_rel_x = 0, cum_rel_y = 0;
+    int16_t cum_wheel_v = 0, cum_wheel_h = 0;
     float wheel_x = 0.f, wheel_y = 0.f;
 
     const auto video_rect = [&](int w, int h) {
-  #if defined(VIBE_WITH_VSP_QUIC_FFI)
-      if (controls.stretch())
-        return SDL_Rect {0, 0, w, h};
-  #else
-      if (launch_cfg.preferences.stretch)
-        return SDL_Rect {0, 0, w, h};
-  #endif
-      return compute_letterbox_rect(w, h, tex_w ? tex_w : hud_model.width, tex_h ? tex_h : hud_model.height);
+      return to_sdl_rect(compute_viewport_rect(w, h, tex_w ? tex_w : hud_model.width, tex_h ? tex_h : hud_model.height, viewport, io.DisplayFramebufferScale.x));
     };
 
     auto emit_key_edge = [&](uint16_t vk, bool is_down) {
@@ -331,6 +324,9 @@ namespace vibe::stage {
           relay_choice.restore_cursor(relative_mouse_locked);
         }
       }
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
+      redraw |= privacy.tick(controls, transport.raw_client_handle(), awaiting_picture, reconnecting || link_stalled || relay_choice.visible(), now_tp, connect_deadline, retry_at, first_frame_retries);
+  #endif
       if (awaiting_picture && !reconnecting && now_tp > connect_deadline) {
         result = VSP_ERR_CONNECTION_TIMED_OUT;
         break;
@@ -363,7 +359,7 @@ namespace vibe::stage {
         }
         menu_was_open = hud.is_expanded();
       }
-      const SDL_Rect dst_rect = video_rect(win_w, win_h);
+      SDL_Rect dst_rect = video_rect(win_w, win_h);
 
       SDL_Event ev {};
       bool quit_loop = false;
@@ -391,6 +387,17 @@ namespace vibe::stage {
         }
         if (relay_choice.consume(ev, quit_loop)) {
           redraw = true;
+          continue;
+        }
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
+        if (privacy.consume(ev, quit_loop)) {
+          redraw = true;
+          continue;
+        }
+  #endif
+        if (minimap.handle(ev, win_w, win_h, viewport, ready && !awaiting_picture && !reconnecting && !relative_mouse_locked && !hud.is_expanded() && !mouse_buttons && !imgui_captures_mouse)) {
+          redraw = true;
+          dst_rect = video_rect(win_w, win_h);
           continue;
         }
   #if defined(VIBE_WITH_VSP_QUIC_FFI)
@@ -528,10 +535,7 @@ namespace vibe::stage {
                 0U
               );
             } else if (dst_rect.w > 0 && dst_rect.h > 0) {
-              const int rel_x = std::clamp(ev.motion.x - dst_rect.x, 0, dst_rect.w);
-              const int rel_y = std::clamp(ev.motion.y - dst_rect.y, 0, dst_rect.h);
-              last_abs_x = (rel_x * 65535) / std::max(1, dst_rect.w);
-              last_abs_y = (rel_y * 65535) / std::max(1, dst_rect.h);
+              map_window_to_remote_abs(ev.motion.x, ev.motion.y, from_sdl_rect(dst_rect), last_abs_x, last_abs_y);
               (void) transport.send_pointer_key_wheel(
                 0U,
                 input_seq++,
@@ -553,13 +557,9 @@ namespace vibe::stage {
         if ((ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP) && !imgui_captures_mouse) {
           const uint32_t bit = sdl_mouse_button_bit(ev.button.button);
           if (bit != 0U) {
-  #if defined(__APPLE__)
-            // A click that activates the window may have no prior motion event.
-            if (!relative_mouse_locked && dst_rect.w > 0 && dst_rect.h > 0) {
-              last_abs_x = std::clamp(ev.button.x - dst_rect.x, 0, dst_rect.w) * 65535 / dst_rect.w;
-              last_abs_y = std::clamp(ev.button.y - dst_rect.y, 0, dst_rect.h) * 65535 / dst_rect.h;
+            if (!relative_mouse_locked) {
+              map_window_to_remote_abs(ev.button.x, ev.button.y, from_sdl_rect(dst_rect), last_abs_x, last_abs_y);
             }
-  #endif
             if (ev.type == SDL_MOUSEBUTTONDOWN) {
               mouse_buttons |= bit;
             } else {
@@ -728,13 +728,18 @@ namespace vibe::stage {
             redraw = true;
           } else if (outcome.err_code == VSP_CONNECT_ERR_SECURITY_PIN_REJECTED ||
                      outcome.err_code == VSP_CONNECT_ERR_SELF_LOOPBACK ||
-                     outcome.err_code == VSP_ERR_PRIVACY_UNAVAILABLE) {
+                     outcome.err_code == VSP_ERR_PRIVACY_UNAVAILABLE ||
+                     outcome.err_code == VSP_ERR_APP_UNAVAILABLE ||
+                     outcome.err_code == VSP_ERR_DISPLAY_UNAVAILABLE) {
+            transport.set_last_p2p_diagnostic(outcome.p2p_diagnostic);
             result = outcome.err_code;
             break;
           } else if (Clock::now() >= reconnect_deadline) {
+            transport.set_last_p2p_diagnostic(outcome.p2p_diagnostic);
             result = VSP_ERR_CONNECTION_TIMED_OUT;
             break;
           } else {
+            transport.set_last_p2p_diagnostic(outcome.p2p_diagnostic);
             next_reconnect_attempt_at = Clock::now() + std::chrono::milliseconds(1200);
           }
         } else if (!reconnect_dial.valid()) {
@@ -752,230 +757,43 @@ namespace vibe::stage {
         }
       }
 
-      bool local_overlay = reconnecting || link_stalled, switching_video = reconnecting;
-  #if defined(VIBE_WITH_VSP_QUIC_FFI)
-      if (ready && !reconnecting) {
-        if (controls.update_experiments()) {
-          surface = nullptr;
-          output.clear_patch();
-          video_decoder.restart_stream();
-          frame_budget.reset(hud_model.fps_x100 / 100U);
-          redraw = true;
-        }
-        switching_video = controls.pause_video();
-        redraw |= controls.cursor.update(transport.raw_client_handle(), output, relay_choice.visible() || top_hover || hud.is_expanded(), relative_mouse_locked, window, dst_rect);
-        redraw |= controls.tick(presented_frames, video_decoder.last_decode_dur_us(), hud_model.latest_e2e, hud.is_expanded());
-        if (controls.sync_route_tier_profile(hud_model, monitor_w, monitor_h)) {
-          frame_budget.reset(hud_model.fps_x100 / 100U);
-          hud.update_telemetry(hud_model);
-          redraw = true;
-        }
-        local_overlay |= controls.stats() || controls.has_quality_hint() || controls.cursor.visible() || controls.microphone.active();
-        if (!controls.debug()) {
-          hud_model.latest_e2e = {};
-        } else if (redraw) {
-          hud.update_telemetry(hud_model);
-        }
-      }
-  #endif
-      // One decode per iteration keeps input responsive. Never destroy
-      // reference order just to catch up with the display.
-      auto deadline = frame_budget.begin(Clock::now(), awaiting_picture);
-      const int pump_rc = switching_video ? 0 : transport.pump_live_video_and_telemetry_once();
-      if (pump_rc > 0 && link_stalled) {
-        link_stalled = false;
-        redraw = true;
-      }
-      if (pump_rc < 0) {
-        if (pump_rc == VSP_ERR_HOST_DISCONNECTED) {
-          result = VSP_ERR_HOST_DISCONNECTED;
-          break;
-        }
-  #if defined(VIBE_WITH_VSP_QUIC_FFI)
-        if (controls.rollback()) {
-          continue;
-        }
-  #endif
-        if (pump_rc != VIBE_ERR_ENOSPC && pump_rc != VIBE_ERR_EINVAL && begin_reconnect(pump_rc)) {
-          continue;
-        }
-        result = pump_rc;
-        break;
-      }
-      const bool fresh = video_decoder.has_new_frame();
-  #if defined(VIBE_WITH_VSP_QUIC_FFI)
-      if (awaiting_picture && !switching_video && !fresh && now_tp >= retry_at && first_frame_retries < 3) {
-        // An idle host may have sent just one IDR before the renderer was ready.
-        ++first_frame_retries;
-        retry_at = now_tp + std::chrono::milliseconds(first_frame_retries == 1 ? 1400 : 2200);
-        (void) vibe_client_request_video_repair(transport.raw_client_handle());
-        if (first_frame_retries == 1) {
-          redraw = true;
-        }
-      }
-  #endif
-      if (fresh) {
-        output.clear_patch();
-        surface = &video_decoder.consume_latest_surface();
-  #if defined(VIBE_WITH_VSP_QUIC_FFI)
-        if (surface->decode_us) {
-          const auto age = surface->queue_us;
-          if (age >= 0) {
-            deadline.start = std::min(deadline.start, Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::microseconds(age + surface->decode_us)));
-          }
-        }
-  #endif
-        picture.width = surface->width;
-        picture.height = surface->height;
-        picture.compressed = surface->logical_width != 0;
-        picture.decode_us = surface->decode_us;
-        tex_w = surface->logical_width ? surface->logical_width : surface->width;
-        tex_h = surface->logical_height ? surface->logical_height : surface->height;
-      }
-      const auto finish_picture = [&](bool submitted) {
-  #if defined(VIBE_WITH_VSP_QUIC_FFI)
-        if (fresh && surface && surface->decode_us)
-          (void) vibe_client_video_stage(transport.raw_client_handle(), surface->track_id, surface->frame_id, submitted ? 2 : 3, 0);
-  #else
-        (void) submitted;
-  #endif
-        if (!submitted && fresh)
-          surface = nullptr;
-      };
-      const bool patch = !switching_video && !fresh && ready && surface && !launch_cfg.enable_hdr10 &&
-                         output.poll_patch(transport.raw_client_handle(), surface->frame_id);
-      const auto wait_media = [&]() {
-        if (reconnecting) {
-          SDL_Delay(16);
-          return true;
-        }
-        if (switching_video) {
-          SDL_Delay(4);
-          return true;
-        }
-  #if defined(VIBE_WITH_VSP_QUIC_FFI)
-        if (transport.raw_client_handle()) {
-          const int wrc = vibe_client_wait_video(transport.raw_client_handle(), 5);
-          if (wrc == VSP_ERR_HOST_DISCONNECTED) {
-            result = VSP_ERR_HOST_DISCONNECTED;
-            return false;
-          }
-          if (wrc < 0) {
-            return begin_reconnect(wrc);
-          }
-          const bool now_stalled = (wrc == VSP_WAIT_LINK_STALLED);
-          if (now_stalled != link_stalled) {
-            link_stalled = now_stalled;
-            redraw = true;
-          }
-          return true;
-        }
-  #endif
-        SDL_Delay(2);
-        return true;
-      };
-      auto display_phase = StageDisplayTransition::Off;
-  #if defined(VIBE_WITH_VSP_QUIC_FFI)
-      if (!reconnecting && !link_stalled && !hud.is_expanded()) {
-        display_phase = controls.display_transition.phase(now_tp);
-      }
-  #endif
-      redraw |= display_phase != last_display_phase;
-      last_display_phase = display_phase;
-      const bool show_connection = relay_choice.visible() || display_phase != StageDisplayTransition::Off ||
-                                   (!fresh && (awaiting_picture || reconnecting || link_stalled));
-      if (reconnecting) {
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(reconnect_deadline - now_tp);
-        const int remaining = std::max(1, static_cast<int>((ms.count() + 999) / 1000));
-        redraw |= retry_seconds != remaining;
-        retry_seconds = remaining;
-      } else {
-        retry_seconds = 0;
-      }
-      const bool window_paused =
-        (SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) != 0U;
-      if (window_paused) {
-        was_window_paused = true;
-        finish_picture(false);
-        if (patch) {
-          output.clear_patch();
-        }
-        redraw = false;
-        if (!wait_media()) {
-          break;
-        }
-        continue;
-      }
-      if (was_window_paused) {
-        was_window_paused = false;
-        redraw = true;
-  #if defined(VIBE_WITH_VSP_QUIC_FFI)
-        if (ready && !reconnecting && !surface && transport.raw_client_handle()) {
-          (void) vibe_client_request_video_repair(transport.raw_client_handle());
-        }
-  #endif
-      }
-      if (!fresh && !surface && ready && !show_connection) {
-        if (!wait_media()) {
-          break;
-        }
-        continue;
-      }
-      // The connecting message is static. Don't redraw it at the input
-      // polling rate when neither video nor an interactive HUD is present.
-      if (show_connection && !fresh && !patch && drew_hud && !redraw && !top_hover && !hud.is_expanded()) {
-        if (!wait_media()) {
-          break;
-        }
-        continue;
-      }
-      // SDL does not always send a resize when Windows changes only the DPI.
-  #if defined(_WIN32) && defined(VIBE_HAS_DEAR_IMGUI)
-      if ((hud.is_expanded() || top_hover || show_connection || local_overlay) && now_tp >= next_dpi_check) {
-        refresh_window_dpi_scale(false);
-        next_dpi_check = now_tp + std::chrono::milliseconds(500);
-      }
-  #endif
-      // The operating system is only queried while a themed surface is visible.
-      // No registry or desktop settings calls run on the normal video path.
-      if ((hud.is_expanded() || top_hover || show_connection) && hud.theme_mode() == HudThemeMode::System && now_tp >= next_theme_check) {
-        hud.set_system_palette(system_palette());
-        next_theme_check = now_tp + std::chrono::seconds(1);
-      }
-      const HudPassOutput pass = hud.begin_and_record_same_swapchain_pass(static_cast<uint32_t>(win_w));
-      const bool show_hud = pass.gpu_pass_recorded || top_hover || show_connection;
-      if (!fresh && !patch && !redraw && !show_hud && !drew_hud) {
-        if (!pump_rc && !wait_media()) {
-          break;
-        }
-        continue;
-      }
-      const auto before_draw = Clock::now();
-      if ((fresh || patch) && !deadline.admits(before_draw)) {
-        frame_budget.observe(deadline, before_draw);
-        finish_picture(false);
-        if (patch) {
-          output.clear_patch();
-        }
-        continue;
-      }
-      const SDL_Rect dst = video_rect(win_w, win_h);
-      const auto draw = output.draw(video_decoder, surface, fresh, dst);
-      if (draw == StageVideoOutput::Result::Failed) {
-        result = VIBE_ERR_EINVAL;
-        break;
-      }
-      if (draw == StageVideoOutput::Result::Busy) {
-        finish_picture(false);
-        redraw = false;
-        if (!wait_media()) {
-          break;
-        }
-        continue;
-      }
-      redraw = false;
-      drew_hud = show_hud;
   #include "stage_live_window_present.h"
+    }
+
+    if (reconnect_dial.valid()) {
+      const auto leftover = reconnect_dial.get();
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
+      if (leftover.client_handle != 0U) {
+        vibe_client_close(leftover.client_handle);
+      }
+  #else
+      (void) leftover;
+  #endif
+    }
+  #if defined(VIBE_WITH_VSP_QUIC_FFI)
+    controls.input.close(transport);
+    controls.microphone.close();
+    controls.cursor.release();
+    // A live peer with no first frame can still process a normal teardown.
+    if (result == VSP_ERR_HOST_DISCONNECTED || link_stalled) {
+      transport.teardown_abrupt();
+    } else {
+      transport.teardown();
+    }
+  #endif
+    SDL_StopTextInput();
+    if (relative_mouse_locked) {
+      (void) SDL_SetRelativeMouseMode(SDL_FALSE);
+    }
+    metrics = frame_budget.metrics();
+    output.close();
+    ImGui::DestroyContext();
+    SDL_DestroyWindow(window);
+    if (audio_dev != 0U) {
+      SDL_CloseAudioDevice(audio_dev);
+    }
+    SDL_Quit();
+    return result;
 #endif
   }
 

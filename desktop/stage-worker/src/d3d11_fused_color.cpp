@@ -1,8 +1,9 @@
 #include "d3d11_fused_color.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
+  #include "d3d11_shader.h"
+
   #include <algorithm>
-  #include <d3dcompiler.h>
 
 namespace vibe::host_daemon {
   namespace {
@@ -113,9 +114,7 @@ namespace vibe::host_daemon {
       }
     }
     const D3D_SHADER_MACRO defines[] = {{"FIXED_CENTER", spatial ? "1" : "0"}, {nullptr, nullptr}};
-    ComPtr<ID3DBlob> code;
-    if (FAILED(D3DCompile(program, sizeof(program) - 1, nullptr, defines, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, nullptr)) ||
-        FAILED(device_->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader_))) {
+    if (!d3d11::create_compute_shader(device_.Get(), program, "main", shader_, "cs_5_0", defines)) {
       return false;
     }
     D3D11_BUFFER_DESC cb {};

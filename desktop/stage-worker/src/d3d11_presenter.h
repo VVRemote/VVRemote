@@ -22,8 +22,8 @@ namespace vibe::stage {
     ComPtr<ID3D11Texture2D> back_, move_scratch_;
     ComPtr<ID3D11RenderTargetView> rtv_;
     video::VideoProcessor processor_;
-    video::SpatialTexture coded_;
-    video::SpatialFilter inverse_;
+    video::SpatialTexture coded_, expanded_;
+    video::SpatialFilter inverse_, zoom_;
     bool spatial_ = false;
     HANDLE completed_ = nullptr;
     bool pending_ = false;
@@ -33,7 +33,7 @@ namespace vibe::stage {
     bool bt709_ = false, full_range_ = false;
 
     bool resize(UINT width, UINT height);
-    bool apply_moves(std::span<const video::PatchMove> moves, RECT dst);
+    bool apply_moves(std::span<const video::PatchMove> moves, RECT dst, ID3D11Texture2D *image);
 
   public:
     D3D11Presenter() = default;

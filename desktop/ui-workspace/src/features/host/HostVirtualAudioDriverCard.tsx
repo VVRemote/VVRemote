@@ -1,15 +1,42 @@
 import { tr } from '@/i18n';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Volume2 } from 'lucide-react';
+import { ErrorBanner } from '@/components/ui/ErrorBanner';
 import { Badge, Button, ModalDialog } from '@/components/ui/Primitives';
+import { toDisplayError, type DisplayError } from '@/lib/uiErrors';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
+
+const VALVE_CDN_TOKEN = '__VALVE_CDN__';
+const VALVE_DRIVER_TOKEN = '__VALVE_DRIVER__';
+
+function renderValveNotice() {
+  const formatted = tr('virtualAudio.valveNotice', VALVE_CDN_TOKEN, VALVE_DRIVER_TOKEN);
+  return formatted.split(new RegExp(`(${VALVE_CDN_TOKEN}|${VALVE_DRIVER_TOKEN})`, 'g')).map((part, index) => {
+    const key = `${part}-${index}`;
+    if (part === VALVE_CDN_TOKEN) {
+      return (
+        <code key={key} className="font-mono text-vd-fg">
+          cdn.akamai.steamstatic.com
+        </code>
+      );
+    }
+    if (part === VALVE_DRIVER_TOKEN) {
+      return (
+        <span key={key} className="text-vd-fg font-medium">
+          Steam Streaming Speakers
+        </span>
+      );
+    }
+    return <Fragment key={key}>{part}</Fragment>;
+  });
+}
 
 export function HostVirtualAudioDriverCard() {
   const hostAudioDriver = useWorkbenchStore((s) => s.hostAudioDriver);
   const { installHostVirtualAudioDriver } = useWorkbenchStore.getState();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [installing, setInstalling] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<DisplayError | null>(null);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
 
   if (!hostAudioDriver || !hostAudioDriver.supported_os) {
@@ -71,7 +98,7 @@ export function HostVirtualAudioDriverCard() {
                   setDoneMsg(res.message);
                   setDialogOpen(false);
                 } catch (err) {
-                  setErrorMsg(err instanceof Error ? err.message : String(err));
+                  setErrorMsg(toDisplayError(err, 'audio.installFailed'));
                 } finally {
                   setInstalling(false);
                 }
@@ -83,19 +110,11 @@ export function HostVirtualAudioDriverCard() {
         }
       >
         <div className="text-xs text-vd-muted leading-relaxed flex flex-col gap-2">
-          <p>
-            {tr('virtualAudio.valvePrefix')}
-            <code className="font-mono text-vd-fg">cdn.akamai.steamstatic.com</code>
-            {tr('virtualAudio.valveDownload')} <span className="text-vd-fg font-medium">Steam Streaming Speakers</span> {tr('virtualAudio.valveSuffix')}
-          </p>
+          <p>{renderValveNotice()}</p>
           <p>{tr('virtualAudio.copyright')}</p>
           <p>{tr('virtualAudio.approval')}</p>
         </div>
-        {errorMsg && (
-          <p role="alert" className="rounded-[6px] border border-vd-error/40 bg-vd-error/10 px-3 py-2 text-xs text-vd-error">
-            {errorMsg}
-          </p>
-        )}
+        {errorMsg && <ErrorBanner error={errorMsg} />}
       </ModalDialog>
     </>
   );

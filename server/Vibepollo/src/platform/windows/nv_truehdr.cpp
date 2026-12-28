@@ -29,7 +29,7 @@ namespace platf::dxgi {
 
   namespace {
     // Shim C ABI (see tools/truehdr_shim/truehdr_shim.cpp).
-    using create_fn = void *(__cdecl *) (ID3D11Device * device);
+    using create_fn = void *(__cdecl *) (ID3D11Device *device);
     using convert_fn = ID3D11Texture2D *(__cdecl *) (void *handle, ID3D11Texture2D *sdr_input, int contrast, int saturation, int middle_gray, int peak_brightness);
     using destroy_fn = void(__cdecl *)(void *handle);
 

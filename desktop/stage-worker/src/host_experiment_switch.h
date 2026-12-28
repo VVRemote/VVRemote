@@ -14,6 +14,7 @@ namespace vibe::host_daemon {
     bool refresh = false;
     std::unique_ptr<HostVideoEncoder> candidate;
     uint32_t recommendation = 0;
+    HostEncoderSettings settings {};
 
     static int32_t prepare(void *context, uint64_t plan) noexcept {
       if (!context) {
@@ -63,8 +64,15 @@ namespace vibe::host_daemon {
       if (recommendation) {
         candidate->update_bitrate_kbps(recommendation);
       }
-      return candidate->configure(width, height, fps, kbps, prefer_hevc, &input, next_codec) &&
-             candidate->uses_gpu_input();
+      if (!candidate->configure(width, height, fps, kbps, prefer_hevc, &input, next_codec, settings)) {
+        return false;
+      }
+#if defined(__linux__)
+      // X11 capture supplies BGRA for both hardware upload and software encoding.
+      return candidate->is_open();
+#else
+      return candidate->uses_gpu_input();
+#endif
     }
   };
 }  // namespace vibe::host_daemon

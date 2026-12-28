@@ -2,11 +2,13 @@ import { StrictMode, useState } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { ModalDialog } from '@/components/ui/Primitives';
+import { ModalDialog, Switch } from '@/components/ui/Primitives';
 import { ControllerSettingsCard } from '@/features/controller/ControllerSettingsCard';
 import { HostAdvancedCatalogPanel } from '@/features/host/HostAdvancedCatalogPanel';
+import { HostCenterView } from '@/features/host/HostCenterView';
 import { ControllerNetworkCard } from '@/features/network/ControllerNetworkCard';
 import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
+import { NetworkDiagnosticsView } from '@/features/network/NetworkDiagnosticsView';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { syncLanguageFromBackend, tr } from '@/i18n';
 import { pendingPreferences } from '@/store/controllerPreferences';
@@ -32,7 +34,7 @@ it('keeps one tab stop per group, links tabs to panels and skips locked audio mo
   const tabs = screen.getAllByRole('tab');
   expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
   expect(screen.getByRole('tablist')).toHaveAccessibleName();
-  const bitrate = screen.getByRole('spinbutton', { name: tr('stream.bitrate') });
+  const bitrate = screen.getByRole('spinbutton', { name: tr('stream.bitrateRange') });
   bitrate.focus();
   fireEvent.change(bitrate, { target: { value: '350' } });
   fireEvent.keyDown(bitrate, { key: 'Enter' });
@@ -222,11 +224,11 @@ it('directs proxy validation to the failing field when both routes have a proxy'
 it('labels the app library fields and uses the modal focus behavior for the audio installer', async () => {
   render(<App />);
   await screen.findByText('RTX-4090 渲染工作站');
-  fireEvent.click(screen.getByRole('button', { name: /^被控设置/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^本机（被控）/ }));
   fireEvent.click(await screen.findByRole('button', { name: tr('access.manage') }));
   expect(screen.getByRole('textbox', { name: tr('applications.name') })).toBeRequired();
   expect(screen.getByRole('textbox', { name: tr('access.command') })).toBeEnabled();
-  const pin = screen.getByRole('textbox', { name: tr('host.controllerPin') });
+  const pin = screen.getByRole('textbox', { name: tr('host.enterPin') });
   fireEvent.change(pin, { target: { value: 'x' } });
   expect(pin).toHaveAttribute('aria-invalid', 'true');
   expect(pin).toHaveAccessibleDescription(tr('errors.invalidPin'));
@@ -270,6 +272,18 @@ it('skips navigation and updates the main landmark and document title across rou
   fireEvent.click(screen.getByRole('button', { name: tr('nav.network') }));
   const latency = await screen.findByRole('region', { name: tr('diagnostics.latency') });
   expect(latency.tabIndex).toBe(0);
+  const latencyTable = within(latency).getByRole('table', { name: tr('diagnostics.latency') });
+  const columnHeaders = within(latencyTable).getAllByRole('columnheader');
+  expect(columnHeaders).toHaveLength(6);
+  for (const header of columnHeaders) expect(header).toHaveAttribute('scope', 'col');
+  const expectedRemoteNodes = useWorkbenchStore.getState().fleet.filter((node) => !node.is_self_host);
+  expect(expectedRemoteNodes.length).toBeGreaterThan(0);
+  const rowHeaders = within(latencyTable).getAllByRole('rowheader');
+  expect(rowHeaders).toHaveLength(expectedRemoteNodes.length);
+  for (const [index, header] of rowHeaders.entries()) {
+    expect(header).toHaveAttribute('scope', 'row');
+    expect(header).toHaveTextContent(expectedRemoteNodes[index].display_name);
+  }
   expect(main).toHaveFocus();
   await act(async () => {
     await syncLanguageFromBackend('en');
@@ -280,4 +294,94 @@ it('skips navigation and updates the main landmark and document title across rou
   await act(async () => {
     await syncLanguageFromBackend('zh-CN');
   });
+});
+
+it('keeps column scopes and renders the empty-state latency row as a spanning cell without row headers', () => {
+  useWorkbenchStore.setState({ fleet: [] });
+  render(<NetworkDiagnosticsView />);
+  const latencyTable = screen.getByRole('table', { name: tr('diagnostics.latency') });
+  const columnHeaders = within(latencyTable).getAllByRole('columnheader');
+  expect(columnHeaders).toHaveLength(6);
+  for (const header of columnHeaders) expect(header).toHaveAttribute('scope', 'col');
+  expect(within(latencyTable).queryAllByRole('rowheader')).toHaveLength(0);
+  const emptyCell = within(latencyTable).getByRole('cell', { name: tr('diagnostics.empty') });
+  expect(emptyCell.tagName).toBe('TD');
+  expect(emptyCell).toHaveAttribute('colspan', '6');
+});
+
+it.each([
+  {
+    lang: 'en' as const,
+    portLabel: 'Local port (1024–65534)',
+    relayLabel: 'Allow relay',
+    relayDesc: 'Allow this server to relay traffic',
+    bitrateLabel: 'Peak bitrate (1.5–250 Mbps)',
+    pinLabel: 'Enter PIN',
+    pinDesc: '6-digit PIN from the controller',
+  },
+  {
+    lang: 'zh-CN' as const,
+    portLabel: '本地监听端口 (1024–65534)',
+    relayLabel: '允许中转',
+    relayDesc: '允许该服务器中转',
+    bitrateLabel: '峰值码率（1.5–250 Mbps）',
+    pinLabel: '输入 PIN 码',
+    pinDesc: '控制端 6 位 PIN 码',
+  },
+])('matches visible labels to accessible names (SC 2.5.3) in $lang', async ({ lang, portLabel, relayLabel, relayDesc, bitrateLabel, pinLabel, pinDesc }) => {
+  await syncLanguageFromBackend(lang);
+
+  const mesh = render(<JoinMeshNetworkModal open initialMeshName="Demo" initialPeers={DEFAULT_EASYTIER_BOOTSTRAP_PEER} onClose={() => {}} />);
+  fireEvent.click(screen.getByRole('button', { name: tr('join.advanced') }));
+  const port = screen.getByRole('spinbutton', { name: portLabel });
+  expect(port).not.toHaveAttribute('aria-label');
+  expect(port).toHaveAccessibleName(portLabel);
+
+  fireEvent.click(screen.getByRole('button', { name: tr('join.add') }));
+  const uri = screen.getByLabelText(tr('mesh.servers'));
+  fireEvent.change(uri, { target: { value: 'udp://relay.example.com:11010' } });
+  const relay = screen.getByRole('switch', { name: relayLabel });
+  expect(relay).not.toHaveAttribute('aria-label');
+  expect(relay).toHaveAttribute('aria-labelledby');
+  expect(relay).toHaveAccessibleName(relayLabel);
+  expect(relay).toHaveAccessibleDescription(relayDesc);
+  mesh.unmount();
+
+  const settings = render(<ControllerSettingsCard />);
+  const bitrate = screen.getByRole('spinbutton', { name: bitrateLabel });
+  expect(bitrate).not.toHaveAttribute('aria-label');
+  expect(bitrate).toHaveAccessibleName(bitrateLabel);
+  settings.unmount();
+
+  const host = render(<HostCenterView />);
+  const pin = screen.getByRole('textbox', { name: pinLabel });
+  expect(pin).not.toHaveAttribute('aria-label');
+  expect(pin).toHaveAccessibleName(pinLabel);
+  expect(pin).toHaveAttribute('aria-describedby', 'controller-pin-status');
+  expect(pin).toHaveAttribute('aria-description', pinDesc);
+  host.unmount();
+});
+
+it('supports aria-labelledby, id, and aria-description on Switch while enforcing an accessible name at compile time', () => {
+  render(
+    <>
+      <span id="demo-switch-label">Enable relay</span>
+      <Switch id="demo-switch" aria-labelledby="demo-switch-label" aria-description="Allow traffic relay" checked={false} onCheckedChange={() => {}} />
+    </>,
+  );
+  const toggle = screen.getByRole('switch', { name: 'Enable relay' });
+  expect(toggle).toHaveAttribute('id', 'demo-switch');
+  expect(toggle).toHaveAttribute('aria-labelledby', 'demo-switch-label');
+  expect(toggle).toHaveAttribute('aria-description', 'Allow traffic relay');
+  expect(toggle).not.toHaveAttribute('aria-label');
+
+  // Compile-time guardrails verified by tsc --noEmit:
+  void (() => (
+    <>
+      {/* @ts-expect-error Switch requires either ariaLabel or aria-labelledby */}
+      <Switch checked={false} onCheckedChange={() => {}} />
+      {/* @ts-expect-error Switch rejects providing both ariaLabel and aria-labelledby */}
+      <Switch ariaLabel="A" aria-labelledby="b" checked={false} onCheckedChange={() => {}} />
+    </>
+  ));
 });

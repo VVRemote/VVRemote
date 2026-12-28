@@ -18,6 +18,18 @@ namespace confighttp::policy {
     Write,
   };
 
+  enum class WebUiRouteAction {
+    ServeFile,
+    RedirectFound,
+    NotFound,
+  };
+
+  struct WebUiRouteDecision {
+    WebUiRouteAction action;
+    std::string target;
+  };
+
+  WebUiRouteDecision resolve_web_ui_route(std::string_view path, std::string_view query_string = {});
   bool is_token_route_eligible(std::string_view path);
   std::vector<std::string> ordered_methods_for_catalog(const std::set<std::string, std::less<>> &methods);
   std::string get_web_ui_host_for_local_open(std::string_view bind_address, bool prefer_ipv4_loopback);

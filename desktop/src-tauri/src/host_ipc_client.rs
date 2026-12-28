@@ -14,9 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::ssot_constants::{
     DEFAULT_EASYTIER_BOOTSTRAP_PEER, DEFAULT_EASYTIER_LISTENER_PORT,
-    DEFAULT_VDD_DISCONNECT_GRACE_SEC, DEFAULT_VSP_QUIC_PORT, EASYTIER_LISTENER_PORT_MAX,
-    LOCAL_IPC_MAX_FRAME_BYTES, VDD_GRACE_MAX_SEC, VSP_PERM_ALL_DEFAULT, VSP_PORT_MIN,
-    VSP_QUIC_PORT_MAX,
+    DEFAULT_VDD_DISCONNECT_GRACE_SEC, DEFAULT_VSP_QUIC_PORT, LOCAL_IPC_MAX_FRAME_BYTES,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,20 +133,20 @@ impl Default for OfflineHostShadowState {
                 "dd_virtual_display_scale": "100",
                 "capture": "auto",
                 "encoder": "auto",
-                "hevc_mode": "3",
-                "av1_mode": "3",
+                "hevc_mode": "0",
+                "av1_mode": "0",
                 "max_bitrate": 80000,
                 "minimum_fps_target": 60,
                 "qp": 20,
-                "fec_percentage": 10,
+                "fec_percentage": 35,
                 "nvenc_preset": "1",
                 "nvenc_twopass": "quarter_res",
                 "nvenc_realtime_hags": "enabled",
                 "nvenc_latency_over_power": "enabled",
-                "qsv_preset": "medium",
+                "qsv_preset": "veryfast",
                 "amd_usage": "ultralowlatency",
                 "amd_rc": "vbr_latency",
-                "amd_quality": "balanced",
+                "amd_quality": "speed",
                 "vt_realtime": "enabled",
                 "vaapi_strict_rc_buffer": "disabled",
                 "vk_tune": 2,
@@ -175,18 +173,20 @@ impl Default for OfflineHostShadowState {
                 "easytier_peers": DEFAULT_EASYTIER_BOOTSTRAP_PEER,
                 "easytier_listener_port": DEFAULT_EASYTIER_LISTENER_PORT,
                 "easytier_need_p2p": true,
-                "easytier_enable_upnp": true,
+                "easytier_enable_upnp": false,
                 "easytier_sym_hole_punching": true,
                 "easytier_p2p_only": false,
                 "easytier_enable_ipv6": true,
                 "easytier_latency_first": true,
                 "vsp_quic_enabled": true,
                 "vsp_quic_port": DEFAULT_VSP_QUIC_PORT,
+                "vsp_external_wan_host": "",
+                "vsp_external_wan_port": 0,
                 "vsp_zero_tax_dynamic_fec": true,
                 "vsp_dynamic_hdr_sideband": true,
                 "vsp_npu_mv_assist": false,
                 "vsp_duplex_mic_aec": true,
-                "vsp_spatial_audio_objects": true,
+                "vsp_spatial_audio_objects": false,
                 "vsp_privacy_curtain_enabled": false,
                 "vsp_vdd_disconnect_grace_sec": DEFAULT_VDD_DISCONNECT_GRACE_SEC,
                 "vsp_wire_e2e_timestamps": true,
@@ -374,8 +374,30 @@ impl HostIpcClient {
         }
     }
 
-    /// Calls `L4` `Vibepollo` over live local IPC, or seamlessly falls back to the in-process shadow state
-    /// when the background host service is not yet started.
+    /// Sends a mutating JSON-RPC 2.0 call strictly over live local IPC without shadow fallback.
+    /// Returns a localized error string when the host daemon is unreachable.
+    pub async fn call_live_mutation(&self, method: &str, params: Value) -> Result<Value, String> {
+        match self.call_raw_ipc(method, params).await {
+            Ok(mut live) => {
+                if let Some(obj) = live.as_object_mut() {
+                    obj.insert("ipc_connected".to_string(), Value::Bool(true));
+                }
+                Ok(live)
+            }
+            Err(err) => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(&err)
+                    && let Some(msg) = parsed.get("message").and_then(Value::as_str)
+                    && !msg.trim().is_empty()
+                {
+                    return Err(msg.trim().to_string());
+                }
+                Err(crate::ui_language::start_host().to_string())
+            }
+        }
+    }
+
+    /// Calls `L4` `Vibepollo` over live local IPC, or falls back to read-only offline defaults
+    /// for snapshot queries when the background host service is not yet started.
     pub async fn call_or_shadow(&self, method: &str, params: Value) -> Value {
         if let Ok(mut live) = self.call_raw_ipc(method, params.clone()).await {
             if let Some(obj) = live.as_object_mut() {
@@ -386,8 +408,8 @@ impl HostIpcClient {
         self.apply_shadow_fallback(method, params)
     }
 
-    fn apply_shadow_fallback(&self, method: &str, params: Value) -> Value {
-        let mut st = self.fallback_state.lock().expect("shadow mutex");
+    fn apply_shadow_fallback(&self, method: &str, _params: Value) -> Value {
+        let st = self.fallback_state.lock().expect("shadow mutex");
         match method {
             "host.get_status" => json!({
                 "ipc_connected": false,
@@ -407,147 +429,13 @@ impl HostIpcClient {
                 "vdd_phase": 0,
                 "easytier_enabled": false,
             }),
-            "host.set_enabled" => {
-                if let Some(en) = params.get("enabled").and_then(Value::as_bool) {
-                    st.host_enabled = en;
-                    st.config["vsp_quic_enabled"] = Value::Bool(en);
-                }
-                let pubkey = st.host_ed25519_pubkey_hex.clone();
-                json!({ "ipc_connected": false, "host_enabled": st.host_enabled, "quic_running": st.host_enabled, "host_ed25519_pubkey_hex": pubkey })
+            "host.get_config" => {
+                let mut config = st.config.clone();
+                config["ipc_connected"] = Value::Bool(false);
+                config
             }
-            "host.get_config" => st.config.clone(),
-            "host.save_config" => {
-                let patch = params.get("config").unwrap_or(&params);
-                if let (Some(dst), Some(src)) = (st.config.as_object_mut(), patch.as_object()) {
-                    for (k, v) in src {
-                        dst.insert(k.clone(), v.clone());
-                    }
-                    if let Some(p) = dst.get("vsp_quic_port").and_then(Value::as_i64) {
-                        dst.insert(
-                            "vsp_quic_port".into(),
-                            json!(p.clamp(VSP_PORT_MIN as i64, VSP_QUIC_PORT_MAX as i64)),
-                        );
-                    }
-                    if let Some(p) = dst.get("easytier_listener_port").and_then(Value::as_i64) {
-                        dst.insert(
-                            "easytier_listener_port".into(),
-                            json!(p.clamp(VSP_PORT_MIN as i64, EASYTIER_LISTENER_PORT_MAX as i64)),
-                        );
-                    }
-                    if let Some(g) = dst
-                        .get("vsp_vdd_disconnect_grace_sec")
-                        .and_then(Value::as_i64)
-                    {
-                        dst.insert(
-                            "vsp_vdd_disconnect_grace_sec".into(),
-                            json!(g.clamp(0, VDD_GRACE_MAX_SEC as i64)),
-                        );
-                    }
-                }
-                st.config.clone()
-            }
-            "host.arm_pairing" => json!({
-                "short_pin": "",
-                "enrollment_uri": "",
-                "host_ed25519_pubkey_hex": "",
-                "ttl_seconds": 0,
-                "error": crate::ui_language::start_host()
-            }),
-            "host.submit_controller_pin" => json!({
-                "ok": false,
-                "error": crate::ui_language::start_host()
-            }),
             "host.list_clients" => json!({ "clients": st.clients }),
-            "host.update_client_permissions" => {
-                let fp = params
-                    .get("ed25519_pubkey_hex")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let mask = params
-                    .get("permissions_mask")
-                    .and_then(Value::as_u64)
-                    .map_or(VSP_PERM_ALL_DEFAULT, |raw| {
-                        raw as u32 & VSP_PERM_ALL_DEFAULT
-                    });
-                let mut found = false;
-                for c in &mut st.clients {
-                    if c.get("ed25519_pubkey_hex").and_then(Value::as_str) == Some(fp) {
-                        c["permissions_mask"] = json!(mask);
-                        found = true;
-                    }
-                }
-                if !found && fp.len() == 64 {
-                    st.clients.push(json!({
-                        "ed25519_pubkey_hex": fp,
-                        "display_name": format!("Paired Controller ({})", &fp[..8]),
-                        "permissions_mask": mask,
-                        "currently_connected": false,
-                        "last_seen_unix_sec": 1_765_900_500u64
-                    }));
-                }
-                json!({ "updated": true, "permissions_mask": mask })
-            }
-            "host.revoke_client" => {
-                let fp = params
-                    .get("ed25519_pubkey_hex")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                st.clients
-                    .retain(|c| c.get("ed25519_pubkey_hex").and_then(Value::as_str) != Some(fp));
-                json!({ "revoked": true })
-            }
-            "host.kick_session" => {
-                st.input_paused = false;
-                st.privacy_curtain_active = false;
-                json!({ "kicked": true })
-            }
-            "host.set_pause_input" => {
-                st.input_paused = params
-                    .get("paused")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                json!({ "paused": st.input_paused })
-            }
-            "host.set_privacy_curtain" => {
-                st.privacy_curtain_active = params
-                    .get("enabled")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                st.config["vsp_privacy_curtain_enabled"] = Value::Bool(st.privacy_curtain_active);
-                json!({ "enabled": st.privacy_curtain_active })
-            }
             "host.list_apps" => json!({ "apps": st.apps }),
-            "host.save_app" => {
-                let id = params
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("custom-app")
-                    .to_string();
-                let entry = json!({
-                    "id": id,
-                    "name": params.get("name").and_then(Value::as_str).unwrap_or("Custom App"),
-                    "cmd": params.get("cmd").and_then(Value::as_str).unwrap_or(""),
-                    "working_dir": params.get("working_dir").and_then(Value::as_str).unwrap_or(""),
-                    "image_path": params.get("image_path").and_then(Value::as_str).unwrap_or("app"),
-                    "allow_virtual_display": params.get("allow_virtual_display").and_then(Value::as_bool).unwrap_or(true),
-                    "force_hdr10": params.get("force_hdr10").and_then(Value::as_bool).unwrap_or(false),
-                });
-                if let Some(existing) = st.apps.iter_mut().find(|a| {
-                    a.get("id").and_then(Value::as_str) == Some(entry["id"].as_str().unwrap())
-                }) {
-                    *existing = entry.clone();
-                } else {
-                    st.apps.push(entry.clone());
-                }
-                entry
-            }
-            "host.delete_app" => {
-                let id = params.get("id").and_then(Value::as_str).unwrap_or("");
-                st.apps
-                    .retain(|a| a.get("id").and_then(Value::as_str) != Some(id));
-                json!({ "deleted": true })
-            }
             "host.get_telemetry" => json!({
                 "capture_dur_us": 0,
                 "encode_queue_us": 0,
@@ -561,11 +449,11 @@ impl HostIpcClient {
                 "uplink_mic_frames_decoded": 0,
                 "vdd_phase": 0
             }),
-            "host.recover_virtual_display" => json!({
-                "recovered": true,
-                "mode": params.get("mode").and_then(Value::as_str).unwrap_or("golden_snapshot")
+            _ => json!({
+                "ok": false,
+                "ipc_connected": false,
+                "error": crate::ui_language::start_host(),
             }),
-            _ => json!({ "ok": true }),
         }
     }
 }
@@ -583,4 +471,86 @@ async fn runtime_queries_skip_optional_work_and_preserve_offline_fallback() {
     assert_eq!(full.status, basic.status);
     assert!(full.diagnostics.is_none());
     assert_eq!(full.telemetry.unwrap()["capture_dur_us"], 0);
+    let config = ipc.call_or_shadow("host.get_config", json!({})).await;
+    assert_eq!(config["ipc_connected"], false);
+    assert!(
+        ipc.call_raw_ipc("host.save_config", json!({ "config": {"encoder": "sw"} }))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        ipc.call_or_shadow("host.get_config", json!({})).await["encoder"],
+        "auto"
+    );
+}
+
+#[tokio::test]
+async fn offline_host_mutations_return_err_and_leave_shadow_state_unchanged() {
+    let ipc = HostIpcClient::new("/nonexistent/vvremote-test/ctrl.sock");
+    let status_before = ipc.call_or_shadow("host.get_status", json!({})).await;
+    let config_before = ipc.call_or_shadow("host.get_config", json!({})).await;
+    let clients_before = ipc.call_or_shadow("host.list_clients", json!({})).await;
+    let apps_before = ipc.call_or_shadow("host.list_apps", json!({})).await;
+
+    let fp = "ab".repeat(32);
+    let mutations = [
+        ("host.set_enabled", json!({ "enabled": false })),
+        (
+            "host.save_config",
+            json!({ "config": { "vsp_quic_port": 48000, "sunshine_name": "Mutated" } }),
+        ),
+        (
+            "host.arm_pairing",
+            json!({ "high_entropy_qr": true, "host_hint": "" }),
+        ),
+        ("host.submit_controller_pin", json!({ "pin": "123456" })),
+        (
+            "host.update_client_permissions",
+            json!({ "ed25519_pubkey_hex": fp, "permissions_mask": 1 }),
+        ),
+        ("host.revoke_client", json!({ "ed25519_pubkey_hex": fp })),
+        ("host.kick_session", json!({ "reason": "workbench_kick" })),
+        ("host.set_pause_input", json!({ "paused": true })),
+        ("host.set_privacy_curtain", json!({ "enabled": true })),
+        (
+            "host.save_app",
+            json!({ "id": "custom-1", "name": "Blender", "cmd": "/usr/bin/blender" }),
+        ),
+        ("host.delete_app", json!({ "id": "desktop-main" })),
+        (
+            "host.recover_virtual_display",
+            json!({ "mode": "golden_snapshot" }),
+        ),
+    ];
+
+    for (method, params) in &mutations {
+        let err = ipc
+            .call_live_mutation(method, params.clone())
+            .await
+            .expect_err(&format!(
+                "{method} must fail when IPC socket is unreachable"
+            ));
+        assert_eq!(err, crate::ui_language::start_host());
+
+        let fallback = ipc.apply_shadow_fallback(method, params.clone());
+        assert_eq!(fallback["ok"], false);
+        assert_eq!(fallback["ipc_connected"], false);
+    }
+
+    assert_eq!(
+        ipc.call_or_shadow("host.get_status", json!({})).await,
+        status_before
+    );
+    assert_eq!(
+        ipc.call_or_shadow("host.get_config", json!({})).await,
+        config_before
+    );
+    assert_eq!(
+        ipc.call_or_shadow("host.list_clients", json!({})).await,
+        clients_before
+    );
+    assert_eq!(
+        ipc.call_or_shadow("host.list_apps", json!({})).await,
+        apps_before
+    );
 }

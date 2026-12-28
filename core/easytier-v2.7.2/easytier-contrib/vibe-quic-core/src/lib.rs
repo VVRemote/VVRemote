@@ -28,6 +28,7 @@ pub mod controller_route;
 pub mod crypto_pair;
 mod debug_burst;
 pub mod desktop_abr;
+mod desktop_media;
 pub mod desktop_patch;
 pub mod dgram_audio;
 pub mod dgram_feedback;
@@ -59,6 +60,7 @@ pub mod frame_diagnostics;
 pub mod gcc;
 pub mod gcc_trendline;
 mod hop_sampler;
+mod host_actions;
 mod host_invitation;
 mod host_pin;
 mod input_dispatch;
@@ -95,6 +97,7 @@ mod pin_wait;
 pub mod playback;
 mod pointer_dispatch;
 pub mod portmap_gateway;
+mod privacy_state;
 pub mod protocol;
 pub mod protocol_dgram;
 mod reasm_feedback;
@@ -110,6 +113,7 @@ mod server_conn;
 mod server_ctrl_streams;
 pub mod server_input;
 mod server_media;
+mod server_mic;
 mod server_pair;
 mod server_patch;
 mod server_queues;
@@ -130,6 +134,8 @@ mod tests_controller_route;
 #[cfg(test)]
 mod tests_desktop_ltr;
 #[cfg(test)]
+mod tests_desktop_media;
+#[cfg(test)]
 mod tests_desktop_patch;
 #[cfg(test)]
 mod tests_display_scale;
@@ -138,7 +144,11 @@ mod tests_dual_track_vvf1;
 #[cfg(test)]
 mod tests_experiment_control;
 #[cfg(test)]
+mod tests_host_actions;
+#[cfg(test)]
 mod tests_media_session;
+#[cfg(test)]
+mod tests_mic_grant;
 #[cfg(test)]
 mod tests_overlay_gcc;
 #[cfg(test)]
@@ -227,10 +237,9 @@ pub use server_input::VibeCServerInputEvent;
 use std::ffi::{c_char, c_int};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 
 use crate::audio_duplex::{
     MIC_FLAG_CLIENT_HW_AEC_ACTIVE, MIC_FLAG_CODEC_G711_VM, MIC_FLAG_OPUS_INBAND_FEC,
@@ -241,10 +250,9 @@ use crate::crypto_pair::{VibeIdentity, hex_encode, parse_authorized_ed25519_pubk
 use crate::endpoint::{HostBootstrapSnapshot, VibeQuicClient, VibeQuicServer};
 use crate::gcc::VibeGccController;
 use crate::media_caps::MediaCapabilityCatalog;
-use crate::observability::E2eBottleneckAnalyzer;
 use crate::protocol::{AppSummary, HostCapabilities};
 
-pub(crate) static VIBE_RUNTIME: Lazy<tokio::runtime::Runtime> = Lazy::new(|| {
+pub(crate) static VIBE_RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("vibe-quic-rt")
@@ -254,13 +262,13 @@ pub(crate) static VIBE_RUNTIME: Lazy<tokio::runtime::Runtime> = Lazy::new(|| {
 });
 
 pub(crate) static NEXT_HANDLE_ID: AtomicU64 = AtomicU64::new(1);
-pub(crate) static IDENTITIES: Lazy<DashMap<u64, VibeIdentity>> = Lazy::new(DashMap::new);
-pub(crate) static SERVERS: Lazy<DashMap<u64, Arc<VibeQuicServer>>> = Lazy::new(DashMap::new);
-pub(crate) static CLIENTS: Lazy<DashMap<u64, Arc<VibeQuicClient>>> = Lazy::new(DashMap::new);
-pub(crate) static GCC_ENGINES: Lazy<DashMap<u64, Arc<Mutex<VibeGccController>>>> =
-    Lazy::new(DashMap::new);
-pub(crate) static E2E_ANALYZERS: Lazy<DashMap<u64, Arc<Mutex<E2eBottleneckAnalyzer>>>> =
-    Lazy::new(DashMap::new);
+pub(crate) static IDENTITIES: LazyLock<DashMap<u64, VibeIdentity>> = LazyLock::new(DashMap::new);
+pub(crate) static SERVERS: LazyLock<DashMap<u64, Arc<VibeQuicServer>>> =
+    LazyLock::new(DashMap::new);
+pub(crate) static CLIENTS: LazyLock<DashMap<u64, Arc<VibeQuicClient>>> =
+    LazyLock::new(DashMap::new);
+pub(crate) static GCC_ENGINES: LazyLock<DashMap<u64, Arc<Mutex<VibeGccController>>>> =
+    LazyLock::new(DashMap::new);
 
 #[inline]
 pub(crate) fn get_server(handle: u64) -> Option<Arc<VibeQuicServer>> {
@@ -350,11 +358,16 @@ unsafe fn start_server(
         };
         let host_name =
             cstr_to_string(host_name_str).unwrap_or_else(|| "VVRemote-Host".to_string());
-        let mut catalog = MediaCapabilityCatalog::default_desktop_host_catalog();
-        if !encoder_manages_ltr {
-            catalog.max_ltr_slots = 0;
-            catalog.slice_caps.clear();
-        }
+        let (catalog, video_codecs_mask, hdr10_capable) = if encoder_manages_ltr {
+            (
+                MediaCapabilityCatalog::default_desktop_host_catalog(),
+                0x0f,
+                true,
+            )
+        } else {
+            // No device-specific features until the native probe has finished.
+            (desktop_media::catalog(0, 1, 0, false), 1, false)
+        };
         let bootstrap = HostBootstrapSnapshot {
             server_uuid: hex_encode(&identity.ed25519_pubkey[..16]),
             host_name,
@@ -365,8 +378,8 @@ unsafe fn start_server(
             active_fps_x100: 12_000,
             applist_etag: "etag-v1-desktop".to_string(),
             capabilities: HostCapabilities {
-                video_codecs_mask: 0x0F,
-                hdr10_capable: true,
+                video_codecs_mask,
+                hdr10_capable,
                 virtual_display_capable: cfg!(windows),
                 ltr_frame_repair_capable: encoder_manages_ltr,
                 dynamic_session_reconfigure: true,
@@ -379,13 +392,18 @@ unsafe fn start_server(
                 app_id: 1,
                 app_uuid: "desktop-0001".to_string(),
                 title: "Desktop".to_string(),
-                hdr_supported: true,
+                hdr_supported: hdr10_capable,
             }],
         };
         let Ok(srv) = ffi_block_on(async { VibeQuicServer::bind(bind_sa, identity, bootstrap) })
         else {
             return 0;
         };
+        if !encoder_manages_ltr {
+            srv.state
+                .performance_options
+                .store(desktop_media::DESKTOP, Ordering::Release);
+        }
         if !out_bound_port.is_null() {
             unsafe {
                 *out_bound_port = srv.local_addr().port();

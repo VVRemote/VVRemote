@@ -34,7 +34,6 @@ namespace vibe::host_daemon {
       bool pointer_only
     )>;
 
-    [[nodiscard]] static bool is_secure_desktop_via_broker() noexcept;
     [[nodiscard]] static bool is_broker_desktop_available() noexcept;
 
     void reset() noexcept;

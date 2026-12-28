@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { onLanguageRefresh } from '@/i18n';
+import { onLanguageRefresh, tr } from '@/i18n';
 import { useAppUpdaterStore } from '@/features/update/useAppUpdater';
 import { hasTauriInternals, type AppUpdateCheckReport, type AppUpdateDownloadStatus } from '@/lib/tauriBridge';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
@@ -92,6 +92,9 @@ export function useRuntimeSync() {
         if (!st.ready) return;
         if (ev.payload === 'bootstrap' || ev.payload === 'language') {
           void st.bootstrap();
+        } else if (ev.payload === 'host_error') {
+          useWorkbenchStore.setState({ hostMutationError: tr('host.serviceStopped') });
+          if (visible()) void st.pollHostRuntimeState('changed');
         } else if (visible()) {
           // Tray actions affect the host only, not LAN discovery or P2P.
           void st.pollHostRuntimeState('changed');

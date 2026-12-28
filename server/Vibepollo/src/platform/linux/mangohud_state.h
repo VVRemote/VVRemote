@@ -102,6 +102,7 @@ namespace platf::mangohud {
 
   inline bool private_directory(int descriptor, uid_t owner) {
     struct stat attributes {};
+
     return descriptor >= 0 && fstat(descriptor, &attributes) == 0 &&
            S_ISDIR(attributes.st_mode) && attributes.st_uid == owner &&
            (attributes.st_mode & 0777) == 0700;
@@ -315,7 +316,9 @@ namespace platf::mangohud {
         return {};
       }
     }
+
     struct stat attributes {};
+
     if (fchmod(temporary.get(), 0600) != 0 ||
         fstat(temporary.get(), &attributes) != 0 ||
         !S_ISREG(attributes.st_mode) || attributes.st_uid != getuid() ||

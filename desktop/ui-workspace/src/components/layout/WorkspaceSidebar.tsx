@@ -128,12 +128,12 @@ export function WorkspaceSidebar() {
                     </span>
                   )}
                   {id === 'host' && isHostActiveSession && (
-                    <Badge tone="emerald" className="px-2 py-0">
+                    <Badge tone="emerald" size="compact">
                       {tr('nav.incoming')}
                     </Badge>
                   )}
                   {id === 'settings' && dirtyCount > 0 && (
-                    <Badge tone="amber" className="px-2 py-0">
+                    <Badge tone="amber" size="compact">
                       <span aria-hidden>{dirtyCount}</span>
                       <span className="sr-only">{tr('advanced.unsaved', dirtyCount)}</span>
                     </Badge>

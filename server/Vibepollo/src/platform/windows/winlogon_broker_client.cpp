@@ -582,7 +582,7 @@ namespace platf::winlogon_broker {
     uint32_t offset = 0;
     bool pending_default_flush = false;
     while (offset < count) {
-      const uint32_t chunk = (std::min) (count - offset, kMaxPointerBatchRecords);
+      const uint32_t chunk = (std::min)(count - offset, kMaxPointerBatchRecords);
       BrokerRequestPacket req {};
       req.op = static_cast<uint16_t>(BrokerOp::InjectPointerBatch);
       req.output_index = wl_flag;

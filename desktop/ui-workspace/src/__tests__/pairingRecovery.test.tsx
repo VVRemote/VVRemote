@@ -67,7 +67,7 @@ describe('pair again after a host rejects an existing identity', () => {
     expect(cold.fleet?.[1]).toBe(replacement);
     expect(cold.deviceSubView?.mode).toBe('none');
     const disconnected: StageSupervisorStatus = { ...rejection, phase: 'failed', last_exit_code: -101 };
-    expect(stageResult(disconnected, fleet)).toEqual({ stageStatus: disconnected });
+    expect(stageResult(disconnected, fleet)).toEqual({ stageStatus: disconnected, lastFailedLaunch: null });
     expect(stageResult({ ...rejection, pairing_target: null }, fleet)).not.toHaveProperty('fleet');
   });
 });

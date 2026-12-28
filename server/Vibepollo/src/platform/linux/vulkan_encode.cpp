@@ -769,7 +769,9 @@ namespace vk {
         for (int i = 0; i < plane_count; ++i) {
           // The VkImage below is bound to the allocation exported by plane 0.
           if (i > 0) {
-            struct stat first {}, plane {};
+            struct stat first {
+            }, plane {};
+
             if (fstat(sd.fds[0], &first) || fstat(sd.fds[i], &plane) ||
                 first.st_dev != plane.st_dev || first.st_ino != plane.st_ino) {
               return false;

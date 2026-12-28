@@ -1,18 +1,17 @@
 //! VSP/1 v1.2 Unified ABR, `DesktopIdleGate`, Zero-Copy ROI QP Matrix, Low-Latency SPS VUI,
-//! Unified `CursorLruByteTracker`, and Flexible Client `MediaCapabilityCatalog` C-ABI Surface
+//! and Flexible Client `MediaCapabilityCatalog` C-ABI Surface
 //! (`ARCH-R2-01`: `DashMap<u64, Arc<Mutex<T>>>` + `-403` Pin Reject + `-409` Self-Loopback Sentinel).
 
 use std::ffi::{c_char, c_int};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 
 use crate::crypto_pair::hex_decode_32;
 use crate::desktop_abr::{
-    CursorLruByteTracker, DesktopCaptureHealth, DesktopIdleGate, IdleGateTickInput, RoiDirtyRect,
-    RoiQpMapBuilder, SpsVuiLowLatencyParams,
+    DesktopCaptureHealth, DesktopIdleGate, IdleGateTickInput, RoiDirtyRect, RoiQpMapBuilder,
+    SpsVuiLowLatencyParams,
 };
 use crate::media_caps::{CODEC_H264, CODEC_HEVC, MediaCapabilityCatalog};
 use crate::net_policy::{VspMigrationPolicy, VspMtuPolicy};
@@ -22,19 +21,14 @@ use crate::{
     CLIENTS, IDENTITIES, NEXT_HANDLE_ID, cstr_to_string, ffi_block_on, ffi_catch, get_server,
 };
 
-static IDLE_GATES: Lazy<DashMap<u64, Arc<Mutex<DesktopIdleGate>>>> = Lazy::new(DashMap::new);
-static CURSOR_LRUS: Lazy<DashMap<u64, Arc<Mutex<CursorLruByteTracker>>>> = Lazy::new(DashMap::new);
+static IDLE_GATES: LazyLock<DashMap<u64, Arc<Mutex<DesktopIdleGate>>>> =
+    LazyLock::new(DashMap::new);
 const MAX_SAFE_DIRTY_RECT_SLICE: usize =
     (isize::MAX as usize) / std::mem::size_of::<RoiDirtyRect>();
 
 #[inline]
 fn get_idle_gate(handle: u64) -> Option<Arc<Mutex<DesktopIdleGate>>> {
     IDLE_GATES.get(&handle).map(|r| Arc::clone(r.value()))
-}
-
-#[inline]
-fn get_cursor_lru(handle: u64) -> Option<Arc<Mutex<CursorLruByteTracker>>> {
-    CURSOR_LRUS.get(&handle).map(|r| Arc::clone(r.value()))
 }
 
 /// Cross-language 16-byte C-ABI ROI dirty rectangle (`vibe_quic_ffi.h:260-266`).
@@ -256,36 +250,19 @@ pub unsafe extern "C" fn vibe_compute_sps_vui_low_latency(
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_create() -> u64 {
-    ffi_catch!(0, || {
-        let h = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
-        CURSOR_LRUS.insert(h, Arc::new(Mutex::new(CursorLruByteTracker::new())));
-        h
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_destroy(handle: u64) {
-    ffi_catch!((), || {
-        CURSOR_LRUS.remove(&handle);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vibe_cursor_lru_record(handle: u64, shape_hash: u64, w: u32, h: u32) -> c_int {
-    ffi_catch!(-1, || {
-        let Some(lru) = get_cursor_lru(handle) else {
-            return -1;
-        };
-        let hit = lru.lock().unwrap().record_cursor(shape_hash, w, h).0;
-        c_int::from(hit)
-    })
-}
+pub const CONNECT_ERR_KIND_NONE: i32 = 0;
+pub const CONNECT_ERR_KIND_SECURITY_REJECTED: i32 = 1;
+pub const CONNECT_ERR_KIND_SELF_LOOPBACK: i32 = 2;
+pub const CONNECT_ERR_KIND_DIRECT_ONLY_FAILED: i32 = 3;
+pub const CONNECT_ERR_KIND_TIMEOUT: i32 = 4;
+pub const CONNECT_ERR_KIND_REFUSED_OR_UNREACHABLE: i32 = 5;
+pub const CONNECT_ERR_KIND_PRIVACY_UNAVAILABLE: i32 = 6;
+pub const CONNECT_ERR_KIND_OTHER: i32 = 7;
 
 std::thread_local! {
     static LAST_CONNECT_SECURITY_REJECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LAST_CONNECT_SELF_LOOPBACK_REJECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LAST_CONNECT_ERROR_KIND: std::cell::Cell<i32> = const { std::cell::Cell::new(CONNECT_ERR_KIND_NONE) };
 }
 
 #[inline]
@@ -298,9 +275,60 @@ pub fn take_last_connect_self_loopback_rejected() -> bool {
     LAST_CONNECT_SELF_LOOPBACK_REJECTED.with(|c| c.replace(false))
 }
 
+#[inline]
+pub fn take_last_connect_error_kind() -> i32 {
+    LAST_CONNECT_ERROR_KIND.with(|c| c.replace(CONNECT_ERR_KIND_NONE))
+}
+
+#[inline]
+pub fn set_last_connect_error_kind(kind: i32) {
+    LAST_CONNECT_ERROR_KIND.with(|c| c.set(kind));
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vibe_take_last_connect_security_rejected() -> i32 {
     i32::from(take_last_connect_security_rejected())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_take_last_connect_error_kind() -> i32 {
+    take_last_connect_error_kind()
+}
+
+#[inline]
+pub fn classify_connect_error_kind(err: &str) -> i32 {
+    if err.trim().is_empty() {
+        return CONNECT_ERR_KIND_NONE;
+    }
+    if err == crate::protocol::PRIVACY_UNAVAILABLE {
+        return CONNECT_ERR_KIND_PRIVACY_UNAVAILABLE;
+    }
+    if is_connect_error_self_loopback(err) {
+        return CONNECT_ERR_KIND_SELF_LOOPBACK;
+    }
+    if is_connect_error_security_rejection(err) {
+        return CONNECT_ERR_KIND_SECURITY_REJECTED;
+    }
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("p2p direct connection unavailable") || lower.contains("direct_only") {
+        return CONNECT_ERR_KIND_DIRECT_ONLY_FAILED;
+    }
+    if lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("deadline")
+        || lower.contains("elapsed")
+    {
+        return CONNECT_ERR_KIND_TIMEOUT;
+    }
+    if lower.contains("refused")
+        || lower.contains("unreachable")
+        || lower.contains("connection reset")
+        || lower.contains("no route")
+        || lower.contains("host is down")
+    {
+        return CONNECT_ERR_KIND_REFUSED_OR_UNREACHABLE;
+    }
+    CONNECT_ERR_KIND_OTHER
 }
 
 #[inline]
@@ -406,6 +434,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
     ffi_catch!(0, || {
         LAST_CONNECT_SECURITY_REJECTED.with(|c| c.set(false));
         LAST_CONNECT_SELF_LOOPBACK_REJECTED.with(|c| c.set(false));
+        LAST_CONNECT_ERROR_KIND.with(|c| c.set(CONNECT_ERR_KIND_NONE));
         let Some(target) = cstr_to_string(server_addr_str) else {
             return 0;
         };
@@ -419,6 +448,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         };
         if cid.ed25519_pubkey == ed_pub {
             LAST_CONNECT_SELF_LOOPBACK_REJECTED.with(|c| c.set(true));
+            LAST_CONNECT_ERROR_KIND.with(|c| c.set(CONNECT_ERR_KIND_SELF_LOOPBACK));
             return CONNECT_ERR_SELF_LOOPBACK as u64;
         }
         let mut request_virtual_display = false;
@@ -430,7 +460,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         let mut audio_output_mode: u8 = crate::protocol::AUDIO_OUTPUT_CONTROLLER as u8;
         let mut follow_size = false;
         let mut follow_rate = false;
-        let mut want_mic = true;
+        let mut want_mic = false;
         let mut local_cursor = true;
         let mut want_hdr = true;
         let mut allow_single_session_relay = false;
@@ -444,7 +474,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
                     local_cursor = options["preferLocalCursorChannel"]
                         .as_bool()
                         .unwrap_or(true);
-                    want_mic = options["requestMicUplink"].as_bool().unwrap_or(true);
+                    want_mic = options["requestMicUplink"].as_bool().unwrap_or(false);
                     want_hdr = options["requestHdr10"].as_bool().unwrap_or(true);
                     allow_single_session_relay = options["allowSingleSessionRelay"]
                         .as_bool()
@@ -632,8 +662,15 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         }) {
             Ok(pair) => pair,
             Err(err) => {
+                LAST_CONNECT_ERROR_KIND.with(|c| c.set(classify_connect_error_kind(&err)));
                 if err == crate::protocol::PRIVACY_UNAVAILABLE {
                     return crate::protocol::VSP_ERR_PRIVACY_UNAVAILABLE as u64;
+                }
+                if err == crate::host_actions::NOT_AVAILABLE {
+                    return crate::protocol::VSP_ERR_APP_UNAVAILABLE as u64;
+                }
+                if err == crate::host_actions::MODE_UNSUPPORTED {
+                    return crate::protocol::VSP_ERR_DISPLAY_UNAVAILABLE as u64;
                 }
                 if is_connect_error_self_loopback(&err) {
                     LAST_CONNECT_SELF_LOOPBACK_REJECTED.with(|c| c.set(true));

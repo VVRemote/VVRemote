@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { sharedRefresh } from '@/store/refresh';
 import { tr } from '@/i18n';
-import { hasTauriInternals, invokeDesktopCommand, type AppUpdateCheckReport, type AppUpdateDownloadStatus, type AppUpdateInstallResult } from '@/lib/tauriBridge';
+import { hasTauriInternals, invokeDesktopCommand, type AppUpdateCheckReport, type AppUpdateDownloadStatus } from '@/lib/tauriBridge';
 
 const STORAGE_AUTO_CHECK = 'vv.updater.autoCheck';
 const STORAGE_IGNORED_VERSION = 'vv.updater.ignoredBuild';
@@ -250,35 +250,16 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => {
       if (!report || !report.can_in_app_install || installing) return;
       set({ installing: true, downloadPhase: 'downloading', downloadPercent: 0, feedback: null });
       try {
-        if (hasTauriInternals()) {
-          startingDownload = true;
-          const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>('start_app_update_download', {
-            assetName: report.asset_name,
-            version: report.latest_version,
-            build: report.latest_build,
-            previews: get().previews,
-          }).finally(() => {
-            startingDownload = false;
-          });
-          applyStatusSnapshot(snap);
-          return;
-        }
-        const res = await invokeDesktopCommand<AppUpdateInstallResult>('download_and_install_app_update', {
+        startingDownload = true;
+        const snap = await invokeDesktopCommand<AppUpdateDownloadStatus>('start_app_update_download', {
           assetName: report.asset_name,
           version: report.latest_version,
           build: report.latest_build,
           previews: get().previews,
+        }).finally(() => {
+          startingDownload = false;
         });
-        set({
-          installing: false,
-          downloadPhase: 'idle',
-          downloadPercent: null,
-          dismissedSessionVersion: String(report.latest_build),
-          feedback: {
-            text: res.message || tr('update.available', releaseLabel(report)),
-            isError: false,
-          },
-        });
+        applyStatusSnapshot(snap);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         set({

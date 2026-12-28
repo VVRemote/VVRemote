@@ -5,23 +5,9 @@
 #pragma once
 
 #include "host_audio_streamer.h"
-#include "host_client_records.h"
-#include "host_easytier_rpc.h"
-#include "host_experiments.h"
-#include "host_interaction.h"
-#include "host_mesh_settings.h"
-#include "host_network_debug.h"
 #include "host_os_bridge.h"
-#include "host_pairing_status.h"
 #include "host_screen_capture.h"
-#include "host_video_encoder.h"
 #include "host_win_session.h"
-#include "src/easytier/easytier_runtime.h"
-#include "src/vibe_quic/vibe_quic_ffi.h"
-#include "src/vibe_quic/vibe_quic_runtime.h"
-#include "src/vsp_host_coordinator.h"
-#include "src/vsp_local_ipc_server.h"
-#include "src/vsp_network_policy.h"
 #include "stream_telemetry.h"
 #include "ui_messages.h"
 
@@ -40,6 +26,27 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#if defined(VIBE_HAS_X11)
+  #include "host_x11_capture.h"
+#elif defined(__APPLE__)
+  #include "host_apple_capture.h"
+#endif
+#include "host_client_records.h"
+#include "host_config_runtime.h"
+#include "host_easytier_rpc.h"
+#include "host_experiments.h"
+#include "host_interaction.h"
+#include "host_network_debug.h"
+#include "host_pairing_status.h"
+#include "host_settings.h"
+#include "host_uplink_mic.h"
+#include "host_video_encoder.h"
+#include "src/easytier/easytier_runtime.h"
+#include "src/vibe_quic/vibe_quic_ffi.h"
+#include "src/vibe_quic/vibe_quic_runtime.h"
+#include "src/vsp_host_coordinator.h"
+#include "src/vsp_local_ipc_server.h"
+#include "src/vsp_network_policy.h"
 
 #if defined(_WIN32)
   #include "src/platform/windows/win32_display_recovery.h"
@@ -88,7 +95,6 @@ namespace vibe::host_daemon {
         config_dir_(win_session::resolve_shared_host_config_dir(HostOsBridge::default_app_config_dir(), force_active_session)),
         state_file_(config_dir_ / "host_daemon_state.json"),
         pkcs8_file_(config_dir_ / "host_identity.pkcs8"),
-        probed_encoder_(HostVideoEncoder::probe_working_encoder_label(false)),
         force_active_session_(force_active_session),
         session_network_owner_(force_active_session || win_session::is_this_daemon_active_session_owner()),
         session_owner_atomic_(session_network_owner_) {
@@ -181,7 +187,17 @@ namespace vibe::host_daemon {
     }
 
     [[nodiscard]] uint32_t target_bitrate_kbps() const noexcept {
-      return stream_bitrate_kbps_.load(std::memory_order_acquire);
+      return host_bitrate_target(stream_bitrate_kbps_.load(), host_max_kbps_.load());
+    }
+
+    [[nodiscard]] std::shared_ptr<const HostEncoderSettings> encoder_settings() const {
+      std::lock_guard lock(settings_mutex_);
+      return encoder_settings_;
+    }
+
+    [[nodiscard]] std::string output_name() const {
+      std::lock_guard lock(settings_mutex_);
+      return output_name_;
     }
 
     [[nodiscard]] bool prefer_hevc() const noexcept {
@@ -240,7 +256,7 @@ namespace vibe::host_daemon {
       std::lock_guard<std::mutex> lock(mtx_);
       auto &coord = vibe::coordinator::VspHostCoordinator::instance();
       if (auto rt = coord.current_runtime(); rt && !coord.is_client_connected()) {
-        publish_physical_mode(rt->raw_server_handle());
+        (void) publish_media(rt->raw_server_handle(), false);
       }
       if (sync_clients_from_runtime_locked()) {
         save_persisted_state_locked();
@@ -290,10 +306,11 @@ namespace vibe::host_daemon {
         {"gateway_port_mapper_active", snap.gateway_port_mapper_active},
         {"mapped_wan_endpoint", snap.mapped_wan_endpoint},
         {"client_connected", snap.client_connected},
-        {"active_client_bitrate_kbps", stream_bitrate_kbps_.load(std::memory_order_relaxed)},
+        {"active_client_bitrate_kbps", target_bitrate_kbps()},
         {"active_client_permissions", snap.active_client_permissions},
         {"input_paused", os_bridge_.is_input_paused()},
         {"privacy_curtain_active", snap.privacy_curtain_active},
+        {"privacy_curtain_configured", snap.privacy_curtain_configured},
         {"privacy_screen_locked", snap.privacy_screen_locked},
         {"vdd_disconnect_grace_sec", snap.vdd_disconnect_grace_sec},
         {"vdd_phase", snap.vdd_phase},
@@ -323,40 +340,56 @@ namespace vibe::host_daemon {
       };
     }
 
+    HostSettingSupport setting_support() const {
+      return {host_platform, HostVideoEncoder::working_vendors(), HostSessionDisplay::output_names(), HostOpusAudioEncoder::probe_frame_duration_us() != 0, !is_self_test() && host_uplink_mic_supported(),
+#if defined(VIBE_HAS_FFMPEG)
+              true,
+              encoder_codecs_.load()};
+#else
+              false,
+              0};
+#endif
+    }
+
     nlohmann::json get_config() override {
+      auto support = setting_support();
       std::lock_guard<std::mutex> lock(mtx_);
-      return config_store_;
+      support.encoder_codecs = encoder_codecs_.load();
+      return host_settings_view(config_store_, support);
     }
 
     nlohmann::json save_config(const nlohmann::json &patch) override {
+      auto support = setting_support();
       std::lock_guard<std::mutex> lock(mtx_);
-      const uint16_t prev_port = static_cast<uint16_t>(config_store_.value("vsp_quic_port", 47999));
-      const std::string prev_name = config_store_.value("sunshine_name", std::string("VVRemote-PC"));
-
-      if (patch.is_object()) {
-        for (auto it = patch.begin(); it != patch.end(); ++it) {
-          if (it.key() != "vsp_allow_winlogon_secure_desktop" && !HostExperiments::retired(it.key())) {
-            config_store_[it.key()] = it.value();
-          }
-        }
+      support.encoder_codecs = encoder_codecs_.load();
+      auto next = merge_host_settings(config_store_, patch, support);
+      const bool rebind = next.at("vsp_quic_port") != config_store_.at("vsp_quic_port");
+      const bool was_enabled = host_enabled_;
+      config_store_.swap(next);
+      if (patch.contains("vsp_quic_enabled")) {
+        host_enabled_ = patch.at("vsp_quic_enabled").get<bool>();
       }
-      config_store_["vsp_quic_port"] = std::clamp(config_store_.value("vsp_quic_port", 47999), 1024, 65534);
-      config_store_["easytier_listener_port"] = std::clamp(config_store_.value("easytier_listener_port", 11010), 1024, 65534);
-      config_store_["vsp_vdd_disconnect_grace_sec"] = std::clamp(config_store_.value("vsp_vdd_disconnect_grace_sec", 300), 0, 3600);
-
-      if (config_store_.contains("vsp_quic_enabled") && config_store_["vsp_quic_enabled"].is_boolean()) {
-        host_enabled_ = config_store_["vsp_quic_enabled"].get<bool>();
+      if (!save_persisted_state_locked()) {
+        config_store_.swap(next);
+        host_enabled_ = was_enabled;
+        throw std::runtime_error("Could not persist host settings");
       }
-      const char *dl_key = (config_store_.contains("vsp_file_transfer_dir") && config_store_["vsp_file_transfer_dir"].is_string()) ? "vsp_file_transfer_dir" : "download_dir";
-      if (config_store_.contains(dl_key) && config_store_[dl_key].is_string() && !config_store_[dl_key].get<std::string>().empty()) {
-        os_bridge_.set_download_directory(config_store_[dl_key].get<std::string>());
+      const bool had_video = video_codecs_.load() != 0;
+      const bool applied = apply_runtime_configuration_locked(rebind);
+      const bool lost_video = had_video && !video_codecs_.load() && changes_video_settings(patch);
+      if (lost_video || (!applied && (rebind || changes_host_mesh(patch)))) {
+        config_store_.swap(next);
+        host_enabled_ = was_enabled;
+        save_persisted_state_locked();
+        apply_runtime_configuration_locked(rebind);
+        throw std::runtime_error("Host could not apply settings");
       }
-
-      const uint16_t new_port = static_cast<uint16_t>(config_store_.value("vsp_quic_port", 47999));
-      const std::string new_name = config_store_.value("sunshine_name", std::string("VVRemote-PC"));
-      apply_runtime_configuration_locked((new_port != prev_port) || (new_name != prev_name));
-      save_persisted_state_locked();
-      return config_store_;
+      const auto dir = host_setting_text(patch, patch.contains("vsp_file_transfer_dir") ? "vsp_file_transfer_dir" : "download_dir");
+      if (!dir.empty()) {
+        os_bridge_.set_download_directory(dir);
+      }
+      support.encoder_codecs = encoder_codecs_.load();
+      return host_settings_view(config_store_, support);
     }
 
     vibe::local_ipc::ArmedPairingTicket arm_pairing(
@@ -471,7 +504,7 @@ namespace vibe::host_daemon {
       std::lock_guard<std::mutex> lock(mtx_);
       os_bridge_.set_input_paused(false);
       auto &coord = vibe::coordinator::VspHostCoordinator::instance();
-      coord.set_privacy_curtain_from_host_ui(false);
+      // Disconnecting a controller does not authorize a persistent lock release.
       if (auto rt = coord.current_runtime(); rt != nullptr && rt->raw_server_handle() != 0U) {
         (void) vibe_server_kick_active_client(rt->raw_server_handle());
       }
@@ -487,10 +520,13 @@ namespace vibe::host_daemon {
     }
 
     bool set_privacy_curtain(bool enabled) override {
-      if (enabled && !supports_privacy_curtain) {
+      if (!supports_privacy_curtain) {
         return false;
       }
       std::lock_guard<std::mutex> lock(mtx_);
+      if (!enabled && vibe::coordinator::VspHostCoordinator::instance().is_privacy_screen_locked()) {
+        return false;
+      }
       config_store_["vsp_privacy_curtain_enabled"] = enabled;
       vibe::coordinator::VspHostCoordinator::instance().set_privacy_curtain_from_host_ui(enabled);
       save_persisted_state_locked();
@@ -549,8 +585,8 @@ namespace vibe::host_daemon {
       const uint32_t cap_us = active ? last_capture_us_.load(std::memory_order_relaxed) : 0U;
       const uint32_t enc_us = active ? last_encode_us_.load(std::memory_order_relaxed) : 0U;
       auto data = frame_metrics(budget, cap_us, enc_us);
-      data["target_max_bitrate_kbps"] = stream_bitrate_kbps_.load(std::memory_order_relaxed);
-      data["active_fec_pct"] = config_store_.value("fec_percentage", 10);
+      data["target_max_bitrate_kbps"] = target_bitrate_kbps();
+      data["active_fec_pct"] = active ? vibe::coordinator::VspHostCoordinator::instance().active_fec_pct() : 0;
       data["uplink_mic_frames_decoded"] = snap.uplink_mic_frames_decoded;
       data["frames_encoded"] = frames_encoded_.load(std::memory_order_relaxed);
       data["vdd_phase"] = snap.vdd_phase;
@@ -558,14 +594,16 @@ namespace vibe::host_daemon {
     }
 
     nlohmann::json recover_virtual_display(const std::string &mode) override {
-      vibe::coordinator::VspHostCoordinator::instance().restore_default_display_from_host();
+      bool recovered = false;
 #if defined(_WIN32)
-      if (win_session::is_current_session_wts_active()) {
-        (void) platf::display_recovery::restore_physical_displays();
-        platf::display_recovery::write_cross_session_display_state(platf::display_recovery::CrossSessionDisplayMode::Clean);
+      if (!is_self_test() && is_session_network_owner()) {
+        using namespace platf::display_recovery;
+        vibe::coordinator::VspHostCoordinator::instance().restore_default_display_from_host();
+        recovered = win_session::is_current_session_wts_active() && restore_physical_displays();
+        write_cross_session_display_state(recovered ? CrossSessionDisplayMode::Clean : CrossSessionDisplayMode::RestorePhysicalNeeded);
       }
 #endif
-      return {{"recovered", true}, {"mode", mode}, {"timestamp_sec", unix_now_sec()}};
+      return {{"recovered", recovered}, {"mode", mode}, {"timestamp_sec", unix_now_sec()}};
     }
 
     std::optional<nlohmann::json> dispatch_custom_rpc(const std::string &method, const nlohmann::json &params) override {
@@ -594,6 +632,9 @@ namespace vibe::host_daemon {
           {"hw_encoder", enc_name},
           {"capture_backend", cap_backend},
           {"native_resolution", native_res_label_},
+          {"video_codecs_mask", video_codecs_.load()},
+          {"hardware_video_codecs_mask", hardware_codecs_.load()},
+          {"uplink_mic_supported", !is_self_test() && host_uplink_mic_supported()},
           {"easytier_running", et_snap.running},
           {"easytier_min_route_cost", et_snap.min_peer_route_cost},
           {"easytier_network_info_json", et_snap.raw_network_info_json},
@@ -615,12 +656,13 @@ namespace vibe::host_daemon {
         const uint32_t max_w = std::clamp(params.value("max_width", 320U), 64U, 960U);
         const uint32_t max_h = std::clamp(params.value("max_height", 180U), 48U, 540U);
         HostScreenCapturer preview_cap;
+#if defined(VIBE_HAS_X11)
+        preview_cap.set_output_name(output_name());
+#endif
         CapturedDesktopFrame frm {};
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(VIBE_HAS_X11)
         if (is_self_test()) {
-          return nlohmann::json {{ "ok",
-                                   HostScreenCapturer::self_test_frame(frm) &&
-                                     !HostScreenCapturer::encode_preview_bmp_data_uri(frm, max_w, max_h).empty() }};
+          return nlohmann::json {{"ok", HostScreenCapturer::self_test_frame(frm) && !HostScreenCapturer::encode_preview_bmp_data_uri(frm, max_w, max_h).empty()}};
         }
 #endif
         if (!preview_cap.capture_next_frame(0U, frm)) {
@@ -667,273 +709,10 @@ namespace vibe::host_daemon {
         }
         return controller_pin_result(result);
       }
-      if (method == "host.get_clipboard") {
-        return nlohmann::json {{"ok", true}, {"text", os_bridge_.read_clipboard_utf8()}};
-      }
-      if (method == "host.set_clipboard") {
-        const std::string text = params.value("text", std::string {});
-        const bool ok = os_bridge_.write_clipboard_utf8(text);
-        return nlohmann::json {{"ok", ok}};
-      }
       return std::nullopt;
     }
 
-  private:
-    void init_default_config_and_apps() {
-      std::string default_host_name = "VVRemote-PC";
-#if defined(_WIN32)
-      char cname[MAX_COMPUTERNAME_LENGTH + 1] = {};
-      DWORD clen = MAX_COMPUTERNAME_LENGTH + 1;
-      if (GetComputerNameA(cname, &clen) && clen > 0) {
-        default_host_name.assign(cname, clen);
-      }
-#else
-      if (const char *hn = std::getenv("HOSTNAME"); hn != nullptr && hn[0] != '\0') {
-        default_host_name = hn;
-      }
-#endif
-      apps_ = {
-        vibe::local_ipc::HostAppEntry {
-          .id = "desktop-main",
-          .name = ::vv::ui::full_desktop(),
-          .cmd = "",
-          .working_dir = "",
-          .image_path = "desktop",
-          .allow_virtual_display = true,
-          .force_hdr10 = false,
-        },
-        vibe::local_ipc::HostAppEntry {
-          .id = "steam-bigpicture",
-          .name = "Steam Big Picture",
-          .cmd = "steam://open/bigpicture",
-          .working_dir = "",
-          .image_path = "steam",
-          .allow_virtual_display = true,
-          .force_hdr10 = false,
-        },
-      };
-
-      config_store_ = {
-        {"sunshine_name", default_host_name},
-        {"locale", "system"},
-        {"virtual_display_mode", "shared"},
-        {"virtual_display_layout", "extended"},
-        {"dd_configuration_option", "ensure_active"},
-        {"dd_resolution_option", "auto"},
-        {"dd_refresh_rate_option", "prefer_highest"},
-        {"dd_hdr_option", "auto"},
-        {"dd_use_sunshine_virtual_display_driver", true},
-        {"dd_config_revert_on_disconnect", true},
-        {"capture", "auto"},
-        {"wgc_direct_encoder_input", true},
-        {"encoder", "auto"},
-        {"hevc_mode", "3"},
-        {"av1_mode", "3"},
-        {"max_bitrate", 80000},
-        {"minimum_fps_target", 60},
-        {"qp", 20},
-        {"fec_percentage", 10},
-        {"stream_audio", true},
-        {"audio_format", "opus"},
-        {"keyboard", true},
-        {"mouse", true},
-        {"controller", true},
-        {"high_resolution_scrolling", true},
-        {"native_pen_touch", true},
-        {"easytier_enabled", false},
-        {"vv_mesh_defaults_version", mesh_defaults_version},
-        {"easytier_network_name", ""},
-        {"easytier_network_secret", ""},
-        {"easytier_peers", std::string(vibe::policy::kDefaultEasyTierBootstrapPeer)},
-        {"easytier_listener_port", 11010},
-        {"easytier_need_p2p", true},
-        {"easytier_enable_upnp", true},
-        {"easytier_sym_hole_punching", true},
-        {"easytier_p2p_only", false},
-        {"easytier_enable_ipv6", true},
-        {"easytier_latency_first", true},
-        {"vsp_quic_enabled", true},
-        {"vsp_quic_port", 47999},
-        {"vsp_zero_tax_dynamic_fec", true},
-        {"vsp_dynamic_hdr_sideband", true},
-        {"vsp_duplex_mic_aec", true},
-        {"vsp_spatial_audio_objects", true},
-        {"vsp_privacy_curtain_enabled", false},
-        {"vsp_vdd_disconnect_grace_sec", 300},
-        {"vsp_wire_e2e_timestamps", true},
-        {"vsp_observability_interval", 1},
-        {"upnp", true},
-        {"enable_discovery", true},
-      };
-    }
-
-    bool load_persisted_state() {
-      try {
-#if defined(_WIN32)
-        const auto data = host_storage::read_file(state_file_);
-        if (!data) {
-          return true;
-        }
-        auto root = nlohmann::json::parse(*data);
-        if (!root.is_object()) {
-          return false;
-        }
-#else
-        std::ifstream ifs(state_file_);
-        if (!ifs.is_open()) {
-          return true;
-        }
-        nlohmann::json root;
-        ifs >> root;
-#endif
-        if (root.contains("host_enabled") && root["host_enabled"].is_boolean()) {
-          host_enabled_ = root["host_enabled"].get<bool>();
-        }
-        if (root.contains("host_ed25519_pubkey_hex") && root["host_ed25519_pubkey_hex"].is_string()) {
-          const std::string saved_fp = to_lower_ascii(root["host_ed25519_pubkey_hex"].get<std::string>());
-#if defined(_WIN32)
-          if (is_hex64(saved_fp) && !host_storage::present(pkcs8_file_)) {
-            return false;
-          }
-#endif
-          if (is_hex64(saved_fp)) {
-            persisted_host_ed25519_hex_ = saved_fp;
-          }
-        }
-        if (root.contains("config") && root["config"].is_object()) {
-          migrate_mesh_defaults(root["config"]);
-          for (auto it = root["config"].begin(); it != root["config"].end(); ++it) {
-            if (it.key() != "vsp_allow_winlogon_secure_desktop" && it.key() != "download_dir" &&
-                !HostExperiments::retired(it.key())) {
-              config_store_[it.key()] = it.value();
-            }
-          }
-        }
-        if (config_store_.contains("vsp_file_transfer_dir") && config_store_["vsp_file_transfer_dir"].is_string()) {
-          const std::string custom_dl = config_store_["vsp_file_transfer_dir"].get<std::string>();
-          if (!custom_dl.empty() && to_lower_ascii(custom_dl).find("systemprofile") == std::string::npos) {
-            os_bridge_.set_download_directory(custom_dl);
-          }
-        }
-        if (root.contains("clients") && root["clients"].is_array()) {
-          clients_.clear();
-          for (const auto &item : root["clients"]) {
-            const std::string fp = to_lower_ascii(item.value("ed25519_pubkey_hex", std::string {}));
-            if (is_hex64(fp)) {
-              clients_.push_back(vibe::local_ipc::PairedClientRecord {
-                .ed25519_pubkey_hex = fp,
-                .display_name = item.value("display_name", ::vv::ui::authorized_device() + fp.substr(0, 8) + ")"),
-                .permissions_mask = item.value("permissions_mask", VSP_PERM_ALL_DEFAULT) & VSP_PERM_ALL_DEFAULT,
-                .currently_connected = false,
-                .last_seen_unix_sec = item.value("last_access_unix_sec", uint64_t {0}),
-              });
-            }
-          }
-        }
-        if (root.contains("apps") && root["apps"].is_array() && !root["apps"].empty()) {
-          apps_.clear();
-          for (const auto &a : root["apps"]) {
-            apps_.push_back(vibe::local_ipc::HostAppEntry {
-              .id = a.value("id", std::string("app")),
-              .name = a.value("name", std::string("App")),
-              .cmd = a.value("cmd", std::string {}),
-              .working_dir = a.value("working_dir", std::string {}),
-              .image_path = a.value("image_path", std::string("app")),
-              .allow_virtual_display = a.value("allow_virtual_display", true),
-              .force_hdr10 = a.value("force_hdr10", false),
-            });
-          }
-        }
-      } catch (...) {
-#if defined(_WIN32)
-        return false;
-#endif
-      }
-      return true;
-    }
-
-    bool save_persisted_state_locked() {
-      try {
-        nlohmann::json cli_arr = nlohmann::json::array();
-        for (const auto &c : clients_) {
-          cli_arr.push_back({
-            {"ed25519_pubkey_hex", c.ed25519_pubkey_hex},
-            {"display_name", c.display_name},
-            {"permissions_mask", c.permissions_mask},
-            {"last_access_unix_sec", c.last_seen_unix_sec},
-          });
-        }
-        nlohmann::json app_arr = nlohmann::json::array();
-        for (const auto &a : apps_) {
-          app_arr.push_back({
-            {"id", a.id},
-            {"name", a.name},
-            {"cmd", a.cmd},
-            {"working_dir", a.working_dir},
-            {"image_path", a.image_path},
-            {"allow_virtual_display", a.allow_virtual_display},
-            {"force_hdr10", a.force_hdr10},
-          });
-        }
-        const std::string cur_fp = vibe::coordinator::VspHostCoordinator::instance().host_ed25519_pubkey_hex();
-        if (is_hex64(cur_fp)) {
-          persisted_host_ed25519_hex_ = to_lower_ascii(cur_fp);
-        }
-        const nlohmann::json root = {
-          {"host_enabled", host_enabled_},
-          {"host_ed25519_pubkey_hex", !cur_fp.empty() ? cur_fp : persisted_host_ed25519_hex_},
-          {"config", config_store_},
-          {"clients", std::move(cli_arr)},
-          {"apps", std::move(app_arr)},
-        };
-        return win_session::save_state(state_file_, root.dump(2));
-      } catch (...) {
-        return false;
-      }
-    }
-
-    void sync_bootstrap_apps_locked();
-    bool sync_clients_from_runtime_locked();
-    void apply_runtime_configuration_locked(bool rebind_quic);
-
-    std::mutex mtx_;
-    std::filesystem::path config_dir_;
-    std::filesystem::path state_file_;
-    std::filesystem::path pkcs8_file_;
-    std::string probed_encoder_;
-    std::string native_res_label_;
-    HostOsBridge os_bridge_;
-    bool force_active_session_ = false;
-    bool session_network_owner_ = true;
-    std::atomic<bool> session_owner_atomic_ {true};
-    bool host_enabled_ = true;
-    uint64_t lan_beacon_handle_ = 0U;
-    std::string persisted_host_ed25519_hex_;
-    std::function<void()> shutdown_cb_;
-    nlohmann::json config_store_;
-    std::vector<vibe::local_ipc::PairedClientRecord> clients_;
-    HostClientRecords records_;
-    std::vector<vibe::local_ipc::HostAppEntry> apps_;
-
-    std::atomic<uint32_t> stream_width_ {1920U};
-    std::atomic<uint32_t> stream_height_ {1080U};
-    std::atomic<uint32_t> stream_fps_ {60U};
-    std::atomic<uint32_t> stream_bitrate_kbps_ {40000U};
-    HostExperiments experiments_;
-    std::atomic<bool> prefer_hevc_ {false};
-    std::atomic<bool> stream_audio_ {true};
-    std::atomic<CapturePreference> capture_ {CapturePreference::Auto};
-    std::atomic<bool> direct_input_ {true};
-
-    std::atomic<uint32_t> last_capture_us_ {0U};
-    std::atomic<uint32_t> last_encode_us_ {0U};
-    std::atomic<uint64_t> frames_encoded_ {0U};
-    std::mutex telemetry_mtx_;
-    video::BudgetMetrics frame_budget_ {};
-    std::string active_capture_backend_ = "standby";
-    std::string active_encoder_name_;
+#include "host_daemon_backend_runtime.h"
   };
 
 }  // namespace vibe::host_daemon
-
-#include "host_daemon_backend_runtime.h"

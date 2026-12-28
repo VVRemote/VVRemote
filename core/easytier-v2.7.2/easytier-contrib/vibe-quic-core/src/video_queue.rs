@@ -6,7 +6,7 @@ use crate::client::{DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP, VibeQuicClient};
 use crate::protocol::VIDEO_FLAG_KEYFRAME;
 use crate::reassembler::{MAX_REORDER_HOLD_FRAMES, ReassembledVideoFrame, VideoFrameReassembler};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::time::{Duration, Instant};
 
 type Queue = VecDeque<ReassembledVideoFrame>;
@@ -16,10 +16,15 @@ type Queue = VecDeque<ReassembledVideoFrame>;
 const MAX_READY_BYTES: usize =
     (MAX_REORDER_HOLD_FRAMES + 1) * crate::dgram_video::MAX_STREAM_VIDEO_FRAME_BYTES as usize;
 
+// Maximum extra burst slots above DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP so a full
+// reorder recovery batch (1 predecessor + MAX_REORDER_HOLD_FRAMES held frames)
+// fits even when the ready queue is already at cap (9 + 33 = 42 frames).
+const MAX_BURST_CREDIT: usize = MAX_REORDER_HOLD_FRAMES + 1;
+
 pub(crate) struct QueueLimits {
     pub cap: AtomicUsize,
     pub depth: AtomicUsize,
-    burst: AtomicUsize,
+    burst: [AtomicU8; 256],
     pub playback: std::sync::Mutex<crate::playback::Playback>,
     pub fps_x100: AtomicU32,
     pub received: AtomicU64,
@@ -33,7 +38,7 @@ impl Default for QueueLimits {
         Self {
             cap: AtomicUsize::new(DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP),
             depth: AtomicUsize::new(0),
-            burst: AtomicUsize::new(0),
+            burst: [const { AtomicU8::new(0) }; 256],
             playback: Default::default(),
             fps_x100: AtomicU32::new(6000),
             received: AtomicU64::new(0),
@@ -55,43 +60,78 @@ impl QueueLimits {
         Duration::from_micros(u64::from(us.min(45_000)))
     }
 
-    // A single completed frame can unlock up to 32 held predictions. Only
-    // the predecessor counts against ordinary capacity. Never extend the
-    // lifetime, and retire one extra slot on each decoder pull.
-    pub(crate) fn note_release(&self, queued: usize, released: usize) {
-        let credit = self.burst.load(Relaxed);
-        let next = (credit.min(queued) + released.saturating_sub(1)).min(MAX_REORDER_HOLD_FRAMES);
+    // A single completed frame can unlock up to 32 held predictions (33 frames
+    // including the predecessor). Size burst credit using queued depth when a
+    // multi-frame batch arrives under the default cap, never extend lifetime,
+    // and retire one extra slot on each decoder pull.
+    pub(crate) fn note_release(&self, track: u8, queue: &Queue, released: usize) {
+        let burst = &self.burst[usize::from(track)];
+        let cap = self.cap.load(Acquire);
+        if cap != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP {
+            burst.store(0, Relaxed);
+            return;
+        }
+        let credit = usize::from(burst.load(Relaxed));
+        if credit == 0 && released <= 1 {
+            return;
+        }
+        let queued = queue.iter().filter(|f| f.track_id == track).count();
+        let mut next = credit.min(queued);
+        if released > 1 {
+            let needed = (queued + released).saturating_sub(cap);
+            next = (next + released - 1).max(needed).min(MAX_BURST_CREDIT);
+        }
         if next != credit {
-            self.burst.store(next, Relaxed);
+            burst.store(next as u8, Relaxed);
         }
     }
 
-    fn stale(&self, q: &Queue, now: Instant) -> bool {
+    fn stale_track(&self, q: &Queue, now: Instant) -> Option<u8> {
+        let limit = self.lifetime();
         let cap = self.cap.load(Acquire);
-        let overflow = q.len() > cap
-            && (cap != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP
-                || q.len() > cap + self.burst.load(Relaxed)
-                || (q.len() > MAX_REORDER_HOLD_FRAMES + 1
-                    && q.iter().map(|f| f.payload.len()).sum::<usize>() > MAX_READY_BYTES));
-        overflow
-            || q.front()
-                .and_then(|f| f.queued_at)
-                .is_some_and(|start| now.saturating_duration_since(start) >= self.lifetime())
+        // Independent count and burst limits per track, but one compressed
+        // payload budget for the whole connection. Walk the queue only once.
+        let mut counts = [0u8; 256];
+        let mut bytes = 0usize;
+        for frame in q {
+            let id = usize::from(frame.track_id);
+            if counts[id] == 0
+                && frame
+                    .queued_at
+                    .is_some_and(|at| now.saturating_duration_since(at) >= limit)
+            {
+                return Some(frame.track_id);
+            }
+            counts[id] += 1;
+            bytes = bytes.saturating_add(frame.payload.len());
+            let overflow = usize::from(counts[id]) > cap
+                && (cap != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP
+                    || usize::from(counts[id]) > cap + usize::from(self.burst[id].load(Relaxed)));
+            if overflow || bytes > MAX_READY_BYTES {
+                return Some(frame.track_id);
+            }
+        }
+        None
+    }
+
+    fn stale(&self, q: &Queue, now: Instant) -> bool {
+        self.stale_track(q, now).is_some()
     }
 
     pub fn enforce(&self, q: &mut Queue, reasm: &mut VideoFrameReassembler, now: Instant) -> bool {
         let mut repair = false;
-        while self.stale(q, now) {
-            let Some(front) = q.front() else { break };
-            let track = front.track_id;
-            if let Some(start) = front.queued_at {
+        while let Some(track) = self.stale_track(q, now) {
+            let Some(first_idx) = q.iter().position(|f| f.track_id == track) else {
+                break;
+            };
+            if let Some(start) = q[first_idx].queued_at {
                 self.max_age_us.fetch_max(age_us(now, start), Relaxed);
             }
             let limit = self.lifetime();
             // A fresh IDR makes every older picture on *this* track
             // dispensable. An LTR repair can still reference a dropped slot.
             let anchor = q.iter().enumerate().rev().find_map(|(index, f)| {
-                (index != 0
+                (index > first_idx
                     && f.track_id == track
                     && f.flags & VIDEO_FLAG_KEYFRAME != 0
                     && f.queued_at
@@ -108,14 +148,24 @@ impl QueueLimits {
                 }
                 !discard
             });
+            self.skipped.fetch_add((before - q.len()) as u64, Relaxed);
+            let burst = &self.burst[usize::from(track)];
             if anchor.is_none() {
+                burst.store(0, Relaxed);
                 repair = true;
                 self.repairs.fetch_add(1, Relaxed);
+            } else {
+                // Retire credit for the discarded prefix and protect only the
+                // remaining fresh IDR chain. Recheck age and global bytes above.
+                let remaining = q.iter().filter(|f| f.track_id == track).count();
+                let cap = self.cap.load(Acquire);
+                let credit = if cap == DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP {
+                    remaining.saturating_sub(cap).min(MAX_BURST_CREDIT)
+                } else {
+                    0
+                };
+                burst.store(credit as u8, Relaxed);
             }
-            self.skipped.fetch_add((before - q.len()) as u64, Relaxed);
-        }
-        if q.is_empty() || self.cap.load(Relaxed) != DEFAULT_CLIENT_REASSEMBLED_QUEUE_CAP {
-            self.burst.store(0, Relaxed);
         }
         self.depth.store(q.len(), Release);
         repair
@@ -146,6 +196,7 @@ impl VibeQuicClient {
             .lock()
             .unwrap()
             .set_reorder_hold_timeout(Duration::from_micros(u64::from(us)));
+        self.rx_wakeup_notify.notify_one();
     }
 
     /// Leave a valid head in place on ENOSPC. No secondary packet copy.
@@ -181,11 +232,10 @@ impl VibeQuicClient {
             });
         }
         let frame = q.pop_front().unwrap();
-        let credit = self.video_limits.burst.load(Relaxed);
+        let burst = &self.video_limits.burst[usize::from(frame.track_id)];
+        let credit = burst.load(Relaxed);
         if credit > 0 {
-            self.video_limits
-                .burst
-                .store((credit - 1).min(q.len()), Relaxed);
+            burst.store(credit - 1, Relaxed);
         }
         let now = Instant::now();
         self.video_limits.depth.store(q.len(), Release);

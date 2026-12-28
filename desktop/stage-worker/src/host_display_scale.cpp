@@ -5,6 +5,10 @@
   #include <utility>
   #include <vector>
   #include <windows.h>
+#else
+  #include "host_unix_display.h"
+
+  #include <atomic>
 #endif
 
 namespace vibe::host_daemon {
@@ -285,15 +289,52 @@ namespace vibe::host_daemon {
     }
   }
 #else
-  struct HostDisplayScale::Impl {};
+  struct HostDisplayScale::Impl {
+    explicit Impl(const unix_display::Output &output):
+        control(output) {}
 
-  HostDisplayScale::HostDisplayScale(const std::wstring &, bool, bool) {}
+    inline static std::atomic<uint32_t> next {1};
+    const uint32_t generation = next.fetch_add(1, std::memory_order_relaxed);
+    unix_display::Override control;
+  };
+
+  HostDisplayScale::HostDisplayScale(const std::wstring &device, bool is_virtual, bool) {
+    if (is_virtual) {
+      return;
+    }
+    auto live = unix_display::read(std::string(device.begin(), device.end()));
+    if (live.limit()) {
+      impl_ = std::make_unique<Impl>(live);
+    }
+  }
 
   HostDisplayScale::~HostDisplayScale() = default;
 
-  bool HostDisplayScale::request(int, uint32_t, DisplayScaleSnapshot &state) noexcept {
+  bool HostDisplayScale::request(int percent, uint32_t output, DisplayScaleSnapshot &state) noexcept {
     state = {};
-    return false;
+    if (!impl_) {
+      return false;
+    }
+    try {
+      auto &control = impl_->control;
+      const auto &original = control.original();
+      auto live = unix_display::read(original.name);
+      if (!control.owns(live) || !live.limit()) {
+        return false;
+      }
+      bool accepted = percent == 0;
+      if (percent && output == impl_->generation) {
+        auto goal = percent == -1 ? std::optional(original.mode) : live.scaled(percent);
+        accepted = goal && control.set(live, *goal);
+      }
+      if (!control.owns(live) || !live.limit()) {
+        return false;
+      }
+      state = {live.mode.scale, original.mode.scale, live.limit(), 0, impl_->generation};
+      return accepted;
+    } catch (...) {
+      return false;
+    }
   }
 #endif
 }  // namespace vibe::host_daemon

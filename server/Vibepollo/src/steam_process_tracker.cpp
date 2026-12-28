@@ -464,7 +464,9 @@ namespace platf::steam::lifecycle {
       if (!pid) {
         continue;
       }
+
       struct stat pid_attributes {};
+
       const auto pid_directory = "/proc/" + std::to_string(*pid);
       if (::lstat(pid_directory.c_str(), &pid_attributes) != 0 ||
           !S_ISDIR(pid_attributes.st_mode) || pid_attributes.st_uid != self) {

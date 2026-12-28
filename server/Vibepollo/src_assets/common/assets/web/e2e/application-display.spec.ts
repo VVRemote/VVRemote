@@ -55,10 +55,10 @@ async function setup(page: Page, app: Record<string, unknown>, host: Record<stri
 
 async function open(page: Page, ui: Interface) {
   if (ui === 'v2') {
-    await page.goto(`/v2/library/${uuid}`);
+    await page.goto(`/library/${uuid}`);
     await expect(page.locator('#app-display-layout')).toBeVisible();
   } else {
-    await page.goto('http://127.0.0.1:5174/applications');
+    await page.goto('http://127.0.0.1:5174/classic/applications');
     await page.getByRole('button', { name, exact: false }).click();
     await expect(page.getByText('Extended + Primary (Isolated)', { exact: true })).toBeVisible();
   }
@@ -231,12 +231,12 @@ for (const ui of ['classic', 'v2'] as const) {
       'virtual-screen': false,
     });
     if (ui === 'v2') {
-      await page.goto(`/v2/library/${uuid}`);
+      await page.goto(`/library/${uuid}`);
       await page.getByRole('radio', { name: 'Use Vibepollo virtual display', exact: true }).check();
       await page.locator('#app-display-mode').selectOption('per_client');
       await page.locator('#app-display-layout').selectOption('extended_primary_isolated');
     } else {
-      await page.goto('http://127.0.0.1:5174/applications');
+      await page.goto('http://127.0.0.1:5174/classic/applications');
       await page.getByRole('button', { name, exact: false }).click();
       await page.getByText('Use Vibepollo virtual display', { exact: true }).click();
       await page.getByText('Virtual Display (Per Client) — Recommended', { exact: true }).click();
@@ -280,7 +280,7 @@ test('classic inherited display selection stays inherited on save', async ({ pag
       output_name: 'sunshine:virtual_display',
     },
   );
-  await page.goto('http://127.0.0.1:5174/applications');
+  await page.goto('http://127.0.0.1:5174/classic/applications');
   await page.getByRole('button', { name, exact: false }).click();
   await save(page, 'classic');
   await expect.poll(() => saves.length).toBe(1);

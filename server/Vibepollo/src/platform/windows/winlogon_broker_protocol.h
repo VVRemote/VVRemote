@@ -370,7 +370,7 @@ namespace platf::winlogon_broker {
     mix(req.client_known_generation);
     mix(req.request_seq);
     if (req.op == static_cast<uint16_t>(BrokerOp::InjectInputBatch)) {
-      const uint32_t n = (std::min) (req.input_count, kMaxInputBatchRecords);
+      const uint32_t n = (std::min)(req.input_count, kMaxInputBatchRecords);
       for (uint32_t i = 0; i < n; ++i) {
         const auto &r = req.payload.inputs[i];
         mix((static_cast<uint64_t>(r.kind) << 48) | (static_cast<uint64_t>(r.wVk) << 32) | (static_cast<uint64_t>(r.wScan) << 16) | (r.dwFlags & 0xFFFFU));
@@ -378,7 +378,7 @@ namespace platf::winlogon_broker {
         mix(r.mouseData ^ (static_cast<uint64_t>(r.dwFlags) << 32));
       }
     } else if (req.op == static_cast<uint16_t>(BrokerOp::InjectPointerBatch)) {
-      const uint32_t n = (std::min) (req.input_count, kMaxPointerBatchRecords);
+      const uint32_t n = (std::min)(req.input_count, kMaxPointerBatchRecords);
       for (uint32_t i = 0; i < n; ++i) {
         const auto &p = req.payload.pointers[i];
         mix((static_cast<uint64_t>(p.pointer_kind) << 32) | p.pointer_id);

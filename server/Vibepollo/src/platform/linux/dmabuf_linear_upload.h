@@ -76,7 +76,9 @@ namespace egl::linear_upload {
     if (fd < 0 || required_size == 0) {
       return false;
     }
+
     struct stat backing {};
+
     if (fstat(fd, &backing) != 0 || backing.st_size < 0) {
       return false;
     }

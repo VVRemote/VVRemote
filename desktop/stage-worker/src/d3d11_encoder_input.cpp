@@ -12,13 +12,22 @@ extern "C" {
 
 namespace vibe::host_daemon {
 
-  D3D11EncoderInput::~D3D11EncoderInput() {
-    for (auto &frame : slots_) {
-      av_frame_free(&frame);
-    }
+  namespace {
+    constexpr int direct_read = AV_HWFRAME_MAP_READ | AV_HWFRAME_MAP_DIRECT;
   }
 
-  bool D3D11EncoderInput::open(AVCodecContext &ctx, ID3D11Texture2D *src, bool fuse, bool spatial) {
+  D3D11EncoderInput::~D3D11EncoderInput() {
+    for (auto &slot : slots_) {
+      av_frame_free(&slot.mapped);
+      av_frame_free(&slot.texture);
+    }
+    av_buffer_unref(&d3d11_frames_);
+  }
+
+  bool D3D11EncoderInput::open(AVCodecContext &ctx, ID3D11Texture2D *src, bool fuse, bool spatial, bool qsv) {
+    if (!src || device_ || ctx.hw_frames_ctx) {
+      return false;
+    }
     D3D11_TEXTURE2D_DESC desc {};
     src->GetDesc(&desc);
     format_ = desc.Format;
@@ -40,16 +49,18 @@ namespace vibe::host_daemon {
     if (!device) {
       return false;
     }
-    ctx.hw_frames_ctx = av_hwframe_ctx_alloc(device);
+    d3d11_frames_ = av_hwframe_ctx_alloc(device);
     av_buffer_unref(&device);
-    if (!ctx.hw_frames_ctx) {
+    if (!d3d11_frames_) {
       return false;
     }
-    auto *frames = reinterpret_cast<AVHWFramesContext *>(ctx.hw_frames_ctx->data);
+    auto *frames = reinterpret_cast<AVHWFramesContext *>(d3d11_frames_->data);
     frames->format = AV_PIX_FMT_D3D11;
     frames->sw_format = AV_PIX_FMT_NV12;
-    frames->width = ctx.width;
-    frames->height = ctx.height;
+    // Match the 16-pixel backing allocation used by FFmpeg's QSV child
+    // device. Keep the visible crop in the codec and submitted frame.
+    frames->width = qsv ? (ctx.width + 15) & ~15 : ctx.width;
+    frames->height = qsv ? (ctx.height + 15) & ~15 : ctx.height;
     // Individual textures: some encoders cannot address array slices.
     frames->initial_pool_size = 0;
     auto *d3d = static_cast<AVD3D11VAFramesContext *>(frames->hwctx);
@@ -57,12 +68,69 @@ namespace vibe::host_daemon {
     if (fused_.available()) {
       d3d->BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
     }
-    if (av_hwframe_ctx_init(ctx.hw_frames_ctx) < 0) {
+    if (av_hwframe_ctx_init(d3d11_frames_) < 0) {
       return false;
     }
-    ctx.pix_fmt = AV_PIX_FMT_D3D11;
+    if (qsv) {
+      auto *qsv_device = video::derive_qsv_device(frames->device_ref);
+      if (!qsv_device) {
+        return false;
+      }
+      const int rc = av_hwframe_ctx_create_derived(&ctx.hw_frames_ctx, AV_PIX_FMT_QSV, qsv_device, d3d11_frames_, direct_read);
+      av_buffer_unref(&qsv_device);
+      if (rc < 0) {
+        return false;
+      }
+      ctx.pix_fmt = AV_PIX_FMT_QSV;
+      // Some runtimes can derive the device but cannot map individual
+      // textures. Reject those before replacing a working encoder.
+      if (!prepare_slot(ctx, slots_.front())) {
+        return false;
+      }
+    } else {
+      ctx.hw_frames_ctx = av_buffer_ref(d3d11_frames_);
+      if (!ctx.hw_frames_ctx) {
+        return false;
+      }
+      ctx.pix_fmt = AV_PIX_FMT_D3D11;
+    }
     set_desktop_sdr(ctx);
     return true;
+  }
+
+  AVFrame *D3D11EncoderInput::prepare_slot(AVCodecContext &ctx, Slot &slot) noexcept {
+    if (!slot.texture) {
+      slot.texture = av_frame_alloc();
+      if (!slot.texture || av_hwframe_get_buffer(d3d11_frames_, slot.texture, 0) < 0) {
+        av_frame_free(&slot.texture);
+        return nullptr;
+      }
+      set_desktop_sdr(*slot.texture);
+    }
+    if (ctx.pix_fmt != AV_PIX_FMT_QSV) {
+      return slot.texture;
+    }
+
+    // The mapped frame retains the source. Map once per bounded slot and
+    // track encoder references on the view actually sent to avcodec.
+    if (!slot.mapped) {
+      auto *view = av_frame_alloc();
+      if (!view) {
+        return nullptr;
+      }
+      view->format = AV_PIX_FMT_QSV;
+      view->hw_frames_ctx = av_buffer_ref(ctx.hw_frames_ctx);
+      if (!view->hw_frames_ctx || av_hwframe_map(view, slot.texture, direct_read) < 0 ||
+          !view->data[3] || !av_frame_is_writable(view)) {
+        av_frame_free(&view);
+        return nullptr;
+      }
+      view->width = ctx.width;
+      view->height = ctx.height;
+      set_desktop_sdr(*view);
+      slot.mapped = view;
+    }
+    return slot.mapped;
   }
 
   bool D3D11EncoderInput::matches(ID3D11Texture2D *src) const noexcept {
@@ -79,29 +147,24 @@ namespace vibe::host_daemon {
 
   AVFrame *D3D11EncoderInput::convert(AVCodecContext &ctx, ID3D11Texture2D *src, bool stretch, float white, uint32_t logical_width, uint32_t logical_height) {
     used_fusion_ = false;
-    // The codec may retain frames. Never overwrite a live reference and
-    // never grow an unlimited surface queue when a driver stalls.
+    if (!src || !d3d11_frames_) {
+      return nullptr;
+    }
+    // Never overwrite a live reference or grow an unlimited surface queue.
     for (auto &slot : slots_) {
-      if (!slot) {
-        slot = av_frame_alloc();
-        if (!slot || av_hwframe_get_buffer(ctx.hw_frames_ctx, slot, 0) < 0) {
-          av_frame_free(&slot);
-          return nullptr;
-        }
-        slot->colorspace = ctx.colorspace;
-        slot->color_range = ctx.color_range;
-        slot->color_primaries = ctx.color_primaries;
-        slot->color_trc = ctx.color_trc;
+      auto *output = prepare_slot(ctx, slot);
+      if (!output) {
+        return nullptr;
       }
-      if (!av_frame_is_writable(slot)) {
+      if (!av_frame_is_writable(output)) {
         continue;
       }
-      auto *texture = reinterpret_cast<ID3D11Texture2D *>(slot->data[0]);
+      auto *texture = reinterpret_cast<ID3D11Texture2D *>(slot.texture->data[0]);
       StreamViewport area {0, 0, int(width_), int(height_)};
       area.fit(int(logical_width), int(logical_height), stretch);
       if (fused_.available() && fused_.convert(src, texture, area, white)) {
         used_fusion_ = true;
-        return slot;
+        return output;
       }
       if (format_ == DXGI_FORMAT_R16G16B16A16_FLOAT) {
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
@@ -125,7 +188,7 @@ namespace vibe::host_daemon {
       if (!converter_.blit(src, 0, texture, dst)) {
         return nullptr;
       }
-      return slot;
+      return output;
     }
     return nullptr;
   }

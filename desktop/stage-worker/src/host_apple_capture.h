@@ -10,6 +10,7 @@ namespace vibe::host_daemon {
   public:
     AppleScreenCapture();
     ~AppleScreenCapture();
+    static bool has_recording_permission() noexcept;
     static std::pair<uint32_t, uint32_t> extent();
     static bool preview(CapturedDesktopFrame &out);
     bool capture(uint32_t display, const StreamViewport &viewport, StreamCaptureOptions options, CapturedDesktopFrame &out);

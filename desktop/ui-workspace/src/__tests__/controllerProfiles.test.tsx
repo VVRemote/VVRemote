@@ -22,6 +22,7 @@ describe('independent controller settings', () => {
   });
   it('selects a paired PC without changing defaults and limits numeric input', async () => {
     render(<App />);
+    await act(() => vi.dynamicImportSettled());
     const pc = await screen.findByRole('button', { name: '设备串流设置 RTX-4090 渲染工作站' });
     fireEvent.click(pc);
     await screen.findByText('设备串流设置');
@@ -33,7 +34,7 @@ describe('independent controller settings', () => {
     expect(screen.queryByText('本机文件接收')).toBeNull();
     expect(screen.getByRole('button', { name: '返回设备' })).toBeVisible();
     expect(store().devicePresets[key].autoSyncClipboard).toBe(true);
-    const bitrate = screen.getByLabelText('峰值码率（Mbps）');
+    const bitrate = screen.getByLabelText('峰值码率（1.5–250 Mbps）');
     fireEvent.change(bitrate, { target: { value: '999' } });
     fireEvent.blur(bitrate);
     expect(store().devicePresets[key].bitrateKbps).toBe(250000);
@@ -47,7 +48,7 @@ describe('independent controller settings', () => {
     expect(store().activeSection).toBe('settings');
     expect(store().settingsTarget).toBeNull();
     expect(store().deviceSubView.mode).toBe('none');
-    expect(screen.getByText('本机文件接收')).toBeVisible();
+    expect(screen.getByRole('tab', { name: '串流默认' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.change(screen.getByLabelText('帧率上限'), { target: { value: '60' } });
     expect(store().streamPreset.fps).toBe(60);
     expect(store().devicePresets[key].fps).toBe(0);
@@ -62,7 +63,7 @@ describe('independent controller settings', () => {
     fireEvent.click(await screen.findByRole('button', { name: '设备串流设置 RTX-4090 渲染工作站' }));
     const state = useWorkbenchStore.getState;
     const key = state().settingsTarget!;
-    fireEvent.click(screen.getByRole('button', { name: '全部跟随默认设置' }));
+    fireEvent.click(await screen.findByRole('button', { name: '全部跟随默认设置' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('只单独保存');
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }));
 
@@ -142,7 +143,8 @@ describe('independent controller settings', () => {
       state().updateStreamPreset({ relayFps: 90 });
       expect(state().devicePresets[key].fps).toBe(60);
       await pendingPreferences();
-      expect(state().settingsError).toContain('disk full');
+      expect(state().settingsError?.technicalDetail).toContain('disk full');
+      expect(state().settingsError?.message).not.toContain('disk full');
       expect(state().streamPreset.fps).toBe(DEFAULT_STREAM_PRESET.fps);
       expect(state().devicePresets[key]).toMatchObject({ fps: DEFAULT_STREAM_PRESET.fps, relayFps: 90 });
       expect(state().deviceOverrides[key]).toEqual(['relayFps']);
