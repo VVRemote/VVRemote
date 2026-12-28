@@ -200,10 +200,7 @@ export function ControllerWorkbenchView() {
             <button
               type="button"
               aria-haspopup="dialog"
-              onClick={() => {
-                useWorkbenchStore.setState({ settingsTarget: null });
-                setDefaultsOpen(true);
-              }}
+              onClick={() => setDefaultsOpen(true)}
               className="inline-flex items-center gap-1 rounded-full border border-vd-outline bg-vd-container px-2.5 py-0.5 font-mono text-xs text-vd-muted hover:border-vd-primary hover:text-vd-fg cursor-pointer tabular-nums"
             >
               <SlidersHorizontal className="h-3 w-3" />{tr('connection.defaults')} {formatResolutionShort(streamPreset.resolution)} · {streamPreset.fps ? streamPreset.fps + 'Hz' : tr('stream.followHost')}
@@ -366,7 +363,7 @@ export function ControllerWorkbenchView() {
         }
       >
         <Suspense fallback={<p role="status">{tr('common.loading')}</p>}>
-          <ControllerSettingsCard />
+          <ControllerSettingsCard inDialog />
         </Suspense>
       </ModalDialog>
 

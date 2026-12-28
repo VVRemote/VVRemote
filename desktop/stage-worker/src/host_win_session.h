@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <string>
 
 #if defined(_WIN32)
@@ -19,6 +18,8 @@
   #include "host_win_storage.h"
   #include <sddl.h>
   #include <wtsapi32.h>
+#else
+  #include "src/platform/posix/host_state_files.h"
 #endif
 
 namespace vibe::host_daemon::win_session {
@@ -26,36 +27,11 @@ namespace vibe::host_daemon::win_session {
   inline std::filesystem::path resolve_shared_host_config_dir(
     const std::filesystem::path &per_user_fallback, bool self_test
   ) {
-#if defined(_WIN32)
     return host_storage::select_directory(per_user_fallback, self_test);
-#else
-    (void) self_test;
-    const char *custom = std::getenv("VIBE_HOST_CONFIG_DIR");
-    const auto dir = custom && *custom ? std::filesystem::path(custom) : per_user_fallback;
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    return dir;
-#endif
   }
 
   inline bool save_state(const std::filesystem::path &target, const std::string &json) {
-#if defined(_WIN32)
     return host_storage::write_atomic(target, json);
-#else
-    const auto tmp = target.string() + ".tmp";
-    std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
-    ofs << json;
-    ofs.close();
-    if (!ofs) return false;
-    std::error_code ec;
-    std::filesystem::rename(tmp, target, ec);
-    if (ec) {
-      std::filesystem::copy_file(tmp, target, std::filesystem::copy_options::overwrite_existing, ec);
-      if (ec) return false;
-      std::filesystem::remove(tmp, ec);
-    }
-    return true;
-#endif
   }
 
 #if defined(_WIN32)
@@ -210,26 +186,42 @@ namespace vibe::host_daemon::win_session {
     return ev;
   }
 
-  inline HANDLE create_session_stop_event(DWORD session_id) noexcept {
-    SECURITY_ATTRIBUTES sa {};
-    sa.nLength = sizeof(sa);
+  inline host_storage::LocalAllocation stop_event_permissions(const std::wstring &sid) {
+    // The elevated installer and the LocalSystem supervisor only signal
+    // EVENT_MODIFY_STATE. Bind the waiter to the daemon token, which is a
+    // restricted SYSTEM token before logon and the session user afterwards.
+    std::wstring policy = L"D:P(A;;0x2;;;BA)(A;;RC;;;OW)";
+    if (sid != L"S-1-5-18") policy += L"(A;;0x2;;;SY)";
+    policy += L"(A;;0x120002;;;" + sid + L")";
     PSECURITY_DESCRIPTOR sd = nullptr;
-    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;AU)", SDDL_REVISION_1, &sd, nullptr)) {
-      sa.lpSecurityDescriptor = sd;
-    }
-    HANDLE ev = CreateEventW(
-      sd != nullptr ? &sa : nullptr, TRUE, FALSE, session_stop_event_name(session_id, true).c_str()
-    );
-    if (ev == nullptr) {
-      ev = CreateEventW(
-        sd != nullptr ? &sa : nullptr, TRUE, FALSE, session_stop_event_name(session_id, false).c_str()
-      );
-    }
-    if (sd != nullptr) {
-      LocalFree(sd);
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(policy.c_str(), SDDL_REVISION_1, &sd, nullptr))
+      throw std::runtime_error("Cannot build stop event permissions");
+    return host_storage::LocalAllocation(sd, LocalFree);
+  }
+
+  inline HANDLE create_named_stop_event(const std::wstring &name, PSECURITY_DESCRIPTOR sd) noexcept {
+    if (!sd) return nullptr;
+    SECURITY_ATTRIBUTES sa {sizeof(sa), sd, FALSE};
+    HANDLE ev = CreateEventExW(&sa, name.c_str(), CREATE_EVENT_MANUAL_RESET, SYNCHRONIZE | READ_CONTROL);
+    // An existing object ignores the supplied security descriptor.
+    if (ev && GetLastError() == ERROR_ALREADY_EXISTS) {
+      CloseHandle(ev);
+      return nullptr;
     }
     return ev;
+  }
+
+  inline HANDLE create_session_stop_event(DWORD session_id) noexcept {
+    try {
+      const auto sd = stop_event_permissions(host_storage::user_sid());
+      for (bool global_ns : {true, false}) {
+        if (HANDLE ev = create_named_stop_event(session_stop_event_name(session_id, global_ns), sd.get()))
+          return ev;
+      }
+    } catch (...) {
+      return nullptr;
+    }
+    return nullptr;
   }
 
   inline bool signal_session_stop_event(DWORD session_id) noexcept {

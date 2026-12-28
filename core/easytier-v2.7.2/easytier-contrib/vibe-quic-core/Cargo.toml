@@ -14,7 +14,7 @@ miniz_oxide = "0.8.9"
 prost = "0.13"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 quinn-proto = { version = "0.11", default-features = false, features = ["rustls-ring"] }
-rcgen = "0.12"
+rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std"] }
@@ -36,6 +36,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
     "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Storage_FileSystem",

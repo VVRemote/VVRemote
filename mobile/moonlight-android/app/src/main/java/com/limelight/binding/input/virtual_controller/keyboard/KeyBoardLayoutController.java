@@ -179,7 +179,7 @@ public class KeyBoardLayoutController implements PcKeyboardDeck.Listener {
     }
 
     private void showImeWhenFocused() {
-        if (!system || ime == null || !ViewCompat.isAttachedToWindow(inputTarget)) return;
+        if (!system || ime == null || !inputTarget.isAttachedToWindow()) return;
         ime.restartInput(inputTarget);
         ime.showSoftInput(inputTarget, 0);
         // Even with a hardware keyboard suppressing the IME, keep the switcher available.

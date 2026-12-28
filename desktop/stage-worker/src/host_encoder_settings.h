@@ -35,8 +35,14 @@ namespace vibe::host_daemon {
     return it == config.end() || (*it != "1" && *it != 1);
   }
 
-  // Immutable for the life of a negotiated stream, including a prepared
-  // encoder for an in-session codec switch.
+  struct Avc444Support {
+    bool software = false;
+    bool nvenc = false;
+    bool operator==(const Avc444Support &) const = default;
+  };
+
+  // Session snapshot shared with a prepared in-session replacement. A failing
+  // 444 device may be withdrawn without changing the negotiated pixel format.
   struct HostEncoderSettings {
     std::string vendor = "auto";
     std::string nvenc_preset = "p1";
@@ -45,10 +51,17 @@ namespace vibe::host_daemon {
     // Only impose a quantizer floor for an explicit setting. Unconfigured
     // sessions keep the codec's existing low-latency rate control.
     std::optional<int> qp {};
+    // Set only by negotiation. An empty set of verified encoders on a 444
+    // stream means "cannot encode", never permission to reopen as 420.
+    std::optional<Avc444Support> avc444 {};
 
     bool operator==(const HostEncoderSettings &) const = default;
 
     [[nodiscard]] bool accepts(std::string_view name) const noexcept {
+      if (avc444) {
+        if (name == "libx264") return avc444->software;
+        if (name != "h264_nvenc" || !avc444->nvenc) return false;
+      }
       // A software fallback must still encode the negotiated codec. Never
       // try a different hardware vendor after an explicit selection.
       if (vendor == "auto") return true;
@@ -70,6 +83,7 @@ namespace vibe::host_daemon {
       .qsv_preset = normalize_qsv_preset(raw.qsv_preset),
       .amd_quality = normalize_amd_quality(raw.amd_quality),
       .qp = raw.qp ? std::optional<int>{clamp_encoder_qp(*raw.qp)} : std::nullopt,
+      .avc444 = raw.avc444,
     };
   }
 }

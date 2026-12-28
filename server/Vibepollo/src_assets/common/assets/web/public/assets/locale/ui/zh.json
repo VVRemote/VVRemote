@@ -393,8 +393,17 @@
     },
     "auth": {
       "credentials_required": "请输入用户名和密码。",
+      "forbidden": "您没有执行此操作的权限。",
+      "invalid_credentials": "用户名或密码不正确，请检查后重试。",
+      "invalid_response": "主机返回的数据格式异常，请重试。",
       "login_description": "登录以管理此 Vibepollo 串流宿主机。",
-      "security_note": "此页面由您的宿主机本地直出，凭据绝不会发送至任何外部服务器。",
+      "logout_failed": "主机未能确认退出登录。离开设备前，请再次退出登录。",
+      "retry_action": "登录状态已恢复，请重新提交此操作。",
+      "security_note": "此页面由主机直接提供。登录信息仅发送给这台主机。",
+      "service_unavailable": "主机暂时无法提供服务，请稍后重试。",
+      "session_expired": "登录已过期，请重新登录。",
+      "too_many_requests": "尝试次数过多，请稍后重试。",
+      "verification_failed": "主机未能验证此请求，请重试。",
       "setup_description": "创建管理员账户，用于管理串流参数与已配对设备。"
     },
     "common": {
@@ -788,6 +797,8 @@
         "menuLabel": "{name} 的操作菜单",
         "moreLabel": "{name} 的更多操作",
         "removePlaynite": "移除 Playnite 条目",
+        "restoreSystem": "恢复系统应用",
+        "restore": "恢复{name}",
         "showMore": "加载更多",
         "tryAgain": "重试",
         "sources": "管理游戏库来源"
@@ -830,7 +841,8 @@
         "delete": "无法删除该应用。",
         "load": "无法加载应用库。",
         "missingUuid": "{name} 缺少 UUID 唯一标识，无法安全编辑。",
-        "missingUuidGeneric": "该应用缺少 UUID 唯一标识。"
+        "missingUuidGeneric": "该应用缺少 UUID 唯一标识。",
+        "restore": "无法恢复此系统应用。"
       },
       "loading": "正在加载应用库…",
       "page": {
@@ -1177,6 +1189,10 @@
       "errors": {
         "connect": "无法启动网页串流",
         "connection_failed": "浏览器串流连接建立失败。",
+        "answer_timeout": "等待宿主机响应 WebRTC 请求超时。",
+        "missing_session_id": "宿主机未返回 WebRTC 会话标识。",
+        "negotiation": "宿主机与浏览器未能协商出可用的串流设置。",
+        "unsupported": "此浏览器不支持串流所需的 WebRTC 功能。",
         "inspect_browser": "当前浏览器无法确认硬件视频解码能力。",
         "load_apps": "无法加载应用库列表。",
         "playback": "点击画面开始播放音视频",
@@ -2430,6 +2446,8 @@
       "audio_summary": "默认使用自动音频路由；如需指定特定声卡可前往“音频与空间声”分类。",
       "validation": {
         "number": "请输入允许范围内的有效数值。",
+        "prepCommand": "请填写执行命令或撤销命令，或移除空行。",
+        "serverCommand": "请为每一行填写名称和命令，或移除未填完整的行。",
         "port_required": "请输入基础端口号。",
         "port_integer": "基础端口号必须为整数。",
         "port_dependent_low": "该基础端口会导致派生端口（基础端口 − 5）低于 1024，请设置不小于 1029 的基础端口。",

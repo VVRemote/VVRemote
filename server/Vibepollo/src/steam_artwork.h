@@ -85,6 +85,6 @@ namespace platf::steam::artwork {
   // artwork_client_path. The source artwork_format is intentionally retained
   // for diagnostics and UI metadata.
   void prepare(std::vector<game_t> &games, const std::filesystem::path &appdata,
-               remote_fetcher_t fetcher = {});
+               remote_fetcher_t fetcher = {}, const std::function<bool()> &cancelled = {});
 
 }  // namespace platf::steam::artwork

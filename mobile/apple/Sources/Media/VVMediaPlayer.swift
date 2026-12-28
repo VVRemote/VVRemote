@@ -29,7 +29,7 @@ final class VVMediaPlayer: VVMediaSink {
     static var supportsAV1: Bool { VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) }
     // Run the probe on the session worker before the launch offer is built.
     static func canComposite(_ sink: VVMediaSink) -> Bool {
-        (sink as? VVMediaPlayer)?.presenter.prepareDesktop() == true
+        (sink as? VVMediaPlayer)?.desktopUploads != nil
     }
 
     @MainActor static var activeScreen: UIScreen? {
@@ -168,9 +168,12 @@ final class VVMediaPlayer: VVMediaSink {
     func setCenterFailure(_ handler: @escaping () -> Void) { presenter.setCenterFailure(handler) }
     func resetVideo() { decoder.resetForReconnect(keepImage: true) }
 
-    func desktopPatch(_ patch: VVDesktopPatch, confirm: @escaping () -> Void) {
+    var desktopUploads: VVDesktopUploads? { presenter.prepareDesktop() }
+    var patchTicket: UInt64? { decoder.patchTicket }
+
+    func desktopPatch(_ patch: VVDesktopPacket, ticket: UInt64, confirm: @escaping () -> Void) {
         guard active else { return }
-        decoder.match(patch, confirm: confirm)
+        presenter.offer(patch, ticket: ticket, confirm: confirm)
     }
 
     func video(_ bytes: UnsafeRawBufferPointer, codec: VVCodec, frameID: UInt32, keyframe: Bool) -> Bool {

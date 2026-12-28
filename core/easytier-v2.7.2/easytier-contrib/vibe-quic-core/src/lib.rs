@@ -37,6 +37,11 @@ mod file_transfer_client;
 mod file_transfer_fs;
 pub mod ffi_file_transfer;
 pub mod ffi_cursor;
+pub mod ffi_gamepad;
+mod gamepad;
+mod gamepad_host;
+#[cfg(test)]
+mod tests_gamepad;
 pub mod dgram_audio;
 pub mod dgram_feedback;
 pub mod dgram_input;

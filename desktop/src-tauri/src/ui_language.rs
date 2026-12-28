@@ -117,7 +117,7 @@ text!(terminal_timeout, "连接远程终端超时", "Terminal connection timed o
 text!(terminal_not_found, "远程终端会话已关闭或不存在", "Terminal session is closed or not found.");
 text!(invalid_remote_folder, "请在远端目录中输入单个文件夹名称。", "Enter one folder name in a remote directory.");
 text!(create_folder_timeout, "创建文件夹超时，请刷新目录确认结果。", "Creating the folder timed out. Refresh to check the result.");
-text!(invalid_download_id, "下载任务已存在或无效。", "This download already exists or has an invalid ID.");
+text!(invalid_transfer_id, "传输任务已存在或无效。", "This transfer already exists or has an invalid ID.");
 text!(create_folder_failed, "创建失败，请检查目录、名称和文件传输权限。", "Could not create the folder. Check the location, name and file transfer permission.");
 text!(open_nat, "公网直连（无 NAT 限制）", "Open internet (direct connection)");
 text!(open_direct, "可直接建立公网直连，无需打洞", "Direct connection available without NAT traversal");
@@ -159,6 +159,7 @@ text!(pair_first, "目标设备尚未配对，请先配对后再传输文件。"
 text!(item_count(size, file_count), "{size} ({file_count} 项)", "{size} ({file_count} items)");
 text!(folder, "文件夹", "Folder");
 text!(download_dialog, "选择接收目录", "Choose download folder");
+text!(invalid_picker_result, "目录选择器未返回有效结果。", "The folder picker did not return a valid result.");
 text!(upload_dialog, "选择要发送的文件", "Select files to send");
 text!(out_of_range, "串流参数超出可用范围", "Stream settings are out of range.");
 text!(no_profile, "没有这台设备的配置", "No profile for this device.");
@@ -227,6 +228,7 @@ text!(web_proxy_failed(e), "无法连接应用代理，{e}", "Could not connect 
 text!(web_proxy_open, "应用代理 TCP 端口可达", "The app proxy TCP port is reachable.");
 text!(mesh, "异地组网", "Mesh");
 text!(missing_device, "未找到已配对的设备", "Paired device not found.");
+text!(apps_network_changed, "网络已切换，请重新刷新应用列表", "The network changed. Refresh the app list.");
 text!(apps_timeout, "应用列表请求超时", "The app list request timed out.");
 text!(own_address, "无法连接本机自身：目标地址为当前正在使用的电脑。", "The target address belongs to this computer.");
 text!(enter_pairing_code, "该设备尚未完成配对，请先输入配对码后再发起连接。", "Enter the pairing code before connecting to this device.");

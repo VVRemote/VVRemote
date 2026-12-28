@@ -23,6 +23,7 @@ import android.view.Surface;
 import com.limelight.binding.input.ControllerDeviceContext.InputDeviceContext;
 import com.limelight.binding.input.ControllerDeviceContext.UsbDeviceContext;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.utils.VibratorCompat;
 
 import org.cgutman.shieldcontrollerextensions.SceChargingState;
 import org.cgutman.shieldcontrollerextensions.SceConnectionType;
@@ -44,6 +45,7 @@ final class ControllerHapticsSensorsHelper {
         if (h.prefConfig.enableDeviceRumble) {
             context.vibrator = h.deviceVibrator;
         } else {
+            Vibrator motor = VibratorCompat.inputVibrator(dev);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                     && hasQuadAmplitudeControlledRumbleVibrators(dev.getVibratorManager())) {
                 context.vibratorManager = dev.getVibratorManager();
@@ -52,8 +54,8 @@ final class ControllerHapticsSensorsHelper {
                     && hasDualAmplitudeControlledRumbleVibrators(dev.getVibratorManager())) {
                 context.vibratorManager = dev.getVibratorManager();
                 context.quadVibrators = false;
-            } else if (dev.getVibrator().hasVibrator()) {
-                context.vibrator = dev.getVibrator();
+            } else if (motor != null && motor.hasVibrator()) {
+                context.vibrator = motor;
             } else if (!context.external) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                         && h.deviceVibratorManager != null
@@ -72,7 +74,7 @@ final class ControllerHapticsSensorsHelper {
         }
 
         if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                || (Build.VERSION.SDK_INT == Build.VERSION_CODES.S
+                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 && (context.vendorId == 0x054c || context.vendorId == 0x057e)))
                 && h.prefConfig.gamepadMotionSensors) {
             if (dev.getSensorManager().getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
@@ -117,7 +119,7 @@ final class ControllerHapticsSensorsHelper {
     }
 
     @TargetApi(31)
-    private void rumbleMultiVibrators(VibratorManager vm, int[] vibratorAmplitudes) {
+    private void rumbleMultiVibrators(VibratorManager vm, int[] vibratorAmplitudes, int durationMs) {
         boolean anyActive = false;
         for (int amp : vibratorAmplitudes) {
             if (amp != 0) {
@@ -134,7 +136,7 @@ final class ControllerHapticsSensorsHelper {
         int count = Math.min(vibratorIds.length, vibratorAmplitudes.length);
         for (int i = 0; i < count; i++) {
             if (vibratorAmplitudes[i] != 0) {
-                combo.addVibrator(vibratorIds[i], VibrationEffect.createOneShot(60000, vibratorAmplitudes[i]));
+                combo.addVibrator(vibratorIds[i], VibrationEffect.createOneShot(durationMs, vibratorAmplitudes[i]));
             }
         }
         VibrationAttributes.Builder attrs = new VibrationAttributes.Builder();
@@ -145,10 +147,10 @@ final class ControllerHapticsSensorsHelper {
     }
 
     @TargetApi(31)
-    private void rumbleDualVibrators(VibratorManager vm, short lowFreqMotor, short highFreqMotor) {
+    private void rumbleDualVibrators(VibratorManager vm, short lowFreqMotor, short highFreqMotor, int durationMs) {
         int hi = (highFreqMotor >> 8) & 0xFF;
         int lo = (lowFreqMotor >> 8) & 0xFF;
-        rumbleMultiVibrators(vm, new int[]{hi, lo});
+        rumbleMultiVibrators(vm, new int[]{hi, lo}, durationMs);
     }
 
     @TargetApi(31)
@@ -157,17 +159,18 @@ final class ControllerHapticsSensorsHelper {
             short lowFreqMotor,
             short highFreqMotor,
             short leftTrigger,
-            short rightTrigger
+            short rightTrigger,
+            int durationMs
     ) {
         int hi = (highFreqMotor >> 8) & 0xFF;
         int lo = (lowFreqMotor >> 8) & 0xFF;
         int lt = (leftTrigger >> 8) & 0xFF;
         int rt = (rightTrigger >> 8) & 0xFF;
-        rumbleMultiVibrators(vm, new int[]{hi, lo, lt, rt});
+        rumbleMultiVibrators(vm, new int[]{hi, lo, lt, rt}, durationMs);
     }
 
     @SuppressWarnings("deprecation")
-    private void rumbleSingleVibrator(Vibrator vibrator, short lowFreqMotor, short highFreqMotor) {
+    private void rumbleSingleVibrator(Vibrator vibrator, short lowFreqMotor, short highFreqMotor, int durationMs) {
         if (vibrator == null) {
             return;
         }
@@ -180,7 +183,7 @@ final class ControllerHapticsSensorsHelper {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && vibrator.hasAmplitudeControl()) {
-            VibrationEffect effect = VibrationEffect.createOneShot(60000, simulatedAmplitude);
+            VibrationEffect effect = VibrationEffect.createOneShot(durationMs, simulatedAmplitude);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 VibrationAttributes attrs = new VibrationAttributes.Builder()
                         .setUsage(VibrationAttributes.USAGE_MEDIA)
@@ -195,6 +198,11 @@ final class ControllerHapticsSensorsHelper {
             return;
         }
 
+        // VSP commands have a finite lifetime, including on old on/off vibrators.
+        if (h.conn == null) {
+            vibrator.vibrate(durationMs, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build());
+            return;
+        }
         long pwmPeriod = 20;
         long onTime = (long) ((simulatedAmplitude / 255.0) * pwmPeriod);
         long offTime = pwmPeriod - onTime;
@@ -212,7 +220,11 @@ final class ControllerHapticsSensorsHelper {
     }
 
     void handleRumble(short controllerNumber, short lowFreqMotor, short highFreqMotor) {
-        if (h.isStopped()) {
+        handleRumble(controllerNumber, null, lowFreqMotor, highFreqMotor, 60000);
+    }
+
+    void handleRumble(short controllerNumber, InputDeviceContext target, short lowFreqMotor, short highFreqMotor, int durationMs) {
+        if (h.isStopped() && durationMs != 0) {
             return;
         }
         boolean foundMatchingDevice = false;
@@ -221,7 +233,8 @@ final class ControllerHapticsSensorsHelper {
         SparseArray<InputDeviceContext> inputDevices = h.inputDeviceContexts;
         for (int i = 0; i < inputDevices.size(); i++) {
             InputDeviceContext deviceContext = inputDevices.valueAt(i);
-            if (deviceContext.controllerNumber == controllerNumber) {
+            if ((target == null || target == deviceContext) && deviceContext.assignedControllerNumber
+                    && deviceContext.controllerNumber == controllerNumber) {
                 foundMatchingDevice = true;
                 deviceContext.lowFreqMotor = lowFreqMotor;
                 deviceContext.highFreqMotor = highFreqMotor;
@@ -231,25 +244,25 @@ final class ControllerHapticsSensorsHelper {
                     if (deviceContext.quadVibrators) {
                         rumbleQuadVibrators(deviceContext.vibratorManager,
                                 deviceContext.lowFreqMotor, deviceContext.highFreqMotor,
-                                deviceContext.leftTriggerMotor, deviceContext.rightTriggerMotor);
+                                deviceContext.leftTriggerMotor, deviceContext.rightTriggerMotor, durationMs);
                     } else {
                         rumbleDualVibrators(deviceContext.vibratorManager,
-                                deviceContext.lowFreqMotor, deviceContext.highFreqMotor);
+                                deviceContext.lowFreqMotor, deviceContext.highFreqMotor, durationMs);
                     }
                 } else if (h.sceManager != null
                         && h.sceManager.rumble(deviceContext.inputDevice, deviceContext.lowFreqMotor, deviceContext.highFreqMotor)) {
                     vibrated = true;
                 } else if (deviceContext.vibrator != null) {
                     vibrated = true;
-                    rumbleSingleVibrator(deviceContext.vibrator, deviceContext.lowFreqMotor, deviceContext.highFreqMotor);
+                    rumbleSingleVibrator(deviceContext.vibrator, lowFreqMotor, highFreqMotor, durationMs);
                 }
             }
         }
 
         SparseArray<UsbDeviceContext> usbDevices = h.usbDeviceContexts;
-        for (int i = 0; i < usbDevices.size(); i++) {
+        for (int i = 0; target == null && i < usbDevices.size(); i++) {
             UsbDeviceContext deviceContext = usbDevices.valueAt(i);
-            if (deviceContext.controllerNumber == controllerNumber) {
+            if (deviceContext.assignedControllerNumber && deviceContext.controllerNumber == controllerNumber) {
                 foundMatchingDevice = true;
                 vibrated = true;
                 deviceContext.device.rumble(lowFreqMotor, highFreqMotor);
@@ -259,7 +272,7 @@ final class ControllerHapticsSensorsHelper {
         if (controllerNumber == 0) {
             if (!foundMatchingDevice && h.prefConfig.onscreenController
                     && !h.prefConfig.onlyL3R3 && h.prefConfig.vibrateOsc) {
-                rumbleSingleVibrator(h.deviceVibrator, lowFreqMotor, highFreqMotor);
+                rumbleSingleVibrator(h.deviceVibrator, lowFreqMotor, highFreqMotor, durationMs);
             } else if (foundMatchingDevice && !vibrated && h.prefConfig.vibrateFallbackToDevice) {
                 short lowAdjusted = (short) Math.min(
                         (((lowFreqMotor & 0xffff) * h.prefConfig.vibrateFallbackToDeviceStrength) / 100),
@@ -267,7 +280,7 @@ final class ControllerHapticsSensorsHelper {
                 short highAdjusted = (short) Math.min(
                         (((highFreqMotor & 0xffff) * h.prefConfig.vibrateFallbackToDeviceStrength) / 100),
                         Short.MAX_VALUE * 2);
-                rumbleSingleVibrator(h.deviceVibrator, lowAdjusted, highAdjusted);
+                rumbleSingleVibrator(h.deviceVibrator, lowAdjusted, highAdjusted, durationMs);
             }
         }
     }
@@ -285,7 +298,7 @@ final class ControllerHapticsSensorsHelper {
                     if (ctx.quadVibrators) {
                         rumbleQuadVibrators(ctx.vibratorManager,
                                 ctx.lowFreqMotor, ctx.highFreqMotor,
-                                ctx.leftTriggerMotor, ctx.rightTriggerMotor);
+                                ctx.leftTriggerMotor, ctx.rightTriggerMotor, 60000);
                     }
                 }
             }
@@ -300,20 +313,30 @@ final class ControllerHapticsSensorsHelper {
 
     @SuppressWarnings("deprecation")
     private SensorEventListener createSensorListener(
-            final short controllerNumber,
+            final InputDeviceContext ctx,
             final byte motionType,
             final boolean needsDeviceOrientationCorrection
     ) {
         return new SensorEventListener() {
             private final float[] lastValues = new float[3];
+            private long lastUs;
 
             @Override
             public void onSensorChanged(SensorEvent sensorEvent) {
-                if (sensorEvent.values[0] == lastValues[0]
+                long sampleUs = sensorEvent.timestamp / 1000L;
+                if (h.conn == null && (lastUs != 0 && sampleUs - lastUs < 8000
+                        || this != (motionType == MoonBridge.LI_MOTION_TYPE_ACCEL ? ctx.accelListener : ctx.gyroListener))) {
+                    return;
+                }
+                // The host expires motion after 200 ms. Refresh a steady tilt on
+                // an existing sensor callback without a separate periodic wake.
+                if ((h.conn != null || (lastUs != 0 && sampleUs - lastUs < 100_000))
+                        && sensorEvent.values[0] == lastValues[0]
                         && sensorEvent.values[1] == lastValues[1]
                         && sensorEvent.values[2] == lastValues[2]) {
                     return;
                 }
+                lastUs = sampleUs;
                 lastValues[0] = sensorEvent.values[0];
                 lastValues[1] = sensorEvent.values[1];
                 lastValues[2] = sensorEvent.values[2];
@@ -355,9 +378,15 @@ final class ControllerHapticsSensorsHelper {
                     }
                 }
 
+                // Android reports m/s² and rad/s. Only the legacy path needs degrees.
+                if (h.conn == null) {
+                    h.gamepads.motion(ctx, motionType, sampleUs, sensorEvent.values[x] * xFactor,
+                            sensorEvent.values[y] * yFactor, sensorEvent.values[z] * zFactor);
+                    return;
+                }
                 float scale = (motionType == MoonBridge.LI_MOTION_TYPE_GYRO) ? 57.2957795f : 1.0f;
                 h.conn.sendControllerMotionEvent(
-                        (byte) controllerNumber,
+                        (byte) ctx.controllerNumber,
                         motionType,
                         sensorEvent.values[x] * xFactor * scale,
                         sensorEvent.values[y] * yFactor * scale,
@@ -371,7 +400,7 @@ final class ControllerHapticsSensorsHelper {
     }
 
     void handleSetMotionEventState(short controllerNumber, byte motionType, short reportRateHz) {
-        if (h.isStopped()) {
+        if (h.isStopped() || h.conn == null) {
             return;
         }
         reportRateHz = (short) Math.min(200, reportRateHz);
@@ -403,7 +432,7 @@ final class ControllerHapticsSensorsHelper {
                 }
                 Sensor accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
                 if (reportRateHz != 0 && accel != null) {
-                    ctx.accelListener = createSensorListener(controllerNumber, motionType, sm == h.deviceSensorManager);
+                    ctx.accelListener = createSensorListener(ctx, motionType, sm == h.deviceSensorManager);
                     sm.registerListener(ctx.accelListener, accel, 1000000 / reportRateHz);
                 }
             } else if (motionType == MoonBridge.LI_MOTION_TYPE_GYRO) {
@@ -413,11 +442,35 @@ final class ControllerHapticsSensorsHelper {
                 }
                 Sensor gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
                 if (reportRateHz != 0 && gyro != null) {
-                    ctx.gyroListener = createSensorListener(controllerNumber, motionType, sm == h.deviceSensorManager);
+                    ctx.gyroListener = createSensorListener(ctx, motionType, sm == h.deviceSensorManager);
                     sm.registerListener(ctx.gyroListener, gyro, 1000000 / reportRateHz);
                 }
             }
             break;
+        }
+    }
+
+    void setStandaloneSensors(InputDeviceContext ctx, int granted) {
+        ctx.disableSensors();
+        SensorManager sm = ctx.sensorManager;
+        if (sm == null || (sm == h.deviceSensorManager && !h.prefConfig.gamepadMotionSensorsFallbackToDevice)) return;
+        if ((granted & VspGamepads.ACCEL) != 0) {
+            Sensor sensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (sensor != null) {
+                ctx.accelListener = createSensorListener(ctx, MoonBridge.LI_MOTION_TYPE_ACCEL, sm == h.deviceSensorManager);
+                if (!sm.registerListener(ctx.accelListener, sensor, 8000, h.backgroundThreadHandler)) {
+                    ctx.accelListener = null;
+                }
+            }
+        }
+        if ((granted & VspGamepads.GYRO) != 0) {
+            Sensor sensor = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+            if (sensor != null) {
+                ctx.gyroListener = createSensorListener(ctx, MoonBridge.LI_MOTION_TYPE_GYRO, sm == h.deviceSensorManager);
+                if (!sm.registerListener(ctx.gyroListener, sensor, 8000, h.backgroundThreadHandler)) {
+                    ctx.gyroListener = null;
+                }
+            }
         }
     }
 

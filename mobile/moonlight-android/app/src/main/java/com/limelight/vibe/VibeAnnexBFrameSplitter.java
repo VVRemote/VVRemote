@@ -8,9 +8,8 @@ import androidx.annotation.Nullable;
 import com.limelight.nvstream.av.video.VideoDecoderRenderer;
 import com.limelight.nvstream.jni.MoonBridge;
 
-import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
-import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Splits fused Annex-B H.264 / HEVC access units coming from {@code VSP_PRIMARY_STANDALONE} QUIC
@@ -42,6 +41,25 @@ public final class VibeAnnexBFrameSplitter {
     @Nullable private byte[] cachedVps;
     @Nullable private byte[] cachedSps;
     @Nullable private byte[] cachedPps;
+    private final AtomicReference<Frame> spare = new AtomicReference<>();
+
+    private static final class Frame {
+        final ArrayList<byte[]> vps = new ArrayList<>(1);
+        final ArrayList<byte[]> sps = new ArrayList<>(1);
+        final ArrayList<byte[]> pps = new ArrayList<>(1);
+        private byte[] picture;
+
+        byte[] bufferFor(int length) {
+            // Each extra prefix byte requires at least a 3-byte prefix and 1 body byte.
+            // Size once, even when every slice uses a short prefix.
+            int capacity = length + length / 4;
+            if (picture != null && picture.length >= capacity) return picture;
+            // Do not pin a rare oversized IDR for the rest of the session.
+            if (length > VibeQuicNativeBridge.DEFAULT_ADAPTIVE_VIDEO_FRAME_BYTES) return new byte[capacity];
+            picture = new byte[Integer.highestOneBit(capacity - 1) << 1];
+            return picture;
+        }
+    }
 
     @NonNull
     public static VibeVideoReceiveLoop.FrameSink createDecoderSink(
@@ -65,7 +83,9 @@ public final class VibeAnnexBFrameSplitter {
             @NonNull byte[] payload,
             int length
     ) {
-        if (length > payload.length) return MoonBridge.DR_NEED_IDR;
+        if (length > payload.length || length > VibeQuicNativeBridge.MAX_ADAPTIVE_VIDEO_FRAME_BYTES) {
+            return MoonBridge.DR_NEED_IDR;
+        }
         if (length <= 0) {
             return MoonBridge.DR_OK;
         }
@@ -85,62 +105,81 @@ public final class VibeAnnexBFrameSplitter {
                     flaggedKeyframe ? MoonBridge.FRAME_TYPE_IDR : MoonBridge.FRAME_TYPE_PFRAME,
                     (char)0,nowMs,nowMs);
         }
-        List<NalSpan> spans = scanAnnexBNals(payload, length);
-        if (spans.isEmpty()) {
+        int first = nextStartCode(payload, 0, length);
+        if (first == length) {
             int frameType = flaggedKeyframe ? MoonBridge.FRAME_TYPE_IDR : MoonBridge.FRAME_TYPE_PFRAME;
             return renderer.submitDecodeUnit(
                     payload, length, MoonBridge.BUFFER_TYPE_PICDATA,
                     frameId, frameType, (char) 0, nowMs, nowMs);
         }
 
+        // MediaCodec copies only the valid prefix before submitDecodeUnit returns. A
+        // reconnect may reuse this sink while the old worker is still inside that call.
+        Frame frame = spare.getAndSet(null);
+        if (frame == null) frame = new Frame();
+        try {
+            return split(renderer, frameId, flaggedKeyframe, payload, length, first, nowMs, frame);
+        } finally {
+            frame.vps.clear();
+            frame.sps.clear();
+            frame.pps.clear();
+            spare.compareAndSet(null, frame);
+        }
+    }
+
+    private int split(VideoDecoderRenderer renderer, int frameId, boolean flaggedKeyframe,
+                      byte[] payload, int length, int start, long nowMs, Frame frame) {
         boolean detectedIdrSlice = false;
         boolean hasHevcCsd = codec == VibeMediaCapCatalog.CODEC_HEVC;
-        List<byte[]> frameVps = new ArrayList<>(1);
-        List<byte[]> frameSps = new ArrayList<>(1);
-        List<byte[]> framePps = new ArrayList<>(1);
-        ByteArrayOutputStream sliceBytes = new ByteArrayOutputStream(length);
-
-        for (NalSpan span : spans) {
-            int hdrIdx = span.offset + span.startCodeLen;
-            if (hdrIdx >= span.end) {
+        byte[] picture = frame.bufferFor(length);
+        int written = 0;
+        while (start < length) {
+            int hdrIdx = start + (payload[start + 2] == 1 ? 3 : 4);
+            start = nextStartCode(payload, hdrIdx, length);
+            if (hdrIdx >= start) {
                 continue;
             }
             int b0 = payload[hdrIdx] & 0xFF;
             int h264Type = b0 & 0x1F;
             int hevcType = (b0 >> 1) & 0x3F;
             boolean looksHevcCsd = codec != VibeMediaCapCatalog.CODEC_H264 && (hevcType == 32 || hevcType == 33 || hevcType == 34)
-                    && (hdrIdx + 1 < span.end)
+                    && (hdrIdx + 1 < start)
                     && ((payload[hdrIdx + 1] & 0x07) == 0x01)
                     && (h264Type != 7 && h264Type != 8 && h264Type != 5 && h264Type != 1);
 
             if (looksHevcCsd) {
                 hasHevcCsd = true;
-                byte[] canonical = copyCanonicalFourByteStartCode(payload, hdrIdx, span.end);
+                byte[] canonical = copyCanonicalFourByteStartCode(payload, hdrIdx, start);
                 if (hevcType == 32) {
                     cachedVps = canonical;
-                    frameVps.add(canonical);
+                    frame.vps.add(canonical);
                 } else if (hevcType == 33) {
                     cachedSps = canonical;
-                    frameSps.add(canonical);
+                    frame.sps.add(canonical);
                 } else {
                     cachedPps = canonical;
-                    framePps.add(canonical);
+                    frame.pps.add(canonical);
                 }
             } else if (!hasHevcCsd && h264Type == 7) {
-                byte[] canonical = copyCanonicalFourByteStartCode(payload, hdrIdx, span.end);
+                byte[] canonical = copyCanonicalFourByteStartCode(payload, hdrIdx, start);
                 cachedSps = canonical;
-                frameSps.add(canonical);
+                frame.sps.add(canonical);
             } else if (!hasHevcCsd && h264Type == 8) {
-                byte[] canonical = copyCanonicalFourByteStartCode(payload, hdrIdx, span.end);
+                byte[] canonical = copyCanonicalFourByteStartCode(payload, hdrIdx, start);
                 cachedPps = canonical;
-                framePps.add(canonical);
+                frame.pps.add(canonical);
             } else if (!hasHevcCsd && h264Type == 9) {
                 // Skip H.264 Access Unit Delimiter (AUD)
             } else {
                 if ((!hasHevcCsd && h264Type == 5) || (hasHevcCsd && hevcType >= 16 && hevcType <= 21)) {
                     detectedIdrSlice = true;
                 }
-                writeCanonicalFourByteStartCode(sliceBytes, payload, hdrIdx, span.end);
+                picture[written++] = 0;
+                picture[written++] = 0;
+                picture[written++] = 0;
+                picture[written++] = 1;
+                System.arraycopy(payload, hdrIdx, picture, written, start - hdrIdx);
+                written += start - hdrIdx;
             }
         }
 
@@ -148,38 +187,37 @@ public final class VibeAnnexBFrameSplitter {
         int frameType = isIdr ? MoonBridge.FRAME_TYPE_IDR : MoonBridge.FRAME_TYPE_PFRAME;
 
         if (isIdr) {
-            if (frameVps.isEmpty() && cachedVps != null) {
-                frameVps.add(cachedVps);
+            if (frame.vps.isEmpty() && cachedVps != null) {
+                frame.vps.add(cachedVps);
             }
-            if (frameSps.isEmpty() && cachedSps != null) {
-                frameSps.add(cachedSps);
+            if (frame.sps.isEmpty() && cachedSps != null) {
+                frame.sps.add(cachedSps);
             }
-            if (framePps.isEmpty() && cachedPps != null) {
-                framePps.add(cachedPps);
+            if (frame.pps.isEmpty() && cachedPps != null) {
+                frame.pps.add(cachedPps);
             }
-            for (byte[] vps : frameVps) {
+            for (byte[] vps : frame.vps) {
                 renderer.submitDecodeUnit(
                         vps, vps.length, MoonBridge.BUFFER_TYPE_VPS,
                         frameId, MoonBridge.FRAME_TYPE_IDR, (char) 0, nowMs, nowMs);
             }
-            for (byte[] sps : frameSps) {
+            for (byte[] sps : frame.sps) {
                 renderer.submitDecodeUnit(
                         sps, sps.length, MoonBridge.BUFFER_TYPE_SPS,
                         frameId, MoonBridge.FRAME_TYPE_IDR, (char) 0, nowMs, nowMs);
             }
-            for (byte[] pps : framePps) {
+            for (byte[] pps : frame.pps) {
                 renderer.submitDecodeUnit(
                         pps, pps.length, MoonBridge.BUFFER_TYPE_PPS,
                         frameId, MoonBridge.FRAME_TYPE_IDR, (char) 0, nowMs, nowMs);
             }
         }
 
-        byte[] picData = sliceBytes.toByteArray();
-        if (picData.length == 0) {
+        if (written == 0) {
             return MoonBridge.DR_OK;
         }
         return renderer.submitDecodeUnit(
-                picData, picData.length, MoonBridge.BUFFER_TYPE_PICDATA,
+                picture, written, MoonBridge.BUFFER_TYPE_PICDATA,
                 frameId, frameType, (char) 0, nowMs, nowMs);
     }
 
@@ -192,68 +230,12 @@ public final class VibeAnnexBFrameSplitter {
         return out;
     }
 
-    private static void writeCanonicalFourByteStartCode(
-            @NonNull ByteArrayOutputStream dst,
-            @NonNull byte[] src,
-            int nalBodyStart,
-            int nalEnd
-    ) {
-        int bodyLen = nalEnd - nalBodyStart;
-        if (bodyLen <= 0) {
-            return;
-        }
-        dst.write(0);
-        dst.write(0);
-        dst.write(0);
-        dst.write(1);
-        dst.write(src, nalBodyStart, bodyLen);
-    }
-
-    private static final class NalSpan {
-        final int offset;
-        final int startCodeLen;
-        final int end;
-
-        NalSpan(int offset, int startCodeLen, int end) {
-            this.offset = offset;
-            this.startCodeLen = startCodeLen;
-            this.end = end;
-        }
-    }
-
-    @NonNull
-    private static List<NalSpan> scanAnnexBNals(@NonNull byte[] data, int len) {
-        List<Integer> starts = new ArrayList<>(4);
-        List<Integer> scLens = new ArrayList<>(4);
-        int i = 0;
-        while (i + 3 <= len) {
+    private static int nextStartCode(byte[] data, int from, int len) {
+        for (int i = from; i + 3 <= len; i++) {
             if (data[i] == 0 && data[i + 1] == 0) {
-                if (i + 4 <= len && data[i + 2] == 0 && data[i + 3] == 1) {
-                    starts.add(i);
-                    scLens.add(4);
-                    i += 4;
-                    continue;
-                }
-                if (data[i + 2] == 1) {
-                    starts.add(i);
-                    scLens.add(3);
-                    i += 3;
-                    continue;
-                }
+                if (data[i + 2] == 1 || (i + 4 <= len && data[i + 2] == 0 && data[i + 3] == 1)) return i;
             }
-            i++;
         }
-        int n = starts.size();
-        if (n == 0) {
-            return new ArrayList<>(0);
-        }
-        List<NalSpan> out = new ArrayList<>(n);
-        for (int k = 0; k < n; k++) {
-            int s = starts.get(k);
-            int sc = scLens.get(k);
-            int e = (k + 1 < n) ? starts.get(k + 1) : len;
-            out.add(new NalSpan(s, sc, e));
-        }
-        return out;
+        return len;
     }
 }

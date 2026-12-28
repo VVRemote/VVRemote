@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
+import { tr } from '@/i18n';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 import { DEFAULT_STREAM_PRESET, buildStageRequest } from '@/store/workbenchTypes';
 import { pendingPreferences, restoreProfiles } from '@/store/controllerPreferences';
@@ -159,6 +160,50 @@ describe('independent controller settings', () => {
     await act(async () => { await pendingPreferences(); });
     expect(useWorkbenchStore.getState().streamPreset.experimentRequests).toBe(0);
     expect(useWorkbenchStore.getState().streamPreset.codec).toBe('auto');
+  });
+
+  it('only requests 4:4:4 for compatible desktop sessions and keeps a device choice across codec changes', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '设备串流设置 RTX-4090 渲染工作站' }));
+    const state = useWorkbenchStore.getState;
+    const key = state().settingsTarget!;
+    const toggle = await screen.findByRole('switch', { name: tr('stream.yuv444') });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(tr('stream.yuv444Description'));
+    fireEvent.click(toggle);
+    expect(state().devicePresets[key].requestYuv444).toBe(true);
+    expect(state().streamPreset.requestYuv444).toBe(false);
+    expect(state().deviceOverrides[key]).toEqual(['requestYuv444']);
+    const codec = screen.getByLabelText(tr('stream.codec'));
+    for (const value of ['av1', 'hevc']) {
+      fireEvent.change(codec, { target: { value } });
+      expect(toggle).toBeDisabled();
+      expect(toggle).not.toBeChecked();
+      expect(toggle).toHaveAccessibleDescription(tr('stream.yuv444RequiresSdr'));
+    }
+    fireEvent.change(codec, { target: { value: 'auto' } });
+    expect(toggle).toBeChecked();
+    const hdr = screen.getByRole('switch', { name: tr('stream.hdr') });
+    fireEvent.click(hdr);
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+    fireEvent.change(codec, { target: { value: 'h264' } });
+    expect(hdr).toBeDisabled();
+    expect(hdr).not.toBeChecked();
+    expect(toggle).toBeChecked();
+    expect(buildStageRequest(state().devicePresets[key], 'local', key, 1).enable_hdr10).toBe(false);
+    expect(state().devicePresets[key].enableHdr10).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: tr('stream.manageOverrides', 3) }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('checkbox', { name: tr('stream.yuv444') }));
+    fireEvent.click(dialog.getByRole('button', { name: tr('stream.applyDefaults') }));
+    expect(toggle).not.toBeChecked();
+    expect(state().deviceOverrides[key]).not.toContain('requestYuv444');
+    act(() => state().updateStreamPreset({ requestYuv444: true }, null));
+    expect(toggle).toBeChecked();
+    expect(state().devicePresets[key].codec).toBe('h264');
+    await act(async () => { await pendingPreferences(); });
+    expect(state().settingsError).toBeNull();
   });
 
   it('uses finite fallback dimensions when waiting for host display info', () => {

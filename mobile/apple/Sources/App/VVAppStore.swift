@@ -137,6 +137,7 @@ final class VVAppStore: ObservableObject {
         do {
             let loaded = try await session.devices()
             if devices != loaded {
+                VVTransferHistory.shared.retainPaired(loaded)
                 devices = loaded
             }
         } catch is CancellationError {

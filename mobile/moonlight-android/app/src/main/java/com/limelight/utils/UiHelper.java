@@ -11,11 +11,9 @@ import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Insets;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
-import android.text.Html;
 import android.text.method.LinkMovementMethod;
 import android.util.TypedValue;
 import android.view.View;
@@ -24,9 +22,13 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.TextView;
 
+import androidx.activity.ComponentActivity;
 import androidx.annotation.Nullable;
+import androidx.core.text.HtmlCompat;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.view.WindowCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.limelight.LimeLog;
@@ -117,7 +119,7 @@ public class UiHelper {
         return false;
     }
 
-    public static void wireStandardHeaderActions(final Activity activity) {
+    public static void wireStandardHeaderActions(final ComponentActivity activity) {
         if (activity == null) {
             return;
         }
@@ -125,7 +127,7 @@ public class UiHelper {
         if (backBtn != null) {
             backBtn.setOnClickListener(v -> {
                 VibeMotionHelper.tick(v);
-                activity.onBackPressed();
+                activity.getOnBackPressedDispatcher().onBackPressed();
             });
         }
         View themeBtn = activity.findViewById(R.id.vibeThemeToggleButton);
@@ -282,23 +284,22 @@ public class UiHelper {
             return context;
         }
         Configuration cfg = new Configuration(context.getResources().getConfiguration());
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            cfg.setLocale(chosen);
-        } else {
-            cfg.locale = chosen;
-        }
+        cfg.setLocale(chosen);
         return context.createConfigurationContext(cfg);
     }
 
     /** Gesture navigation can report zero tappable pixels even with a visible home bar. */
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
-    public static Insets navigationSpace(WindowInsets insets) {
-        Insets bars = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                ? insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars() | WindowInsets.Type.displayCutout())
-                : insets.getStableInsets();
-        int gestures = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                ? insets.getInsets(WindowInsets.Type.mandatorySystemGestures()).bottom
-                : insets.getMandatorySystemGestureInsets().bottom;
+    public static android.graphics.Insets navigationSpace(WindowInsets insets) {
+        return navigationSpace(WindowInsetsCompat.toWindowInsetsCompat(insets)).toPlatformInsets();
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    public static Insets navigationSpace(WindowInsetsCompat insets) {
+        int stable = WindowInsetsCompat.Type.navigationBars();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) stable |= WindowInsetsCompat.Type.displayCutout();
+        Insets bars = insets.getInsetsIgnoringVisibility(stable);
+        int gestures = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures()).bottom;
         return Insets.of(bars.left, 0, bars.right, Math.max(bars.bottom, gestures));
     }
 
@@ -379,8 +380,9 @@ public class UiHelper {
             rootView.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
                 @Override
                 public WindowInsets onApplyWindowInsets(View view, WindowInsets windowInsets) {
-                    Insets tappableInsets = windowInsets.getTappableElementInsets();
-                    Insets nav = navigationSpace(windowInsets);
+                    WindowInsetsCompat insets = WindowInsetsCompat.toWindowInsetsCompat(windowInsets);
+                    Insets tappableInsets = insets.getInsets(WindowInsetsCompat.Type.tappableElement());
+                    Insets nav = navigationSpace(insets);
                     int targetL = initRoot.left + Math.max(tappableInsets.left, nav.left);
                     int targetT = initRoot.top + tappableInsets.top;
                     int targetR = initRoot.right + Math.max(tappableInsets.right, nav.right);
@@ -458,7 +460,7 @@ public class UiHelper {
         };
 
         AlertDialog.Builder builder = com.limelight.utils.VibeDialogs.builder(parent);
-        builder.setMessage(Html.fromHtml(message));
+        builder.setMessage(HtmlCompat.fromHtml(message, HtmlCompat.FROM_HTML_MODE_LEGACY));
         if (title != null) {
             builder.setTitle(title);
         }

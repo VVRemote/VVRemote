@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
-import { ApiError, apiDelete, apiGet, apiPost } from '@/api/client';
+import { apiDelete, apiGet, apiPost } from '@/api/client';
+import { requestFailure } from '@/services/requestFailure';
 import {
   AppButton,
   BaseDialog,
@@ -34,16 +35,16 @@ interface TokenRecord {
 
 interface RouteCatalogResponse {
   routes?: unknown;
+  status?: boolean;
 }
 
 interface TokenResponse {
   token?: unknown;
+  status?: boolean;
 }
 
 interface MutationResponse {
   status?: boolean;
-  error?: string;
-  message?: string;
 }
 
 const METHOD_ORDER = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
@@ -191,28 +192,16 @@ function shortHash(hash: string): string {
   return hash.length > 12 ? `${hash.slice(0, 6)}…${hash.slice(-4)}` : hash;
 }
 
-function errorDetail(cause: unknown): string {
-  if (cause instanceof ApiError && cause.payload && typeof cause.payload === 'object') {
-    const payload = cause.payload as { error?: unknown; message?: unknown };
-    const detail = payload.error ?? payload.message;
-    if (typeof detail === 'string' && detail.trim()) return detail.trim();
-  }
-  if (cause instanceof Error && !(cause instanceof ApiError) && cause.message.trim()) {
-    return cause.message.trim();
-  }
-  return '';
-}
-
-function withDetail(prefix: string, cause: unknown): string {
-  const detail = errorDetail(cause);
-  return detail ? `${prefix}: ${detail}` : prefix;
-}
-
 async function loadRouteCatalog(): Promise<void> {
   routeCatalogLoading.value = true;
   routeCatalogError.value = '';
   try {
     const payload = await apiGet<RouteCatalogResponse | unknown[]>('/api/token/routes');
+    if (!Array.isArray(payload) && payload.status === false) {
+      routeCatalog.value = [];
+      routeCatalogError.value = t('ui.api_tokens.errors.routes_load');
+      return;
+    }
     const rawRoutes = Array.isArray(payload)
       ? payload
       : Array.isArray(payload.routes)
@@ -228,7 +217,7 @@ async function loadRouteCatalog(): Promise<void> {
     }
   } catch (cause) {
     routeCatalog.value = [];
-    routeCatalogError.value = withDetail(t('ui.api_tokens.errors.routes_load'), cause);
+    routeCatalogError.value = requestFailure(cause, t('ui.api_tokens.errors.routes_load'));
   } finally {
     routeCatalogLoading.value = false;
   }
@@ -239,6 +228,10 @@ async function loadTokens(): Promise<void> {
   tokensError.value = '';
   try {
     const payload = await apiGet<unknown>('/api/tokens');
+    if (payload && typeof payload === 'object' && 'status' in payload && payload.status === false) {
+      tokensError.value = t('ui.api_tokens.errors.tokens_load');
+      return;
+    }
     const rawTokens = Array.isArray(payload)
       ? payload
       : payload &&
@@ -250,7 +243,7 @@ async function loadTokens(): Promise<void> {
       .map(normalizeToken)
       .filter((token): token is TokenRecord => Boolean(token));
   } catch (cause) {
-    tokensError.value = withDetail(t('ui.api_tokens.errors.tokens_load'), cause);
+    tokensError.value = requestFailure(cause, t('ui.api_tokens.errors.tokens_load'));
   } finally {
     tokensLoading.value = false;
   }
@@ -298,7 +291,12 @@ async function createToken(): Promise<void> {
       scopes: scopes.value.map((scope) => ({ path: scope.path, methods: scope.methods })),
     });
     const token = typeof payload?.token === 'string' ? payload.token : '';
-    if (!token) throw new Error(t('ui.api_tokens.errors.token_missing'));
+    if (payload?.status === false || !token) {
+      createError.value = t(
+        payload?.status === false ? 'ui.api_tokens.errors.create' : 'ui.api_tokens.errors.token_missing',
+      );
+      return;
+    }
     createdToken.value = token;
     copied.value = false;
     showTokenDialog.value = true;
@@ -308,7 +306,7 @@ async function createToken(): Promise<void> {
     notice.value = t('ui.api_tokens.notices.created');
     await loadTokens();
   } catch (cause) {
-    createError.value = withDetail(t('ui.api_tokens.errors.create'), cause);
+    createError.value = requestFailure(cause, t('ui.api_tokens.errors.create'));
   } finally {
     creating.value = false;
   }
@@ -378,12 +376,15 @@ async function confirmRevoke(): Promise<void> {
       `/api/token/${encodeURIComponent(token.hash)}`,
       {},
     );
-    if (result.status === false) throw new Error(result.error || result.message || '');
+    if (result.status === false) {
+      revokeError.value = t('ui.api_tokens.errors.revoke');
+      return;
+    }
     tokens.value = tokens.value.filter((entry) => entry.hash !== token.hash);
     notice.value = t('ui.api_tokens.notices.revoked');
     revokeDialogOpen.value = false;
   } catch (cause) {
-    revokeError.value = withDetail(t('ui.api_tokens.errors.revoke'), cause);
+    revokeError.value = requestFailure(cause, t('ui.api_tokens.errors.revoke'));
   } finally {
     revokingHash.value = '';
     if (!revokeDialogOpen.value) pendingRevoke.value = null;
@@ -437,17 +438,6 @@ onBeforeUnmount(() => {
       >
         {{ notice }}
       </InlineAlert>
-      <InlineAlert
-        v-if="revokeError"
-        tone="danger"
-        :title="t('ui.api_tokens.alert.action_failed')"
-        announce="assertive"
-        :dismiss-label="t('_common.dismiss')"
-        @dismiss="revokeError = ''"
-      >
-        {{ revokeError }}
-      </InlineAlert>
-
       <section class="api-token-panel vs-surface" aria-labelledby="api-token-builder-title">
         <header class="api-token-panel__heading">
           <div>
@@ -810,7 +800,16 @@ onBeforeUnmount(() => {
       :close-on-confirm="false"
       @update:open="updateRevokeDialog"
       @confirm="confirmRevoke"
-    />
+    >
+      <InlineAlert
+        v-if="revokeError"
+        tone="danger"
+        :title="t('ui.api_tokens.alert.action_failed')"
+        announce="assertive"
+      >
+        {{ revokeError }}
+      </InlineAlert>
+    </ConfirmDialog>
   </div>
 </template>
 

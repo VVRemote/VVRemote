@@ -11,7 +11,6 @@ use quinn::{Connection, VarInt};
 use crate::audio_duplex::DGRAM_AUDIO_UPLINK_MIC;
 use crate::channels::{CHANNEL_CURSOR, write_channel_open_header};
 use crate::crypto_pair::{constant_time_eq_32, extract_ed25519_pubkey_from_cert_der};
-use crate::ffi_types::VibeCServerGamepadEvent;
 use crate::gcc::{BandwidthUsageState, LossRecoveryAction};
 use crate::protocol::{
     ALPN_VIBE_PAIR, ALPN_VIBE_STREAM, DGRAM_INPUT_SNAPSHOT, DGRAM_PATH_MIGRATION_PROBE,
@@ -260,12 +259,10 @@ impl VibeQuicServer {
 
         state.event_queue_mode.store(false, Ordering::Release);
         state.track_inputs.clear();
-        *state.last_gamepad_seq.lock().unwrap() = [None; 16];
         state.track_states.clear();
         state.client_has_decoded_frame.store(false, Ordering::Release);
         state.client_last_decoded_frame_id.store(0, Ordering::Release);
         state.recent_input_events.lock().unwrap().clear();
-        state.recent_gamepads.lock().unwrap().clear();
         state.recent_reconfigures.lock().unwrap().clear();
         state.relay_breaker.reset_session_authorization();
         state.network_debug.detach();
@@ -321,11 +318,22 @@ impl VibeQuicServer {
                             }
                         }
                     }
+                    crate::protocol::DGRAM_GAMEPAD_MOTION => {
+                        dgram_state.ingest_gamepad_motion(dgram_conn.stable_id(), &dgram);
+                    }
                     DGRAM_INPUT_SNAPSHOT
                         if (dgram_state.live_permissions(&client_ed25519, grant) & PERM_INPUT)
                             != 0 =>
                     {
+                        let tail = if dgram.len() > InputSnapshotPacket::WIRE_LEN {
+                            dgram.slice(InputSnapshotPacket::WIRE_LEN..)
+                        } else { bytes::Bytes::new() };
                         if let Some(pkt) = InputSnapshotPacket::decode(dgram) {
+                            let gamepad_accepted = pkt.controller_id < 16 &&
+                                dgram_state.ingest_gamepad(dgram_conn.stable_id(), &pkt, &tail);
+                            if pkt.controller_id < 16 && !tail.is_empty() && !gamepad_accepted {
+                                continue;
+                            }
                             let accum_legacy =
                                 !dgram_state.event_queue_mode.load(Ordering::Acquire);
                             let (pointer_accepted, events) = {
@@ -341,33 +349,6 @@ impl VibeQuicServer {
                                 for ev in events {
                                     ev_q.push(ev);
                                 }
-                            }
-                            let mut gamepad_accepted = false;
-                            if pkt.controller_id <= 15 {
-                                let cid = pkt.controller_id as usize;
-                                let mut gp_seq = dgram_state.last_gamepad_seq.lock().unwrap();
-                                if gp_seq[cid].is_none_or(|prev| seq_gt_u32(pkt.input_seq, prev)) {
-                                    gp_seq[cid] = Some(pkt.input_seq);
-                                    gamepad_accepted = true;
-                                }
-                            }
-                            if gamepad_accepted {
-                                let mut gq = dgram_state.recent_gamepads.lock().unwrap();
-                                if gq.len() >= 64 {
-                                    gq.pop_front();
-                                }
-                                gq.push_back(VibeCServerGamepadEvent {
-                                    button_flags: pkt.button_flags,
-                                    lx: pkt.lx,
-                                    ly: pkt.ly,
-                                    rx: if pkt.has_wheel_rx_ry() { 0 } else { pkt.rx },
-                                    ry: if pkt.has_wheel_rx_ry() { 0 } else { pkt.ry },
-                                    controller_id: pkt.controller_id,
-                                    lt: pkt.lt,
-                                    rt: pkt.rt,
-                                    track_id: pkt.track_id,
-                                    reserved: 0,
-                                });
                             }
                             if pointer_accepted || gamepad_accepted {
                                 if dgram_state.wire_observability_enabled.load(Ordering::Relaxed) {

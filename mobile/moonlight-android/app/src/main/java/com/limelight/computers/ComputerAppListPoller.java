@@ -13,6 +13,7 @@ import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.nvstream.http.PairingManager;
 import com.limelight.utils.CacheHelper;
 import com.limelight.utils.ServerHelper;
+import com.limelight.vibe.VibeEd25519IdentityManager;
 import com.limelight.vibe.VibeHostDiscoveryBridge;
 
 import org.xmlpull.v1.XmlPullParserException;
@@ -21,6 +22,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.StringReader;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Modularized background application-list poller with raw XML deduplication and disk cache persistence.
@@ -44,6 +46,9 @@ public class ComputerAppListPoller {
     private final Object pollEvent = new Object();
     private boolean receivedAppList = false;
     private String lastDispatchedRawAppList = null;
+    private boolean refreshRequested;
+    private final AtomicBoolean reportNext = new AtomicBoolean();
+    private volatile Runnable onFailure;
 
     public ComputerAppListPoller(@NonNull ComputerDetails computer, @NonNull HostBridge hostBridge) {
         this.computer = computer;
@@ -52,8 +57,24 @@ public class ComputerAppListPoller {
 
     public void pollNow() {
         synchronized (pollEvent) {
+            refreshRequested = true;
+            reportNext.set(true);
             pollEvent.notifyAll();
         }
+    }
+
+    public void setOnFailure(@Nullable Runnable listener) {
+        onFailure = listener;
+    }
+
+    private boolean current() {
+        return thread == Thread.currentThread() && !Thread.currentThread().isInterrupted();
+    }
+
+    private void failed() {
+        reportNext.set(true);
+        Runnable listener = onFailure;
+        if (listener != null && current()) listener.run();
     }
 
     private boolean waitPollingDelay() {
@@ -61,13 +82,15 @@ public class ComputerAppListPoller {
             synchronized (pollEvent) {
                 int interval = VibeHostDiscoveryBridge.isVspNativeOnlyComputer(computer)
                         ? VSP_CATALOG_POLL_MS : APPLIST_POLLING_PERIOD_MS;
-                pollEvent.wait(receivedAppList ? interval : APPLIST_FAILED_POLLING_RETRY_MS);
+                if (current() && !refreshRequested) {
+                    pollEvent.wait(receivedAppList ? interval : APPLIST_FAILED_POLLING_RETRY_MS);
+                }
+                refreshRequested = false;
             }
         } catch (InterruptedException e) {
             return false;
         }
-        Thread current = thread;
-        return current == Thread.currentThread() && !current.isInterrupted();
+        return current();
     }
 
     public synchronized void start() {
@@ -75,8 +98,10 @@ public class ComputerAppListPoller {
         Thread worker = new Thread(() -> {
             int emptyAppListResponses = 0;
             do {
+                if (!current()) break;
                 if (computer.state != ComputerDetails.State.ONLINE
-                        || computer.pairState != PairingManager.PairState.PAIRED) {
+                        || computer.pairState != PairingManager.PairState.PAIRED
+                        || VibeEd25519IdentityManager.requiresPairing(hostBridge.getContext(), computer.uuid)) {
                     if (computer.state != ComputerDetails.State.UNKNOWN) {
                         hostBridge.notifyComputerUpdated(computer);
                     }
@@ -87,29 +112,13 @@ public class ComputerAppListPoller {
                 }
                 if (VibeHostDiscoveryBridge.isVspNativeOnlyComputer(computer)) {
                     VspAppCatalog catalog = VspAppCatalog.fetch(hostBridge.getContext(), computer);
-                    if (thread != Thread.currentThread() || Thread.currentThread().isInterrupted()) break;
-                    if (catalog == null && (receivedAppList || computer.rawAppList != null)) continue;
-                    String vspXml = catalog == null ? VibeHostDiscoveryBridge.SYNTHETIC_DESKTOP_APPLIST_XML : catalog.xml;
-                    boolean changed = !vspXml.equals(lastDispatchedRawAppList);
-                    boolean runningChanged = catalog != null && computer.runningGameId != catalog.running;
-                    if (catalog != null) computer.runningGameId = catalog.running;
+                    if (!current()) break;
                     if (catalog == null) {
-                        // A failed lookup must never replace the persisted list with Desktop.
-                        computer.rawAppList = vspXml;
-                        hostBridge.notifyComputerUpdated(computer);
+                        // A desktop shortcut is a UI fallback, never an authoritative catalog.
+                        failed();
                         continue;
                     }
-                    if (!receivedAppList || changed) {
-                        try (OutputStream cacheOut = CacheHelper.openCacheFileForOutput(
-                                hostBridge.getContext().getCacheDir(), "applist", computer.uuid)) {
-                            CacheHelper.writeStringToOutputStream(cacheOut, vspXml);
-                        } catch (IOException ignored) {
-                        }
-                        computer.rawAppList = vspXml;
-                        lastDispatchedRawAppList = vspXml;
-                        receivedAppList = true;
-                    }
-                    if (changed || runningChanged) hostBridge.notifyComputerUpdated(computer);
+                    publish(catalog.xml, catalog.running);
                     continue;
                 }
 
@@ -133,13 +142,15 @@ public class ComputerAppListPoller {
                         appList = http.getAppListRaw();
                     }
 
+                    if (!current()) break;
                     if (appList == null || appList.isEmpty()) {
-                        LimeLog.warning("Null or empty raw app list received from " + computer.uuid);
+                        failed();
                         continue;
                     }
 
                     if (receivedAppList && appList.equals(lastDispatchedRawAppList)) {
-                        computer.rawAppList = appList;
+                        emptyAppListResponses = 0;
+                        publish(appList, null);
                         continue;
                     }
 
@@ -149,30 +160,39 @@ public class ComputerAppListPoller {
                         emptyAppListResponses++;
                     }
                     if (!list.isEmpty() || emptyAppListResponses >= EMPTY_LIST_THRESHOLD) {
-                        try (OutputStream cacheOut = CacheHelper.openCacheFileForOutput(
-                                ctx.getCacheDir(), "applist", computer.uuid)) {
-                            CacheHelper.writeStringToOutputStream(cacheOut, appList);
-                        } catch (IOException ignored) {
-                        }
-
-                        if (!list.isEmpty()) {
-                            emptyAppListResponses = 0;
-                        }
-
-                        computer.rawAppList = appList;
-                        lastDispatchedRawAppList = appList;
-                        receivedAppList = true;
-
-                        if (thread != null) {
-                            hostBridge.notifyComputerUpdated(computer);
-                        }
+                        emptyAppListResponses = 0;
+                        publish(appList, null);
                     }
-                } catch (IOException | XmlPullParserException ignored) {
+                } catch (IOException | XmlPullParserException | NumberFormatException error) {
+                    failed();
                 }
             } while (waitPollingDelay());
         }, "App list polling thread for " + computer.name);
         this.thread = worker;
         worker.start();
+    }
+
+    private void publish(String xml, @Nullable Integer running) {
+        Context ctx = hostBridge.getContext();
+        if (!current() || computer.state != ComputerDetails.State.ONLINE
+                || computer.pairState != PairingManager.PairState.PAIRED
+                || VibeEd25519IdentityManager.requiresPairing(ctx, computer.uuid)) return;
+        boolean changed = !xml.equals(lastDispatchedRawAppList);
+        boolean runningChanged = running != null && computer.runningGameId != running;
+        if (changed) {
+            try (OutputStream out = CacheHelper.openCacheFileForOutput(ctx.getCacheDir(), "applist", computer.uuid)) {
+                CacheHelper.writeStringToOutputStream(out, xml);
+            } catch (IOException ignored) {
+                // Disk caching is optional. Still deliver the received catalog.
+            }
+            if (!current()) return;
+            lastDispatchedRawAppList = xml;
+        }
+        if (running != null) computer.runningGameId = running;
+        computer.rawAppList = xml;
+        receivedAppList = true;
+        // A retry returning an unchanged catalog also ends the waiting state.
+        if (reportNext.getAndSet(false) || changed || runningChanged) hostBridge.notifyComputerUpdated(computer);
     }
 
     public synchronized void stop() {

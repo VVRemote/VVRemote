@@ -32,12 +32,14 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.IntentCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -129,7 +131,7 @@ public class ExternalDisplayControlActivity extends AppCompatActivity implements
 
         instance = this;
         Game active = Game.getActiveSession();
-        Intent target = getIntent().getParcelableExtra(EXTRA_LAUNCH_INTENT);
+        Intent target = IntentCompat.getParcelableExtra(getIntent(), EXTRA_LAUNCH_INTENT, Intent.class);
         prefConfig = target != null
                 ? com.limelight.profiles.DeviceStreamSettings.read(this, target.getStringExtra(Game.EXTRA_PC_UUID))
                 : active != null && active.getPrefConfig() != null
@@ -140,6 +142,11 @@ public class ExternalDisplayControlActivity extends AppCompatActivity implements
             return;
         }
 
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() {
+                handleExternalBack();
+            }
+        });
         initViews();
     }
 
@@ -154,7 +161,7 @@ public class ExternalDisplayControlActivity extends AppCompatActivity implements
         if (wrapperIntent == null) {
             return false;
         }
-        Intent gameIntent = wrapperIntent.getParcelableExtra(EXTRA_LAUNCH_INTENT);
+        Intent gameIntent = IntentCompat.getParcelableExtra(wrapperIntent, EXTRA_LAUNCH_INTENT, Intent.class);
         if (gameIntent == null) {
             return false;
         }
@@ -350,8 +357,7 @@ public class ExternalDisplayControlActivity extends AppCompatActivity implements
         }
     }
 
-    @Override
-    public void onBackPressed() {
+    private void handleExternalBack() {
         Game active = Game.getActiveSession();
         if (gameMenu != null && gameMenu.isMenuOpen()) {
             gameMenu.hideMenu();
@@ -360,7 +366,7 @@ public class ExternalDisplayControlActivity extends AppCompatActivity implements
         } else if (active != null) {
             active.onBackPressed();
         } else {
-            super.onBackPressed();
+            finish();
         }
     }
 
@@ -410,16 +416,7 @@ public class ExternalDisplayControlActivity extends AppCompatActivity implements
             if (keyEvent.getDeviceId() >= 0) {
                 requestFocusToGameActivity(false);
             }
-            switch (keyEvent.getAction()) {
-                case KeyEvent.ACTION_DOWN:
-                    return active.handleKeyDown(keyEvent);
-                case KeyEvent.ACTION_UP:
-                    return active.handleKeyUp(keyEvent);
-                case KeyEvent.ACTION_MULTIPLE:
-                    return active.handleKeyMultiple(keyEvent);
-                default:
-                    return false;
-            }
+            return active.onKey(view, keyCode, keyEvent);
         }
         return false;
     }

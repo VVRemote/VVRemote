@@ -1,13 +1,16 @@
 import type { StateCreator } from 'zustand';
+import { tr } from '@/i18n';
 import { invokeDesktopCommand, type WorkbenchBootstrapPayload } from '@/lib/tauriBridge';
 import { toDisplayError } from '@/lib/uiErrors';
 import { DEFAULT_STREAM_PRESET, type DeviceSetting, type WorkbenchStore, type StreamPresetState } from './workbenchTypes';
 
 let writes = Promise.resolve();
 export function pendingPreferences() { return writes; }
-export function queuePreference(save: () => Promise<void>) {
-  writes = writes.then(save);
-  return writes;
+export function queuePreference<T>(save: () => Promise<T>) {
+  const operation = writes.then(save);
+  // Each caller observes its own result. A rejection must not block later writes or bootstrap.
+  writes = operation.then(() => undefined, () => undefined);
+  return operation;
 }
 
 type Profiles = Pick<WorkbenchStore, 'streamPreset' | 'devicePresets' | 'deviceOverrides'>;
@@ -81,7 +84,8 @@ export function restoreProfiles(
   };
 }
 
-type ProfileActions = Pick<WorkbenchStore, 'editControllerSettings' | 'updateStreamPreset' | 'resetStreamPresetDefaults'>;
+type ProfileActions = Pick<WorkbenchStore,
+  'editControllerSettings' | 'updateStreamPreset' | 'resetStreamPresetDefaults' | 'saveDownloadDirectory'>;
 export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileActions> = (set, get) => {
   const pending: Edit[] = [];
   let confirmed: Profiles;
@@ -93,7 +97,7 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
     const before = { streamPreset, devicePresets, deviceOverrides };
     if (!pending.length) confirmed = before;
     pending.push(edit);
-    set({ ...applyEdit(before, edit), ...(pending.length === 1 && { settingsError: null }) });
+    set({ ...applyEdit(before, edit), settingsError: null });
     const settings = { ...changes, ...Object.fromEntries(follow.map(field => [field, null])) };
     queuePreference(async () => {
       try {
@@ -102,9 +106,12 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
       } catch (error) {
         // Reapply later edits over the last successful save. A failed default
         // change must roll back every device that was following that field.
-        const next = pending.slice(1).reduce(applyEdit, confirmed);
+        const later = pending.slice(1);
+        const next = later.reduce(applyEdit, confirmed);
+        const superseded = Object.keys(settings).every(field => later.some(item =>
+          item.hostKey === hostKey && (Object.hasOwn(item.changes, field) || item.follow.includes(field as DeviceSetting))));
         set({ ...next, streamPreset: { ...next.streamPreset, downloadDir: get().streamPreset.downloadDir },
-          settingsError: toDisplayError(error, 'settings.saveFailed') });
+          ...(!superseded && { settingsError: { ...toDisplayError(error, 'settings.saveFailed'), hostKey } }) });
       } finally {
         pending.shift();
       }
@@ -124,39 +131,28 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
       if (!pc || !get().devicePresets[host]) return;
       set({ activeSection: 'controller', settingsTarget: host, deviceSubView: { mode: 'settings', deviceId: pc.device_id } });
     },
-    updateStreamPreset: (patch) => {
-      const { settingsTarget: hostKey } = get();
-      const { downloadDir, ...rest } = patch;
-      if ('downloadDir' in patch) {
-        const trimmed = (downloadDir ?? '').trim();
-        const previousDir = get().streamPreset.downloadDir;
-        set((s) => ({
-          streamPreset: { ...s.streamPreset, downloadDir: trimmed },
-          settingsError: null,
-        }));
-        queuePreference(async () => {
-          try {
-            await invokeDesktopCommand('save_controller_settings', {
-              hostKey: null,
-              settings: { downloadDir: trimmed },
-            });
-          } catch (error) {
-            set((s) => ({
-              streamPreset: {
-                ...s.streamPreset,
-                downloadDir: s.streamPreset.downloadDir === trimmed ? previousDir : s.streamPreset.downloadDir,
-              },
-              settingsError: toDisplayError(error, 'settings.saveFailed'),
-            }));
-          }
-        });
+    saveDownloadDirectory: (path) => queuePreference(async () => {
+      const downloadDir = path.trim();
+      try {
+        await invokeDesktopCommand('save_controller_settings', { hostKey: null, settings: { downloadDir } });
+      } catch (error) {
+        return { ...toDisplayError(error, 'settings.saveFailed'), message: tr('settings.folderSaveFailed') };
       }
-      if (Object.keys(rest).length > 0) {
-        save({ hostKey, changes: rest, follow: hostKey && rest.experimentRequests === -1 ? ['experimentRequests'] : [] });
+      set(s => ({ streamPreset: { ...s.streamPreset, downloadDir } }));
+      try {
+        await get().commitScopedConfigPatch({ vsp_file_transfer_dir: downloadDir }, 'local');
+        return null;
+      } catch (error) {
+        return { ...toDisplayError(error), message: tr('settings.folderSyncFailed') };
+      }
+    }),
+    updateStreamPreset: (changes, hostKey = get().settingsTarget) => {
+      if (Object.keys(changes).length > 0) {
+        save({ hostKey, changes, follow: hostKey && changes.experimentRequests === -1 ? ['experimentRequests'] : [] });
       }
     },
-    resetStreamPresetDefaults: (fields) => {
-      const { settingsTarget: hostKey, deviceOverrides } = get();
+    resetStreamPresetDefaults: (fields, hostKey = get().settingsTarget) => {
+      const { deviceOverrides } = get();
       if (hostKey) {
         const follow = fields ?? deviceOverrides[hostKey] ?? [];
         if (follow.length) save({ hostKey, changes: {}, follow });

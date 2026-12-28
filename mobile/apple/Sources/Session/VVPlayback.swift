@@ -27,10 +27,9 @@ final class VVPlayback {
     private let readers = DispatchGroup()
     private let state = NSLock()
     private var running = true
-    private var submitted = false
+    private var link = VVPlaybackLink()
     private var lastRepair: UInt64?
     private var repairScheduled = false
-    private var health: VVLinkHealth?
 
     var onHealth: ((VVLinkHealth) -> Void)?
     var onRouteTier: ((Bool, Int) -> Void)?
@@ -126,7 +125,7 @@ final class VVPlayback {
     }
 
     var allowsLiveChange: Bool { state.withLock { running && !observing } }
-    var awaitingFirstFrame: Bool { state.withLock { running && !observing && !submitted } }
+    var awaitingFirstFrame: Bool { state.withLock { running && !observing && !link.submitted } }
 
     private func checkMicrophoneGrant() {
         if microphone.negotiated && vv_mic_active(client) != 1 { microphone.revoke() }
@@ -161,13 +160,22 @@ final class VVPlayback {
         }
     }
 
-    private func updateHealth(_ next: VVLinkHealth) {
-        let changed = state.withLock { () -> Bool in
-            guard running, health != next else { return false }
-            health = next
-            return true
+    @discardableResult
+    private func observeLink(_ event: VVPlaybackLink.Event) -> Bool {
+        let result = state.withLock { () -> (submitted: Bool, repair: Bool) in
+            guard running else { return (link.submitted, false) }
+            let previous = link.health
+            let repair = link.observe(event)
+            if let next = link.health, next != previous {
+                // Enqueue under the lock so the reader and decoder publish transitions in order.
+                feedback.async { [self] in
+                    if active { onHealth?(next) }
+                }
+            }
+            return (link.submitted, repair)
         }
-        if changed { onHealth?(next) }
+        if result.repair { requestRepair() }
+        return result.submitted
     }
 
     func requestRepair() {
@@ -198,8 +206,7 @@ final class VVPlayback {
             case .decoded(let microseconds):
                 vv_video_stage(client, frame, 1, microseconds)
             case .submitted:
-                state.withLock { submitted = true }
-                updateHealth(.healthy)
+                observeLink(.submitted)
                 vv_video_stage(client, frame, 2, 0)
             case .discarded:
                 vv_video_stage(client, frame, 3, 0)
@@ -213,14 +220,16 @@ final class VVPlayback {
         let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: capacity)
         defer { buffer.deallocate() }
         var started = DispatchTime.now().uptimeNanoseconds
-        var stalled = false
         var nextRepair = started + 1_500_000_000
         while active {
+            // Drain after every wake, including a feedback-only wake with no video.
+            input.serviceGamepads()
             let count = autoreleasepool {
                 video.read(buffer, capacity: capacity)
             }
             if count < 0 { return .connection(Int64(count)) }
-            if !state.withLock({ submitted }) {
+            let submitted = count > 0 ? observeLink(.receivedMedia) : state.withLock { link.submitted }
+            if !submitted {
                 let now = DispatchTime.now().uptimeNanoseconds
                 if count == 0 && vv_route_cost(client) == VVRouteTier.relayBlocked.rawValue {
                     // Consent is a user decision, not a missing video frame.
@@ -238,14 +247,10 @@ final class VVPlayback {
             if count == 0 {
                 let status = vv_wait_video(client)
                 if status < 0 { return .connection(Int64(status)) }
-                if status == 2 && !stalled {
-                    stalled = true
-                    updateHealth(.stalled)
-                    requestRepair()
+                if status != 1 {
+                    observeLink(.wait(status, now: DispatchTime.now().uptimeNanoseconds))
                 }
-                continue
             }
-            stalled = false
         }
         return nil
     }

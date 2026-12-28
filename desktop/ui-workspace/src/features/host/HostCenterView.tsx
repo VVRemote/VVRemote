@@ -60,6 +60,22 @@ export function HostCenterView() {
   const mac = hostStatus?.os_family === 'macos';
   const linux = hostStatus?.os_family === 'linux';
   const loginOnly = linux || mac;
+  const [startupPending, setStartupPending] = useState(false);
+  const [startupFailure, setStartupFailure] = useState<'settings.startupFailed' | 'settings.startupUnchanged'>();
+  const startupIssue = startupFailure ?? (hostStatus?.os_family === 'windows' &&
+    autostartStatus?.service_registered && !autostartStatus.enabled ? 'settings.startupServiceActive' : undefined);
+  async function changeStartup(enabled: boolean) {
+    setStartupPending(true);
+    setStartupFailure(undefined);
+    try {
+      const actual = await toggleAutostart(enabled);
+      if (actual.enabled !== enabled) setStartupFailure('settings.startupUnchanged');
+    } catch {
+      setStartupFailure('settings.startupFailed');
+    } finally {
+      setStartupPending(false);
+    }
+  }
   const [displayPending, setDisplayPending] = useState(false);
   const [displayFailure, setDisplayFailure] = useState<'host.curtainFailed' | 'host.restoreFailed'>();
   async function changeDisplay(curtain?: boolean) {
@@ -345,11 +361,15 @@ export function HostCenterView() {
               </div>
               <Switch
                 ariaLabel={loginOnly ? tr('host.loginStartup') : tr('settings.startup')}
-                aria-describedby="host-startup-hint"
+                aria-describedby={startupIssue ? 'host-startup-hint host-startup-error' : 'host-startup-hint'}
+                disabled={startupPending}
                 checked={Boolean(autostartStatus?.enabled)}
-                onCheckedChange={(next) => void toggleAutostart(next)}
+                onCheckedChange={(next) => void changeStartup(next)}
               />
             </div>
+            {startupIssue && <p role="alert" id="host-startup-error" className="text-xs text-vd-error">
+              {tr(startupIssue)}
+            </p>}
 
             {loginOnly ? <p className="rounded-md border border-vd-border bg-vd-container p-3 text-xs text-vd-muted">
               {mac ? tr('host.macDisplayHint') : tr('host.linuxAudio')}</p> : <>

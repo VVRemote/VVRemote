@@ -53,13 +53,27 @@ namespace vibe::stage {
       return static_cast<uint8_t>(std::clamp(v, 0, 255));
     }
 
-    std::vector<uint8_t> yuv_to_rgba(
+    std::vector<uint8_t> surface_to_rgba(
       uint32_t w, uint32_t h, DecodedSurfaceFormat fmt, bool bt709, bool full_range,
       const std::vector<uint8_t> &y_plane, uint32_t y_stride,
       const std::vector<uint8_t> &u_plane, uint32_t u_stride,
       const std::vector<uint8_t> &v_plane, uint32_t v_stride
     ) {
       std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4u, 255u);
+      if (fmt == DecodedSurfaceFormat::Bgra444) {
+        // Reuse the exact SDR conversion displayed on screen. Strip the
+        // scaler's pitch padding and swap B/R for the PNG channel order.
+        for (uint32_t row = 0; row < h; ++row) {
+          const auto *src = y_plane.data() + size_t(row) * y_stride;
+          auto *dst = rgba.data() + size_t(row) * w * 4;
+          for (uint32_t col = 0; col < w; ++col, src += 4, dst += 4) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+          }
+        }
+        return rgba;
+      }
       const bool nv12 = fmt == DecodedSurfaceFormat::Nv12;
       const double kr = bt709 ? 0.2126 : 0.299;
       const double kb = bt709 ? 0.0722 : 0.114;
@@ -165,6 +179,8 @@ namespace vibe::stage {
       const auto fits = [](const auto &bytes, uint32_t stride, unsigned w, unsigned h) {
         return stride >= w && uint64_t(stride) * (h - 1) + w <= bytes.size();
       };
+      if (s.format == DecodedSurfaceFormat::Bgra444)
+        return fits(s.y_plane, s.y_stride, s.width * 4, s.height);
       const auto cw = (s.width + 1) / 2, ch = (s.height + 1) / 2;
       if (!fits(s.y_plane, s.y_stride, s.width, s.height)) return false;
       if (s.format == DecodedSurfaceFormat::Nv12) return fits(s.u_plane, s.u_stride, cw * 2, ch);
@@ -197,8 +213,8 @@ namespace vibe::stage {
     try {
       StageCaptureFile file;
       if (file.open(job.output_dir, false, job.explicit_path)) {
-        auto rgba = yuv_to_rgba(job.width, job.height, job.format, job.bt709, job.full_range,
-                                job.y, job.y_stride, job.u, job.u_stride, job.v, job.v_stride);
+        auto rgba = surface_to_rgba(job.width, job.height, job.format, job.bt709, job.full_range,
+                                    job.y, job.y_stride, job.u, job.u_stride, job.v, job.v_stride);
         const bool projected = job.logical_width && job.logical_height;
         if ((!projected || screenshot_unproject(rgba, job.width, job.height, job.logical_width, job.logical_height)) &&
             write_png(file.handle(), projected ? job.logical_width : job.width,

@@ -201,20 +201,14 @@ pub unsafe extern "C" fn vibe_identity_generate(
     common_name: *const c_char,
     out_ed25519_pubkey_hex: *mut *mut c_char,
 ) -> u64 {
-    ffi_catch!(0, || {
-        let cn = cstr_to_string(common_name).unwrap_or_else(|| "vibe-node".to_string());
-        let Ok(id) = VibeIdentity::generate(&cn) else {
-            return 0;
-        };
-        if !out_ed25519_pubkey_hex.is_null() {
-            unsafe {
-                *out_ed25519_pubkey_hex = string_to_c_ptr(&id.ed25519_pubkey_hex());
-            }
-        }
-        let handle = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
-        IDENTITIES.insert(handle, id);
-        handle
-    })
+    unsafe {
+        vibe_identity_generate_or_load(
+            common_name,
+            std::ptr::null(),
+            out_ed25519_pubkey_hex,
+            std::ptr::null_mut(),
+        )
+    }
 }
 
 #[unsafe(no_mangle)]

@@ -38,6 +38,7 @@ targets:
       - sdk: AudioToolbox.framework
       - sdk: CFNetwork.framework
       - sdk: CoreFoundation.framework
+      - sdk: CoreHaptics.framework
       - sdk: CoreMedia.framework
       - sdk: CoreVideo.framework
       - sdk: GameController.framework
@@ -72,6 +73,7 @@ targets:
       - sdk: AudioToolbox.framework
       - sdk: CFNetwork.framework
       - sdk: CoreFoundation.framework
+      - sdk: CoreHaptics.framework
       - sdk: CoreMedia.framework
       - sdk: CoreVideo.framework
       - sdk: GameController.framework

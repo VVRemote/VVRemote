@@ -40,6 +40,8 @@ pub(crate) struct ServerQuicVideoChannel<'a> {
     pub state: &'a Arc<VibeServerState>,
     pub session_id: u64,
     pub epoch: u32,
+    pub mark_slot: u8,
+    pub active_slots: u8,
 }
 
 // Inspect the writer BEFORE the next predicted picture is encoded.
@@ -190,12 +192,6 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                 disp.keyframe_tails
                     .supersede_predictions_for_epoch(self.epoch);
             }
-            if meta.track_id == 0 && (new_is_keyframe || is_repair) {
-                // Clear the previous repair before the worker can report a
-                // failure for this submission, not after spawning the worker.
-                self.state.primary_anchor_admitted(self.client, meta.frame_id);
-            }
-
             q.push_back(QueuedUniVideoJob {
                 queued_at: now_inst,
                 vvf1_frame,
@@ -206,6 +202,7 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
                 is_repair,
                 probe,
             });
+            self.admitted(meta.track_id, meta.frame_id, meta.flags);
         }
         disp.wake_notify.notify_one();
 
@@ -375,8 +372,7 @@ impl Writer {
         }
 
         let pacing = &self.state.pacing_handle;
-        let cwnd = pacing.enter_video_uni_stream();
-        pacing.arm_video_uni_serialization_lease(job.vvf1_frame.len());
+        let cwnd = pacing.enter_video_write(job.vvf1_frame.len());
         let mut stream = None;
         let mut hold_us = 0;
         let result = tokio::select! {
@@ -438,7 +434,6 @@ impl Writer {
         let tail = match result {
             Ok(tail) => tail,
             Err(reason) => {
-                pacing.clear_video_uni_serialization_lease();
                 if let Some(mut send) = stream {
                     let code = if matches!(reason, Failure::Superseded) {
                         ERR_VIDEO_STREAM_SUPERSEDED
@@ -450,8 +445,7 @@ impl Writer {
                 return Err(reason);
             }
         };
-        let tail_guard = pacing.enter_video_uni_tail_ack();
-        drop(cwnd);
+        let tail_guard = cwnd.finished();
         let now_us = self.state.sample_video_path(&self.conn, None);
         if let Some(mut probe) = job.probe {
             if probe.timing.host_pacer_hold_us == 0 {

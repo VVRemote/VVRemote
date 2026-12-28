@@ -1,5 +1,6 @@
 import type { StateCreator } from 'zustand';
 import { sharedRefresh } from './refresh';
+import { queuePreference } from './controllerPreferences';
 import { tr } from '@/i18n';
 import { VSP_PERM_ALL_DEFAULT } from '@/generated/vspConstants';
 import {
@@ -15,7 +16,6 @@ import type { WorkbenchStore } from '@/store/workbenchTypes';
 
 export type HostActionsSlice = Pick<
   WorkbenchStore,
-  | 'clearHostMutationError'
   | 'ensureLocalHostDaemon'
   | 'toggleAutostart'
   | 'installHostVirtualAudioDriver'
@@ -50,15 +50,15 @@ export const createHostActionsSlice: StateCreator<
   [],
   HostActionsSlice
 > = (set, get) => {
-  const runHostMutation = async <T>(key: string, action: () => Promise<T>): Promise<T> => {
+  const runHostMutation = async <T>(key: string, action: () => Promise<T>, errorScope: 'shared' | 'local' = 'shared'): Promise<T> => {
     set((s) => ({
       hostMutationPending: { ...s.hostMutationPending, [key]: true },
-      hostMutationError: null,
+      ...(errorScope === 'shared' && { hostMutationError: null }),
     }));
     try {
       return await action();
     } catch (err) {
-      set((s) => ({
+      if (errorScope === 'shared') set((s) => ({
         hostMutationError: formatHostMutationError(s.hostStatus?.ipc_connected),
       }));
       throw err;
@@ -72,8 +72,6 @@ export const createHostActionsSlice: StateCreator<
   };
 
   return {
-    clearHostMutationError: () => set({ hostMutationError: null }),
-
     ensureLocalHostDaemon: sharedRefresh(async () => {
       const res = await invokeDesktopCommand<{ online: boolean }>('ensure_local_host_daemon');
       if (res.online) set({ hostMutationError: null });
@@ -81,10 +79,12 @@ export const createHostActionsSlice: StateCreator<
       return Boolean(res.online);
     }),
 
-    toggleAutostart: async (enabled) => {
+    toggleAutostart: (enabled) => queuePreference(async () => {
       const st = await invokeDesktopCommand<AutostartStatus>('set_autostart_enabled', { enabled });
+      if (typeof st?.enabled !== 'boolean') throw new Error(tr('settings.startupFailed'));
       set({ autostartStatus: st });
-    },
+      return st;
+    }),
 
     installHostVirtualAudioDriver: async (confirmed) => {
       const res = await invokeDesktopCommand<HostAudioDriverInstallResult>(
@@ -121,7 +121,7 @@ export const createHostActionsSlice: StateCreator<
 
     commitConfigPatch: () => get().commitScopedConfigPatch(get().dirtyConfigPatch),
 
-    commitScopedConfigPatch: async (patch) => {
+    commitScopedConfigPatch: async (patch, errorScope) => {
       const submitted = { ...patch };
       const keys = Object.keys(submitted);
       if (keys.length === 0) return;
@@ -143,7 +143,7 @@ export const createHostActionsSlice: StateCreator<
         });
         void get().pollHostRuntimeState('changed');
         void get().refreshControllerNetwork(get().prewarmEnabled);
-      });
+      }, errorScope);
     },
 
     armCpacePairing: async (highEntropyQr = true) => {

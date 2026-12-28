@@ -11,7 +11,7 @@
 //!    whenever bare UDP/53 is truncated (`TC = 1`), blocked by captive/campus ACLs, or unavailable.
 
 use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -323,9 +323,9 @@ pub fn parse_rfc1035_dns_response(pkt: &[u8], expected_tx_id: u16) -> Result<Vec
 
 /// Sends paired `A (1)` and `AAAA (28)` queries on `sock` to `dns_sa` and validates `(ip, port)`,
 /// `tx_id`, and exact case-insensitive `QNAME + QTYPE + QCLASS == IN` echo.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn query_dns_dual_stack_on_socket(
-    sock: &UdpSocket,
+    sock: &std::net::UdpSocket,
     dns_sa: SocketAddr,
     clean_host: &str,
     port: u16,

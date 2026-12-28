@@ -14,8 +14,8 @@ export type AppServiceErrorCode = 'missing-app-uuid' | 'save-rejected';
 export class AppServiceError extends Error {
   readonly code: AppServiceErrorCode;
 
-  constructor(code: AppServiceErrorCode, message: string = code) {
-    super(message);
+  constructor(code: AppServiceErrorCode) {
+    super(code);
     this.name = 'AppServiceError';
     this.code = code;
   }
@@ -66,7 +66,7 @@ export function prepareAppForSave(app: AppRecord): AppRecord {
 export async function saveApp(app: AppRecord): Promise<AppMutationResult> {
   const result = await apiPost<AppMutationResult>('/api/apps', prepareAppForSave(app));
   if (result.status === false) {
-    throw new AppServiceError('save-rejected', typeof result.error === 'string' ? result.error : undefined);
+    throw new AppServiceError('save-rejected');
   }
   return result;
 }
