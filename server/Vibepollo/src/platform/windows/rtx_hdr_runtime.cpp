@@ -6,6 +6,7 @@
 
 #include "foreground_app.h"
 #include "game_activity.h"
+
 #include "src/config.h"
 #include "src/logging.h"
 

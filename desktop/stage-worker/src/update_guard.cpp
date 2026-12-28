@@ -1,14 +1,13 @@
 // Runs from the installer's private extraction folder. The old service and all
 // installed programs may disappear while this process owns the backup and cover.
-#include "host_update_handoff.h"
-#include "src/platform/windows/win32_privacy_curtain.h"
-#include "update_runtime_backup.h"
-
+#include <windows.h>
 #include <dwmapi.h>
 #include <shellapi.h>
-#include <string>
-#include <windows.h>
 #include <winsvc.h>
+#include <string>
+#include "host_update_handoff.h"
+#include "update_runtime_backup.h"
+#include "src/platform/windows/win32_privacy_curtain.h"
 
 namespace {
   using namespace vv::update;

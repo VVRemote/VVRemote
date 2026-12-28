@@ -4,15 +4,16 @@
  *        serialized worker message pump (`passthrough_next_message`), guide permission transitions,
  *        and global `input::init` / `probe_gamepads` / `alloc` lifecycle (< 320 lines).
  */
-#include "config.h"
 #include "input_internal.h"
-#include "input_validation_policy.h"
-#include "logging.h"
-#include "utility.h"
 
 #include <chrono>
 #include <string>
 #include <string_view>
+
+#include "config.h"
+#include "input_validation_policy.h"
+#include "logging.h"
+#include "utility.h"
 
 using namespace std::literals;
 

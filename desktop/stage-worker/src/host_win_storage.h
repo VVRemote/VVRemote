@@ -6,7 +6,6 @@
 
 #if defined(_WIN32)
   #include "src/platform/windows/host_state_files.h"
-
   #include <shlobj.h>
 
 namespace vibe::host_storage {

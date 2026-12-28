@@ -1,5 +1,4 @@
 #include "desktop_patch.h"
-
 #include "d3d11_sdr.h"
 #include "performance_features.h"
 

@@ -2,14 +2,13 @@
 #if defined(_WIN32)
   #include "cursor_resample.h"
   #include "resize_arrow.h"
-
+  #include <windows.h>
   #include <algorithm>
   #include <array>
-  #include <cstdint>
-  #include <cwchar>
-  #include <string>
   #include <vector>
-  #include <windows.h>
+  #include <cstdint>
+  #include <string>
+  #include <cwchar>
 
 namespace vibe::host_daemon {
   inline unsigned cursor_dpi(POINT pos) {

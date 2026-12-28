@@ -1,21 +1,20 @@
 #pragma once
 #if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_SDL2)
 
-  #include "imgui_stage_hud.h"
+  #include "ui_messages.h"
   #include "stage_clipboard.h"
   #include "stage_cursor.h"
-  #include "stage_debug_log.h"
-  #include "stage_display_transition.h"
   #include "stage_file_bridge.h"
   #include "stage_file_picker.h"
-  #include "stage_microphone.h"
   #include "stage_peripheral_input.h"
-  #include "stage_preferences.h"
+  #include "stage_microphone.h"
+  #include "stage_display_transition.h"
   #include "stage_remote_files.h"
+  #include "stage_debug_log.h"
+  #include "stage_preferences.h"
   #include "stage_scale_state.h"
-  #include "ui_messages.h"
+  #include "imgui_stage_hud.h"
   #include "vsp_stream_transport.h"
-
   #include <functional>
   #include <future>
 

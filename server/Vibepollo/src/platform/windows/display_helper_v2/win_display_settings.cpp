@@ -1,27 +1,28 @@
+#include "src/platform/windows/display_helper_borrow_native.h"
+#include "src/platform/windows/display_helper_v2/enumeration_status.h"
 #include "src/platform/windows/display_helper_v2/win_display_settings.h"
 
 #include "src/logging.h"
-#include "src/platform/windows/display_helper_borrow_native.h"
-#include "src/platform/windows/display_helper_v2/enumeration_status.h"
+#include "src/utility.h"
 #include "src/platform/windows/display_helper_v2/snapshot_codec.h"
 #include "src/platform/windows/display_helper_v2/topology_policy.h"
 #include "src/platform/windows/display_snapshot_restore.h"
-#include "src/utility.h"
 
+#include <thread>
 #include <algorithm>
 #include <boost/algorithm/string/predicate.hpp>
 #include <climits>
 #include <cmath>
 #include <cstdint>
-#include <display_device/windows/persistent_state.h>
-#include <display_device/windows/win_api_recovery.h>
 #include <limits>
 #include <map>
 #include <sstream>
-#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
+#include <display_device/windows/persistent_state.h>
+#include <display_device/windows/win_api_recovery.h>
+
 #include <windows.h>
 
 namespace display_helper::v2 {

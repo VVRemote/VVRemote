@@ -1,7 +1,6 @@
 #pragma once
 
 #include "src/vsp_session_bridge.h"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>

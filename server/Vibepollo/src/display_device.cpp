@@ -4,7 +4,6 @@
  */
 // header include
 #include "display_device.h"
-
 #include "display_device_policy.h"
 #include "framegen_policy.h"
 
@@ -20,11 +19,11 @@
 // No direct helper calls here; this unit now focuses on parsing and small conveniences.
 #ifdef _WIN32
   #include "platform/windows/misc.h"
-  #include "platform/windows/virtual_display.h"
 
   #include <display_device/windows/win_api_layer.h>
   #include <display_device/windows/win_api_recovery.h>
   #include <display_device/windows/win_display_device.h>
+  #include "platform/windows/virtual_display.h"
 #endif
 
 namespace display_device {

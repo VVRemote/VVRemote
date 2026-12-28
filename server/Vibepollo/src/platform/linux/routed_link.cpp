@@ -5,15 +5,16 @@
 #include "routed_link.h"
 
 #include <arpa/inet.h>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <ifaddrs.h>
-#include <memory>
 #include <net/if.h>
 #include <net/if_arp.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <memory>
 
 namespace platf {
   namespace {

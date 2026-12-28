@@ -206,9 +206,7 @@ namespace vibe::local_ipc {
       const auto parent = std::filesystem::path(path).parent_path();
       std::error_code ec;
       std::filesystem::create_directories(parent, ec);
-
       struct stat st {};
-
       if (ec || ::lstat(parent.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) ||
           st.st_uid != ::geteuid() || ::chmod(parent.c_str(), 0700) != 0) {
         return false;

@@ -11,9 +11,7 @@ namespace vibe::host_daemon {
   // process keeps its old inode and its desktop session environment.
   class InstalledHost {
     std::string path_;
-
     struct stat running_ {};
-
     ino_t observed_ = 0;
 
   public:
@@ -28,7 +26,6 @@ namespace vibe::host_daemon {
 
     bool replaced() noexcept {
       struct stat next {};
-
       if (path_.empty() || ::lstat(path_.c_str(), &next) != 0 ||
           !S_ISREG(next.st_mode) || next.st_uid != running_.st_uid ||
           next.st_dev != running_.st_dev || next.st_ino == running_.st_ino ||

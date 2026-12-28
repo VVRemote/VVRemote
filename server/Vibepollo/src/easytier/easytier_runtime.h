@@ -15,12 +15,12 @@
  */
 #pragma once
 
-#include "peer_pipe_config_ast.h"
-
 #include <cstdint>
 #include <mutex>
 #include <string>
 #include <vector>
+
+#include "peer_pipe_config_ast.h"
 
 namespace vibe::easytier {
 

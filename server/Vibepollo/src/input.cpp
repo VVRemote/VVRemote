@@ -3,17 +3,18 @@
  * @brief Core keyboard (`0xE0`-extended + `utf8_carry.reset()`), mouse, scroll, gamepad state,
  *        queue ingress, and disconnect cleanup compilation unit (zero mid-file `#include`s, < 720 lines).
  */
-#include "config.h"
 #include "input_internal.h"
-#include "input_scroll_policy.h"
-#include "logging.h"
-#include "utility.h"
 
 #include <bitset>
 #include <chrono>
 #include <cmath>
 #include <thread>
 #include <unordered_map>
+
+#include "config.h"
+#include "input_scroll_policy.h"
+#include "logging.h"
+#include "utility.h"
 
 using namespace std::literals;
 

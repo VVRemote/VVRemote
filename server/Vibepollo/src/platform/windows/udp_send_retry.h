@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstddef>
+
 #include <WinSock2.h>
 
 namespace platf::udp_send_retry {

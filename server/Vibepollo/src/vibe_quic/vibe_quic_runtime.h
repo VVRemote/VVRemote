@@ -21,11 +21,6 @@
  */
 #pragma once
 
-#include "../vibe_abr/vibe_target_abr.h"
-#include "../vibe_telemetry/vibe_e2e_observability.h"
-#include "../vsp_network_policy.h"
-#include "vibe_quic_ffi.h"
-
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -37,6 +32,11 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "../vibe_abr/vibe_target_abr.h"
+#include "../vibe_telemetry/vibe_e2e_observability.h"
+#include "../vsp_network_policy.h"
+#include "vibe_quic_ffi.h"
 
 namespace vibe::quic {
 

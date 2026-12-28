@@ -1,9 +1,9 @@
 #pragma once
 
+#include "host_video_encoder.h"
+#include "frame_pacer.h"
 #include "desktop_cadence.h"
 #include "desktop_patch.h"
-#include "frame_pacer.h"
-#include "host_video_encoder.h"
 #include "video_engine_meter.h"
 
 namespace vibe::host_daemon {

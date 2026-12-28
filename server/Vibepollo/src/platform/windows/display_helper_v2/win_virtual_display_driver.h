@@ -1,13 +1,15 @@
 #pragma once
 
 #include "src/platform/windows/display_helper_borrow_native.h"
+
 #include "src/platform/windows/display_helper_v2/interfaces.h"
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <winioctl.h>
+
 #include <display_device/windows/win_api_layer.h>
 #include <display_device/windows/win_api_recovery.h>
 #include <display_device/windows/win_display_device.h>
-#include <winioctl.h>
 
 #if defined(__GNUC__)
   #pragma GCC diagnostic push

@@ -1,13 +1,12 @@
 #pragma once
 #include "ui_messages.h"
-
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
-#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <nlohmann/json.hpp>
 
 namespace vibe::file_ui {
   inline bool valid_remote_parent(std::string_view path) {

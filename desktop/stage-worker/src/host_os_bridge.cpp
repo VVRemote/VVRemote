@@ -10,19 +10,17 @@
 #include <fstream>
 
 #if defined(_WIN32)
+  #include <winsock2.h>
+  #include <ws2tcpip.h>
+  #include <windows.h>
+  #include <iphlpapi.h>
   #include "host_lan_selection.h"
+  #include <shellapi.h>
   #include "host_win_session.h"
   #include "src/platform/windows/win32_input_builder.h"
   #include "src/platform/windows/winlogon_broker_client.h"
-
-  #include <iphlpapi.h>
-  #include <shellapi.h>
-  #include <windows.h>
-  #include <winsock2.h>
-  #include <ws2tcpip.h>
 #else
   #include "host_unix_launch.h"
-
   #include <arpa/inet.h>
   #include <ifaddrs.h>
   #include <net/if.h>

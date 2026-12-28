@@ -2,11 +2,10 @@
 
 #if defined(VIBE_HAS_DEAR_IMGUI)
   #include "ui_messages.h"
-
+  #include <imgui.h>
   #include <algorithm>
   #include <array>
   #include <cstdint>
-  #include <imgui.h>
   #include <string>
 
 namespace vibe::stage {

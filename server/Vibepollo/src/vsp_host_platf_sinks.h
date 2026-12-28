@@ -27,12 +27,11 @@
     #include <windows.h>
   #endif
 
+  #include <Limelight.h>
   #include "config.h"
   #include "platform/common.h"
   #include "thread_safe.h"
   #include "vsp_host_coordinator.h"
-
-  #include <Limelight.h>
 
 namespace vibe::coordinator::detail {
 

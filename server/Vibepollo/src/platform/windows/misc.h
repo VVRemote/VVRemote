@@ -19,11 +19,11 @@
 #include <boost/asio/ip/address.hpp>
 
 // platform includes
-#include "utf_utils.h"
-
+#include <WinSock2.h>
 #include <Windows.h>
 #include <winnt.h>
-#include <WinSock2.h>
+
+#include "utf_utils.h"
 
 namespace platf {
   /// Interface resolved by routed_link_bps(), for diagnostics.

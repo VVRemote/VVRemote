@@ -7,16 +7,16 @@
 #pragma once
 
 #include "ui_messages.h"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
-#include <nlohmann/json.hpp>
 #include <string>
 #include <thread>
+
+#include <nlohmann/json.hpp>
 #if defined(__linux__) || defined(__APPLE__)
   #include "file_dialogs.h"
   #include "file_picker_rules.h"
@@ -26,10 +26,10 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
-  #include <shellapi.h>
-  #include <shlobj.h>
   #include <windows.h>
   #include <windowsx.h>
+  #include <shellapi.h>
+  #include <shlobj.h>
 #endif
 
 namespace vibe::host_daemon {

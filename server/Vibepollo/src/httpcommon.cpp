@@ -5,12 +5,11 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 // standard includes
-#include "display_target_lease.h"
-
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include "display_target_lease.h"
 #include <optional>
 #include <string>
 #include <utility>
@@ -29,8 +28,8 @@
 #include "config.h"
 #include "crypto.h"
 #include "file_handler.h"
-#include "http_policy.h"
 #include "httpcommon.h"
+#include "http_policy.h"
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"

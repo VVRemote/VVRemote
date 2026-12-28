@@ -1,5 +1,4 @@
 #include "remote_display_topology.h"
-
 #include "display_target_lease.h"
 
 #include <algorithm>

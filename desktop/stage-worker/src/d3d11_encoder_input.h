@@ -1,8 +1,8 @@
 #pragma once
 
+#include "d3d11_video.h"
 #include "d3d11_fused_color.h"
 #include "d3d11_sdr.h"
-#include "d3d11_video.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
 struct AVCodecContext;

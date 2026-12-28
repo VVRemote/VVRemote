@@ -7,10 +7,6 @@
 #include "amf_encoder.h"
 #include "amf_lifecycle.h"
 
-#include <AMF/components/Component.h>
-#include <AMF/core/Context.h>
-#include <AMF/core/Data.h>
-#include <AMF/core/Factory.h>
 #include <array>
 #include <chrono>
 #include <condition_variable>
@@ -23,6 +19,11 @@
 #include <thread>
 #include <unordered_map>
 #include <wrl/client.h>
+
+#include <AMF/components/Component.h>
+#include <AMF/core/Context.h>
+#include <AMF/core/Data.h>
+#include <AMF/core/Factory.h>
 
 namespace amf {
 

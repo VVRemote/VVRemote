@@ -24,19 +24,19 @@
  */
 #pragma once
 
-#include "platform/windows/win32_privacy_curtain.h"
-#include "vsp_crypto_sha256.h"
-#include "vsp_network_policy.h"
-
 #include <array>
-#include <cstdint>
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+
+#include "platform/windows/win32_privacy_curtain.h"
+#include "vsp_crypto_sha256.h"
+#include "vsp_network_policy.h"
 
 namespace vibe::vdd {
 

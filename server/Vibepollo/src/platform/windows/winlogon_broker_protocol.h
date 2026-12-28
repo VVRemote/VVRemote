@@ -7,8 +7,6 @@
  */
 #pragma once
 
-#include "win32_process_hardening.h"
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -16,6 +14,8 @@
 #include <cwchar>
 #include <string_view>
 #include <type_traits>
+
+#include "win32_process_hardening.h"
 
 namespace platf::winlogon_broker {
 

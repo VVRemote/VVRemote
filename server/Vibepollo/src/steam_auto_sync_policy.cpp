@@ -1,7 +1,6 @@
 /** @file src/steam_auto_sync_policy.cpp */
-#include "steam_auto_sync_policy.h"
-
 #include "file_clock.h"
+#include "steam_auto_sync_policy.h"
 
 #include <filesystem>
 #include <string_view>

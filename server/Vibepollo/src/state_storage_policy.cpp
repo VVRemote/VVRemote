@@ -6,8 +6,9 @@
 #include "state_storage_policy.h"
 
 #include <boost/property_tree/json_parser.hpp>
-#include <cctype>
+
 #include <cstdint>
+#include <cctype>
 #include <map>
 #include <set>
 #include <sstream>

@@ -15,10 +15,10 @@
 #include <chrono>
 #include <cstdint>
 #include <future>
-#include <limits>
 #include <list>
 #include <map>
 #include <memory>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,8 +28,8 @@
 #include "thread_safe.h"
 
 #ifdef _WIN32
-  #include <windows.h>
   #include <winsock2.h>
+  #include <windows.h>
 #endif
 
 // Resolve circular dependencies

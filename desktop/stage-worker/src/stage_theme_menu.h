@@ -1,10 +1,9 @@
 #pragma once
 #include "imgui_stage_hud.h"
 #include "stage_drawer_layout.h"
-
+#include <imgui.h>
 #include <algorithm>
 #include <cmath>
-#include <imgui.h>
 
 namespace vibe::stage {
   // Draw the glyph at output scale. No extra font atlas or texture is needed.

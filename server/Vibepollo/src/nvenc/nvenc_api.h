@@ -2,9 +2,10 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <ffnvcodec/nvEncodeAPI.h>
 #include <string>
 #include <vector>
+
+#include <ffnvcodec/nvEncodeAPI.h>
 
 namespace nvenc::api {
 

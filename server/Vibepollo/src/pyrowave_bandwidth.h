@@ -1,9 +1,9 @@
 #pragma once
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 
 // Keep identical in Vibeshine and Moonlight. Wire budgets include Ethernet
 // preamble/gap/FCS, IPv6, UDP, RTP and encrypted-video headers.

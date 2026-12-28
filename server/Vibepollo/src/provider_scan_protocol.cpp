@@ -2,9 +2,8 @@
  * @file src/provider_scan_protocol.cpp
  * @brief Bounded protocol for unprivileged Linux provider discovery.
  */
-#include "provider_scan_protocol.h"
-
 #include "file_clock.h"
+#include "provider_scan_protocol.h"
 
 #include <algorithm>
 #include <cerrno>

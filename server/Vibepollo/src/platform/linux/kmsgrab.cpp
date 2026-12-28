@@ -16,9 +16,10 @@
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <vibeshine_drm_uapi.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+
+#include <vibeshine_drm_uapi.h>
 
 // local includes
 #include "capture_status.h"

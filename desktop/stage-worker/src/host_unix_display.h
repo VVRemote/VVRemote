@@ -1,6 +1,5 @@
 #pragma once
 #include "host_session_display.h"
-
 #include <optional>
 #include <vector>
 

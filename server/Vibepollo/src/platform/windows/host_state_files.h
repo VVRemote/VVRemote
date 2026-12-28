@@ -8,17 +8,18 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
+  #include <windows.h>
   #include <aclapi.h>
+  #include <sddl.h>
+
   #include <cstring>
   #include <filesystem>
   #include <memory>
   #include <optional>
-  #include <sddl.h>
   #include <stdexcept>
   #include <string>
   #include <string_view>
   #include <vector>
-  #include <windows.h>
 
 namespace vibe::host_storage {
 

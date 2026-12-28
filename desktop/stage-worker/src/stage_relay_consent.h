@@ -1,11 +1,10 @@
 #pragma once
 #include "ui_messages.h"
 #include "vsp_stream_transport.h"
-
 #include <algorithm>
+#include <nlohmann/json.hpp>
 #include <chrono>
 #include <future>
-#include <nlohmann/json.hpp>
 #include <string>
 
 #if defined(VIBE_HAS_SDL2)

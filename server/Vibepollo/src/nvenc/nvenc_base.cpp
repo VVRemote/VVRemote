@@ -4,7 +4,6 @@
  */
 // this include
 #include "nvenc_base.h"
-
 #include "nvenc_api.h"
 
 // standard includes

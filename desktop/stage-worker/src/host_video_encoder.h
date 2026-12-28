@@ -5,13 +5,13 @@
  */
 #pragma once
 
-#include "host_encoder_settings.h"
-#include "host_screen_capture.h"
-
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
+
+#include "host_encoder_settings.h"
+#include "host_screen_capture.h"
 
 namespace vibe::host_daemon {
 

@@ -4,9 +4,9 @@
 #include "src/platform/windows/display_helper_v2/interfaces.h"
 #include "src/platform/windows/display_helper_v2/operations.h"
 #include "src/platform/windows/display_helper_v2/runtime_support.h"
+#include "src/platform/windows/recovery_status.h"
 #include "src/platform/windows/display_helper_v2/snapshot.h"
 #include "src/platform/windows/display_helper_v2/types.h"
-#include "src/platform/windows/recovery_status.h"
 
 #include <chrono>
 #include <deque>

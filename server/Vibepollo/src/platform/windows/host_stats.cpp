@@ -60,13 +60,14 @@
 #include <vector>
 
 // platform includes
+#include <windows.h>
+
 #include <dxgi.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <psapi.h>
-#include <windows.h>
 #include <ws2tcpip.h>
 
 // local includes

@@ -11,10 +11,10 @@
 #include "process_handler.h"
 
 // platform includes
-#include <sddl.h>
 #include <UserEnv.h>
 #include <windows.h>
 #include <WtsApi32.h>
+#include <sddl.h>
 
 // standard includes
 #include "src/logging.h"

@@ -3,9 +3,8 @@
  * @brief Definitions for translating normalized gamepad state into the VHF driver protocol.
  */
 // local includes
-#include "vhf_gamepad_policy.h"
-
 #include "src/steam_controller_protocol.h"
+#include "vhf_gamepad_policy.h"
 
 // standard includes
 #include <algorithm>

@@ -54,17 +54,16 @@
 // local includes
 #include "graphics.h"
 #include "misc.h"
-#include "packaging/linux/vibepollo-session-stream-environment.h"
 #include "render_device.h"
+#include "src/platform/common_services.h"
 #include "src/boost_process_shim.h"
 #include "src/config.h"
 #include "src/entry_handler.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
-#include "src/platform/common_services.h"
 #include "src/video.h"
+#include "packaging/linux/vibepollo-session-stream-environment.h"
 #ifdef __linux__
-  #include "src/lutris_integration.h"
   #include "src/platform/linux/display_backend.h"
   #include "src/platform/linux/display_restore_capture.h"
   #include "src/platform/linux/private_display.h"
@@ -72,6 +71,7 @@
   #include "src/platform/linux/process_group.h"
   #include "src/platform/linux/scoped_capability.h"
   #include "src/steam_integration.h"
+  #include "src/lutris_integration.h"
 #endif
 #include "vaapi.h"
 #ifdef SUNSHINE_BUILD_STEAMOS

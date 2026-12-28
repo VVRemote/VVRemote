@@ -4,13 +4,13 @@
  */
 #pragma once
 
+#include "single_flight.h"
 #include "host_stream_control.h"
 #include "nvhttp_handoff.h"
-#include "single_flight.h"
 
-#include <atomic>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <sstream>

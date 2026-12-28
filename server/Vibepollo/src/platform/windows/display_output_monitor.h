@@ -1,16 +1,16 @@
 #pragma once
 
-#include "src/input_geometry_snapshot.h"
-
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
-#include <dxgi1_6.h>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
 #include <windows.h>
+#include <dxgi1_6.h>
+
+#include "src/input_geometry_snapshot.h"
 
 namespace platf::dxgi {
   // Owns output enumeration, event subscriptions, and versioned input geometry.

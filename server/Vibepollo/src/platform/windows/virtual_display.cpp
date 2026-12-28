@@ -1,16 +1,15 @@
+#include "src/platform/windows/display_helper_borrow_native.h"
 #include "virtual_display.h"
 
-#include "src/color_profile_policy.h"
 #include "src/config.h"
+#include "src/color_profile_policy.h"
 #include "src/display_device.h"
 #include "src/logging.h"
-#include "src/platform/windows/display_helper_borrow_native.h"
 #include "src/platform/windows/display_helper_coordinator.h"
 #include "src/platform/windows/misc.h"
 
 #include <algorithm>
 #include <array>
-#include <boost/algorithm/string/predicate.hpp>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -20,6 +19,8 @@
 #include <limits>
 #include <utility>
 #include <vector>
+
+#include <boost/algorithm/string/predicate.hpp>
 
 #ifndef CPST_EXTENDED_DISPLAY_COLOR_MODE
   // MinGW headers may not expose the extended display color mode constant.

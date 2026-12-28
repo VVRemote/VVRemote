@@ -12,11 +12,11 @@
 #include <cstdint>
 #include <drm_fourcc.h>
 #include <limits>
-#include <linux/dma-buf.h>
 #include <span>
+#include <sys/stat.h>
+#include <linux/dma-buf.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <sys/stat.h>
 #include <vector>
 
 namespace egl::linear_upload {
@@ -76,9 +76,7 @@ namespace egl::linear_upload {
     if (fd < 0 || required_size == 0) {
       return false;
     }
-
     struct stat backing {};
-
     if (fstat(fd, &backing) != 0 || backing.st_size < 0) {
       return false;
     }

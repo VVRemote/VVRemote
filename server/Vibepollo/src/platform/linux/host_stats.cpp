@@ -12,8 +12,8 @@
  * proprietary NVIDIA bits.
  */
 // standard includes
-#include <algorithm>
 #include <array>
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>

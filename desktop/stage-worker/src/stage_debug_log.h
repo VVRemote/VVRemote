@@ -2,12 +2,11 @@
 #if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_DEAR_IMGUI)
   #include "src/vibe_quic/vibe_quic_ffi.h"
   #include "ui_messages.h"
-
+  #include <SDL.h>
   #include <imgui.h>
+  #include <nlohmann/json.hpp>
   #include <iostream>
   #include <memory>
-  #include <nlohmann/json.hpp>
-  #include <SDL.h>
   #include <string>
 
 namespace vibe::stage {

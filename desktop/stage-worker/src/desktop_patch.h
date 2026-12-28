@@ -1,8 +1,8 @@
 #pragma once
 
-#include "desktop_update.h"
-#include "frame_budget.h"
 #include "host_screen_capture.h"
+#include "frame_budget.h"
+#include "desktop_update.h"
 
 #include <array>
 #include <cstdint>

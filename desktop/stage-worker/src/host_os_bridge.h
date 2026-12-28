@@ -5,12 +5,6 @@
  */
 #pragma once
 
-#include "host_gamepad.h"
-#include "host_input_preferences.h"
-#include "host_session_display.h"
-#include "host_touch_input.h"
-#include "src/vsp_session_bridge.h"
-
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -21,6 +15,12 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+#include "src/vsp_session_bridge.h"
+#include "host_touch_input.h"
+#include "host_gamepad.h"
+#include "host_input_preferences.h"
+#include "host_session_display.h"
 #if defined(__APPLE__)
   #include "host_input_macos.h"
 #endif

@@ -1,7 +1,6 @@
 #pragma once
 #include "src/vibe_quic/vibe_quic_ffi.h"
 #include "src/vsp_host_coordinator.h"
-
 #include <charconv>
 #include <memory>
 #include <nlohmann/json.hpp>

@@ -13,14 +13,14 @@
  */
 #pragma once
 
-#include "../vsp_network_policy.h"
-
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "../vsp_network_policy.h"
 
 namespace vibe::easytier {
 

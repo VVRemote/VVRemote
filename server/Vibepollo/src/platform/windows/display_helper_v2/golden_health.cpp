@@ -2,11 +2,11 @@
 
 #if defined(_WIN32) || defined(SUNSHINE_TEST_PORTABLE_WINDOWS_TYPES)
 
-  #include "src/platform/windows/display_helper_v2/diagnostics.h"
-
   #include <algorithm>
-  #include <nlohmann/json.hpp>
   #include <utility>
+  #include <nlohmann/json.hpp>
+
+  #include "src/platform/windows/display_helper_v2/diagnostics.h"
 
 namespace display_helper::v2 {
   GoldenHealth::GoldenHealth(ITextStorage &status_storage, std::string status_key, NowMsProvider now_ms):

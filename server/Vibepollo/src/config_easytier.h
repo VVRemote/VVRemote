@@ -12,14 +12,14 @@
  */
 #pragma once
 
-#include "easytier/peer_pipe_config_ast.h"
-#include "vsp_network_policy.h"
-
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+#include "easytier/peer_pipe_config_ast.h"
+#include "vsp_network_policy.h"
 
 namespace config {
 

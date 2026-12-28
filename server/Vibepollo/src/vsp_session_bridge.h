@@ -15,8 +15,6 @@
  */
 #pragma once
 
-#include "vibe_quic/vibe_quic_runtime.h"
-
 #include <array>
 #include <bitset>
 #include <cstddef>
@@ -26,6 +24,8 @@
 #include <string>
 #include <string_view>
 #include <utility>
+
+#include "vibe_quic/vibe_quic_runtime.h"
 
 namespace vibe::bridge {
 

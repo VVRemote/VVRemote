@@ -1,9 +1,9 @@
 #include "dda_cursor.h"
 #if defined(_WIN32)
-  #include "d3d11_shader.h"
   #include "host_cursor_bitmap.h"
   #include "host_win_session.h"
   #include "src/platform/windows/winlogon_broker_client.h"
+  #include "d3d11_shader.h"
 
 namespace vibe::host_daemon {
   bool DdaCursor::prepare(ID3D11Device *device, D3D11_TEXTURE2D_DESC desc) {

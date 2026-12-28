@@ -1,7 +1,6 @@
 #pragma once
 
 #include "remote_session.h"
-
 #include <nlohmann/json.hpp>
 
 namespace remote_session {

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <winsock2.h>
 #include <d3d11.h>
 #include <memory>
 #include <mutex>
@@ -16,7 +17,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <winsock2.h>
 
 // local includes
 #include "misc_utils.h"

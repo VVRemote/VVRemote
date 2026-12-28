@@ -3,16 +3,15 @@
  * @brief Implementation of `HostVideoEncoder` using `libavcodec` + `libswscale`.
  */
 #include "host_video_encoder.h"
-
-#include "d3d11_encoder_input.h"
-#include "d3d11_fused_color.h"
-#include "desktop_sdr.h"
-#include "encoder_bitrate.h"
-#include "frame_reuse.h"
 #include "host_encoder_catalog.h"
 #include "host_linux_encoder.h"
-#include "host_spatial_input.h"
+#include "desktop_sdr.h"
+#include "encoder_bitrate.h"
 #include "performance_features.h"
+#include "d3d11_encoder_input.h"
+#include "d3d11_fused_color.h"
+#include "frame_reuse.h"
+#include "host_spatial_input.h"
 #if defined(__APPLE__)
   #include "host_apple_encoder.h"
 #endif

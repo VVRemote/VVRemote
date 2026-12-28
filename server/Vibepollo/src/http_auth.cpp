@@ -1,5 +1,4 @@
 #include "http_auth.h"
-
 #include "http_auth_request_policy.h"
 
 #ifndef SUNSHINE_HTTP_AUTH_POLICY_ONLY

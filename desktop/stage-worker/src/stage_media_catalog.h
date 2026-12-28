@@ -1,12 +1,10 @@
 #pragma once
 
+#include <string>
 #include "performance_features.h"
 #include "stage_videotoolbox.h"
-
-#include <string>
 #if defined(__APPLE__) && defined(VIBE_HAS_SDL2) && defined(VIBE_HAS_FFMPEG)
   #include "stage_metal_presenter.h"
-
   #include <string_view>
 #endif
 

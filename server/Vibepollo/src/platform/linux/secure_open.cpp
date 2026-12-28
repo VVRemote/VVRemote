@@ -71,7 +71,6 @@ namespace platf::linux_security {
 
     std::optional<std::uint64_t> mount_id(const int descriptor) {
       struct statx attributes {};
-
       if (statx(descriptor, "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC, STATX_MNT_ID, &attributes) != 0 || (attributes.stx_mask & STATX_MNT_ID) == 0) {
         return std::nullopt;
       }
@@ -147,7 +146,6 @@ namespace platf::linux_security {
       }
 
       struct stat attributes {};
-
       const bool safe = fstat(next_directory.get(), &attributes) == 0 &&
                         trusted_directory(
                           attributes,
@@ -176,7 +174,6 @@ namespace platf::linux_security {
     }
 
     struct stat leaf_attributes {};
-
     if (fstat(descriptor.get(), &leaf_attributes) != 0 || leaf_attributes.st_dev != root_device || mount_id(descriptor.get()) != trusted_mount) {
       errno = EXDEV;
       return -1;

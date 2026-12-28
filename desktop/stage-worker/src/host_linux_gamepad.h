@@ -1,12 +1,12 @@
 #pragma once
 #if defined(__linux__)
-  #include <algorithm>
+  #include <linux/uinput.h>
+  #include <fcntl.h>
+  #include <unistd.h>
   #include <array>
   #include <cstdio>
-  #include <fcntl.h>
-  #include <linux/uinput.h>
   #include <mutex>
-  #include <unistd.h>
+  #include <algorithm>
 
 namespace vibe::host_daemon {
   // Use only a device the local user already has access to. No driver or

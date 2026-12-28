@@ -21,12 +21,12 @@
  */
 #pragma once
 
-#include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
-#include "stage_appearance.h"
 #include "ui_messages.h"
-
+#include "stage_appearance.h"
 #include <cstdint>
 #include <string>
+
+#include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
 
 namespace vibe::stage {
 

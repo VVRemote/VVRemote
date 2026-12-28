@@ -1,5 +1,4 @@
 #include "src/platform/windows/display_helper_v2/win_event_pump.h"
-
 #include "src/color_profile_policy.h"
 #include "src/logging.h"
 

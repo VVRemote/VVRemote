@@ -1,11 +1,11 @@
 #pragma once
 
-#include <chrono>
-#include <functional>
-#include <map>
 #include <memory>
+#include <map>
 #include <optional>
 #include <string>
+#include <chrono>
+#include <functional>
 
 namespace platf::display_power {
   // Carried from a pending launch into its active capture. The last owner

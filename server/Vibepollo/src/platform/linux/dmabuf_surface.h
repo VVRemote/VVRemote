@@ -7,10 +7,10 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <poll.h>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <poll.h>
 #include <sstream>
 #include <string>
 #include <unistd.h>

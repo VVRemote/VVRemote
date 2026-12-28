@@ -3,10 +3,9 @@
 #include "stage_appearance.h"
 #include "stage_route_profile.h"
 #include "stage_viewport.h"
-
 #include <cstdint>
-#include <nlohmann/json.hpp>
 #include <string>
+#include <nlohmann/json.hpp>
 
 namespace vibe::stage {
   struct StagePreferences {

@@ -1,15 +1,16 @@
-#include "src/platform/windows/display_helper_v2/win_platform_workarounds.h"
-
 #include "src/platform/windows/display_helper_borrow_native.h"
+#include "src/platform/windows/display_helper_v2/win_platform_workarounds.h"
 #include "src/platform/windows/display_helper_shell_refresh_policy.h"
 
-#include <display_device/windows/settings_utils.h>
 #include <display_device/windows/win_api_layer.h>
-#include <display_device/windows/win_api_utils.h>
 #include <display_device/windows/win_display_device.h>
+#include <display_device/windows/win_api_utils.h>
+#include <display_device/windows/settings_utils.h>
+
 #include <shlobj.h>
-#include <thread>
 #include <windows.h>
+
+#include <thread>
 
 namespace display_helper::v2 {
   namespace {

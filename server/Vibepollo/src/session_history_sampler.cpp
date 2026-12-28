@@ -13,14 +13,14 @@
 #include <unordered_map>
 
 // local includes
+#include "session_history_sampler.h"
 #include "host_stats.h"
 #include "logging.h"
 #include "rtsp.h"
-#include "session_history_sampler.h"
 #include "session_history_storage.h"
-#include "session_history_writer.h"
 #include "stream.h"
 #include "webrtc_stream.h"
+#include "session_history_writer.h"
 
 using namespace std::literals;
 

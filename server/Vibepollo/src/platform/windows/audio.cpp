@@ -21,13 +21,13 @@
 #include <vector>
 
 // platform includes
+#include <WinSock2.h>
 #include <Audioclient.h>
 #include <avrt.h>
 #include <mmdeviceapi.h>
 #include <newdev.h>
 #include <roapi.h>
 #include <synchapi.h>
-#include <WinSock2.h>
 
 // local includes
 #include "audio_continuous_buffer.h"

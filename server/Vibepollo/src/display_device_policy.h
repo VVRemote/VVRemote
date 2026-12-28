@@ -4,8 +4,8 @@
  */
 #pragma once
 
-#include <compare>
 #include <cstdint>
+#include <compare>
 #include <optional>
 #include <string>
 #include <variant>

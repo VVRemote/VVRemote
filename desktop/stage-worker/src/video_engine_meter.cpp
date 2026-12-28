@@ -1,14 +1,14 @@
 #include "video_engine_meter.h"
 
 #if defined(_WIN32)
-  #include <algorithm>
-  #include <bit>
-  #include <d3d11.h>
-  #include <dxgi.h>
-  #include <string_view>
   #include <windows.h>
   #include <winternl.h>
+  #include <d3d11.h>
+  #include <dxgi.h>
   #include <wrl/client.h>
+  #include <algorithm>
+  #include <bit>
+  #include <string_view>
   #if __has_include(<d3dkmthk.h>) && defined(_MSC_VER)
     #include <d3dkmthk.h>
     #define VIBE_WDDM_COUNTERS 1

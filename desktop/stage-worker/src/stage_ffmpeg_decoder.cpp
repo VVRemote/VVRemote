@@ -3,11 +3,10 @@
  * @brief Implementation of `StageFfmpegVideoDecoder` and `StageFfmpegAudioDecoder`.
  */
 #include "stage_ffmpeg_decoder.h"
-
+#include "stage_videotoolbox.h"
 #include "d3d11_video.h"
 #include "fixed_center.h"
 #include "performance_features.h"
-#include "stage_videotoolbox.h"
 
 #include <algorithm>
 #include <array>

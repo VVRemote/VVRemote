@@ -2,7 +2,6 @@
 
 #include "clipboard_platform.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
-
 #include <atomic>
 #include <cstring>
 

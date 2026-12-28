@@ -1,20 +1,19 @@
 #include "clipboard_platform.h"
 #if defined(VIBE_HAS_XCB_CLIPBOARD)
   #include "linux_utf8.h"
-
-  #include <array>
+  #include <xcb/xcb.h>
+  #include <xcb/xfixes.h>
+  #include <poll.h>
+  #include <sys/eventfd.h>
+  #include <unistd.h>
   #include <atomic>
+  #include <array>
   #include <cerrno>
   #include <chrono>
   #include <cstdlib>
   #include <cstring>
   #include <mutex>
-  #include <poll.h>
-  #include <sys/eventfd.h>
   #include <thread>
-  #include <unistd.h>
-  #include <xcb/xcb.h>
-  #include <xcb/xfixes.h>
 
 namespace vibe::clipboard {
   namespace {

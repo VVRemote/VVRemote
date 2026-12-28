@@ -8,12 +8,11 @@
 
 #ifdef _WIN32
 
+  #include <algorithm>
   #include "ipc/misc_utils.h"
   #include "misc.h"
   #include "src/logging.h"
   #include "winlogon_broker_client.h"
-
-  #include <algorithm>
 
 namespace platf::dxgi {
 

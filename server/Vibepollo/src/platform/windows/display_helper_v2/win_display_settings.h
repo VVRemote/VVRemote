@@ -3,6 +3,12 @@
 #include "src/platform/windows/display_helper_v2/interfaces.h"
 
 #include <atomic>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <unordered_map>
+
 #include <display_device/noop_audio_context.h>
 #include <display_device/noop_settings_persistence.h>
 #include <display_device/windows/settings_manager.h>
@@ -11,11 +17,6 @@
 #include <display_device/windows/win_api_utils.h>
 #include <display_device/windows/win_display_device.h>
 #include <map>
-#include <memory>
-#include <mutex>
-#include <optional>
-#include <set>
-#include <unordered_map>
 
 namespace display_helper::v2 {
   class WinDisplaySettings final: public IDisplaySettings {

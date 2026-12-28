@@ -4,12 +4,7 @@
  *        (`unified-desktop-ui-fusion-architecture.md` §5.1).
  */
 #include "vsp_local_ipc_server.h"
-
-#include "config_easytier.h"
-#include "vibe_quic/vibe_quic_ffi.h"
-#include "vsp_host_coordinator.h"
 #include "vsp_local_ipc_server_io.h"
-#include "vsp_network_policy.h"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +13,11 @@
 #include <filesystem>
 #include <random>
 #include <utility>
+
+#include "config_easytier.h"
+#include "vibe_quic/vibe_quic_ffi.h"
+#include "vsp_host_coordinator.h"
+#include "vsp_network_policy.h"
 
 namespace vibe::local_ipc {
 
@@ -390,7 +390,6 @@ namespace vibe::local_ipc {
     bool verify_unix_peer_uid(int client_fd) noexcept {
   #if defined(__linux__)
       struct ucred cred {};
-
       auto len = static_cast<socklen_t>(sizeof(cred));
       if (::getsockopt(client_fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) {
         return false;

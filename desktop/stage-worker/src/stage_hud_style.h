@@ -1,12 +1,11 @@
 #pragma once
+#include "ui_messages.h"
 #include "imgui_stage_hud.h"
 #include "stage_display_transition.h"
 #include "stage_metal_presenter.h"
-#include "ui_messages.h"
-
+#include <imgui.h>
 #include <array>
 #include <filesystem>
-#include <imgui.h>
 
 namespace vibe::stage {
 

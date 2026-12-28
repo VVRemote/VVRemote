@@ -19,15 +19,15 @@
  */
 #include "vibe_quic_runtime.h"
 
-#include "../easytier/easytier_ffi.h"
-#include "../easytier/easytier_runtime.h"
-#include "vibe_quic_ffi_loader.h"
-
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <mutex>
 #include <utility>
+
+#include "../easytier/easytier_ffi.h"
+#include "../easytier/easytier_runtime.h"
+#include "vibe_quic_ffi_loader.h"
 
 #if defined(VIBE_WITH_VSP_QUIC_FFI) || defined(VIBE_WITH_EASYTIER_FFI)
   #define VIBE_QUIC_FFI_AVAILABLE 1

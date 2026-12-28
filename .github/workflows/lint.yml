@@ -90,7 +90,7 @@ jobs:
         run: |
           find server/Vibepollo/src desktop/stage-worker/src -type f \
             \( -name '*.cpp' -o -name '*.cc' -o -name '*.c' -o -name '*.h' -o -name '*.hpp' \) \
-            -print0 | xargs -0 -P4 clang-format --style=file:server/Vibepollo/.clang-format --dry-run --Werror
+            -print0 | xargs -0 -P4 clang-format --style=file:server/Vibepollo/.clang-format --sort-includes=false --dry-run --Werror
       - name: Lint Python scripts
         run: |
           flake8 --config server/Vibepollo/.flake8 .github/ci

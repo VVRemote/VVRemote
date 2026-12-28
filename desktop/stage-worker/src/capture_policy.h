@@ -1,6 +1,5 @@
 #pragma once
 #include "performance_features.h"
-
 #include <algorithm>
 #include <chrono>
 #include <cstdint>

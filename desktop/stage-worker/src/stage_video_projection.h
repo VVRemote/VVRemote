@@ -1,7 +1,6 @@
 #pragma once
 
 #include "fixed_center.h"
-
 #include <array>
 
 namespace vibe::stage {

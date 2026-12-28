@@ -1,7 +1,6 @@
 /** @file src/steam_artwork.cpp */
-#include "steam_artwork.h"
-
 #include "file_clock.h"
+#include "steam_artwork.h"
 #include "provider_scan_protocol.h"
 
 #include <algorithm>
@@ -17,9 +16,8 @@
 #include <thread>
 
 #ifdef SUNSHINE_STEAM_ARTWORK_NETWORK
-  #include "httpcommon.h"
-
   #include <curl/curl.h>
+  #include "httpcommon.h"
 #endif
 
 extern "C" {
@@ -40,9 +38,8 @@ extern "C" {
 #endif
 
 #ifdef _WIN32
-  #include "platform/windows/steam_discovery.h"
-
   #include <windows.h>
+  #include "platform/windows/steam_discovery.h"
 #endif
 
 namespace fs = std::filesystem;

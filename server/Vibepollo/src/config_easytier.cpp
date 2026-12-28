@@ -5,14 +5,14 @@
  */
 #include "config_easytier.h"
 
-#include "easytier/easytier_runtime.h"
-#include "vibe_telemetry/vibe_e2e_observability.h"
-#include "vsp_host_coordinator.h"
-
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <charconv>
+
+#include "easytier/easytier_runtime.h"
+#include "vibe_telemetry/vibe_e2e_observability.h"
+#include "vsp_host_coordinator.h"
 
 namespace config {
 

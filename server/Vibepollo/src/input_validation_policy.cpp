@@ -3,7 +3,6 @@
  * @brief Definitions for portable input packet and touch-coordinate policies.
  */
 #include "input_validation_policy.h"
-
 #include "controller_speaker_pcm.h"
 #include "steam_controller_protocol.h"
 

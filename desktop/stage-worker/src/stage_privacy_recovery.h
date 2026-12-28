@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
-
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -10,7 +9,6 @@
 #if defined(VIBE_HAS_DEAR_IMGUI) && defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_SDL2)
   #include "stage_controls.h"
   #include "ui_messages.h"
-
   #include <imgui.h>
   #include <SDL.h>
 #endif

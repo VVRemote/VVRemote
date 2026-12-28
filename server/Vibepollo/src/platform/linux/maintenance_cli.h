@@ -9,8 +9,9 @@
 #include <cstring>
 #include <optional>
 #include <string_view>
-#include <unistd.h>
 #include <vector>
+
+#include <unistd.h>
 
 namespace platf::linux_cli {
   inline constexpr const char *help =

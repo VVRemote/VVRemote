@@ -2,13 +2,12 @@
 #if defined(VIBE_HAS_PULSE)
   #include "host_audio_streamer.h"
   #include "host_pulse_recovery.h"
-
+  #include <pulse/pulseaudio.h>
   #include <atomic>
+  #include <thread>
   #include <chrono>
   #include <cstring>
-  #include <pulse/pulseaudio.h>
   #include <string>
-  #include <thread>
 
 namespace vibe::host_daemon {
   // PulseAudio and the PipeWire PulseAudio bridge both expose the monitor of

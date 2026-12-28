@@ -2,7 +2,6 @@
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
   #include "d3d11_shader.h"
-
   #include <algorithm>
 
 namespace vibe::host_daemon {

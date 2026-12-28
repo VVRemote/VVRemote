@@ -9,9 +9,9 @@
     #define WIN32_LEAN_AND_MEAN
     #include "platform/windows/utils.h"
 
+    #include <Windows.h>
     #include <accctrl.h>
     #include <aclapi.h>
-    #include <Windows.h>
     #define TRAY_ICON WEB_DIR "images/apollo.ico"
     #define TRAY_ICON_PLAYING WEB_DIR "images/apollo-playing.ico"
     #define TRAY_ICON_PAUSING WEB_DIR "images/apollo-pausing.ico"

@@ -2,8 +2,8 @@
 #include "ui_messages.h"
 
 #if defined(VV_HAS_GTK3)
-  #include <functional>
   #include <gtk/gtk.h>
+  #include <functional>
   #include <thread>
 
 namespace vibe::file_ui {

@@ -1,7 +1,5 @@
 #pragma once
 
-#include "host_display_scale.h"
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -11,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "host_display_scale.h"
 
 namespace vibe::host_daemon {
   enum class DisplayMode : int {

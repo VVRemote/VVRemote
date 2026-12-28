@@ -1,5 +1,4 @@
 #include "host_session_display.h"
-
 #include "virtual_display_guard.h"
 
 #include <chrono>
@@ -9,13 +8,12 @@
 #include <vector>
 
 #if defined(_WIN32)
+  #include <windows.h>
+  #include <cfgmgr32.h>
+  #include <winioctl.h>
+  #include <objbase.h>
   #include "host_win_session.h"
   #include "src/platform/windows/win32_display_recovery.h"
-
-  #include <cfgmgr32.h>
-  #include <objbase.h>
-  #include <windows.h>
-  #include <winioctl.h>
 #else
   #include "host_unix_display.h"
 #endif

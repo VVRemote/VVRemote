@@ -1,7 +1,7 @@
 #pragma once
 
-#include <chrono>
 #include <cstdint>
+#include <chrono>
 #include <string_view>
 
 namespace platf::frame_push::policy {

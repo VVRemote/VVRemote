@@ -23,7 +23,6 @@
 
 // lib includes
 #include "boost_process_shim.h"
-
 #include <nlohmann/json.hpp>
 
 // local includes
@@ -34,9 +33,9 @@
 #include "utility.h"
 
 #ifdef _WIN32
-  #include "platform/windows/dualsense_usbip_gamepad.h"
   #include "platform/windows/virtual_display.h"
   #include "tools/playnite_launcher/lossless_scaling.h"
+  #include "platform/windows/dualsense_usbip_gamepad.h"
 
 namespace VDISPLAY {
   enum class DRIVER_STATUS;

@@ -4,26 +4,26 @@
  */
 
 #include "private_display.h"
+#include "session_backend.h"
+#include "private_display_capacity.h"
+#include "display_restore_capture.h"
 
 #include "display_helper_process.h"
 #include "display_power.h"
-#include "display_restore_capture.h"
 #include "display_restore_dispatcher.h"
 #include "hdr_policy.h"
-#include "private_display_capacity.h"
 #include "private_display_cleanup_policy.h"
 #include "private_display_configuration_policy.h"
 #include "private_display_diagnostic_policy.h"
 #include "private_display_emergency_policy.h"
 #include "private_display_handoff_policy.h"
+#include "private_display_recovery_policy.h"
 #include "private_display_mode_client.h"
 #include "private_display_mode_policy.h"
-#include "private_display_recovery_policy.h"
 #include "private_display_restore_policy.h"
 #include "private_display_restore_transaction.h"
 #include "private_display_resume_policy.h"
 #include "private_display_snapshot_policy.h"
-#include "session_backend.h"
 #include "src/config.h"
 #include "src/display_device.h"
 #include "src/logging.h"
@@ -134,7 +134,6 @@ namespace platf::linux_private_display {
 
     bool broker_socket_ready() {
       struct stat attributes {};
-
       return lstat("/run/vibeshine/vkms-control.sock", &attributes) == 0 &&
              S_ISSOCK(attributes.st_mode) && attributes.st_uid == 0 &&
              (attributes.st_mode & 0007) == 0;

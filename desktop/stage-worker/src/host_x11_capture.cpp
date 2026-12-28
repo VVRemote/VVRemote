@@ -1,5 +1,4 @@
 #include "host_x11_capture.h"
-
 #include "host_x11_image.h"
 #include "host_x11_wake.h"
 

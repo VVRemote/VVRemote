@@ -12,6 +12,7 @@
 #include <string>
 
 // platform includes
+#include <winsock2.h>
 #include <d3d11.h>
 #include <d3d11_4.h>
 #include <d3dcommon.h>
@@ -20,7 +21,6 @@
 #include <dxgi1_6.h>
 #include <Unknwn.h>
 #include <winrt/windows.graphics.capture.h>
-#include <winsock2.h>
 #include <wrl/client.h>
 
 // local includes

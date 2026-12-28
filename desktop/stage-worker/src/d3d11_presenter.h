@@ -1,8 +1,8 @@
 #pragma once
 
-#include "d3d11_spatial.h"
 #include "d3d11_video.h"
 #include "desktop_update.h"
+#include "d3d11_spatial.h"
 #include "frame_budget.h"
 #include "stage_ffmpeg_decoder.h"
 

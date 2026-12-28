@@ -1,13 +1,14 @@
 #pragma once
 
-#include "src/platform/windows/device_notification_diagnostics.h"
 #include "src/platform/windows/display_helper_v2/types.h"
+#include "src/platform/windows/device_notification_diagnostics.h"
 #include "src/platform/windows/recovery_status.h"
 
 #include <atomic>
 #include <functional>
 #include <stop_token>
 #include <thread>
+
 #include <windows.h>
 
 namespace display_helper::v2 {

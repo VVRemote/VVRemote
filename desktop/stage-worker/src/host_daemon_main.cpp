@@ -2,12 +2,6 @@
  * @file desktop/stage-worker/src/host_daemon_main.cpp
  * @brief `vv-host-daemon` (`L4` Host Service Sidecar entrypoint & media/sidechannel worker loop).
  */
-#include "host_audio_streamer.h"
-#include "host_daemon_backend.h"
-#include "host_display_owner.h"
-#include "host_unix_actions.h"
-#include "host_uplink_mic.h"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -20,18 +14,24 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+
+#include "host_audio_streamer.h"
+#include "host_display_owner.h"
+#include "host_uplink_mic.h"
+#include "host_daemon_backend.h"
+#include "host_unix_actions.h"
 #if !defined(_WIN32)
   #include "host_unix_recovery.h"
 #endif
-#include "host_clipboard.h"
-#include "host_cursor.h"
 #include "host_desktop_events.h"
-#include "host_desktop_stream.h"
-#include "host_experiment_switch.h"
+#include "host_win_service.h"
 #include "host_linux_update.h"
 #include "host_update_handoff.h"
-#include "host_win_service.h"
+#include "host_experiment_switch.h"
+#include "host_clipboard.h"
+#include "host_cursor.h"
 #include "win32_file_transfer_toast.h"
+#include "host_desktop_stream.h"
 
 #if defined(__APPLE__)
   #include <functional>
@@ -43,12 +43,11 @@ void run_mac_host_events(const std::atomic<bool> &stop, const std::function<void
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
-  #include "src/platform/windows/winlogon_broker_client.h"
-
-  #include <userenv.h>
   #include <windows.h>
   #include <winsvc.h>
+  #include <userenv.h>
   #include <wtsapi32.h>
+  #include "src/platform/windows/winlogon_broker_client.h"
 #endif
 
 namespace {

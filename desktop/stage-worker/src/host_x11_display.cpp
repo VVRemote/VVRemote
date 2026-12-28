@@ -1,10 +1,9 @@
 #if defined(VIBE_HAS_X11) && !defined(_WIN32) && !defined(__APPLE__)
   #include "host_unix_display.h"
-
   #include <cstdlib>
   #include <cstring>
-  #include <xcb/randr.h>
   #include <xcb/xcb.h>
+  #include <xcb/randr.h>
 
 namespace vibe::host_daemon::unix_display {
   namespace {

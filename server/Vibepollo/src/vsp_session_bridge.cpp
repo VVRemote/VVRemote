@@ -8,10 +8,10 @@
  */
 #include "vsp_session_bridge.h"
 
-#include "vsp_host_input_mapping.h"
-
 #include <algorithm>
 #include <utility>
+
+#include "vsp_host_input_mapping.h"
 
 namespace vibe::bridge {
 

@@ -14,8 +14,7 @@
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
   #endif
-  #include "win32_input_builder.h"
-  #include "winlogon_broker_protocol.h"
+  #include <windows.h>
 
   #include <algorithm>
   #include <array>
@@ -23,7 +22,9 @@
   #include <bitset>
   #include <cstdint>
   #include <mutex>
-  #include <windows.h>
+
+  #include "win32_input_builder.h"
+  #include "winlogon_broker_protocol.h"
 
 namespace platf::winlogon_broker {
 

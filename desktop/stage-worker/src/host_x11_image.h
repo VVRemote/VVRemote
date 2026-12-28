@@ -51,9 +51,7 @@ namespace vibe::host_daemon::x11 {
         return;
       }
       auto *descriptors = xcb_shm_create_segment_reply_fds(c, reply.get());
-
       struct stat info {};
-
       if (reply->nfd == 1 && !fstat(descriptors[0], &info) && info.st_size >= size) {
         void *mapping = mmap(nullptr, size, PROT_READ, MAP_SHARED, descriptors[0], 0);
         if (mapping != MAP_FAILED) {

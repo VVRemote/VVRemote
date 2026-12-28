@@ -1,9 +1,8 @@
 #pragma once
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
-  #include "d3d11_spatial.h"
   #include "host_session_display.h"
-
+  #include "d3d11_spatial.h"
   #include <d3d11.h>
   #include <wrl/client.h>
 

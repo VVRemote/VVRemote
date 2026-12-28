@@ -1,5 +1,4 @@
 #include "playnite_sync_policy.h"
-
 #include "src/remote_monitor_profile_policy.h"
 
 #include <algorithm>

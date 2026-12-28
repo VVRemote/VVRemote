@@ -4,13 +4,7 @@
  */
 #pragma once
 
-#include "host_audio_streamer.h"
-#include "host_os_bridge.h"
-#include "host_screen_capture.h"
-#include "host_win_session.h"
-#include "stream_telemetry.h"
 #include "ui_messages.h"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -20,27 +14,34 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
-#include <nlohmann/json.hpp>
 #include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "stream_telemetry.h"
+#include "host_audio_streamer.h"
+#include "host_os_bridge.h"
+#include "host_win_session.h"
+#include "host_screen_capture.h"
 #if defined(VIBE_HAS_X11)
   #include "host_x11_capture.h"
 #elif defined(__APPLE__)
   #include "host_apple_capture.h"
 #endif
-#include "host_client_records.h"
-#include "host_config_runtime.h"
-#include "host_easytier_rpc.h"
+#include "host_video_encoder.h"
 #include "host_experiments.h"
-#include "host_interaction.h"
+#include "host_easytier_rpc.h"
+#include "host_settings.h"
+#include "host_config_runtime.h"
+#include "host_uplink_mic.h"
 #include "host_network_debug.h"
 #include "host_pairing_status.h"
-#include "host_settings.h"
-#include "host_uplink_mic.h"
-#include "host_video_encoder.h"
+#include "host_client_records.h"
+#include "host_interaction.h"
 #include "src/easytier/easytier_runtime.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
 #include "src/vibe_quic/vibe_quic_runtime.h"
@@ -49,9 +50,8 @@
 #include "src/vsp_network_policy.h"
 
 #if defined(_WIN32)
-  #include "src/platform/windows/win32_display_recovery.h"
-
   #include <windows.h>
+  #include "src/platform/windows/win32_display_recovery.h"
 #endif
 
 #include "host_platform.h"

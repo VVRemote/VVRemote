@@ -9,12 +9,12 @@
 
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
 
-  #include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
-  #include "win32_file_transfer_toast.h"
-
   #include <chrono>
   #include <cstdint>
   #include <string>
+
+  #include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
+  #include "win32_file_transfer_toast.h"
 
 namespace vibe::stage {
 

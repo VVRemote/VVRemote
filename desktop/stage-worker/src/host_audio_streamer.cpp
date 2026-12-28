@@ -3,9 +3,8 @@
  * @brief Implementation of `HostOpusAudioEncoder` and `HostAudioStreamer`.
  */
 #include "host_audio_streamer.h"
-
-#include "host_pulse_audio.h"
 #include "host_win_audio_router.h"
+#include "host_pulse_audio.h"
 #if defined(__APPLE__)
   #include "host_audio_macos.h"
 #endif

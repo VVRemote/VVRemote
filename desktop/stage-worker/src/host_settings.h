@@ -2,7 +2,6 @@
 
 #include "host_encoder_settings.h"
 #include "host_mesh_settings.h"
-
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>

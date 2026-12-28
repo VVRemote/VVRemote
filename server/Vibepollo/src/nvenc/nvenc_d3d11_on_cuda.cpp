@@ -5,7 +5,6 @@
 #ifdef _WIN32
   // this include
   #include "nvenc_d3d11_on_cuda.h"
-
   #include "nvenc_api.h"
 
   // local includes

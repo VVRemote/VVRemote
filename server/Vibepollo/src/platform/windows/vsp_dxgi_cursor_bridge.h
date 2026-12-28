@@ -7,12 +7,12 @@
  */
 #pragma once
 
-#include "src/vsp_host_coordinator.h"
-
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
+
+#include "src/vsp_host_coordinator.h"
 
 namespace platf::dxgi {
 

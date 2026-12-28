@@ -106,9 +106,7 @@ namespace platf::linux_private_display {
     if (!mode_policy::managed_connector_name(output_name) || !mode.valid()) {
       return {false, "requested mode is outside the managed display limits"};
     }
-
     struct stat attributes {};
-
     if (lstat(control_socket, &attributes) || !S_ISSOCK(attributes.st_mode) ||
         attributes.st_uid != 0 || (attributes.st_mode & 0007)) {
       return {false, "root-owned requested-mode broker socket is unavailable"};

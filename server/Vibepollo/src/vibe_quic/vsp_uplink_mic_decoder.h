@@ -11,8 +11,6 @@
  */
 #pragma once
 
-#include "vibe_quic_runtime.h"
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -23,6 +21,8 @@
 #include <functional>
 #include <mutex>
 #include <span>
+
+#include "vibe_quic_runtime.h"
 
 #if defined(VIBE_UPLINK_WITH_LIBOPUS) && __has_include(<opus/opus.h>)
   #include <opus/opus.h>

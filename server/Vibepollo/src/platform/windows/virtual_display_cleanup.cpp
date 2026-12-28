@@ -3,8 +3,8 @@
 #ifdef _WIN32
 
   #include "display_helper_integration.h"
-  #include "src/logging.h"
   #include "src/platform/windows/display_helper_borrow_native.h"
+  #include "src/logging.h"
   #include "src/platform/windows/impersonating_display_device.h"
   #include "src/platform/windows/virtual_display.h"
   #include "src/process.h"

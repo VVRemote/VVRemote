@@ -13,7 +13,10 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
+  #include <windows.h>
   #include <cfgmgr32.h>
+  #include <winioctl.h>
+
   #include <cstddef>
   #include <cstdint>
   #include <cstdlib>
@@ -22,8 +25,6 @@
   #include <filesystem>
   #include <fstream>
   #include <vector>
-  #include <windows.h>
-  #include <winioctl.h>
 
 namespace platf::display_recovery {
 

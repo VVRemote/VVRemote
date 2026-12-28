@@ -9,14 +9,15 @@
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
   #endif
+  #include <winsock2.h>
+  #include <windows.h>
+  #include <sddl.h>
+
   #include <atomic>
   #include <condition_variable>
   #include <memory>
-  #include <sddl.h>
   #include <string>
   #include <thread>
-  #include <windows.h>
-  #include <winsock2.h>
 
 namespace display_helper::borrow {
   inline std::atomic<bool> &helper_process() {

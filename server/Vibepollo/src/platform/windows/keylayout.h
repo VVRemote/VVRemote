@@ -4,10 +4,10 @@
  */
 #pragma once
 
-#include "win32_input_builder.h"
-
 #include <array>
 #include <cstdint>
+
+#include "win32_input_builder.h"
 
 namespace platf {
   inline constexpr std::array<std::uint8_t, 256> VK_TO_SCANCODE_MAP = []() constexpr {

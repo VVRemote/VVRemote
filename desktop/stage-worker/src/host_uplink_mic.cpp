@@ -1,5 +1,4 @@
 #include "host_uplink_mic.h"
-
 #include "src/vibe_quic/vsp_uplink_mic_decoder.h"
 
 #include <array>

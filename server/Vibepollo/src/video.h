@@ -8,16 +8,16 @@
 #include "input.h"
 #include "platform/common.h"
 #include "pyrowave_policy.h"
-#include "thread_safe.h"
-#include "video_capture_source.h"
-#include "video_colorspace.h"
 #include "video_policy.h"
+#include "video_capture_source.h"
+#include "thread_safe.h"
+#include "video_colorspace.h"
 
 // standard includes
 #include <array>
 #include <atomic>
-#include <functional>
 #include <optional>
+#include <functional>
 #include <string>
 
 extern "C" {

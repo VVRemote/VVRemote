@@ -18,8 +18,8 @@
 #include "utility.h"
 
 #ifdef _WIN32
-  #include <AclAPI.h>
   #include <winsock2.h>
+  #include <AclAPI.h>
 #endif
 
 namespace session_history::storage {

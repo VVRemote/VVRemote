@@ -16,11 +16,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
-#include <nlohmann/json.hpp>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
+
+#include <nlohmann/json.hpp>
 #if defined(VIBE_HAS_SDL2) && !defined(_WIN32)
   #include <SDL.h>
 #endif

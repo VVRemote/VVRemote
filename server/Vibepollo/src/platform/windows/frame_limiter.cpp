@@ -22,6 +22,7 @@
   #include <mutex>
   #include <numeric>
   #include <optional>
+  #include <numeric>
   #include <string>
   #include <vector>
 

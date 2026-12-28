@@ -1,16 +1,16 @@
 #pragma once
 
 #include "linux_utf8.h"
+#include <X11/Xlib.h>
+#include <X11/keysym.h>
+#include <X11/extensions/XTest.h>
+#include <X11/XKBlib.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdlib>
 #include <vector>
-#include <X11/extensions/XTest.h>
-#include <X11/keysym.h>
-#include <X11/XKBlib.h>
-#include <X11/Xlib.h>
 
 namespace vibe::host_daemon {
   // Accessed under the bridge's repeat mutex. An UP uses the actual X

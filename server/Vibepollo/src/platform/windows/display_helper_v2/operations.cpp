@@ -1,11 +1,12 @@
 #include "src/platform/windows/display_helper_v2/operations.h"
-
-#include "src/platform/windows/display_helper_v2/diagnostics.h"
 #include "src/platform/windows/display_helper_v2/topology_policy.h"
 
 #include <algorithm>
-#include <boost/algorithm/string/predicate.hpp>
 #include <sstream>
+
+#include <boost/algorithm/string/predicate.hpp>
+
+#include "src/platform/windows/display_helper_v2/diagnostics.h"
 
 namespace display_helper::v2 {
   namespace {

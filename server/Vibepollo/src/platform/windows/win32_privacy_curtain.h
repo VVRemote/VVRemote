@@ -6,9 +6,6 @@
  */
 #pragma once
 
-#include "../../vsp_crypto_sha256.h"
-#include "../../vsp_network_policy.h"
-
 #include <atomic>
 #include <cctype>
 #include <cstdint>
@@ -18,6 +15,9 @@
 #include <string>
 #include <string_view>
 #include <thread>
+
+#include "../../vsp_crypto_sha256.h"
+#include "../../vsp_network_policy.h"
 
 #ifdef _WIN32
   #ifndef WIN32_LEAN_AND_MEAN

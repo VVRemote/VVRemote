@@ -1,15 +1,15 @@
 #pragma once
 
-#include "crypto.h"
 #include "state_storage_policy.h"
+#include "crypto.h"
 
 #include <algorithm>
 #include <boost/property_tree/json_parser.hpp>
-#include <cctype>
+#include <sstream>
 #include <charconv>
+#include <cctype>
 #include <limits>
 #include <nlohmann/json.hpp>
-#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>

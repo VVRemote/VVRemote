@@ -12,8 +12,8 @@
 #include <fstream>
 #include <sstream>
 #include <string>
-#include <sys/types.h>
 #include <system_error>
+#include <sys/types.h>
 
 namespace platf::linux_process {
   inline bool group_running(const pid_t group) {

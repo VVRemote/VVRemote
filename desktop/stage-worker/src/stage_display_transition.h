@@ -1,6 +1,5 @@
 #pragma once
 #include "stage_preferences.h"
-
 #include <chrono>
 #include <cstdint>
 

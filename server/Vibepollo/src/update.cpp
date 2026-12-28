@@ -25,10 +25,9 @@
 #include "process.h"
 #include "rtsp.h"  // for session_count
 #include "system_tray.h"
-#include "update_release.h"
 #include "utility.h"
 #include "version_compare.h"
-
+#include "update_release.h"
 #include <mutex>
 
 using namespace std::literals;

@@ -4,10 +4,10 @@
  */
 
 #include "playnite_sync.h"
+#include "src/remote_monitor_profile_policy.h"
 
 #include "src/logging.h"
 #include "src/platform/windows/playnite_integration.h"
-#include "src/remote_monitor_profile_policy.h"
 #include "src/uuid.h"
 
 #include <sstream>

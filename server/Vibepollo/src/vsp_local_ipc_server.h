@@ -8,18 +8,19 @@
  */
 #pragma once
 
-#include "vsp_local_ipc_protocol.h"
-
 #include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
-#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "vsp_local_ipc_protocol.h"
 
 namespace vibe::local_ipc {
 

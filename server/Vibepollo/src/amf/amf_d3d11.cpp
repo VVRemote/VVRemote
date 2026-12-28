@@ -4,13 +4,13 @@
  */
 
 #include "amf_d3d11.h"
-
 #include "amf_config_policy.h"
-#include "src/config.h"
-#include "src/logging.h"
-#include "src/utility.h"
 
 #include <algorithm>
+#include <chrono>
+#include <exception>
+#include <thread>
+
 #include <AMF/components/ColorSpace.h>
 #include <AMF/components/ComponentCaps.h>
 #include <AMF/components/PreAnalysis.h>
@@ -18,9 +18,10 @@
 #include <AMF/components/VideoEncoderHEVC.h>
 #include <AMF/components/VideoEncoderVCE.h>
 #include <AMF/core/Surface.h>
-#include <chrono>
-#include <exception>
-#include <thread>
+
+#include "src/config.h"
+#include "src/logging.h"
+#include "src/utility.h"
 
 namespace amf {
 

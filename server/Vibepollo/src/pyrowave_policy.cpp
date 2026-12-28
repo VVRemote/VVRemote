@@ -3,10 +3,10 @@
  * @brief Pure PyroWave host policy: frame framing and the per-frame byte budget.
  */
 #include "pyrowave_policy.h"
-
-#include "pyrowave_bandwidth.h"
-#include "pyrowave_protocol.h"
 #include "video_pacing_policy.h"
+#include "pyrowave_bandwidth.h"
+
+#include "pyrowave_protocol.h"
 
 #include <algorithm>
 #include <cstring>

@@ -1,17 +1,15 @@
 #include "stage_video_output.h"
-
 #include "cursor_resample.h"
 #include "stage_video_projection.h"
-
 #include <cmath>
 
 #if defined(VIBE_HAS_SDL2)
+  #include <imgui.h>
   #include <backends/imgui_impl_sdl2.h>
   #include <backends/imgui_impl_sdlrenderer2.h>
-  #include <imgui.h>
   #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
-    #include <backends/imgui_impl_dx11.h>
     #include <SDL_syswm.h>
+    #include <backends/imgui_impl_dx11.h>
   #endif
 
 namespace vibe::stage {

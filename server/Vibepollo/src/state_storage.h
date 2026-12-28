@@ -1,8 +1,8 @@
 #pragma once
 
 #include <boost/property_tree/ptree_fwd.hpp>
-#include <mutex>
 #include <nlohmann/json_fwd.hpp>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>

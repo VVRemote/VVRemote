@@ -1,10 +1,9 @@
 #pragma once
 
 #if defined(_WIN32)
-  #include "desktop_rect.h"
-
   #include <d3d11.h>
   #include <memory>
+  #include "desktop_rect.h"
 
 namespace vibe::host_daemon {
 

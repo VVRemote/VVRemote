@@ -2,9 +2,8 @@
  * @file desktop/stage-worker/src/imgui_stage_hud.cpp
  * @brief Implementation of `ImGuiStageHud` (`imgui.md` §1-§3 & `unified-desktop-ui-fusion-architecture.md` §5.2).
  */
-#include "imgui_stage_hud.h"
-
 #include "ui_messages.h"
+#include "imgui_stage_hud.h"
 
 #include <algorithm>
 #include <cmath>

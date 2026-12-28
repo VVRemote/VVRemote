@@ -17,10 +17,10 @@
 #include <vector>
 
 // local includes
-#include "logging.h"
-#include "session_history_policy.h"
-#include "session_history_storage.h"
 #include "session_history_writer.h"
+#include "session_history_storage.h"
+#include "session_history_policy.h"
+#include "logging.h"
 
 using namespace std::literals;
 

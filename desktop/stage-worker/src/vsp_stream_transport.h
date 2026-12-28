@@ -8,7 +8,6 @@
  * Test-only borrowed slices are valid only for the synchronous callback.
  */
 #pragma once
-#include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
 #include "stage_display_pixels.h"
 #include "stage_p2p_diagnostics.h"
 #include "stage_preferences.h"
@@ -21,6 +20,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
 
 struct AVBufferPool;
 struct AVBufferRef;

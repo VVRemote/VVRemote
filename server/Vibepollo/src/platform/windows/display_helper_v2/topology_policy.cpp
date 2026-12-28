@@ -1,8 +1,8 @@
 #include "src/platform/windows/display_helper_v2/topology_policy.h"
 
 #include <algorithm>
-#include <display_device/mode_verification.h>
 #include <iterator>
+#include <display_device/mode_verification.h>
 
 namespace display_helper::v2::topology {
   namespace {

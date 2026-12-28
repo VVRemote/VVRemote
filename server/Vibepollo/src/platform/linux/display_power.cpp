@@ -1,13 +1,13 @@
 #include "display_power.h"
-
 #include "display_borrow_client.h"
+
 #include "display_helper_process.h"
-#include "src/display_target_lease.h"
 #include "src/logging.h"
+#include "src/display_target_lease.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cerrno>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <gio/gio.h>
@@ -25,13 +25,7 @@ namespace platf::display_power {
 
       bool alive() const {
         auto *output = g_subprocess_get_stdout_pipe(process);
-
-        struct pollfd watched {
-          g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)),
-          POLLIN,
-          0
-        };
-
+        struct pollfd watched {g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)), POLLIN, 0};
         // After READY the worker writes no more stdout. EOF/error means its
         // generation or bus has gone away; do not reuse that stale lease.
         const int result = poll(&watched, 1, 0);
@@ -69,13 +63,7 @@ namespace platf::display_power {
       }
       const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
       auto *output = g_subprocess_get_stdout_pipe(lease->process);
-
-      struct pollfd watched {
-        g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)),
-        POLLIN,
-        0
-      };
-
+      struct pollfd watched {g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)), POLLIN, 0};
       while (std::chrono::steady_clock::now() < deadline) {
         const int ready = poll(&watched, 1, 100);
         if (ready < 0 && errno == EINTR) {
@@ -249,13 +237,7 @@ namespace platf::display_power {
       return;
     }
     auto *output = g_subprocess_get_stdout_pipe(subscription->process);
-
-    struct pollfd watched {
-      g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)),
-      POLLIN,
-      0
-    };
-
+    struct pollfd watched {g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(output)), POLLIN, 0};
     const auto startup_deadline = std::chrono::steady_clock::now() + std::chrono::seconds {8};
     bool ready = false;
     std::string pending;

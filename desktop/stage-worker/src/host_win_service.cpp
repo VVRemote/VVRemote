@@ -19,16 +19,17 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
-  #include "host_win_session.h"
-  #include "src/platform/windows/winlogon_broker_client.h"
-  #include "tools/service_broker_helper.h"
+  #include <windows.h>
+  #include <winsvc.h>
+  #include <userenv.h>
+  #include <wtsapi32.h>
 
   #include <array>
   #include <string>
-  #include <userenv.h>
-  #include <windows.h>
-  #include <winsvc.h>
-  #include <wtsapi32.h>
+
+  #include "host_win_session.h"
+  #include "src/platform/windows/winlogon_broker_client.h"
+  #include "tools/service_broker_helper.h"
 
   #define VIBE_HOST_EMBEDDED_WINLOGON_AGENT 1
   #include "tools/vibepollo_winlogon_agent.cpp"

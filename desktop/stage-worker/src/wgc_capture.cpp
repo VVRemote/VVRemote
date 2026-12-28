@@ -7,16 +7,16 @@
   #if defined(_MSC_VER) && __has_include(<winrt/Windows.Graphics.Capture.h>) && __has_include(<windows.graphics.capture.interop.h>)
     #define VIBE_CPPWINRT 1
     #include <roapi.h>
-    #include <winrt/Windows.Foundation.Collections.h>
     #include <winrt/Windows.Foundation.h>
+    #include <winrt/Windows.Foundation.Collections.h>
     #include <winrt/Windows.Graphics.Capture.h>
     #if defined(NTDDI_WIN10_CO) && __has_include(<winrt/Windows.Security.Authorization.AppCapabilityAccess.h>)
       #include <winrt/Windows.Security.Authorization.AppCapabilityAccess.h>
       #define VIBE_WGC_BORDER_PERMISSION 1
     #endif
+    #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
     #include <windows.graphics.capture.interop.h>
     #include <windows.graphics.directx.direct3d11.interop.h>
-    #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
   #endif
 
 namespace vibe::host_daemon {

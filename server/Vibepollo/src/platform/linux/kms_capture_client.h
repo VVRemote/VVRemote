@@ -1,14 +1,14 @@
 /** @file Unprivileged client for the restricted SteamOS virtual-KMS helper. */
 #pragma once
 
-#include "kms_capture_protocol.h"
-
 #include <array>
 #include <memory>
 #include <mutex>
 #include <sys/types.h>
 #include <vibeshine_drm_uapi.h>
 #include <xf86drmMode.h>
+
+#include "kms_capture_protocol.h"
 
 namespace platf::kms_capture {
   class client_t final {

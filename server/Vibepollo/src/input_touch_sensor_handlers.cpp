@@ -3,12 +3,13 @@
  * @brief Standalone compilation unit for touch, pen, absolute mouse, cross-packet NUL-safe UTF-8 Unicode,
  *        controller touch/motion/battery, and capture geometry refresh handlers (< 350 lines).
  */
-#include "config.h"
 #include "input_internal.h"
-#include "logging.h"
-#include "utility.h"
 
 #include <cmath>
+
+#include "config.h"
+#include "logging.h"
+#include "utility.h"
 
 namespace input {
 

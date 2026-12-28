@@ -2,10 +2,9 @@
 #if defined(VIBE_HAS_SDL2)
 
   #include "d3d11_presenter.h"
+  #include "stage_metal_presenter.h"
   #include "desktop_update.h"
   #include "frame_budget.h"
-  #include "stage_metal_presenter.h"
-
   #include <array>
   #include <SDL.h>
 

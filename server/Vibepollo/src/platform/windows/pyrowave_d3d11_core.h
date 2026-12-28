@@ -24,13 +24,14 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <d3d11.h>
-#include <dxgi.h>
 #include <functional>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
+#include <utility>
+
+#include <d3d11.h>
+#include <dxgi.h>
 
 namespace pyrowave::d3d11 {
   /// How captured values become the display-encoded RGB the colour matrix expects.

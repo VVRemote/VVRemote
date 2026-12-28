@@ -1,9 +1,10 @@
 #pragma once
 
 #if defined(_WIN32)
-  #include <atomic>
   #include <windows.h>
   #include <wtsapi32.h>
+
+  #include <atomic>
 
 namespace vibe::host_daemon::win_session {
   // WM_POWERBROADCAST and WM_ENDSESSION require a top-level window. Use the

@@ -1,5 +1,4 @@
 #include "d3d11_encoder_input.h"
-
 #include "desktop_sdr.h"
 #include "host_session_display.h"
 

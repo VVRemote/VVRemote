@@ -1,7 +1,7 @@
 #pragma once
 
-#include <cstdint>
 #include <SDL.h>
+#include <cstdint>
 
 namespace vibe::stage {
   constexpr uint16_t sdl_scancode_to_vsp_vk(SDL_Scancode sc) noexcept {

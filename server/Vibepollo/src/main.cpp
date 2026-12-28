@@ -2,7 +2,21 @@
  * @file src/main.cpp
  * @brief Definitions for the main entry point for Vibepollo.
  */
-#include "main.h"
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <codecvt>
+#include <condition_variable>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <mutex>
+#include <system_error>
+#include <thread>
 
 #include "confighttp.h"
 #include "easytier/easytier_runtime.h"
@@ -11,6 +25,7 @@
 #include "host_stats.h"
 #include "httpcommon.h"
 #include "logging.h"
+#include "main.h"
 #include "main_startup_helpers.h"
 #include "main_win32_session_monitor.h"
 #include "nvhttp.h"
@@ -32,26 +47,11 @@
 #include "vsp_host_coordinator.h"
 #include "vsp_local_ipc_server.h"
 #include "webrtc_stream.h"
-
-#include <algorithm>
-#include <atomic>
-#include <cerrno>
-#include <codecvt>
-#include <condition_variable>
-#include <csignal>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <mutex>
-#include <system_error>
-#include <thread>
 #ifdef __linux__
   #include "lutris_auto_sync.h"
 #endif
 #ifdef _WIN32
+  #include <shobjidl.h>
   #include "src/display_helper_integration.h"
   #include "src/platform/windows/frame_limiter_nvcp.h"
   #include "src/platform/windows/misc.h"
@@ -59,15 +59,12 @@
   #include "src/platform/windows/rtss_integration.h"
   #include "src/platform/windows/virtual_display.h"
   #include "src/platform/windows/winlogon_broker_client.h"
-
-  #include <shobjidl.h>
 #elif defined(__linux__)
+  #include <pthread.h>
   #include "src/platform/linux/capability_sanitizer.h"
   #include "src/platform/linux/display_backend.h"
   #include "src/platform/linux/maintenance_cli.h"
   #include "src/platform/linux/private_display.h"
-
-  #include <pthread.h>
 #endif
 
 extern "C" {

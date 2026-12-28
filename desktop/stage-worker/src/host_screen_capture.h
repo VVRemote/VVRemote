@@ -9,15 +9,14 @@
  */
 #pragma once
 
-#include "capture_policy.h"
-#include "desktop_moves.h"
-#include "host_session_display.h"
-
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
 #include <vector>
+#include "host_session_display.h"
+#include "desktop_moves.h"
+#include "capture_policy.h"
 
 #if defined(_WIN32)
 struct ID3D11Texture2D;

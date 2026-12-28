@@ -1,15 +1,15 @@
 #pragma once
 
-#include <algorithm>
-#include <array>
 #include <boost/asio.hpp>
+#include <algorithm>
+#include <functional>
 #include <chrono>
 #include <cstdint>
-#include <functional>
-#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
+#include <array>
+#include <stdexcept>
 
 namespace pyrowave::probe {
   constexpr int duration_ms = 2000;

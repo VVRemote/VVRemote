@@ -2,7 +2,6 @@
 
 #if defined(__linux__) && defined(VIBE_HAS_FFMPEG)
   #include "desktop_sdr.h"
-
   #include <algorithm>
   #include <filesystem>
   #include <string_view>

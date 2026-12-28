@@ -356,13 +356,13 @@ namespace confighttp {
 
 #ifdef __linux__
 
-  #include "confighttp.h"
-  #include "src/config.h"
-  #include "src/platform/linux/mangohud_policy.h"
-
   #include <boost/process/v1/search_path.hpp>
   #include <nlohmann/json.hpp>
   #include <Simple-Web-Server/server_https.hpp>
+
+  #include "confighttp.h"
+  #include "src/config.h"
+  #include "src/platform/linux/mangohud_policy.h"
 
 namespace confighttp {
 

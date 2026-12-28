@@ -2,7 +2,6 @@
 #if defined(VIBE_HAS_DEAR_IMGUI)
   #include "stage_hud_style.h"
   #include "stage_theme_menu.h"
-
   #include <algorithm>
   #include <cmath>
   #include <initializer_list>

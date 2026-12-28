@@ -6,12 +6,13 @@
 
 #if defined(__linux__) && defined(SUNSHINE_BUILD_CUDA)
 
-  #include "nvenc_base.h"
-
   #include <cstddef>
   #include <cstdint>
+
   #include <ffnvcodec/dynlink_cuda.h>
   #include <ffnvcodec/dynlink_loader.h>
+
+  #include "nvenc_base.h"
 
 namespace nvenc {
 

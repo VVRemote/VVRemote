@@ -4,10 +4,10 @@
  */
 #pragma once
 
-#include "src/platform/common.h"
-
 #include <optional>
 #include <string>
+
+#include "src/platform/common.h"
 
 extern "C" struct AVBufferRef;
 

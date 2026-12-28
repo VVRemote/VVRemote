@@ -2,8 +2,8 @@
 #include "host_cursor_bitmap.h"
 
 #if defined(_WIN32)
-  #include <cstdint>
   #include <windows.h>
+  #include <cstdint>
 
 namespace vibe::host_daemon {
   // Reuse a top-down CPU-visible bitmap. BitBlt writes the encoder input

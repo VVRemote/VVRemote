@@ -1,14 +1,13 @@
 #pragma once
 
 #include "host_unix_display.h"
-
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
-#include <fcntl.h>
 #include <filesystem>
 #include <iomanip>
 #include <sstream>
+#include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -75,7 +74,6 @@ namespace vibe::host_daemon::unix_display {
 
     static bool owned(int fd, bool directory) {
       struct stat st {};
-
       return fd >= 0 && fstat(fd, &st) == 0 && st.st_uid == geteuid() &&
              (directory ? S_ISDIR(st.st_mode) && (st.st_mode & 07777) == 0700 : S_ISREG(st.st_mode) && (st.st_mode & 07777) == 0600 && st.st_nlink == 1);
     }
@@ -98,9 +96,7 @@ namespace vibe::host_daemon::unix_display {
       if (root < 0) {
         return;
       }
-
       struct stat st {};
-
       if (!fstat(root, &st) && st.st_uid == geteuid() && !(st.st_mode & 0022) &&
           (mkdirat(root, "display-recovery", 0700) == 0 || errno == EEXIST)) {
         dir_ = openat(root, "display-recovery", flags);

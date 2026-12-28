@@ -3,15 +3,14 @@
  * @brief Linux display backend selection and managed desktop implementation.
  */
 #include "display_backend.h"
-
 #include "private_display.h"
 #include "session_backend.h"
 #include "src/platform/common.h"
 #include "src/rtsp.h"
 
-#include <algorithm>
 #include <display_device/json.h>
 #include <utility>
+#include <algorithm>
 
 #ifdef SUNSHINE_BUILD_GAMESCOPE
   #include "gamescopegrab.h"

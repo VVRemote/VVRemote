@@ -1,7 +1,6 @@
 #pragma once
 
 #include "version_compare.h"
-
 #include <chrono>
 #include <nlohmann/json.hpp>
 #include <regex>

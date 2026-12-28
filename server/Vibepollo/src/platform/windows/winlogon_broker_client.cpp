@@ -10,11 +10,11 @@
 
 #ifdef _WIN32
 
-  #include "win32_desktop_uipi.h"
-
   #include <algorithm>
   #include <array>
   #include <cwchar>
+
+  #include "win32_desktop_uipi.h"
 
 namespace platf::winlogon_broker {
 

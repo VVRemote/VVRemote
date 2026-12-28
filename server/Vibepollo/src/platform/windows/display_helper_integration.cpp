@@ -29,22 +29,20 @@
   #include <vector>
 
   // libdisplaydevice
-  #include "src/platform/windows/display_restore_policy.h"
-
   #include <display_device/json.h>
   #include <display_device/windows/win_api_layer.h>
   #include <display_device/windows/win_api_recovery.h>
   #include <display_device/windows/win_api_utils.h>
   #include <display_device/windows/win_display_device.h>
   #include <nlohmann/json.hpp>
+  #include "src/platform/windows/display_restore_policy.h"
 
   // sunshine
   #include "display_helper_integration.h"
+  #include "src/platform/windows/display_helper_reactivation.h"
   #include "src/globals.h"
   #include "src/logging.h"
-  #include "src/nvhttp.h"
   #include "src/platform/windows/display_helper_coordinator.h"
-  #include "src/platform/windows/display_helper_reactivation.h"
   #include "src/platform/windows/display_helper_request_helpers.h"
   #include "src/platform/windows/frame_limiter_nvcp.h"
   #include "src/platform/windows/impersonating_display_device.h"
@@ -55,12 +53,13 @@
   #include "src/platform/windows/misc.h"
   #include "src/platform/windows/virtual_display.h"
   #include "src/platform/windows/virtual_display_cleanup.h"
-  #include "src/platform/windows/wake_recovery_cleanup_policy.h"
   #include "src/process.h"
   #include "src/remote_display_topology.h"
   #include "src/state_storage.h"
   #include "src/stream.h"
   #include "src/webrtc_stream.h"
+  #include "src/nvhttp.h"
+  #include "src/platform/windows/wake_recovery_cleanup_policy.h"
 
   #include <display_device/noop_audio_context.h>
   #include <display_device/noop_settings_persistence.h>

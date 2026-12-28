@@ -2,8 +2,8 @@
 
 #include "src/platform/windows/display_helper_borrow_gate.h"
 
-#include <deque>
 #include <map>
+#include <deque>
 #include <variant>
 
 namespace display_helper::borrow {

@@ -1,11 +1,12 @@
 #include "src/platform/windows/display_helper_v2/snapshot.h"
 
-#include "src/platform/windows/display_helper_v2/diagnostics.h"
-
 #include <algorithm>
-#include <nlohmann/json.hpp>
 #include <sstream>
 #include <utility>
+
+#include <nlohmann/json.hpp>
+
+#include "src/platform/windows/display_helper_v2/diagnostics.h"
 
 namespace display_helper::v2 {
   namespace {

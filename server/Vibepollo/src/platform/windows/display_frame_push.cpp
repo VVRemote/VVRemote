@@ -1,8 +1,8 @@
 #include "display_frame_push.h"
 
-#include "frame_push_capture_policy.h"
 #include "misc.h"
 #include "src/logging.h"
+#include "frame_push_capture_policy.h"
 #include "virtual_display.h"
 
 #include <algorithm>

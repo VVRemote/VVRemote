@@ -3,7 +3,6 @@
  * @brief GPU fallback for DMA-BUFs that cannot bind as ordinary RGB textures.
  */
 #include "gpu_snapshot.h"
-
 #include "dmabuf_egl.h"
 
 #include <array>
@@ -15,8 +14,8 @@
 #include <glad/egl.h>
 #include <glad/gles2.h>
 #include <linux/dma-buf.h>
-#include <optional>
 #include <poll.h>
+#include <optional>
 #include <string_view>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -431,7 +430,6 @@ namespace egl {
 
     input_t &source_input(const surface_descriptor_t &source, input_t &temporary) {
       struct stat identity {};
-
       if (source.fds[1] >= 0 || source.fds[2] >= 0 || source.fds[3] >= 0 ||
           fstat(source.fds[0], &identity) != 0 || !identity.st_ino) {
         return temporary;

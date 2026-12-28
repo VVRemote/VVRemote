@@ -1,15 +1,14 @@
 #pragma once
 #if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_SDL2)
-  #include "src/vibe_quic/vibe_quic_ffi.h"
   #include "stage_preferences.h"
   #include "vsp_stream_transport.h"
-
+  #include "src/vibe_quic/vibe_quic_ffi.h"
+  #include <SDL.h>
   #include <algorithm>
   #include <array>
   #include <chrono>
   #include <cmath>
   #include <cstdint>
-  #include <SDL.h>
 
 namespace vibe::stage {
   // Preserve slot identities across hotplug and SDL's 64-bit touch identifiers.

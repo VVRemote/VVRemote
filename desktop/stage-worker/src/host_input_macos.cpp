@@ -1,8 +1,8 @@
 #include "host_input_macos.h"
 
 #include <CoreGraphics/CoreGraphics.h>
-#include <dispatch/dispatch.h>
 #include <IOKit/hidsystem/IOLLEvent.h>
+#include <dispatch/dispatch.h>
 #include <mutex>
 
 namespace vibe::host_daemon::mac {

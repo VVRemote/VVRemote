@@ -18,13 +18,13 @@
  */
 #pragma once
 
-#include "../vibe_quic/vibe_quic_ffi.h"
-#include "../vsp_network_policy.h"
-
 #include <atomic>
 #include <cstdint>
 #include <optional>
 #include <utility>
+
+#include "../vibe_quic/vibe_quic_ffi.h"
+#include "../vsp_network_policy.h"
 
 namespace vibe::abr {
 

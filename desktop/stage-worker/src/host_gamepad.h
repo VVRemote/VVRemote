@@ -1,7 +1,6 @@
 #pragma once
-#include "src/vibe_quic/vibe_quic_ffi.h"
-
 #include <memory>
+#include "src/vibe_quic/vibe_quic_ffi.h"
 
 namespace vibe::host_daemon {
   // Optional bus access is deferred until a real controller event. The

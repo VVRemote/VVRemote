@@ -1,5 +1,4 @@
 #include "truehdr.h"
-
 #include "truehdr_peak.h"
 
 #include <algorithm>

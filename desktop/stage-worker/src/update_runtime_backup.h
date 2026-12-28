@@ -1,11 +1,11 @@
 #pragma once
+#include <windows.h>
 #include <algorithm>
 #include <array>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
-#include <windows.h>
 
 namespace vv::update {
   // Only executable runtime files are replaced by the emergency rollback.

@@ -1,8 +1,7 @@
 #pragma once
 
-#include "src/vibe_quic/vibe_quic_ffi.h"
 #include "src/vsp_virtual_display_lifecycle.h"
-
+#include "src/vibe_quic/vibe_quic_ffi.h"
 #include <array>
 #include <cstring>
 #include <optional>

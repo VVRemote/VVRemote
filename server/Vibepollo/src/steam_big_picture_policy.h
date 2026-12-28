@@ -1,7 +1,6 @@
 #pragma once
 
 #include "steam_process_tracker.h"
-
 #include <charconv>
 #include <set>
 #include <string_view>

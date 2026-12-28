@@ -1,13 +1,12 @@
 #include "host_display_scale.h"
 
 #if defined(_WIN32)
+  #include <windows.h>
   #include <atomic>
   #include <utility>
   #include <vector>
-  #include <windows.h>
 #else
   #include "host_unix_display.h"
-
   #include <atomic>
 #endif
 

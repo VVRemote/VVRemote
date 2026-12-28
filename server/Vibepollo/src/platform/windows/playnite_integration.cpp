@@ -20,8 +20,8 @@
 #include "src/platform/windows/ipc/misc_utils.h"
 #include "src/platform/windows/misc.h"
 #include "src/platform/windows/playnite_ipc.h"
-#include "src/platform/windows/playnite_plugin_migration.h"
 #include "src/platform/windows/playnite_protocol.h"
+#include "src/platform/windows/playnite_plugin_migration.h"
 #include "src/platform/windows/playnite_sync.h"
 #include "src/process.h"
 #include "src/utility.h"
@@ -46,8 +46,8 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
-#include <UserEnv.h>
 #include <utility>
+#include <UserEnv.h>
 #include <vector>
 #include <Windows.h>
 #include <winrt/base.h>

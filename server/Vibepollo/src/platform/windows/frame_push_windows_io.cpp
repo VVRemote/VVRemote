@@ -1,7 +1,7 @@
 #include "frame_push_windows_io.h"
 #ifdef _WIN32
-  #include <map>
   #include <Windows.h>
+  #include <map>
 
 namespace platf::frame_push {
   namespace {

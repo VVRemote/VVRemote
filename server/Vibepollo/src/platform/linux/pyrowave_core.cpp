@@ -6,10 +6,10 @@
 #include "command_buffer.hpp"
 #include "context.hpp"
 #include "device.hpp"
-#include "dmabuf_linear_upload.h"
 #include "pyrowave_encoder.hpp"
 #include "pyrowave_import_diagnostics.h"
 #include "pyrowave_instance.h"
+#include "dmabuf_linear_upload.h"
 #ifdef SUNSHINE_ENABLE_NV_TRUEHDR
   #include "pyrowave_truehdr.h"
 #endif
@@ -152,9 +152,7 @@ namespace pyrowave::linux_gpu {
       if (vkEnumeratePhysicalDevices(context.get_instance(), &count, gpus.data()) != VK_SUCCESS) {
         return false;
       }
-
       struct stat node {};
-
       const bool exact = !c.render_device.empty();
       if (exact && (stat(c.render_device.c_str(), &node) || !S_ISCHR(node.st_mode))) {
         error = "capture render device is not a DRM node: " + c.render_device;
@@ -294,15 +292,12 @@ namespace pyrowave::linux_gpu {
         return {};
       }
       std::array<VkSubresourceLayout, 4> layouts {};
-
       struct stat base {};
-
       if (fstat(s.fds[0], &base)) {
         return {};
       }
       for (unsigned i = 0; i < check.plane_count; ++i) {
         struct stat plane {};
-
         if (s.fds[i] < 0 || fstat(s.fds[i], &plane) || base.st_ino != plane.st_ino || base.st_dev != plane.st_dev) {
           error = "DMA-BUF planes must share one allocation";
           return {};

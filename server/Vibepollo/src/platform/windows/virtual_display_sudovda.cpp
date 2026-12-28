@@ -1,15 +1,17 @@
+#include "src/platform/windows/display_helper_borrow_native.h"
+#include "virtual_display.h"
+#include "src/platform/windows/virtual_display_refresh_policy.h"
+
+#include "virtual_display_recovery_registry.h"
+
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
-#include "src/platform/windows/display_helper_borrow_native.h"
 #include "src/platform/windows/display_helper_coordinator.h"
 #include "src/platform/windows/misc.h"
-#include "src/platform/windows/virtual_display_refresh_policy.h"
 #include "src/process.h"
 #include "src/state_storage.h"
 #include "src/uuid.h"
-#include "virtual_display.h"
-#include "virtual_display_recovery_registry.h"
 
 #include <algorithm>
 #include <atomic>
@@ -53,17 +55,17 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <winsock2.h>
 #include <windows.h>
 #include <winreg.h>
-#include <winsock2.h>
 #include <wrl/client.h>
 
 #ifndef FILE_DEVICE_UNKNOWN
   #define FILE_DEVICE_UNKNOWN 0x00000022
 #endif
 
-#include <ddk/d4drvif.h>
 #include <ddk/d4iface.h>
+#include <ddk/d4drvif.h>
 #include <sudovda/sudovda.h>
 
 #ifndef CPST_EXTENDED_DISPLAY_COLOR_MODE

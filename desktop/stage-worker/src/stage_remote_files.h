@@ -1,19 +1,18 @@
 #pragma once
 #if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_DEAR_IMGUI)
-  #include "file_picker_rules.h"
-  #include "src/vibe_quic/vibe_quic_ffi.h"
-  #include "stage_file_picker.h"
   #include "ui_messages.h"
-
+  #include "file_picker_rules.h"
+  #include "stage_file_picker.h"
   #include <atomic>
-  #include <chrono>
+  #include <vector>
+  #include "src/vibe_quic/vibe_quic_ffi.h"
   #include <imgui.h>
+  #include <nlohmann/json.hpp>
+  #include <chrono>
   #include <memory>
   #include <mutex>
-  #include <nlohmann/json.hpp>
   #include <string>
   #include <thread>
-  #include <vector>
 
 namespace vibe::stage {
   // Directory enumeration and resumable downloads never run on the present thread.

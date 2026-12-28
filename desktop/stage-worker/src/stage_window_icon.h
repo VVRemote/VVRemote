@@ -4,8 +4,8 @@
 #if defined(_WIN32)
   #include <SDL_syswm.h>
 #elif defined(VV_WITH_STAGE_ICON)
-  #include <array>
   #include <png.h>
+  #include <array>
 #endif
 
 namespace vibe::stage {

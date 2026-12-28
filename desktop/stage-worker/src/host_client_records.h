@@ -1,9 +1,8 @@
 #pragma once
 
-#include "src/vibe_quic/vibe_quic_ffi.h"
 #include "src/vsp_local_ipc_server.h"
+#include "src/vibe_quic/vibe_quic_ffi.h"
 #include "ui_messages.h"
-
 #include <algorithm>
 #include <iterator>
 #include <string>

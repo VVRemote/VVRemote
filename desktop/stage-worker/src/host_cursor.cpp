@@ -1,24 +1,22 @@
 #include "host_cursor.h"
-
 #include "host_cursor_bitmap.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
 #if defined(_WIN32)
+  #include <windows.h>
   #include "host_win_session.h"
   #include "src/platform/windows/winlogon_broker_client.h"
-
   #include <atomic>
   #include <future>
   #include <mutex>
   #include <thread>
   #include <vector>
-  #include <windows.h>
 #elif defined(VIBE_HAS_X11)
-  #include <array>
-  #include <chrono>
-  #include <cstdint>
-  #include <vector>
-  #include <X11/extensions/Xfixes.h>
   #include <X11/Xlib.h>
+  #include <X11/extensions/Xfixes.h>
+  #include <array>
+  #include <cstdint>
+  #include <chrono>
+  #include <vector>
 #endif
 
 #if !defined(__APPLE__)  // AppKit implementation in host_cursor_macos.mm

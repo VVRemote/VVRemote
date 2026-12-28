@@ -17,9 +17,6 @@
  */
 #pragma once
 
-#include "../../vsp_crypto_ed25519.h"
-#include "../../vsp_crypto_sha256.h"
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -28,6 +25,9 @@
 #include <span>
 #include <string>
 #include <string_view>
+
+#include "../../vsp_crypto_ed25519.h"
+#include "../../vsp_crypto_sha256.h"
 
 #ifdef _WIN32
   #ifndef WIN32_LEAN_AND_MEAN

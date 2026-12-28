@@ -1,7 +1,7 @@
 #pragma once
 
-#include "display_target_lease.h"
 #include "virtual_display_capacity.h"
+#include "display_target_lease.h"
 
 #include <chrono>
 #include <cstdint>

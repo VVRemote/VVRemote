@@ -1,11 +1,10 @@
 #pragma once
 #if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_SDL2)
-  #include "src/vibe_quic/vsp_uplink_mic_decoder.h"
   #include "vsp_stream_transport.h"
-
+  #include "src/vibe_quic/vsp_uplink_mic_decoder.h"
+  #include <SDL.h>
   #include <array>
   #include <cstdint>
-  #include <SDL.h>
 
 namespace vibe::stage {
   // A stored preference only negotiates permission. The local device opens on

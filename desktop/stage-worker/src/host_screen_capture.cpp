@@ -3,16 +3,15 @@
  * @brief Implementation of `HostScreenCapturer` (DXGI Desktop Duplication + Win32 GDI + Linux X11 + BMP preview).
  */
 #include "host_screen_capture.h"
-
+#include "performance_features.h"
+#include "host_gdi_surface.h"
 #include "d3d11_damage.h"
-#include "d3d11_sdr.h"
 #include "dda_cursor.h"
 #include "frame_reuse.h"
-#include "host_gdi_surface.h"
-#include "host_win_session.h"
-#include "host_winlogon_capture.h"
-#include "performance_features.h"
+#include "d3d11_sdr.h"
 #include "wgc_capture.h"
+#include "host_winlogon_capture.h"
+#include "host_win_session.h"
 
 #include <algorithm>
 #include <array>
@@ -21,9 +20,9 @@
 #include <utility>
 
 #if defined(_WIN32)
+  #include <windows.h>
   #include <d3d11.h>
   #include <dxgi1_6.h>
-  #include <windows.h>
   #include <wrl/client.h>
 #elif defined(__APPLE__)
   #include "host_apple_capture.h"

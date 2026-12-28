@@ -5,10 +5,11 @@
 #include "rtx_hdr_profile.h"
 
 #include "nvapi_driver_settings.h"
+#include "utf_utils.h"
+
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/utility.h"
-#include "utf_utils.h"
 
 #include <algorithm>
 #include <chrono>

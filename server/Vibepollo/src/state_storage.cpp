@@ -1,12 +1,12 @@
 #include "state_storage.h"
+#include "state_storage_policy.h"
+#include "state_storage_migration.h"
 
 #include "config.h"
 #include "crypto.h"
+#include "paired_state_policy.h"
 #include "file_handler.h"
 #include "logging.h"
-#include "paired_state_policy.h"
-#include "state_storage_migration.h"
-#include "state_storage_policy.h"
 #include "utility.h"
 
 #include <algorithm>
@@ -26,9 +26,9 @@
 #include <string_view>
 
 #ifdef _WIN32
-  #include <AclAPI.h>
-  #include <Windows.h>
   #include <winsock2.h>
+  #include <Windows.h>
+  #include <AclAPI.h>
 #endif
 
 using namespace std::literals;

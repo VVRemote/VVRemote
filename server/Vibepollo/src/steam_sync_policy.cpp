@@ -1,5 +1,4 @@
 #include "steam_sync_policy.h"
-
 #include "remote_monitor_profile_policy.h"
 
 #include <algorithm>

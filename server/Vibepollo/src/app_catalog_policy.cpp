@@ -4,7 +4,6 @@
  */
 
 #include "app_catalog_policy.h"
-
 #include "remote_session.h"
 
 #include <algorithm>

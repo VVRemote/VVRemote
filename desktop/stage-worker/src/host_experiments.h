@@ -2,10 +2,9 @@
 
 #include "host_video_encoder.h"
 #include "performance_features.h"
-
+#include <string_view>
 #include <nlohmann/json.hpp>
 #include <optional>
-#include <string_view>
 
 namespace vibe::host_daemon {
   // Host policy contains only capabilities. Ignore retired per-host switches

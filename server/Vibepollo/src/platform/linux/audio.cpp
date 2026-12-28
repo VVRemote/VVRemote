@@ -16,10 +16,10 @@
 #include <pulse/simple.h>
 
 // local includes
-#include "audio_sink_status.h"
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "audio_sink_status.h"
 #include "src/thread_safe.h"
 
 namespace platf {

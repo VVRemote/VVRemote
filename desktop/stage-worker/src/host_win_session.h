@@ -15,10 +15,9 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
-  #include "host_win_storage.h"
-
-  #include <sddl.h>
   #include <windows.h>
+  #include "host_win_storage.h"
+  #include <sddl.h>
   #include <wtsapi32.h>
 #endif
 

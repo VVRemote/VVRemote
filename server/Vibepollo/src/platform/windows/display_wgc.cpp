@@ -7,16 +7,16 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <dxgi1_2.h>
 #include <limits>
-#include <optional>
 #include <winsock2.h>
+#include <dxgi1_2.h>
+#include <optional>
 #include <wrl/client.h>
 
 // local includes
+#include "src/config.h"
 #include "ipc/ipc_session.h"
 #include "ipc/misc_utils.h"
-#include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/windows/display.h"
 #include "src/platform/windows/display_vram.h"

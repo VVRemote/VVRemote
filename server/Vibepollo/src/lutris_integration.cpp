@@ -1,6 +1,5 @@
-#include "lutris_integration.h"
-
 #include "file_clock.h"
+#include "lutris_integration.h"
 
 #if defined(__linux__)
   #include "provider_scan_protocol.h"

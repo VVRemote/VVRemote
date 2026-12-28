@@ -1,9 +1,9 @@
 #pragma once
 
-#include <atomic>
 #include <AudioToolbox/AudioToolbox.h>
 #include <AudioUnit/AudioUnit.h>
 #include <CoreAudio/CoreAudio.h>
+#include <atomic>
 
 namespace vibe::host_daemon {
   class PlatformMicEndpoint final: public VirtualMicEndpoint {

@@ -1,6 +1,6 @@
-#include "third-party/moonlight-common-c/src/ControllerHaptics.h"
 #include "vibe_abr/vibe_target_abr.h"
 #include "vsp_host_coordinator.h"
+#include "third-party/moonlight-common-c/src/ControllerHaptics.h"
 /**
  * @file src/stream.cpp
  * @brief Definitions for the streaming protocols.
@@ -31,8 +31,8 @@
 // lib includes
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/endian/arithmetic.hpp>
-#include <enet/time.h>
 #include <openssl/err.h>
+#include <enet/time.h>
 
 extern "C" {
   // clang-format off
@@ -49,18 +49,18 @@ extern "C" {
 #include "display_device.h"
 #include "display_helper_integration.h"
 #include "globals.h"
-#include "haptics_gain.h"
 #include "hardware_metrics_session.h"
 #include "host_stats.h"
-#include "host_stream_control.h"
+#include "haptics_gain.h"
 #include "input.h"
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
+#include "host_stream_control.h"
 #include "platform/common.h"
 #include "process.h"
-#include "pyrowave_bandwidth.h"
 #include "pyrowave_policy.h"
+#include "pyrowave_bandwidth.h"
 #include "pyrowave_protocol.h"
 #include "remote_display_topology.h"
 #include "rtsp.h"
@@ -76,26 +76,26 @@ extern "C" {
 #include "update.h"
 #include "utility.h"
 #include "uuid.h"
+#include "video_send.h"
 #include "video_adaptive_pacing.h"
 #include "video_fec.h"
 #include "video_fec_status.h"
 #include "video_pacing_policy.h"
-#include "video_send.h"
 #include "webrtc_stream.h"
 #ifdef _WIN32
-  #include "platform/windows/display.h"
   #include "platform/windows/frame_limiter.h"
+  #include "platform/windows/display.h"
   #include "platform/windows/ipc/misc_utils.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/present_timing.h"
   #include "platform/windows/virtual_display.h"
   #include "platform/windows/virtual_display_cleanup.h"
 #elif defined(__linux__)
-  #include "drm_timing_trace.h"
   #include "platform/linux/frame_limiter.h"
   #include "platform/linux/misc.h"
-  #include "platform/linux/private_display.h"
   #include "platform/linux/routed_link.h"
+  #include "drm_timing_trace.h"
+  #include "platform/linux/private_display.h"
   #include "platform/linux/wayland_hdr_compatibility.h"
   #include "src/platform/linux/display_backend.h"
 #endif

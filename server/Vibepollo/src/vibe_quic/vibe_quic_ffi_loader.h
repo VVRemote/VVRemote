@@ -5,8 +5,6 @@
  */
 #pragma once
 
-#include "vibe_quic_ffi.h"
-
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
@@ -17,13 +15,14 @@
 #include <string>
 #include <string_view>
 
+#include "vibe_quic_ffi.h"
+
 #if defined(_WIN32)
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
   #endif
-  #include "../platform/windows/host_state_files.h"
-
   #include <windows.h>
+  #include "../platform/windows/host_state_files.h"
 #elif defined(__unix__) || defined(__APPLE__)
   #include <dlfcn.h>
 #endif

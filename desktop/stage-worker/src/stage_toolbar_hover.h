@@ -1,9 +1,9 @@
 #pragma once
 #if defined(VIBE_HAS_SDL2)
+  #include <SDL.h>
   #include <algorithm>
   #include <cmath>
   #include <cstdint>
-  #include <SDL.h>
 
 namespace vibe::stage::panel {
   struct Bounds {

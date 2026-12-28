@@ -5,6 +5,9 @@
 #ifdef _WIN32
 
   #include "display_helper_request_helpers.h"
+  #include "src/session_display_policy.h"
+
+  #include "src/platform/windows/display_helper_request_policy.h"
 
   #include "src/display_device.h"
   #include "src/display_helper_saved_placement.h"
@@ -13,7 +16,6 @@
   #include "src/platform/common.h"
   #include "src/platform/windows/display_helper_coordinator.h"
   #include "src/platform/windows/display_helper_integration.h"
-  #include "src/platform/windows/display_helper_request_policy.h"
   #include "src/platform/windows/frame_limiter_nvcp.h"
   #include "src/platform/windows/misc.h"
   #include "src/platform/windows/virtual_display.h"
@@ -21,7 +23,6 @@
   #include "src/process.h"
   #include "src/remote_display_topology.h"
   #include "src/rtsp.h"
-  #include "src/session_display_policy.h"
 
   #include <algorithm>
   #include <boost/algorithm/string/predicate.hpp>

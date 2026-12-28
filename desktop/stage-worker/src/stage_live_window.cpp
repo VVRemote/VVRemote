@@ -2,16 +2,15 @@
  * @file desktop/stage-worker/src/stage_live_window.cpp
  * @brief Implementation of `run_live_stage_session_window` (SDL2 + FFmpeg YUV/NV12 GPU texture + Dear ImGui).
  */
+#include "ui_messages.h"
 #include "stage_live_window.h"
-
+#include "stage_video_output.h"
 #include "stage_controls.h"
-#include "stage_display_transition.h"
+#include "stage_relay_consent.h"
+#include "stage_privacy_recovery.h"
 #include "stage_drawer_layout.h"
 #include "stage_minimap.h"
-#include "stage_privacy_recovery.h"
-#include "stage_relay_consent.h"
-#include "stage_video_output.h"
-#include "ui_messages.h"
+#include "stage_display_transition.h"
 
 #include <algorithm>
 #include <array>
@@ -32,17 +31,16 @@
   #if defined(_WIN32)
     #include <SDL_syswm.h>
   #endif
-  #include "stage_keymap.h"
   #include "stage_window_icon.h"
+  #include "stage_keymap.h"
 #endif
 
 #if defined(VIBE_HAS_SDL2) && defined(VIBE_HAS_DEAR_IMGUI)
-  #include "stage_hud_style.h"
-  #include "stage_session_panel.h"
-  #include "stage_theme_menu.h"
-
-  #include <backends/imgui_impl_sdl2.h>
   #include <imgui.h>
+  #include <backends/imgui_impl_sdl2.h>
+  #include "stage_hud_style.h"
+  #include "stage_theme_menu.h"
+  #include "stage_session_panel.h"
 #endif
 
 namespace vibe::stage {

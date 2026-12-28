@@ -50,7 +50,7 @@
   - Rust（`core/easytier-v2.7.2`）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo clippy -p easytier --all-targets -- -D warnings`
   - Rust（`desktop/src-tauri`）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`
   - TypeScript（`desktop/ui-workspace`）：`npm run lint`、`npm run format:check`
-  - C++（`clang-format==20.*`）：`find server/Vibepollo/src desktop/stage-worker/src -type f \( -name '*.cpp' -o -name '*.cc' -o -name '*.c' -o -name '*.h' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --style=file:server/Vibepollo/.clang-format --dry-run --Werror`
+  - C++（`clang-format==20.*`）：`find server/Vibepollo/src desktop/stage-worker/src -type f \( -name '*.cpp' -o -name '*.cc' -o -name '*.c' -o -name '*.h' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --style=file:server/Vibepollo/.clang-format --sort-includes=false --dry-run --Werror`
   - Python（`flake8==7.3.0`）：`flake8 --config server/Vibepollo/.flake8 .github/ci`、`flake8 --config server/Vibepollo/.flake8 --extend-ignore=E203,E501 server/Vibepollo`
   - Android（`mobile/moonlight-android`）：`./gradlew :app:lintNonRoot_gameRelease`
   - Apple（macOS）：`swiftlint lint --strict mobile/apple/Sources mobile/apple/Tests`（保留 `.github/ci/apple_tablet.sh` 中的 `plutil -lint`）

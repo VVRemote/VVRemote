@@ -9,14 +9,15 @@
   #include "src/platform/windows/virtual_display.h"
   #include "src/remote_session.h"
   #include "src/uuid.h"
-
-  #include <algorithm>
   #include <array>
-  #include <cmath>
+
   #include <display_device/windows/win_api_layer.h>
   #include <display_device/windows/win_api_recovery.h>
   #include <display_device/windows/win_api_utils.h>
   #include <display_device/windows/win_display_device.h>
+
+  #include <algorithm>
+  #include <cmath>
   #include <limits>
   #include <type_traits>
   #include <variant>

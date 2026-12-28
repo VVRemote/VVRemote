@@ -12,8 +12,8 @@
 #include <cstdint>
 #include <cstring>
 #include <future>
-#include <limits>
 #include <list>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -35,12 +35,12 @@ extern "C" {
 }
 
 // local includes
-#include "amf/amf_encoder.h"
-#include "amf/amf_lifecycle.h"
-#include "capture_recovery.h"
 #include "cbs.h"
+#include "capture_recovery.h"
 #include "config.h"
 #include "display_device.h"
+#include "amf/amf_encoder.h"
+#include "amf/amf_lifecycle.h"
 #include "globals.h"
 #include "input.h"
 #include "input_geometry_policy.h"
@@ -51,8 +51,8 @@ extern "C" {
 #include "pyrowave_host.h"
 #include "sync.h"
 #include "video.h"
-#include "video_encoder_probe_policy.h"
 #include "video_framerate_policy.h"
+#include "video_encoder_probe_policy.h"
 #include "video_policy.h"
 #include "vsp_host_coordinator.h"
 #include "webrtc_stream.h"

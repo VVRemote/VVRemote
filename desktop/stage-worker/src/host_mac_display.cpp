@@ -1,6 +1,5 @@
 #if defined(__APPLE__)
   #include "host_unix_display.h"
-
   #include <CoreGraphics/CoreGraphics.h>
 
 namespace vibe::host_daemon::unix_display {

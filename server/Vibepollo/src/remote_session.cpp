@@ -1,5 +1,4 @@
 #include "remote_session.h"
-
 #include "legacy_generated_app_identities.h"
 #include "utility.h"
 #include "uuid.h"

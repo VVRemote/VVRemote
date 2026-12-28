@@ -16,8 +16,8 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
-#include <inputtino/ds4_usb.hpp>
 #include <iomanip>
+#include <inputtino/ds4_usb.hpp>
 #include <linux/input.h>
 #include <linux/uhid.h>
 #include <mutex>

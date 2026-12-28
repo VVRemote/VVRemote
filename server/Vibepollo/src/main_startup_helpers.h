@@ -5,17 +5,6 @@
  */
 #pragma once
 
-#include "config.h"
-#include "globals.h"
-#include "logging.h"
-#include "rtsp.h"
-#include "session_history.h"
-#include "system_tray.h"
-#include "utility.h"
-#include "video.h"
-#include "vsp_host_coordinator.h"
-#include "webrtc_stream.h"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -28,15 +17,25 @@
 #include <system_error>
 #include <thread>
 
+#include "config.h"
+#include "globals.h"
+#include "logging.h"
+#include "rtsp.h"
+#include "session_history.h"
+#include "system_tray.h"
+#include "utility.h"
+#include "video.h"
+#include "vsp_host_coordinator.h"
+#include "webrtc_stream.h"
+
 #ifdef _WIN32
   #include "src/platform/windows/misc.h"
   #include "src/platform/windows/startup_encoder_probe_policy.h"
   #include "src/platform/windows/virtual_display.h"
   #include "src/platform/windows/virtual_display_cleanup.h"
 #elif defined(__linux__)
-  #include "src/platform/linux/private_display.h"
-
   #include <pthread.h>
+  #include "src/platform/linux/private_display.h"
 #endif
 
 namespace main_startup {

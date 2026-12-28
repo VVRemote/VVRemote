@@ -3,13 +3,15 @@
  * @brief Standalone compilation unit for verbose input packet diagnostic logging (< 235 lines).
  */
 #include "input_internal.h"
-#include "logging.h"
-#include "utility.h"
 
 #include <algorithm>
-#include <boost/endian/buffers.hpp>
 #include <cstdint>
 #include <string>
+
+#include <boost/endian/buffers.hpp>
+
+#include "logging.h"
+#include "utility.h"
 
 namespace input {
 

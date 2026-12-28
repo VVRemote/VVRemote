@@ -1,6 +1,5 @@
 #pragma once
 #include "host_display_scale.h"
-
 #include <cstdint>
 
 namespace vibe::stage {

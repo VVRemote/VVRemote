@@ -1,9 +1,9 @@
 #pragma once
 
 #include "host_mesh_settings.h"
-#include "src/easytier/easytier_runtime.h"
-#include "src/vsp_local_ipc_server.h"
 #include "ui_messages.h"
+#include "src/vsp_local_ipc_server.h"
+#include "src/easytier/easytier_runtime.h"
 
 namespace vibe::host_daemon {
   inline std::vector<vibe::local_ipc::HostAppEntry> host_default_apps() {

@@ -14,8 +14,9 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <windows.h>
+
 #include <winsock2.h>
+#include <windows.h>
 
 namespace platf::game_activity {
 

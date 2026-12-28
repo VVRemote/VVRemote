@@ -1,17 +1,18 @@
 #pragma once
 
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <cerrno>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
-#include <fcntl.h>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <sys/file.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <utility>
 
 namespace vibe::host_daemon::pulse {
@@ -76,14 +77,12 @@ namespace vibe::host_daemon::pulse {
 
     static bool private_file(int fd) {
       struct stat st {};
-
       return fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
              (st.st_mode & 07777) == 0600 && st.st_nlink == 1;
     }
 
     bool private_dir() const {
       struct stat st {};
-
       return dir_ >= 0 && fstat(dir_, &st) == 0 && st.st_uid == geteuid() &&
              (st.st_mode & 07777) == 0700;
     }
@@ -117,9 +116,7 @@ namespace vibe::host_daemon::pulse {
       if (root < 0) {
         return;
       }
-
       struct stat st {};
-
       if (fstat(root, &st) == 0 && st.st_uid == geteuid() && !(st.st_mode & 0022) &&
           (mkdirat(root, "pulse-recovery", 0700) == 0 || errno == EEXIST)) {
         dir_ = openat(root, "pulse-recovery", flags);
@@ -164,9 +161,7 @@ namespace vibe::host_daemon::pulse {
       if (pending_ || already_muted || !sink.valid() || !private_dir()) {
         return false;
       }
-
       struct stat st {};
-
       if (fstatat(dir_, record, &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) {
         return false;
       }

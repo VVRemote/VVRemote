@@ -9,16 +9,16 @@
 #include <mutex>
 
 // local includes
+#include "session_history.h"
 #include "config.h"
 #include "host_stats.h"
 #include "logging.h"
 #include "rtsp.h"
-#include "session_history.h"
+#include "stream.h"
 #include "session_history_sampler.h"
 #include "session_history_storage.h"
 #include "session_history_storage_diagnostics.h"
 #include "session_history_writer.h"
-#include "stream.h"
 
 #ifdef _WIN32
   #include "platform/windows/display.h"

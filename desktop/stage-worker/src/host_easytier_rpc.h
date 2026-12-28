@@ -4,20 +4,21 @@
  */
 #pragma once
 
-#include "host_mesh_status.h"
-#include "secure_memory.h"
-#include "src/easytier/easytier_runtime.h"
-#include "src/vibe_quic/vibe_quic_ffi.h"
 #include "ui_messages.h"
-
+#include "host_mesh_status.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
-#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+
+#include <nlohmann/json.hpp>
+
+#include "secure_memory.h"
+#include "src/easytier/easytier_runtime.h"
+#include "src/vibe_quic/vibe_quic_ffi.h"
 
 namespace vibe::host_daemon {
 

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "src/vsp_network_policy.h"
-
 #include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>

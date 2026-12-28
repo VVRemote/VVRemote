@@ -1,8 +1,8 @@
 #pragma once
 #ifdef _WIN32
+  #include <windows.h>
   #include <aclapi.h>
   #include <sddl.h>
-  #include <windows.h>
 
 // Session-local, one-shot instructions. Never persist an update lock in host settings.
 namespace vv::update {

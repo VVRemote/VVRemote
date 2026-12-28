@@ -9,9 +9,8 @@
 #include <chrono>
 #include <climits>
 #include <cstring>
-#include <drm_fourcc.h>
-#include <fcntl.h>
 #include <filesystem>
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -22,6 +21,7 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include <drm_fourcc.h>
 
 namespace platf::kms_capture {
   namespace {
@@ -35,7 +35,6 @@ namespace platf::kms_capture {
       }
       for (auto path = resolved; !path.empty(); path = path.parent_path()) {
         struct stat attributes {};
-
         if (lstat(path.c_str(), &attributes) || attributes.st_uid || (attributes.st_mode & 0022)) {
           return false;
         }
@@ -108,7 +107,6 @@ namespace platf::kms_capture {
 
   std::unique_ptr<client_t> client_t::open(int ordinary_card_fd) {
     struct stat attributes {};
-
     if (fstat(ordinary_card_fd, &attributes) || !S_ISCHR(attributes.st_mode)) {
       errno = EINVAL;
       return nullptr;
@@ -279,13 +277,7 @@ namespace platf::kms_capture {
       if (remaining <= 0ms) {
         return fail(ETIMEDOUT);
       }
-
-      struct pollfd ready {
-        .fd = socket_,
-        .events = POLLIN,
-        .revents = 0
-      };
-
+      struct pollfd ready {.fd = socket_, .events = POLLIN, .revents = 0};
       const int result = poll(&ready, 1, static_cast<int>(remaining.count()));
       if (result < 0 && errno == EINTR) {
         continue;
@@ -302,14 +294,8 @@ namespace platf::kms_capture {
       break;
     }
     std::array<unsigned char, CMSG_SPACE(sizeof(int) * VIBESHINE_KMS_CAPTURE_MAX_FDS)> controls {};
-
-    struct iovec io {
-      .iov_base = &response,
-      .iov_len = sizeof(response)
-    };
-
+    struct iovec io {.iov_base = &response, .iov_len = sizeof(response)};
     struct msghdr message {};
-
     message.msg_iov = &io;
     message.msg_iovlen = 1;
     message.msg_control = controls.data();

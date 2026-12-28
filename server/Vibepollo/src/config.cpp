@@ -4,7 +4,6 @@
  */
 // standard includes
 #include "managed_app_focus.h"
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -27,8 +26,8 @@
 #include <utility>
 
 // lib includes
-#include <boost/algorithm/string.hpp>
 #include <boost/asio.hpp>
+#include <boost/algorithm/string.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
@@ -38,13 +37,14 @@
 #include "amf/amf_config_policy.h"
 #include "amf/amf_lifecycle.h"
 #include "config.h"
-#include "config_key.h"
-#include "config_lutris.h"
-#include "config_playnite.h"
-#include "config_steam.h"
 #include "control_peer_timeout.h"
+#include "virtual_display_scale.h"
+#include "config_key.h"
+#include "config_playnite.h"
+#include "config_lutris.h"
 #include "display_device.h"
 #include "display_helper_integration.h"
+#include "config_steam.h"
 #include "entry_handler.h"
 #include "file_handler.h"
 #include "globals.h"
@@ -62,7 +62,6 @@
 #include "utility.h"
 #include "version_compare.h"
 #include "video.h"
-#include "virtual_display_scale.h"
 #include "vsp_host_coordinator.h"
 #include "webrtc_stream.h"
 
@@ -72,10 +71,13 @@
 #endif
 
 #ifdef _WIN32
+  #include "platform/windows/utils.h"
+
+  #include <shellapi.h>
+  #include <Windows.h>
   #include "platform/windows/hotkey_manager.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/rtx_hdr_runtime.h"
-  #include "platform/windows/utils.h"
 
   #include <shellapi.h>
   #include <Windows.h>

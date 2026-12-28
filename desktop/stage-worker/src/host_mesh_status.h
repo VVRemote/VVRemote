@@ -10,13 +10,14 @@
 #include <cstdint>
 #include <future>
 #include <mutex>
-#include <nlohmann/json.hpp>
 #include <semaphore>
 #include <string>
 #include <system_error>
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 namespace vibe::host_daemon::mesh_status {
 

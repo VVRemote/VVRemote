@@ -1,9 +1,9 @@
 #pragma once
 
-#include <memory>
 #include <virtual_display/driver/control_client.h>
 #include <virtual_display/driver/frame_ring_lifetime.h>
 #include <virtual_display/driver/frame_transport_protocol.h>
+#include <memory>
 
 namespace platf::frame_push {
   namespace vdd = virtual_display::driver;

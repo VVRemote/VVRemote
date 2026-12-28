@@ -6,13 +6,12 @@
 
 #ifdef _WIN32
 
-  #include "src/platform/windows/display_helper_borrow_protocol.h"
-
-  #include <chrono>
   #include <cstdint>
+  #include <chrono>
   #include <functional>
   #include <optional>
   #include <string>
+  #include "src/platform/windows/display_helper_borrow_protocol.h"
 
 namespace platf::display_helper_client {
   // Bind future IPC connections to the exact helper process launched by the

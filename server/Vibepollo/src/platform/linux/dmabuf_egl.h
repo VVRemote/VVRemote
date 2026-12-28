@@ -4,10 +4,10 @@
  */
 #pragma once
 
-#include "dmabuf_surface.h"
-
 #include <glad/egl.h>
 #include <vector>
+
+#include "dmabuf_surface.h"
 
 namespace egl {
   struct plane_attr_t {

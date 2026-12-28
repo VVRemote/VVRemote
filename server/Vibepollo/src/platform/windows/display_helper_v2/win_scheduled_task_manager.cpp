@@ -1,21 +1,22 @@
+#include "tools/display_helper_paths.h"
 #include "src/platform/windows/display_helper_v2/win_scheduled_task_manager.h"
 
 #include "src/logging.h"
-#include "tools/display_helper_paths.h"
 
 #ifndef SECURITY_WIN32
   #define SECURITY_WIN32
 #endif
 
 #include <comdef.h>
-#include <cstddef>
 #include <lmcons.h>
-#include <memory>
 #include <sddl.h>
 #include <secext.h>
 #include <taskschd.h>
-#include <vector>
 #include <wtsapi32.h>
+
+#include <cstddef>
+#include <memory>
+#include <vector>
 
 namespace display_helper::v2 {
   namespace {

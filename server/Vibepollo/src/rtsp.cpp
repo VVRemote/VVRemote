@@ -17,12 +17,12 @@ extern "C" {
 #include <functional>
 #include <iterator>
 #include <mutex>
+#include <unordered_map>
 #include <set>
 #include <sstream>
-#include <unordered_map>
+#include <vector>
 #include <unordered_set>
 #include <utility>
-#include <vector>
 
 // lib includes
 #include <boost/asio.hpp>
@@ -35,14 +35,14 @@ extern "C" {
 // local includes
 #include "app_audio_termination.h"
 #include "config.h"
-#include "globals.h"
 #include "host_stream_control.h"
+#include "globals.h"
 #include "input.h"
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
-#include "pyrowave_bandwidth.h"
 #include "pyrowave_protocol.h"
+#include "pyrowave_bandwidth.h"
 #if defined(_WIN32)
   #include "platform/windows/misc.h"
 #elif defined(__linux__)

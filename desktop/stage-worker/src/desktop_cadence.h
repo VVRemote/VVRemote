@@ -1,7 +1,6 @@
 #pragma once
 
 #include "frame_budget.h"
-
 #include <optional>
 
 namespace vibe::video {

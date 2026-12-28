@@ -7,6 +7,7 @@ repos:
         files: ^(server/Vibepollo/src|desktop/stage-worker/src)/.*\.(c|cc|cpp|h|hpp)$
         args:
           - --style=file:server/Vibepollo/.clang-format
+          - --sort-includes=false
           - --dry-run
           - --Werror
 

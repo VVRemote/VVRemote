@@ -3,18 +3,19 @@
  */
 
 #include "foreground_app.h"
+#include "rtx_hdr_policy.h"
 
 #include "playnite_integration.h"
-#include "rtx_hdr_policy.h"
 #include "src/process.h"
 #include "tools/playnite_launcher/focus_utils.h"
 #include "utf_utils.h"
 
 #include <algorithm>
 #include <cctype>
-#include <dwmapi.h>
 #include <filesystem>
 #include <functional>
+
+#include <dwmapi.h>
 
 namespace platf::foreground_app {
   namespace {

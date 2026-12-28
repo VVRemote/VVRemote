@@ -3,6 +3,7 @@
  * @brief Standalone compilation unit for input queue packet coalescing (`batch(...)`) (< 160 lines).
  */
 #include "input_internal.h"
+
 #include "utility.h"
 
 namespace input {

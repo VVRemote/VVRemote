@@ -1,14 +1,13 @@
 #include "host_gamepad.h"
-
 #include "host_linux_gamepad.h"
 #if defined(_WIN32)
+  #include <windows.h>
+  #include <ViGEm/Client.h>
   #include <array>
   #include <condition_variable>
   #include <deque>
   #include <mutex>
   #include <thread>
-  #include <ViGEm/Client.h>
-  #include <windows.h>
 #endif
 
 namespace vibe::host_daemon {

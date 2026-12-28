@@ -1,8 +1,7 @@
 #pragma once
 
-#include "frame_budget.h"
-
 #include <nlohmann/json.hpp>
+#include "frame_budget.h"
 
 namespace vibe::host_daemon {
   inline nlohmann::json frame_metrics(const video::BudgetMetrics &m, uint32_t capture_us, uint32_t encode_us) {

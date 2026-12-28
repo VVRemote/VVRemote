@@ -1,16 +1,16 @@
 #include "src/platform/windows/display_helper_v2/snapshot_codec.h"
-
 #include "src/platform/windows/display_helper_v2/topology_policy.h"
 
 #if defined(_WIN32) || defined(SUNSHINE_TEST_PORTABLE_WINDOWS_TYPES)
-
-  #include "src/platform/windows/display_helper_v2/diagnostics.h"
 
   #include <algorithm>
   #include <cctype>
   #include <cstdio>
   #include <memory>
+
   #include <nlohmann/json.hpp>
+
+  #include "src/platform/windows/display_helper_v2/diagnostics.h"
 
 namespace display_helper::v2::codec {
   namespace {

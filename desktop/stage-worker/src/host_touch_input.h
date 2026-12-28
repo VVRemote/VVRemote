@@ -1,12 +1,12 @@
 #pragma once
 
-#include "src/vibe_quic/vibe_quic_ffi.h"
-
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <vector>
+
+#include "src/vibe_quic/vibe_quic_ffi.h"
 
 namespace vibe::host_daemon {
   // Android sends deltas on POINTER_DOWN/UP. Windows needs all fingers in

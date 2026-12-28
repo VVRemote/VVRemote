@@ -1,10 +1,9 @@
 #pragma once
 #if defined(_WIN32)
-  #include "d3d11_scroll.h"
-  #include "desktop_rect.h"
-
-  #include <chrono>
   #include <cstdint>
+  #include <chrono>
+  #include "desktop_rect.h"
+  #include "d3d11_scroll.h"
   #include <d3d11.h>
   #include <wrl/client.h>
 

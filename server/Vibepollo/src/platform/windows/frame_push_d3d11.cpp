@@ -1,8 +1,8 @@
 #include "frame_push_d3d11.h"
 #ifdef _WIN32
+  #include <Windows.h>
   #include <atomic>
   #include <cstring>
-  #include <Windows.h>
 
 namespace platf::frame_push {
   namespace {

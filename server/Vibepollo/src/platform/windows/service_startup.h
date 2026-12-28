@@ -1,10 +1,10 @@
 #pragma once
 
 #include <array>
-#include <shellapi.h>
 #include <string>
 #include <vector>
 #include <Windows.h>
+#include <shellapi.h>
 
 namespace service_ctrl {
   struct startup_state {

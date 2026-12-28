@@ -6,9 +6,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <csignal>
 #include <filesystem>
 #include <iomanip>
 #include <iterator>
@@ -55,6 +55,8 @@
 
 // local includes
 #include "misc.h"
+#include "src/screen_saver_state.h"
+#include "src/platform/common_services.h"
 #include "nvprefs/nvprefs_interface.h"
 #include "src/boost_process_shim.h"
 #include "src/config.h"
@@ -63,9 +65,7 @@
 #include "src/globals.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
-#include "src/platform/common_services.h"
 #include "src/process.h"
-#include "src/screen_saver_state.h"
 #include "src/utility.h"
 #include "udp_send_retry.h"
 #include "utf_utils.h"

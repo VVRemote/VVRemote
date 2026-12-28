@@ -10,13 +10,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <functional>
+#include <fstream>
 #include <future>
 #include <limits>
 #include <mutex>
@@ -56,43 +56,45 @@
 #include "globals.h"
 #include "hardware_metrics.h"
 #include "hdr_request_policy.h"
-#include "http_pairing_policy.h"
 #include "httpcommon.h"
+#include "http_pairing_policy.h"
+#include "tls_client_identity_native.h"
+#include "hdr_request_policy.h"
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
-#include "nvhttp_bitrate_policy.h"
-#include "nvhttp_dispatch.h"
-#include "paired_state_policy.h"
-#include "platform/common.h"
 #include "power_action.h"
 #include "power_action_http.h"
+#include "nvhttp_bitrate_policy.h"
+#include "nvhttp_dispatch.h"
+#include "remote_session.h"
+#include "remote_display_topology.h"
+#include "platform/common.h"
 #include "pyrowave_protocol.h"
 #include "pyrowave_udp_probe.h"
-#include "remote_display_topology.h"
-#include "remote_session.h"
-#include "session_display_policy.h"
-#include "single_flight.h"
 #include "state_storage.h"
+#include "paired_state_policy.h"
 #include "state_storage_policy.h"
-#include "tls_client_identity_native.h"
 #include "update.h"
 #include "update_notification_state.h"
+#include "session_display_policy.h"
+#include "single_flight.h"
+#include "state_storage_policy.h"
 #ifdef _WIN32
   #include "platform/windows/display.h"
-  #include "platform/windows/display_helper_request_helpers.h"
-  #include "platform/windows/display_helper_request_policy.h"
   #include "platform/windows/display_target_borrow.h"
+  #include "platform/windows/display_helper_request_policy.h"
+  #include "platform/windows/display_helper_request_helpers.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/virtual_display.h"
   #include "platform/windows/virtual_display_cleanup.h"
 #elif defined(__linux__)
-  #include "platform/linux/display_power.h"
-  #include "platform/linux/mangohud_policy.h"
   #include "platform/linux/private_display.h"
-  #include "platform/linux/private_display_resume_policy.h"
   #include "platform/linux/routed_link.h"
+  #include "platform/linux/mangohud_policy.h"
   #include "src/platform/linux/display_backend.h"
+  #include "platform/linux/display_power.h"
+  #include "platform/linux/private_display_resume_policy.h"
 #endif
 
 #include "process.h"

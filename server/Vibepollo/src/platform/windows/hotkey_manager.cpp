@@ -13,8 +13,8 @@
   #include <ios>
   #include <mutex>
   #include <thread>
-  #include <Windows.h>
   #include <winsock2.h>
+  #include <Windows.h>
 
 using namespace std::literals;
 

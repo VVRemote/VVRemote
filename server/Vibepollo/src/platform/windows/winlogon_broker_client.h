@@ -12,16 +12,17 @@
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
   #endif
-  #include "winlogon_broker_protocol.h"
-  #include "winlogon_client_input_tracker.h"
+  #include <windows.h>
+  #include <d3d11_1.h>
+  #include <dxgi1_2.h>
+  #include <wrl/client.h>
 
   #include <atomic>
   #include <cstdint>
-  #include <d3d11_1.h>
-  #include <dxgi1_2.h>
   #include <mutex>
-  #include <windows.h>
-  #include <wrl/client.h>
+
+  #include "winlogon_broker_protocol.h"
+  #include "winlogon_client_input_tracker.h"
 
 namespace platf::winlogon_broker {
 

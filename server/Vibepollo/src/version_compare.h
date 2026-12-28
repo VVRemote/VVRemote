@@ -1,8 +1,8 @@
 #pragma once
 
 #include <algorithm>
-#include <cctype>
 #include <charconv>
+#include <cctype>
 #include <sstream>
 #include <string>
 #include <string_view>

@@ -5,8 +5,8 @@
 #define WINVER 0x0A00
 
 // platform includes
-#include <Windows.h>
 #include <WinSock2.h>
+#include <Windows.h>
 
 // standard includes
 #include <algorithm>
@@ -27,12 +27,12 @@
 #include <libvirtualgamepad/client.h>
 
 // local includes
-#include "dualsense_haptics.h"
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/steam_controller_protocol.h"
 #include "src/utility.h"
 #include "vhf_gamepad.h"
+#include "dualsense_haptics.h"
 #include "vhf_gamepad_policy.h"
 #include "vhf_gamepad_recovery.h"
 #include "vhf_keyboard_mouse_policy.h"

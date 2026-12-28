@@ -5,12 +5,12 @@
  */
 #pragma once
 
-#include "vsp_stream_transport.h"
-
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
+
+#include "vsp_stream_transport.h"
 
 #if defined(_WIN32)
 struct ID3D11Device;

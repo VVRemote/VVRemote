@@ -13,20 +13,21 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
-  #include <array>
+  #include <windows.h>
+  #include <objbase.h>
+  #include <mmdeviceapi.h>
   #include <audioclient.h>
   #include <audioclientactivationparams.h>
-  #include <chrono>
   #include <endpointvolume.h>
+  #include <wrl/client.h>
+
+  #include <array>
+  #include <chrono>
   #include <filesystem>
   #include <fstream>
-  #include <mmdeviceapi.h>
-  #include <objbase.h>
   #include <string>
   #include <thread>
   #include <unordered_map>
-  #include <windows.h>
-  #include <wrl/client.h>
 
 namespace vibe::host_daemon::win_audio {
 

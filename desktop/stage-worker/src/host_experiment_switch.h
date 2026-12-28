@@ -1,7 +1,6 @@
 #pragma once
 
 #include "host_video_encoder.h"
-
 #include <memory>
 
 namespace vibe::host_daemon {

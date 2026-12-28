@@ -15,9 +15,8 @@
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
   #endif
-  #include "win32_desktop_uipi.h"
-
   #include <windows.h>
+  #include "win32_desktop_uipi.h"
 #endif
 
 namespace platf::win32_clipboard {

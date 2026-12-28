@@ -1,21 +1,21 @@
 #pragma once
 
-#include "src/platform/windows/virtual_display_policy.h"
 #include "src/utility.h"
 #include "src/uuid.h"
+#include "src/platform/windows/virtual_display_policy.h"
 
-#include <array>
 #include <chrono>
+#include <array>
 #include <cstdint>
 #include <functional>
-#include <memory>
 #include <optional>
+#include <memory>
 #include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
-#include <windows.h>
 #include <winsock2.h>
+#include <windows.h>
 
 namespace VDISPLAY {
   // Snapshot/duplicate already-open control resources after host writers have

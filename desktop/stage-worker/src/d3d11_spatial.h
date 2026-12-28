@@ -1,7 +1,7 @@
 #pragma once
 
-#include "d3d11_video.h"
 #include "fixed_center.h"
+#include "d3d11_video.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
 namespace vibe::video {

@@ -18,11 +18,11 @@
  */
 #include "vsp_host_coordinator.h"
 
-#include "vibe_quic/vibe_quic_ffi_loader.h"
-
 #include <algorithm>
 #include <filesystem>
 #include <utility>
+
+#include "vibe_quic/vibe_quic_ffi_loader.h"
 
 #ifdef _WIN32
   #include "platform/windows/winlogon_broker_client.h"

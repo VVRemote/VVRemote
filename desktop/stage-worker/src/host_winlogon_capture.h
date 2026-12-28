@@ -5,8 +5,8 @@
  */
 #pragma once
 
-#include "host_screen_capture.h"
 #include "host_session_display.h"
+#include "host_screen_capture.h"
 
 #if defined(_WIN32)
   #ifndef WIN32_LEAN_AND_MEAN
@@ -15,13 +15,14 @@
   #ifndef NOMINMAX
     #define NOMINMAX
   #endif
-  #include <cstdint>
+  #include <windows.h>
   #include <d3d11.h>
   #include <dxgi1_2.h>
+  #include <wrl/client.h>
+
+  #include <cstdint>
   #include <functional>
   #include <string>
-  #include <windows.h>
-  #include <wrl/client.h>
 
 namespace vibe::host_daemon {
 

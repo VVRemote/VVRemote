@@ -1,5 +1,4 @@
 #include "display_output_monitor.h"
-
 #include "src/logging.h"
 #include "src/platform/windows/wgc_capture_policy.h"
 

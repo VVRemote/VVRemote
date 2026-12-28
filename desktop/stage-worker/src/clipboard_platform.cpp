@@ -1,14 +1,13 @@
 #include "clipboard_platform.h"
 
 #if defined(_WIN32)
+  #include <windows.h>
   #include "src/platform/windows/win32_clipboard_safe.h"
-
   #include <atomic>
   #include <cstring>
   #include <future>
   #include <thread>
   #include <utility>
-  #include <windows.h>
 #endif
 
 namespace vibe::clipboard {

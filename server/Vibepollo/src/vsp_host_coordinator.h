@@ -18,14 +18,6 @@
  */
 #pragma once
 
-#include "platform/windows/win32_privacy_curtain.h"
-#include "vibe_abr/vibe_target_abr.h"
-#include "vibe_quic/vsp_uplink_mic_decoder.h"
-#include "vsp_host_input_mapping.h"
-#include "vsp_network_policy.h"
-#include "vsp_session_bridge.h"
-#include "vsp_virtual_display_lifecycle.h"
-
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -35,6 +27,14 @@
 #include <string>
 #include <thread>
 #include <utility>
+
+#include "platform/windows/win32_privacy_curtain.h"
+#include "vibe_abr/vibe_target_abr.h"
+#include "vibe_quic/vsp_uplink_mic_decoder.h"
+#include "vsp_host_input_mapping.h"
+#include "vsp_network_policy.h"
+#include "vsp_session_bridge.h"
+#include "vsp_virtual_display_lifecycle.h"
 
 namespace vibe::coordinator {
 

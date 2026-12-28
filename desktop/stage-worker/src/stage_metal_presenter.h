@@ -4,7 +4,6 @@
   #include "desktop_update.h"
   #include "frame_budget.h"
   #include "stage_ffmpeg_decoder.h"
-
   #include <SDL.h>
 
 namespace vibe::stage {

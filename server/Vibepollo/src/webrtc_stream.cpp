@@ -33,9 +33,8 @@
 #include <utility>
 
 #ifdef _WIN32
-  #include "platform/windows/display.h"
-
   #include <winsock2.h>
+  #include "platform/windows/display.h"
 #endif
 
 // lib includes
@@ -56,13 +55,13 @@
 #include "crypto.h"
 #include "file_handler.h"
 #include "globals.h"
-#include "hdr_request_policy.h"
 #include "host_stats.h"
-#include "host_stream_control.h"
+#include "hdr_request_policy.h"
 #include "httpcommon.h"
 #include "input.h"
 #include "logging.h"
 #include "nvhttp.h"
+#include "host_stream_control.h"
 #include "process.h"
 #include "rtsp.h"
 #include "session_display_policy.h"
@@ -70,17 +69,17 @@
 #include "stream.h"
 #include "utility.h"
 #include "uuid.h"
+#include "webrtc_capture_owner.h"
 #include "video.h"
 #include "video_colorspace.h"
-#include "webrtc_capture_owner.h"
 #include "webrtc_stream.h"
 
 #ifdef _WIN32
   #include "remote_display_topology.h"
   #include "src/platform/common.h"
   #include "src/platform/windows/display_helper_integration.h"
-  #include "src/platform/windows/display_helper_request_helpers.h"
   #include "src/platform/windows/display_helper_request_policy.h"
+  #include "src/platform/windows/display_helper_request_helpers.h"
   #include "src/platform/windows/display_vram.h"
   #include "src/platform/windows/frame_limiter.h"
   #include "src/platform/windows/misc.h"
@@ -94,12 +93,12 @@
     #define SUNSHINE_SHADERS_DIR SUNSHINE_ASSETS_DIR "/shaders/directx"
   #endif
 #elif defined(__linux__)
-  #include "src/display_helper_integration.h"
-  #include "src/platform/linux/display_backend.h"
-  #include "src/platform/linux/display_power.h"
   #include "src/platform/linux/frame_limiter.h"
   #include "src/platform/linux/misc.h"
+  #include "src/display_helper_integration.h"
   #include "src/platform/linux/private_display.h"
+  #include "src/platform/linux/display_backend.h"
+  #include "src/platform/linux/display_power.h"
   #include "src/platform/linux/wayland_hdr_compatibility.h"
 #endif
 

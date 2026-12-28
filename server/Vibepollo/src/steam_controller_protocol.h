@@ -9,9 +9,10 @@
  */
 #pragma once
 
-#include <cstddef>
 #include <moonlight-common-c/src/Input.h>
 #include <moonlight-common-c/src/Limelight.h>
+
+#include <cstddef>
 
 // The client type a Steam Controller arrives as.
 #ifndef LI_CTYPE_STEAM

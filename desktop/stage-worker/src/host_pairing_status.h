@@ -1,6 +1,5 @@
 #pragma once
 #include "src/vibe_quic/vibe_quic_ffi.h"
-
 #include <nlohmann/json.hpp>
 #include <string>
 

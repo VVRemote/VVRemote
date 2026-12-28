@@ -7,15 +7,15 @@
  */
 #pragma once
 
-#include "vibe_quic/vibe_quic_ffi.h"
-#include "vsp_network_policy.h"
-
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <string>
 #include <thread>
 #include <utility>
+
+#include "vibe_quic/vibe_quic_ffi.h"
+#include "vsp_network_policy.h"
 
 #ifdef _WIN32
   #ifndef WIN32_LEAN_AND_MEAN

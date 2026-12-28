@@ -1,9 +1,8 @@
 #pragma once
 
 #if defined(VIBE_HAS_DEAR_IMGUI)
-  #include "stage_hud_style.h"
   #include "stage_viewport.h"
-
+  #include "stage_hud_style.h"
   #include <cstdio>
   #include <imgui.h>
 

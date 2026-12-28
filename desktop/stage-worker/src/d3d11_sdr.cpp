@@ -2,7 +2,6 @@
 
 #if defined(_WIN32)
   #include "d3d11_shader.h"
-
   #include <dxgi1_6.h>
   #include <vector>
 

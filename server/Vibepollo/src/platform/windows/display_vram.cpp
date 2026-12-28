@@ -4,8 +4,8 @@
  */
 // standard includes
 #include <algorithm>
-#include <array>
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -13,9 +13,9 @@
 #include <optional>
 
 // platform includes
+#include <winsock2.h>
 #include <d3dcompiler.h>
 #include <DirectXMath.h>
-#include <winsock2.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>

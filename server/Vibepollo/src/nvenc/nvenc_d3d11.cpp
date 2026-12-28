@@ -5,7 +5,6 @@
 #ifdef _WIN32
   // Include the D3D11 platform header before logging can include Windows.h.
   #include "nvenc_d3d11.h"
-
   #include "nvenc_api.h"
   #include "nvenc_event_wait.h"
   #include "src/logging.h"

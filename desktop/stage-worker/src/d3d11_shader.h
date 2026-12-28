@@ -3,8 +3,9 @@
 #if defined(_WIN32)
   #include <d3d11.h>
   #include <d3dcompiler.h>
-  #include <string_view>
   #include <wrl/client.h>
+
+  #include <string_view>
 
 namespace vibe::d3d11 {
 

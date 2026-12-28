@@ -3,8 +3,8 @@
  * @brief Definitions for wlgrab capture.
  */
 // standard includes
-#include <optional>
 #include <thread>
+#include <optional>
 
 // local includes
 #include "cuda.h"

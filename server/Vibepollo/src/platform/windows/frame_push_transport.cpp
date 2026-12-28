@@ -1,7 +1,5 @@
 #include "frame_push_transport.h"
-
 #include "frame_push_capture_policy.h"
-
 #include <algorithm>
 #include <chrono>
 #include <thread>

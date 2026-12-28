@@ -10,23 +10,24 @@
   #include <chrono>
   #include <cstdint>
   #include <deque>
-  #include <display_device/json.h>
   #include <functional>
   #include <limits>
   #include <memory>
   #include <mutex>
-  #include <nlohmann/json.hpp>
   #include <optional>
   #include <span>
   #include <string>
   #include <utility>
   #include <vector>
 
+  #include <nlohmann/json.hpp>
+  #include <display_device/json.h>
+
   // local
   #include "display_settings_client.h"
+  #include "src/platform/windows/display_helper_borrow_native.h"
   #include "src/globals.h"
   #include "src/logging.h"
-  #include "src/platform/windows/display_helper_borrow_native.h"
   #include "src/platform/windows/display_helper_v2/timing.h"
   #include "src/platform/windows/ipc/pipes.h"
 

@@ -36,9 +36,9 @@
 #include "pipewire.cpp"
 #include "private_display.h"
 #include "private_display_capture_policy.h"
+#include "wayland_observation.h"
 #include "src/platform/common.h"
 #include "src/video.h"
-#include "wayland_observation.h"
 
 using namespace std::literals;
 

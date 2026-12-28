@@ -2,19 +2,20 @@
 // D3D11 while the caller holds its keyed mutex; only conversion moves queues.
 #include "pyrowave_d3d12_conversion.h"
 
-#include <atomic>
-#include <cstdio>
 #include <d3d11_4.h>
 #include <d3d12.h>
 #include <d3dcompiler.h>
 #include <dxgi1_2.h>
+#include <wrl/client.h>
+
+#include <atomic>
+#include <cstdio>
 #include <limits>
 #include <map>
 #include <mutex>
 #include <new>
 #include <utility>
 #include <vector>
-#include <wrl/client.h>
 
 using Microsoft::WRL::ComPtr;
 

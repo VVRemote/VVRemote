@@ -4,8 +4,9 @@
  */
 #pragma once
 
-#include "config.h"
 #include "display_target_lease.h"
+
+#include "config.h"
 
 #include <chrono>
 #include <cstddef>

@@ -18,12 +18,12 @@
  */
 #pragma once
 
-#include "../vibe_quic/vibe_quic_ffi.h"
-
 #include <algorithm>
 #include <cstdint>
 #include <span>
 #include <vector>
+
+#include "../vibe_quic/vibe_quic_ffi.h"
 
 namespace vibe::abr {
 

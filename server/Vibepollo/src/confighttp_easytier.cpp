@@ -4,13 +4,14 @@
  *        VSP/1 v1.2 single-port QUIC + clean-room Rust `NAT-PMP/PCPv2/UPnP` mapped WAN telemetry,
  *        live P2P route re-probing, and 1-click Host Physical Privacy Curtain quick-off (< 145 lines).
  */
-#include "config_easytier.h"
 #include "confighttp.h"
+
+#include <nlohmann/json.hpp>
+
+#include "config_easytier.h"
 #include "easytier/easytier_runtime.h"
 #include "vibe_telemetry/vibe_e2e_observability.h"
 #include "vsp_host_coordinator.h"
-
-#include <nlohmann/json.hpp>
 
 namespace confighttp {
 

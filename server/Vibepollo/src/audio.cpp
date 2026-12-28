@@ -19,11 +19,11 @@ extern "C" {
 
 // local includes
 #include "audio.h"
+#include "dolby_session_worker.h"
 #include "audio_lifecycle_policy.h"
 #include "audio_lifecycle_state.h"
 #include "audio_policy.h"
 #include "config.h"
-#include "dolby_session_worker.h"
 #include "globals.h"
 #include "logging.h"
 #include "platform/common.h"

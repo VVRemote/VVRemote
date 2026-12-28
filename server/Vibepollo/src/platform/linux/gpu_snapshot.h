@@ -4,11 +4,11 @@
  */
 #pragma once
 
-#include "dmabuf_surface.h"
-
 #include <chrono>
 #include <functional>
 #include <memory>
+
+#include "dmabuf_surface.h"
 
 namespace gbm {
   struct device;

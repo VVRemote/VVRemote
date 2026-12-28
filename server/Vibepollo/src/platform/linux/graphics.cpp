@@ -9,8 +9,8 @@
 #include <mutex>
 
 // local includes
-#include "dmabuf_egl.h"
 #include "graphics.h"
+#include "dmabuf_egl.h"
 #include "src/file_handler.h"
 #include "src/logging.h"
 #include "src/video.h"
@@ -805,9 +805,7 @@ namespace egl {
       return std::nullopt;
     }
     const auto mapped_size = offset + row_bytes * (height - 1) + active_bytes;
-
     struct stat backing {};
-
     if (fstat(xrgb.fds[0], &backing) || backing.st_size < 0 || static_cast<std::uintmax_t>(backing.st_size) < mapped_size) {
       return std::nullopt;
     }

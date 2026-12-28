@@ -1,15 +1,14 @@
+#include "ui_messages.h"
 #include "stage_controls.h"
-
 #include "performance_features.h"
 #include "stage_drawer_layout.h"
 #include "stage_sidebar_widgets.h"
-#include "ui_messages.h"
 #if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_SDL2)
-  #include <algorithm>
-  #include <cmath>
   #include <cstdio>
   #include <iostream>
+  #include <algorithm>
   #include <nlohmann/json.hpp>
+  #include <cmath>
 
 namespace vibe::stage {
   using namespace std::chrono_literals;

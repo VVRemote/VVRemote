@@ -9,9 +9,9 @@
 #include "src/platform/windows/display_helper_v2/timing.h"
 #include "src/rtsp.h"
 
+#include <display_device/types.h>
 #include <chrono>
 #include <cstdint>
-#include <display_device/types.h>
 #include <functional>
 #include <optional>
 #include <vector>

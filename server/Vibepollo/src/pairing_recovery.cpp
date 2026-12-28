@@ -127,9 +127,7 @@ namespace pairing_recovery {
       } input {::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)};
 
       require(input.file >= 0, "Could not open the snapshot.");
-
       struct stat information {};
-
       require(::fstat(input.file, &information) == 0 && S_ISREG(information.st_mode), "Snapshot must be an existing regular file, not a link.");
 #endif
       std::string bytes;

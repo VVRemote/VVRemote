@@ -6,6 +6,7 @@
 
 #include "amf_config.h"
 #include "amf_encoded_frame.h"
+
 #include "src/platform/common.h"
 #include "src/video.h"
 #include "src/video_colorspace.h"

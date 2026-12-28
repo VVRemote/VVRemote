@@ -1,12 +1,11 @@
 #pragma once
 #if defined(VIBE_HAS_DEAR_IMGUI)
-  #include "stage_controls.h"
   #include "stage_panel_widgets.h"
-  #include "stage_quick_keys.h"
-  #include "stage_relay_consent.h"
   #include "stage_sidebar_widgets.h"
   #include "stage_toolbar_hover.h"
-
+  #include "stage_quick_keys.h"
+  #include "stage_relay_consent.h"
+  #include "stage_controls.h"
   #include <cstdio>
   #include <initializer_list>
 

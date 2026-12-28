@@ -1,5 +1,4 @@
 #include "stage_appearance.h"
-
 #include "stage_metal_presenter.h"
 #include "ui_messages.h"
 

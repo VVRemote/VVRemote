@@ -1,21 +1,24 @@
-#include "frame_push_capture_policy.h"
 #include "src/platform/windows/display_helper_borrow_native.h"
-#include "src/platform/windows/virtual_display_refresh_policy.h"
 #include "virtual_display.h"
 #include "virtual_display_catalog_policy.h"
+#include "frame_push_capture_policy.h"
+#include "src/platform/windows/virtual_display_refresh_policy.h"
+#include "virtual_display.h"
 #include "virtual_display_recovery_registry.h"
 
-#include <display_device/windows/win_api_layer.h>
 #include <virtual_display/driver/control_client.h>
 #include <virtual_display/driver/display_identity.h>
 #include <virtual_display/driver/windows_control_client.h>
+#include <display_device/windows/win_api_layer.h>
 #if defined(SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE) && SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE
   #include <virtual_display/driver/frame_transport_protocol.h>
 #endif
 
-#include "src/capture_recovery.h"
+#include <openssl/rand.h>
+
 #include "src/color_profile_policy.h"
 #include "src/config.h"
+#include "src/capture_recovery.h"
 #include "src/globals.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
@@ -33,9 +36,9 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
+#include <charconv>
 #include <cctype>
 #include <cfgmgr32.h>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <combaseapi.h>
@@ -47,8 +50,8 @@
 #include <cwchar>
 #include <cwctype>
 #include <devguid.h>
-#include <openssl/rand.h>
 // DEFINE_DEVPROPKEY emits the property key only when INITGUID is set first.
+#include <initguid.h>
 #include <devpkey.h>
 #include <dxgi.h>
 #include <dxgi1_6.h>
@@ -57,7 +60,6 @@
 #include <fstream>
 #include <highlevelmonitorconfigurationapi.h>
 #include <icm.h>
-#include <initguid.h>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -74,13 +76,13 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
-#include <unordered_map>
 #include <utility>
+#include <unordered_map>
 #include <vector>
-#include <wincrypt.h>
-#include <windows.h>
-#include <winreg.h>
 #include <winsock2.h>
+#include <windows.h>
+#include <wincrypt.h>
+#include <winreg.h>
 #include <wrl/client.h>
 
 #ifndef CPST_EXTENDED_DISPLAY_COLOR_MODE
@@ -2660,7 +2662,8 @@ namespace VDISPLAY_SUNSHINE {
         if (mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
           continue;
         }
-        right_edge = (std::max) (right_edge, static_cast<std::int64_t>(mode.sourceMode.position.x) + mode.sourceMode.width);
+        right_edge = (std::max) (right_edge,
+                                 static_cast<std::int64_t>(mode.sourceMode.position.x) + mode.sourceMode.width);
       }
       return {
         static_cast<LONG>((std::min) (right_edge, static_cast<std::int64_t>((std::numeric_limits<LONG>::max)()))),
@@ -2709,7 +2712,8 @@ namespace VDISPLAY_SUNSHINE {
       const auto pixel_rate =
         (static_cast<std::uint64_t>(width) * height * refresh_millihz) / 1000ull;
       signal.pixelRate = pixel_rate;
-      signal.hSyncFreq.Numerator = static_cast<UINT32>((std::min) (static_cast<std::uint64_t>((std::numeric_limits<UINT32>::max)()), static_cast<std::uint64_t>(refresh_millihz) * height));
+      signal.hSyncFreq.Numerator = static_cast<UINT32>((std::min) (static_cast<std::uint64_t>((std::numeric_limits<UINT32>::max)()),
+                                                                   static_cast<std::uint64_t>(refresh_millihz) * height));
       signal.hSyncFreq.Denominator = 1000;
       signal.vSyncFreq.Numerator = refresh_millihz;
       signal.vSyncFreq.Denominator = 1000;

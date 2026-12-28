@@ -4,11 +4,12 @@
  */
 #pragma once
 
+#include "src/platform/windows/playnite_sync_policy.h"
+
 #include "src/confighttp.h"
 #include "src/file_handler.h"
 #include "src/platform/common.h"
 #include "src/platform/windows/image_convert.h"
-#include "src/platform/windows/playnite_sync_policy.h"
 
 #include <filesystem>
 #include <string>

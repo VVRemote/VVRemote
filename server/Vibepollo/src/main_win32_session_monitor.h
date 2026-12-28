@@ -7,17 +7,18 @@
 
 #ifdef _WIN32
 
-  #include "logging.h"
-  #include "main.h"
-  #include "platform/common.h"
-  #include "shutdown_phase.h"
-
   #include <chrono>
   #include <future>
   #include <iostream>
   #include <string_view>
   #include <thread>
+
   #include <Windows.h>
+
+  #include "logging.h"
+  #include "main.h"
+  #include "platform/common.h"
+  #include "shutdown_phase.h"
 
 namespace main_win32 {
 
