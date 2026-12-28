@@ -11,7 +11,8 @@ import {
   isRemoteMonitorApplication,
   preserveRemoteMonitorRouting,
 } from '../../web-legacy/utils/remoteMonitorPolicy';
-import { ApiError, apiGet, apiPost } from '@/api/client';
+import { apiGet, apiPost } from '@/api/client';
+import { requestFailure } from '@/services/requestFailure';
 import AppCompatibilitySettings from '@/components/app-edit/AppCompatibilitySettings.vue';
 import { parseAppExtras } from '@/utils/appCompatibility';
 import AppEditCoverModal from '@/components/app-edit/AppEditCoverModal.vue';
@@ -884,17 +885,6 @@ function primeLiveRtxHdrState(app: AppRecord | null): void {
   clearLiveRtxHdrTimer();
 }
 
-function apiErrorMessage(cause: unknown, fallbackKey: string): string {
-  if (cause instanceof ApiError) {
-    const payload = cause.payload;
-    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
-      const message = (payload as { error?: unknown }).error;
-      if (typeof message === 'string' && message.trim()) return message;
-    }
-  }
-  return cause instanceof Error && cause.message ? cause.message : t(fallbackKey);
-}
-
 async function postRtxHdrLiveOverrides(
   overrides: Record<string, unknown>,
   key: string,
@@ -911,7 +901,7 @@ async function postRtxHdrLiveOverrides(
     },
   );
   if (response?.status === false) {
-    throw new Error(t('rtx_hdr_live_update_failed'));
+    throw new Error(t('apps.rtx_hdr_live_update_failed'));
   }
   liveRtxHdrLastSentKey = key;
   liveRtxHdrStatus.value = 'applied';
@@ -923,7 +913,7 @@ function enqueueRtxHdrLivePost(overrides: Record<string, unknown>, key: string):
     .then(() => postRtxHdrLiveOverrides(overrides, key))
     .catch((cause) => {
       liveRtxHdrStatus.value = 'error';
-      liveRtxHdrError.value = apiErrorMessage(cause, 'rtx_hdr_live_update_failed');
+      liveRtxHdrError.value = requestFailure(cause, t('apps.rtx_hdr_live_update_failed'));
     });
   return liveRtxHdrQueue;
 }
@@ -1593,8 +1583,7 @@ function localizedError(cause: unknown, fallbackKey: string): string {
   if (cause instanceof AppServiceError && cause.code === 'missing-app-uuid') {
     return t('ui.application.errors.missingUuid');
   }
-  if (cause instanceof ApiError) return t(fallbackKey);
-  return cause instanceof Error ? cause.message : t(fallbackKey);
+  return requestFailure(cause, t(fallbackKey));
 }
 
 function jsonText(value: unknown): string {
@@ -1905,7 +1894,10 @@ async function load(): Promise<void> {
     const app = appList.find(
       (candidate) => appUuid(candidate).toLocaleLowerCase() === routeId.value.toLocaleLowerCase(),
     );
-    if (!app) throw new Error(t('ui.application.errors.notFound'));
+    if (!app) {
+      loadError.value = t('ui.application.errors.notFound');
+      return;
+    }
     hydrate(app);
   } catch (cause) {
     loadError.value = localizedError(cause, 'ui.application.errors.load');
@@ -2911,8 +2903,7 @@ async function refreshFrameGenHealth(): Promise<void> {
     } catch (cause) {
       if (epoch !== frameGenHealthEpoch) return;
       frameGenHealth.value = null;
-      frameGenHealthError.value =
-        cause instanceof Error ? cause.message : t('apps.framegen.health_run_error');
+      frameGenHealthError.value = requestFailure(cause, t('apps.framegen.health_run_error'));
     } finally {
       if (frameGenHealthRequest?.epoch === epoch) {
         frameGenHealthLoading.value = false;
@@ -3009,11 +3000,7 @@ async function submit(): Promise<void> {
     leavingAfterSave.value = true;
     await router.push({ name: 'library' });
   } catch (cause) {
-    const payload = cause instanceof ApiError ? cause.payload : null;
-    saveError.value =
-      payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
-        ? payload.error
-        : localizedError(cause, 'ui.application.errors.save');
+    saveError.value = localizedError(cause, 'ui.application.errors.save');
   } finally {
     saving.value = false;
   }
@@ -4205,7 +4192,7 @@ onBeforeUnmount(() => {
             :title="t('ui.application.rtxHdr.live.failureTitle')"
             announce="assertive"
           >
-            {{ liveRtxHdrError || t('rtx_hdr_live_update_failed') }}
+            {{ liveRtxHdrError || t('apps.rtx_hdr_live_update_failed') }}
           </InlineAlert>
 
           <p class="rtx-hdr__live-note">

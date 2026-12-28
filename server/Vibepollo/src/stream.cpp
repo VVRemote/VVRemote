@@ -1,5 +1,6 @@
 #include "vibe_abr/vibe_target_abr.h"
 #include "vsp_host_coordinator.h"
+#include "vsp_video_adapter.h"
 #include "third-party/moonlight-common-c/src/ControllerHaptics.h"
 /**
  * @file src/stream.cpp
@@ -686,6 +687,7 @@ namespace stream {
       safe::mail_raw_t::event_t<bool> idr_events;
       safe::mail_raw_t::event_t<std::pair<int64_t, int64_t>> invalidate_ref_frames_events;
       safe::mail_raw_t::event_t<int> bitrate_events;
+      vibe::standalone::VideoSender vsp_sender;
       // HTTP bitrate control is concurrent with the UDP sender.
       std::atomic<int> pacing_bitrate_kbps {0};
 
@@ -2322,6 +2324,8 @@ namespace stream {
     };
     std::unordered_map<session_t *, wire_timeline_state_t> wire_timeline_by_session;
     fec::basic_encoder_state_t<platf::buffer_descriptor_t> fec_encoder_state;
+    // The FEC block views and synchronous sends finish before the next pop.
+    std::vector<std::uint8_t> packetized_payload;
 
     while (auto packet = packets->pop()) {
       if (shutdown_event->peek()) {
@@ -2379,10 +2383,21 @@ namespace stream {
         }
       }
 
+      auto &coordinator = vibe::coordinator::VspHostCoordinator::instance();
+      std::uint64_t media_session = 0;
+      if constexpr (vibe::quic::VspServerRuntime::is_ffi_linked()) {
+        if (coordinator.is_active() && !send_cancelled()) {
+          const auto runtime = coordinator.current_runtime();
+          const auto handle = runtime ? runtime->raw_server_handle() : 0;
+          if (handle && vibe_server_waiting_for_relay_consent(handle) == 0) {
+            media_session = vibe_server_active_media_session_id(handle);
+          }
+        }
+      }
       const uint32_t vsp_frame_id = static_cast<uint32_t>(packet->frame_index());
       vibe::telemetry::HostFrameStageTimings vsp_stage_timings {};
       const vibe::telemetry::HostFrameStageTimings *vsp_stage_ptr = nullptr;
-      if (vibe::coordinator::VspHostCoordinator::instance().is_active() &&
+      if (media_session &&
           vibe::telemetry::HostObservabilityGate::instance().should_probe_frame(vsp_frame_id)) {
         const auto clamp_dur_us = [](auto start_tp, auto end_tp) noexcept -> uint32_t {
           if (end_tp <= start_tp) return 0U;
@@ -2403,14 +2418,15 @@ namespace stream {
         vsp_stage_timings.sampled = true;
         vsp_stage_ptr = &vsp_stage_timings;
       }
-      (void) vibe::coordinator::VspHostCoordinator::instance().on_encoded_video_access_unit(
-        0U,
-        vsp_frame_id,
-        packet->is_idr(),
-        packet->after_ref_frame_invalidation,
-        reinterpret_cast<const uint8_t *>(payload.data()),
-        payload.size(),
-        vsp_stage_ptr
+      session->video.vsp_sender.submit(
+        media_session, packet->is_idr(), packet_pop_timestamp,
+        [&] {
+          return coordinator.on_encoded_video_access_unit(
+            0U, vsp_frame_id, packet->is_idr(), packet->after_ref_frame_invalidation,
+            reinterpret_cast<const uint8_t *>(payload.data()), payload.size(), vsp_stage_ptr
+          );
+        },
+        [&] { session->video.idr_events->raise(true); }
       );
 
       video_short_frame_header_t frame_header = {};
@@ -2463,9 +2479,9 @@ namespace stream {
                                             0;
       frame_header.pyrowave_critical_packets = std::uint16_t(std::min<std::size_t>(critical_shards, std::numeric_limits<std::uint16_t>::max()));
 
-      auto payload_new = concat_and_insert(sizeof(video_packet_raw_t), payload_blocksize, std::string_view {(char *) &frame_header, sizeof(frame_header)}, payload);
-
-      payload = std::string_view {(char *) payload_new.data(), payload_new.size()};
+      concat_and_insert(packetized_payload, sizeof(video_packet_raw_t), payload_blocksize,
+                        std::string_view {(char *) &frame_header, sizeof(frame_header)}, payload);
+      payload = std::string_view {(char *) packetized_payload.data(), packetized_payload.size()};
 
       // There are 2 bits for FEC block count for a maximum of 4 FEC blocks
       constexpr auto MAX_FEC_BLOCKS = pyrowave::protocol::MAX_FEC_BLOCKS;

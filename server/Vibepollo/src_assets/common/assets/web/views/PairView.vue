@@ -2,7 +2,8 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
-import { ApiError, apiPost } from '@/api/client';
+import { apiPost } from '@/api/client';
+import { requestFailure } from '@/services/requestFailure';
 import { AppButton, InlineAlert, PageHeader, StatusBadge, UiIcon } from '@/components/ui';
 
 const { t } = useI18n();
@@ -47,17 +48,13 @@ async function submit(): Promise<void> {
       name: friendlyName,
     });
     if (response.status !== true) {
-      throw new Error(t('ui.pair.error.pin_rejected'));
+      error.value = t('ui.pair.error.pin_rejected');
+      return;
     }
     pairedName.value = friendlyName;
     pin.value = '';
   } catch (cause) {
-    error.value =
-      cause instanceof ApiError
-        ? t('ui.pair.error.submit')
-        : cause instanceof Error
-          ? cause.message
-          : t('ui.pair.error.submit');
+    error.value = requestFailure(cause, t('ui.pair.error.submit'));
   } finally {
     submitting.value = false;
   }

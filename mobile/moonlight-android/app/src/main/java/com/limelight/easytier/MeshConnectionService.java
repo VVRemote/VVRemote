@@ -20,6 +20,9 @@ import android.os.IBinder;
 import android.util.Log;
 import android.widget.Toast;
 
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.ServiceCompat;
+
 import com.limelight.R;
 
 /** Keeps the process-wide EasyTier connector alive while the user enables the mesh. */
@@ -91,7 +94,7 @@ public final class MeshConnectionService extends Service {
             EasyTierController.getInstance(this).syncAsync(false);
         }
         if (!EasyTierConfig.read(this).isReadyToStart()) {
-            stopForeground(true);
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
             stopSelfResult(startId);
             return START_NOT_STICKY;
         }
@@ -131,21 +134,18 @@ public final class MeshConnectionService extends Service {
         Intent settings = new Intent(this, EasyTierSettingsActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Intent stop = new Intent(this, MeshConnectionService.class).setAction(STOP);
-        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
-        b.setSmallIcon(R.drawable.ic_vibe_mesh)
+        return new NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_vibe_mesh)
                 .setContentTitle(localized.getString(R.string.mesh_connection_title))
                 .setContentText(localized.getString(R.string.mesh_connection_body))
                 .setContentIntent(PendingIntent.getActivity(this, NOTICE, settings, flags))
-                .setCategory(Notification.CATEGORY_SERVICE).setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setPriority(Notification.PRIORITY_LOW).setLocalOnly(true)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPriority(NotificationCompat.PRIORITY_LOW).setLocalOnly(true)
                 .setOnlyAlertOnce(true).setOngoing(true).setShowWhen(false)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel,
-                        localized.getString(R.string.mesh_connection_stop), PendingIntent.getService(this, NOTICE, stop, flags));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
-        }
-        return b.build();
+                        localized.getString(R.string.mesh_connection_stop), PendingIntent.getService(this, NOTICE, stop, flags))
+                .build();
     }
 
     public static void refreshNotificationIfRunning(Context context) {

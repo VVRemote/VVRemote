@@ -6,6 +6,7 @@
 
 #ifdef _WIN32
   #include <src/platform/windows/virtual_display.h>
+  #include <src/platform/windows/virtual_display_win32.h>
   #include <src/platform/windows/wgc_capture_policy.h>
 
   #include <array>
@@ -27,6 +28,30 @@ namespace {
     {0x9b, 0x7a, 0x79, 0x45, 0x0b, 0x81, 0x2d, 0x60}
   };
 }  // namespace
+
+TEST(VirtualDisplayWin32, DriverTrackingAndGuidRoundtripRemainIndependent) {
+  const auto first = vdisplay_win32::guid_to_uuid(kClientGuid);
+  const auto second = vdisplay_win32::guid_to_uuid(kOtherClientGuid);
+  EXPECT_TRUE(vdisplay_win32::guid_equal(kClientGuid, vdisplay_win32::uuid_to_guid(first)));
+  vdisplay_win32::ActiveVirtualDisplayTracker sunshine, sudo;
+  sunshine.add(first);
+  sunshine.add(first);
+  sudo.add(second);
+  EXPECT_EQ(sunshine.all().size(), 1u);
+  EXPECT_TRUE(sunshine.other_than(first).empty());
+  EXPECT_FALSE(sunshine.contains(second));
+  EXPECT_FALSE(sudo.contains(first));
+  sunshine.remove(first);
+  EXPECT_TRUE(sunshine.all().empty());
+  EXPECT_TRUE(sudo.contains(second));
+}
+
+TEST(VirtualDisplayWin32, HardwareIdMatchingRequiresAnEntireMultiSzEntry) {
+  const std::vector<wchar_t> ids {L'a', L'\0', L'B', L'c', L'\0', L'\0'};
+  EXPECT_TRUE(vdisplay_win32::multi_sz_contains_ci(ids, L"bc"));
+  EXPECT_FALSE(vdisplay_win32::multi_sz_contains_ci(ids, L"B"));
+  EXPECT_FALSE(vdisplay_win32::multi_sz_contains_ci({}, L"bc"));
+}
 
 TEST(SunshineVirtualDisplay, ClientUuidDisplayIdIsStableAndNonZero) {
   const auto first = VDISPLAY::client_uuid_to_virtual_display_id(kClientGuid);

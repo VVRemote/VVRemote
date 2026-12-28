@@ -729,7 +729,7 @@ namespace confighttp {
     return source == "display_helper" || source == "playnite" || source == "playnite_launcher" || source == "wgc";
   }
 
-  bool read_helper_log(const std::string &source, std::string &out) {
+  std::optional<std::filesystem::path> latest_helper_log(const std::string &source) {
     std::string base_name;
     if (source == "display_helper") {
       base_name = "sunshine_display_helper";
@@ -740,14 +740,9 @@ namespace confighttp {
     } else if (source == "wgc") {
       base_name = "sunshine_wgc_helper";
     } else {
-      return false;
+      return std::nullopt;
     }
-
-    auto latest = find_latest_helper_log(base_name);
-    if (!latest) {
-      return false;
-    }
-    return read_file_if_exists(*latest, out);
+    return find_latest_helper_log(base_name);
   }
 
   constexpr std::uint64_t kCrashBundleMaxBytes = 30ull * 1024ull * 1024ull;

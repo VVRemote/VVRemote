@@ -86,10 +86,6 @@
 -dontwarn javax.jmdns.impl.DNSCache
 -dontwarn org.slf4j.**
 
-# MPAndroidChart
--keep class com.github.mikephil.charting.** { *; }
--dontwarn com.github.mikephil.charting.**
-
 # VSP/1 Next-Gen QUIC Native Bridge & Gson DTOs
 -keep,includedescriptorclasses class com.limelight.vibe.VibeQuicNativeBridge { *; }
 -keep class com.limelight.vibe.VibeObservabilityController$E2eDiagnosticReport { <init>(...); <fields>; }

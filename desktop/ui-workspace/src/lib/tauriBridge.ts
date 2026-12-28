@@ -102,7 +102,7 @@ export interface PickedFileEntry {
 
 export interface FileTransferDispatchResult {
   ok: boolean;
-  transfer_id?: string | number;
+  transfer_id?: string; cancelled?: boolean;
   file_name: string;
   bytes_sent?: number;
   size_label?: string;

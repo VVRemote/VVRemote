@@ -55,6 +55,22 @@ struct ClientSubQueue {
     closed: bool,
 }
 
+// Stream, status and file subscribers can share one peer. Only parked tasks
+// need space here, and a larger fan-out must still wake every subscriber.
+#[derive(Default)]
+struct ClientWakers {
+    inline: [Option<Waker>; 4],
+    overflow: Vec<Waker>,
+}
+
+impl ClientWakers {
+    fn wake(self) {
+        for waker in self.inline.into_iter().flatten().chain(self.overflow) {
+            waker.wake();
+        }
+    }
+}
+
 type StunWaiterEntry = ([u8; 12], mpsc::SyncSender<(Bytes, Instant)>);
 
 pub(crate) struct InboundVspQueue {
@@ -173,6 +189,39 @@ impl InboundVspQueue {
         self.active_stun_waiters.store(g.len(), Ordering::Release);
     }
 
+    // Return an unmatched packet to the server queue. Wake only after this
+    // function releases client_subs, since a task may immediately poll again.
+    fn enqueue_clients(&self, peer: u32, epoch: u8, payload: Bytes) -> Result<ClientWakers, Bytes> {
+        let mut subs = self.client_subs.lock().unwrap_or_else(|p| p.into_inner());
+        let mut matches = subs.iter_mut().filter(|s| !s.closed && s.peer_id == peer);
+        let Some(mut last) = matches.next() else {
+            return Err(payload);
+        };
+        let mut wakers = ClientWakers::default();
+        let mut slots = wakers.inline.iter_mut();
+        let mut enqueue = |sub: &mut ClientSubQueue, packet| {
+            if sub.queue.len() >= CLIENT_SUB_QUEUE_CAPACITY {
+                let _ = sub.queue.pop_front();
+                self.rx_dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            sub.queue.push_back((peer, epoch, packet));
+            if let Some(waker) = sub.waker.take() {
+                match slots.next() {
+                    Some(slot) => *slot = Some(waker),
+                    None => wakers.overflow.push(waker),
+                }
+            }
+        };
+        // One scan and no Bytes clone for the common single-client case.
+        for next in matches {
+            enqueue(last, payload.clone());
+            last = next;
+        }
+        enqueue(last, payload);
+        self.rx_frames.fetch_add(1, Ordering::Relaxed);
+        Ok(wakers)
+    }
+
     pub fn push(&self, src_peer_id: u32, sender_epoch: u8, payload: Bytes) {
         if VspEpochRingPolicy::is_control_sentinel(sender_epoch) {
             return;
@@ -195,43 +244,17 @@ impl InboundVspQueue {
             }
         }
         let is_stun_req = has_stun_cookie && payload[0] == 0x00 && payload[1] == 0x01;
-        if !is_stun_req && self.active_client_subs.load(Ordering::Acquire) > 0 {
-            let mut g = self.client_subs.lock().unwrap_or_else(|p| p.into_inner());
-            let matching_count = g
-                .iter()
-                .filter(|s| !s.closed && s.peer_id == src_peer_id)
-                .count();
-            if matching_count > 0 {
-                let mut wakers = Vec::with_capacity(matching_count);
-                let mut remaining = matching_count;
-                let mut payload_opt = Some(payload);
-                for sub in g
-                    .iter_mut()
-                    .filter(|s| !s.closed && s.peer_id == src_peer_id)
-                {
-                    if sub.queue.len() >= CLIENT_SUB_QUEUE_CAPACITY {
-                        let _ = sub.queue.pop_front();
-                        self.rx_dropped.fetch_add(1, Ordering::Relaxed);
-                    }
-                    remaining -= 1;
-                    let pkt = if remaining == 0 {
-                        payload_opt.take().unwrap()
-                    } else {
-                        payload_opt.as_ref().unwrap().clone()
-                    };
-                    sub.queue.push_back((src_peer_id, sender_epoch, pkt));
-                    if let Some(w) = sub.waker.take() {
-                        wakers.push(w);
-                    }
+        let payload = if !is_stun_req && self.active_client_subs.load(Ordering::Acquire) > 0 {
+            match self.enqueue_clients(src_peer_id, sender_epoch, payload) {
+                Ok(wakers) => {
+                    wakers.wake();
+                    return;
                 }
-                self.rx_frames.fetch_add(1, Ordering::Relaxed);
-                drop(g);
-                for w in wakers {
-                    w.wake();
-                }
-                return;
+                Err(unmatched) => unmatched,
             }
-        }
+        } else {
+            payload
+        };
         let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         if guard.closed {
             return;
@@ -616,6 +639,9 @@ impl DualPriorityCoDelQueue {
         self.codel_head_dropped.load(Ordering::Relaxed)
     }
 }
+
+#[cfg(test)]
+mod inbound_tests;
 
 #[cfg(test)]
 mod scheduler_tests {

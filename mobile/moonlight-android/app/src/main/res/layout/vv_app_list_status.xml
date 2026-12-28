@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vvAppListStatus"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp"
+    android:visibility="gone">
+
+    <TextView
+        android:id="@+id/vvAppListMessage"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:accessibilityLiveRegion="polite"
+        android:textColor="@color/vibe_on_surface_variant"
+        android:textSize="14sp" />
+
+    <Button
+        android:id="@+id/vvAppListRetry"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/vibe_bg_primary_soft_btn"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:text="@string/vv_apps_retry"
+        android:textAllCaps="false"
+        android:textColor="@color/vibe_primary" />
+
+    <Button
+        android:id="@+id/vvAppListDesktop"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/vibe_bg_primary_btn"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:text="@string/vibe_pc_btn_enter_desktop"
+        android:textAllCaps="false"
+        android:textColor="@color/vibe_on_primary" />
+</LinearLayout>

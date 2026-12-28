@@ -105,7 +105,6 @@
 #include "remote_monitor_profile_policy.h"
 #ifdef _WIN32
   #include "platform/windows/virtual_display.h"
-  #include "platform/windows/virtual_display_legacy.h"
 #endif
 #include "rtsp.h"
 #include "shutdown_signal.h"

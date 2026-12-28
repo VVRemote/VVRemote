@@ -3,6 +3,9 @@ package com.limelight.preferences;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.graphics.Point;
 import android.os.Build;
 import android.view.Display;
 
@@ -82,7 +85,6 @@ public class PreferenceConfiguration implements Cloneable {
     private static final Object CACHE_LOCK = new Object();
     private static final AtomicLong CACHE_REVISION = new AtomicLong(1L);
     private static final AtomicBoolean LEGACY_MIGRATED = new AtomicBoolean(false);
-    private static volatile Boolean sIsTelevisionDevice = null;
     private static volatile CachedSnapshot sCachedDefault = null;
     private static SharedPreferences sRegisteredBasePrefs = null;
 
@@ -235,15 +237,12 @@ public class PreferenceConfiguration implements Cloneable {
     }
 
     public static boolean isSquarishScreen(Display display) {
-        int width, height;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            width = display.getMode().getPhysicalWidth();
-            height = display.getMode().getPhysicalHeight();
-        } else {
-            width = display.getWidth();
-            height = display.getHeight();
+            Display.Mode mode = display.getMode();
+            return isSquarishScreen(mode.getPhysicalWidth(), mode.getPhysicalHeight());
         }
-        return isSquarishScreen(width, height);
+        Point size = LocalDisplayOptions.legacyAppSize(display);
+        return isSquarishScreen(size.x, size.y);
     }
 
     static String convertFromLegacyResolutionString(String resString) {
@@ -309,23 +308,12 @@ public class PreferenceConfiguration implements Cloneable {
         return (int) Math.round(resolutionFactor * frameRateFactor) * 1000;
     }
 
-    private static boolean isTelevisionDevice(Context context) {
-        Boolean cached = sIsTelevisionDevice;
-        if (cached != null) {
-            return cached;
-        }
-        boolean isTv = false;
+    public static boolean isTelevisionDevice(Context context) {
         PackageManager manager = context.getPackageManager();
-        if (manager != null) {
-            if (manager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)) {
-                isTv = true;
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
-                    && manager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
-                isTv = true;
-            }
-        }
-        sIsTelevisionDevice = isTv;
-        return isTv;
+        if (manager != null && manager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true;
+        Resources resources = context.getResources();
+        return resources != null && (resources.getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)
+                == Configuration.UI_MODE_TYPE_TELEVISION;
     }
 
     public static boolean getDefaultSmallMode(Context context) {

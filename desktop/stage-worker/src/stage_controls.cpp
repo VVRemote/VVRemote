@@ -146,6 +146,7 @@ namespace vibe::stage {
 
   void StageControls::suspend_for_reconnect() {
     display_transition.cancel();
+    input.disable_gamepads(transport_);
     scale_.invalidate(true);
     retry_scale_ = false;
     cursor.reset();
@@ -599,8 +600,20 @@ namespace vibe::stage {
         publish({{"directTouch", prefs_.direct_touch}});
       }
       if (panel::toggle(::vv::ui::gamepad(), &prefs_.gamepad_input)) {
-        if (!prefs_.gamepad_input) input.cancel(transport_);
+        if (!prefs_.gamepad_input) input.disable_gamepads(transport_);
         publish({{"gamepadInput", prefs_.gamepad_input}});
+      }
+      if (prefs_.gamepad_input) {
+        using Motion = StagePeripheralInput::Motion;
+        const auto status = input.motion_status();
+        bool motion = input.motion_requested();
+        ImGui::BeginDisabled(status == Motion::Unsupported);
+        if (panel::toggle(::vv::ui::gamepad_motion(), &motion)) input.request_motion(motion);
+        ImGui::EndDisabled();
+        if (status == Motion::Unsupported) panel::hint(::vv::ui::gamepad_motion_unavailable());
+        else if (motion && status == Motion::Waiting) panel::hint(::vv::ui::gamepad_motion_waiting());
+        else if (motion && status == Motion::Failed) panel::hint(::vv::ui::gamepad_motion_failed());
+        else panel::hint(::vv::ui::gamepad_motion_hint());
       }
       return false;
     }

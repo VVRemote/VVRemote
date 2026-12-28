@@ -646,7 +646,8 @@ namespace {
   }
 
   fs::path obtain_remote_portrait(std::uint32_t app_id, const fs::path &local_source, const fs::path &appdata,
-                                  const platf::steam::artwork::remote_fetcher_t &injected_fetcher) {
+                                  const platf::steam::artwork::remote_fetcher_t &injected_fetcher,
+                                  const std::function<bool()> &cancelled) {
     if (app_id == 0) return {};
     const auto hashed = hashed_portrait_url(app_id, local_source);
     const auto base_cache = platf::steam::artwork::remote_cache_path(appdata, app_id);
@@ -665,6 +666,7 @@ namespace {
     const auto fetcher = injected_fetcher ? injected_fetcher : fetch_remote;
     auto result = fetcher(platf::steam::artwork::remote_portrait_url(app_id));
     if (result.status == platf::steam::artwork::remote_fetch_status::not_found && !hashed.empty()) {
+      if (cancelled && cancelled()) return {};
       result = fetcher(hashed);
     }
     if (result.status != platf::steam::artwork::remote_fetch_status::success || result.bytes.empty() || result.bytes.size() > max_remote_bytes) {
@@ -808,8 +810,10 @@ namespace platf::steam::artwork {
     return sync_to(source, cache_path(appdata, app_id));
   }
 
-  void prepare(std::vector<game_t> &games, const fs::path &appdata, remote_fetcher_t fetcher) {
+  void prepare(std::vector<game_t> &games, const fs::path &appdata, remote_fetcher_t fetcher,
+               const std::function<bool()> &cancelled) {
     for (auto &game : games) {
+      if (cancelled && cancelled()) return;
       game.artwork_client_path.clear();
       auto source = !game.artwork_path.empty() ? game.artwork_path : game.boxart_path;
       if (!game.session_artwork_revision.empty()) {
@@ -828,7 +832,8 @@ namespace platf::steam::artwork {
 #endif
       };
       if (source.empty() || !full_source_portrait()) {
-        const auto remote = obtain_remote_portrait(game.app_id, game.artwork_path, appdata, fetcher);
+        if (cancelled && cancelled()) return;
+        const auto remote = obtain_remote_portrait(game.app_id, game.artwork_path, appdata, fetcher, cancelled);
         if (!remote.empty()) effective_source = remote;
       }
       // Keep the last converted cover through transient Steam cache/CDN failures.

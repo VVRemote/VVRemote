@@ -2,6 +2,20 @@ use super::*;
 use network_interface::{NetworkInterface, NetworkInterfaceConfig};
 use vibe_quic_core::lan_discovery::LanHostAnnouncement;
 
+#[test]
+fn directory_picker_distinguishes_cancel_failure_and_selection() {
+    assert_eq!(directory_selection(Some(2), 2, b""), Ok(None));
+    assert_eq!(directory_selection(Some(1), 1, b""), Ok(None));
+    assert!(directory_selection(Some(1), 2, b"").is_err());
+    assert!(directory_selection(None, 2, b"").is_err());
+    assert!(directory_selection(Some(0), 2, b"\r\n").is_err());
+    assert!(directory_selection(Some(0), 2, &[0xff]).is_err());
+    assert_eq!(
+        directory_selection(Some(0), 2, "D:\\新目录 [1]\r\n".as_bytes()),
+        Ok(Some("D:\\新目录 [1]".to_owned())),
+    );
+}
+
 fn test_fp(seed: u16) -> String {
     format!("{seed:064x}")
 }

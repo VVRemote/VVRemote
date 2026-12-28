@@ -140,27 +140,9 @@ impl VibeQuicServer {
                 }],
             });
         }
-        let active_controllers: Vec<u8> = {
-            let mut gp_seq = self.state.last_gamepad_seq.lock().unwrap();
-            let mut ids = Vec::new();
-            for (idx, slot) in gp_seq.iter_mut().enumerate() {
-                if slot.take().is_some() {
-                    ids.push(idx as u8);
-                }
-            }
-            ids
-        };
-        if !active_controllers.is_empty() {
-            let mut gq = self.state.recent_gamepads.lock().unwrap();
-            for cid in active_controllers {
-                if gq.len() >= 64 {
-                    gq.pop_front();
-                }
-                gq.push_back(crate::ffi_types::VibeCServerGamepadEvent {
-                    controller_id: cid,
-                    ..Default::default()
-                });
-            }
+        let active = self.state.active_connection.read().unwrap();
+        if let Some(owner) = active.as_ref().filter(|c| &c.pubkey == pubkey) {
+            owner.gamepads.lock().unwrap().revoke(&owner.conn);
         }
     }
 
@@ -179,6 +161,7 @@ impl VibeQuicServer {
         self.state.device_activity.clear();
         if let Some(client) = self.state.active_connection.read().unwrap().as_ref() {
             client.media_session_id.store(0, Ordering::Release);
+            client.gamepads.lock().unwrap().revoke(&client.conn);
             let mut queue = self.state.recent_uplink_mic.lock().unwrap();
             client.stop_mic();
             queue.clear();

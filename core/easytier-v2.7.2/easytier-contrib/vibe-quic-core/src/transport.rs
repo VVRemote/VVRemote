@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use arc_swap::ArcSwap;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use bytes::Bytes;
 use quinn::udp::{RecvMeta, Transmit};
 use quinn::{AsyncUdpSocket, UdpPoller};
@@ -62,6 +62,44 @@ pub const PHYSICAL_RX_GRACE_WINDOW: Duration = Duration::from_millis(2_000);
 /// Canonical alias matching cross-module `HybridDualStackUdpSocket` naming.
 pub type HybridDualStackUdpSocket = VibeHybridUdpSocket;
 
+// A subscriber ID belongs to exactly one tunnel. Publish both together so a
+// concurrent replacement cannot direct a receive poll to another subscription.
+struct TunnelBinding {
+    endpoint: Arc<dyn InProcessTunnelEndpoint>,
+    subscriber: u64,
+}
+
+impl TunnelBinding {
+    fn new(endpoint: Arc<dyn InProcessTunnelEndpoint>, client: bool) -> Arc<Self> {
+        let subscriber = if client { endpoint.open_client_subscriber() } else { 0 };
+        Arc::new(Self { endpoint, subscriber })
+    }
+
+    fn bind_peer(&self, peer: u32) {
+        if self.subscriber != 0 && peer != 0 {
+            self.endpoint.bind_client_subscriber_peer(self.subscriber, peer);
+        }
+    }
+
+    fn bind_address(&self, addr: SocketAddr) {
+        if self.subscriber != 0
+            && let Some(peer) = decode_stateless_tunnel_ula(addr)
+                .map(|(peer, _)| peer)
+                .or_else(|| self.endpoint.resolve_virtual_ip(unmap_v4_socket_addr(addr).ip()))
+        {
+            self.bind_peer(peer);
+        }
+    }
+}
+
+impl Drop for TunnelBinding {
+    fn drop(&mut self) {
+        if self.subscriber != 0 {
+            self.endpoint.close_client_subscriber(self.subscriber);
+        }
+    }
+}
+
 pub struct VibeHybridUdpSocket {
     pub(crate) startup: crate::peer_rendezvous::telemetry::Trace,
     pub(crate) debug_burst: crate::debug_burst::BurstMeter,
@@ -77,10 +115,7 @@ pub struct VibeHybridUdpSocket {
     overlay_addr: SocketAddr,
     legacy_inbox: Arc<LegacyInbox>,
     legacy_inbox_active: AtomicBool,
-    initial_tunnel: Option<Arc<dyn InProcessTunnelEndpoint>>,
-    dynamic_tunnel_attached: AtomicBool,
-    dynamic_tunnel: RwLock<Option<Arc<dyn InProcessTunnelEndpoint>>>,
-    client_tunnel_sub_id: AtomicU64,
+    tunnel: ArcSwapOption<TunnelBinding>,
     is_client_node: bool,
     tunnel_epoch: AtomicU8,
     last_seen_tx_epoch: AtomicU8,
@@ -113,12 +148,6 @@ impl Debug for VibeHybridUdpSocket {
 
 impl Drop for VibeHybridUdpSocket {
     fn drop(&mut self) {
-        let sub_id = self.client_tunnel_sub_id.swap(0, Ordering::AcqRel);
-        if sub_id != 0
-            && let Some(tun) = self.tunnel_endpoint()
-        {
-            tun.close_client_subscriber(sub_id);
-        }
         LEGACY_OVERLAY_BUS.remove(&self.overlay_addr);
     }
 }
@@ -178,13 +207,7 @@ impl VibeHybridUdpSocket {
         let is_client_node = node_octet == 2;
         let effective_tunnel =
             tunnel.or_else(|| is_client_node.then(default_client_tunnel).flatten());
-        let client_sub_id = if is_client_node {
-            effective_tunnel
-                .as_ref()
-                .map_or(0, |t| t.open_client_subscriber())
-        } else {
-            0
-        };
+        let binding = effective_tunnel.map(|t| TunnelBinding::new(t, is_client_node));
         Ok(Arc::new(Self {
             debug_burst: Default::default(),
             startup: Default::default(),
@@ -201,10 +224,7 @@ impl VibeHybridUdpSocket {
             overlay_addr,
             legacy_inbox,
             legacy_inbox_active: AtomicBool::new(legacy_active),
-            initial_tunnel: effective_tunnel,
-            dynamic_tunnel_attached: AtomicBool::new(false),
-            dynamic_tunnel: RwLock::new(None),
-            client_tunnel_sub_id: AtomicU64::new(client_sub_id),
+            tunnel: ArcSwapOption::from(binding),
             is_client_node,
             tunnel_epoch: AtomicU8::new(VspEpochRingPolicy::MIN_VALID_EPOCH),
             last_seen_tx_epoch: AtomicU8::new(VspEpochRingPolicy::MIN_VALID_EPOCH),
@@ -437,11 +457,9 @@ impl VibeHybridUdpSocket {
         if dst_peer_id == 0 {
             return None;
         }
-        let tun = self.tunnel_endpoint()?;
-        let sub_id = self.client_tunnel_sub_id.load(Ordering::Acquire);
-        if sub_id != 0 {
-            tun.bind_client_subscriber_peer(sub_id, dst_peer_id);
-        }
+        let binding = self.tunnel.load();
+        let tun = binding.as_deref()?;
+        tun.bind_peer(dst_peer_id);
         let mut tx_id = [0u8; 12];
         SystemRandom::new().fill(&mut tx_id).ok()?;
         let mut req_buf =
@@ -458,7 +476,7 @@ impl VibeHybridUdpSocket {
         );
         let _rx = self.prflx_filter.register_outbound_stun_waiter(tx_id);
         let wire_epoch = normalize_tunnel_epoch(self.tunnel_epoch.load(Ordering::Relaxed));
-        if tun
+        if tun.endpoint
             .try_send_datagram_slice(
                 dst_peer_id,
                 wire_epoch,
@@ -586,51 +604,29 @@ impl VibeHybridUdpSocket {
     }
 
     pub fn attach_tunnel(&self, tunnel: Option<Arc<dyn InProcessTunnelEndpoint>>) {
-        let old_sub = self.client_tunnel_sub_id.swap(0, Ordering::AcqRel);
-        if old_sub != 0
-            && let Some(old_tun) = self.tunnel_endpoint()
-        {
-            old_tun.close_client_subscriber(old_sub);
-        }
         if tunnel.is_some() {
             self.legacy_inbox_active.store(false, Ordering::Release);
             LEGACY_OVERLAY_BUS.remove(&self.overlay_addr);
         }
-        let new_sub = if self.is_client_node {
-            tunnel.as_ref().map_or(0, |t| t.open_client_subscriber())
-        } else {
-            0
-        };
-        if new_sub != 0
-            && let Some(ref tun) = tunnel
+        let binding = tunnel.map(|t| TunnelBinding::new(t, self.is_client_node));
+        if let Some(tun) = &binding
+            && tun.subscriber != 0
         {
             let target_sa = self
                 .load_peer_override()
                 .map(|(_, t)| t)
                 .or_else(|| self.load_canonical_remote());
             if let Some(sa) = target_sa {
-                let peer_opt = decode_stateless_tunnel_ula(sa)
-                    .map(|(p, _)| p)
-                    .or_else(|| tun.resolve_virtual_ip(unmap_v4_socket_addr(sa).ip()));
-                if let Some(pid) = peer_opt {
-                    tun.bind_client_subscriber_peer(new_sub, pid);
-                }
+                tun.bind_address(sa);
             }
         }
-        if let Ok(mut g) = self.dynamic_tunnel.write() {
-            *g = tunnel;
-        }
-        self.client_tunnel_sub_id.store(new_sub, Ordering::Release);
-        self.dynamic_tunnel_attached.store(true, Ordering::Release);
+        self.tunnel.store(binding);
         self.io_wakers.wake_all();
     }
 
     #[inline]
     pub fn tunnel_endpoint(&self) -> Option<Arc<dyn InProcessTunnelEndpoint>> {
-        if !self.dynamic_tunnel_attached.load(Ordering::Acquire) {
-            return self.initial_tunnel.clone();
-        }
-        self.dynamic_tunnel.read().ok().and_then(|g| g.clone())
+        self.tunnel.load().as_ref().map(|tun| tun.endpoint.clone())
     }
 
     #[inline]
@@ -693,30 +689,16 @@ impl VibeHybridUdpSocket {
     }
 
     pub fn bind_client_tunnel_peer(&self, peer_id: u32) {
-        if peer_id == 0 {
-            return;
-        }
-        let sub_id = self.client_tunnel_sub_id.load(Ordering::Acquire);
-        if sub_id != 0
-            && let Some(tun) = self.tunnel_endpoint()
-        {
-            tun.bind_client_subscriber_peer(sub_id, peer_id);
+        if let Some(tun) = self.tunnel.load().as_ref() {
+            tun.bind_peer(peer_id);
         }
     }
 
     pub fn set_client_canonical_remote(&self, canonical: Option<SocketAddr>) {
         if let Some(sa) = canonical
-            && let Some(tun) = self.tunnel_endpoint()
+            && let Some(tun) = self.tunnel.load().as_ref()
         {
-            let sub_id = self.client_tunnel_sub_id.load(Ordering::Acquire);
-            if sub_id != 0 {
-                let peer_opt = decode_stateless_tunnel_ula(sa)
-                    .map(|(p, _)| p)
-                    .or_else(|| tun.resolve_virtual_ip(unmap_v4_socket_addr(sa).ip()));
-                if let Some(pid) = peer_opt {
-                    tun.bind_client_subscriber_peer(sub_id, pid);
-                }
-            }
+            tun.bind_address(sa);
         }
         let v6_opt = canonical.map(ensure_v6_socket_addr);
         self.is_client_uplink
@@ -762,12 +744,14 @@ impl VibeHybridUdpSocket {
 
     #[inline]
     fn is_tunnel_or_virtual_v6(&self, addr_v6: SocketAddr) -> bool {
+        Self::is_mesh_address(self.tunnel.load().as_deref(), addr_v6)
+    }
+
+    fn is_mesh_address(binding: Option<&TunnelBinding>, addr_v6: SocketAddr) -> bool {
         let unmapped = unmap_v4_socket_addr(addr_v6);
         decode_stateless_tunnel_ula(addr_v6).is_some()
             || crate::transport_ula::is_easytier_virtual_ipv4(unmapped.ip())
-            || self
-                .tunnel_endpoint()
-                .is_some_and(|t| t.resolve_virtual_ip(unmapped.ip()).is_some())
+            || binding.is_some_and(|t| t.endpoint.resolve_virtual_ip(unmapped.ip()).is_some())
     }
 
     /// Returns the active physical remote `SocketAddr` when this client socket is currently
@@ -836,15 +820,21 @@ impl VibeHybridUdpSocket {
     #[inline]
     fn resolve_client_os_rx_gate(
         &self,
+        binding: Option<&TunnelBinding>,
         canonical: Option<SocketAddr>,
         override_pair: Option<(SocketAddr, SocketAddr)>,
     ) -> Option<ClientOsRxGate> {
         let canon = canonical?;
-        let canon_is_tunnel = self.is_tunnel_or_virtual_v6(canon);
+        let canon_is_tunnel = Self::is_mesh_address(binding, canon);
         let eff_v6 = override_pair
             .and_then(|(l, t)| (l == canon).then_some(t))
             .unwrap_or(canon);
-        let active_phys_v6 = (!self.is_tunnel_or_virtual_v6(eff_v6)).then_some(eff_v6);
+        let effective_is_tunnel = if eff_v6 == canon {
+            canon_is_tunnel
+        } else {
+            Self::is_mesh_address(binding, eff_v6)
+        };
+        let active_phys_v6 = (!effective_is_tunnel).then_some(eff_v6);
         let grace_phys_v6 = self
             .load_grace_physical_v6()
             .filter(|&gp| Some(gp) != active_phys_v6);
@@ -913,14 +903,9 @@ impl VibeHybridUdpSocket {
         self.has_peer_override.store(next.is_some(), Ordering::Release);
         drop(g);
         if let Some(eff_v6) = next_eff_v6
-            && let Some(tun) = self.tunnel_endpoint()
+            && let Some(tun) = self.tunnel.load().as_ref()
         {
-            let peer_opt = decode_stateless_tunnel_ula(eff_v6)
-                .map(|(p, _)| p)
-                .or_else(|| tun.resolve_virtual_ip(unmap_v4_socket_addr(eff_v6).ip()));
-            if let Some(pid) = peer_opt {
-                self.bind_client_tunnel_peer(pid);
-            }
+            tun.bind_address(eff_v6);
         }
         self.io_wakers.wake_all();
     }
@@ -969,15 +954,12 @@ impl VibeHybridUdpSocket {
     }
     fn send_tunnel_segments(
         &self,
-        tun: &dyn InProcessTunnelEndpoint,
+        tun: &TunnelBinding,
         dst_peer_id: u32,
         dst_epoch: Option<u8>,
         transmit: &Transmit,
     ) -> io::Result<()> {
-        let sub_id = self.client_tunnel_sub_id.load(Ordering::Acquire);
-        if sub_id != 0 {
-            tun.bind_client_subscriber_peer(sub_id, dst_peer_id);
-        }
+        tun.bind_peer(dst_peer_id);
         let is_client = self.is_client_uplink.load(Ordering::Acquire);
         // Only a server replying to a ULA mirrors the peer's epoch.
         let wire_epoch = normalize_tunnel_epoch(match dst_epoch {
@@ -987,7 +969,7 @@ impl VibeHybridUdpSocket {
         let seg = transmit.segment_size.unwrap_or(transmit.contents.len()).max(1);
         for chunk in transmit.contents.chunks(seg) {
             let tc = self.classify_outbound_chunk(is_client, wire_epoch, chunk);
-            tun.try_send_datagram_slice(dst_peer_id, wire_epoch, tc, chunk)?;
+            tun.endpoint.try_send_datagram_slice(dst_peer_id, wire_epoch, tc, chunk)?;
         }
         Ok(())
     }
@@ -998,20 +980,21 @@ impl VibeHybridUdpSocket {
             Some((logical, target)) if dest_v6 == logical => target,
             _ => dest_v6,
         };
+        let binding = self.tunnel.load();
         if let Some((dst_peer_id, dst_epoch)) = decode_stateless_tunnel_ula(actual_dst_v6) {
-            let Some(tun) = self.tunnel_endpoint() else {
+            let Some(tun) = binding.as_deref() else {
                 return Err(io::Error::new(
                     io::ErrorKind::AddrNotAvailable,
                     "stateless tunnel ULA prohibited without attached InProcessTunnelEndpoint",
                 ));
             };
-            return self.send_tunnel_segments(tun.as_ref(), dst_peer_id, Some(dst_epoch), transmit);
+            return self.send_tunnel_segments(tun, dst_peer_id, Some(dst_epoch), transmit);
         }
 
         let actual_unmapped = unmap_v4_socket_addr(actual_dst_v6);
-        if let Some(tun) = self.tunnel_endpoint() {
-            if let Some(dst_peer_id) = tun.resolve_virtual_ip(actual_unmapped.ip()) {
-                return self.send_tunnel_segments(tun.as_ref(), dst_peer_id, None, transmit);
+        if let Some(tun) = binding.as_deref() {
+            if let Some(dst_peer_id) = tun.endpoint.resolve_virtual_ip(actual_unmapped.ip()) {
+                return self.send_tunnel_segments(tun, dst_peer_id, None, transmit);
             }
             if crate::transport_ula::is_easytier_virtual_ipv4(actual_unmapped.ip()) {
                 return Err(io::Error::new(
@@ -1084,12 +1067,13 @@ impl AsyncUdpSocket for VibeHybridUdpSocket {
         self.io_wakers.register_recv(cx);
         let canonical = self.load_canonical_remote();
         let override_pair = self.load_peer_override();
-        let client_gate = self.resolve_client_os_rx_gate(canonical, override_pair);
+        let binding = self.tunnel.load();
+        let client_gate = self.resolve_client_os_rx_gate(binding.as_deref(), canonical, override_pair);
         let max_batch = bufs.len().min(meta.len());
-        if let Some(tun) = self.tunnel_endpoint() {
+        if let Some(tun) = binding.as_deref() {
             let n = drain_tunnel_batch(
-                tun.as_ref(),
-                self.client_tunnel_sub_id.load(Ordering::Acquire),
+                tun.endpoint.as_ref(),
+                tun.subscriber,
                 &self.peer_epoch_filter,
                 &self.prflx_filter,
                 &self.last_tunnel_probe_reply_ns,

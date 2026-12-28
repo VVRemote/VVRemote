@@ -630,7 +630,7 @@ final class VibePhysicalNicStunProber {
             }
         }
         InetAddress resolved;
-        if (nic != null && nic.network != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+        if (nic != null && nic.network != null) {
             resolved = nic.network.getByName(cleanHost);
         } else {
             if (nic != null && nic.vpnActiveOnSystem

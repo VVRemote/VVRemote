@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 
 namespace stream {
   std::size_t video_pacing_batch_packets(int ceiling_kbps, std::size_t datagram_bytes) {
@@ -93,28 +94,53 @@ namespace stream {
     return control_packet_view_t {type, packet_bytes.substr(sizeof(type))};
   }
 
+  void concat_and_insert(
+    std::vector<std::uint8_t> &result,
+    std::uint64_t insert_size,
+    std::uint64_t slice_size,
+    std::string_view data1,
+    std::string_view data2
+  ) {
+    result.clear();
+    if (slice_size == 0 || (data1.empty() && data2.empty())) {
+      return;
+    }
+    if (data1.size() > result.max_size() || data2.size() > result.max_size() - data1.size()) {
+      throw std::length_error("Video payload too large");
+    }
+    const auto bytes = data1.size() + data2.size();
+    const auto slices = 1 + (bytes - 1) / slice_size;
+    if (insert_size > (result.max_size() - bytes) / slices) {
+      throw std::length_error("Video packet headers too large");
+    }
+    result.reserve(bytes + slices * insert_size);
+
+    // The frame header can straddle slices or share a slice with the payload.
+    // Clear each packet header even when the previous frame was encrypted.
+    std::uint64_t remaining = 0;
+    for (auto part : {data1, data2}) {
+      while (!part.empty()) {
+        if (!remaining) {
+          result.insert(result.end(), insert_size, 0);
+          remaining = slice_size;
+        }
+        const auto count = std::min<std::uint64_t>(remaining, part.size());
+        const auto *begin = reinterpret_cast<const std::uint8_t *>(part.data());
+        result.insert(result.end(), begin, begin + count);
+        part.remove_prefix(count);
+        remaining -= count;
+      }
+    }
+  }
+
   std::vector<std::uint8_t> concat_and_insert(
     std::uint64_t insert_size,
     std::uint64_t slice_size,
     std::string_view data1,
     std::string_view data2
   ) {
-    if (slice_size == 0) {
-      return {};
-    }
-    std::string joined;
-    joined.reserve(data1.size() + data2.size());
-    joined.append(data1);
-    joined.append(data2);
-
-    const auto slices = (joined.size() + slice_size - 1) / slice_size;
     std::vector<std::uint8_t> result;
-    result.reserve(joined.size() + slices * insert_size);
-    for (std::size_t offset = 0; offset < joined.size(); offset += slice_size) {
-      result.insert(result.end(), insert_size, 0);
-      const auto count = std::min<std::size_t>(slice_size, joined.size() - offset);
-      result.insert(result.end(), joined.begin() + offset, joined.begin() + offset + count);
-    }
+    concat_and_insert(result, insert_size, slice_size, data1, data2);
     return result;
   }
 }  // namespace stream

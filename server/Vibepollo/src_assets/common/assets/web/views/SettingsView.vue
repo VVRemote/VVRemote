@@ -12,6 +12,7 @@ import { acknowledgeSettings, configBoolean, settingError } from '@/utils/settin
 import WindowsDisplayStatus from '@/components/settings/WindowsDisplayStatus.vue';
 import { applyDummyPlugVsyncChange, dummyPlugVsyncState } from '@/utils/displayHealth';
 import { ApiError, apiGet, apiPatch, apiPost } from '@/api/client';
+import { requestFailure } from '@/services/requestFailure';
 import {
   ConfirmDialog,
   InlineAlert,
@@ -76,8 +77,15 @@ const restartAvailable = computed({
 const displayOverridesValid = ref(true);
 const error = ref('');
 const notice = ref('');
-const search = ref(typeof route.query.q === 'string' ? route.query.q : '');
-const activeCategory = ref(
+// A category change clears the search in the same navigation. A second watcher
+// replacing the previous query would otherwise cancel the new category.
+const search = computed({
+  get: () => (typeof route.query.q === 'string' ? route.query.q : ''),
+  set: (q: string) => {
+    void router.replace({ query: { ...route.query, q: q || undefined }, hash: '' });
+  },
+});
+const activeCategory = computed(() =>
   settingsCategories.some((item) => item.id === route.query.category)
     ? String(route.query.category)
     : settingsCategories[0].id,
@@ -220,9 +228,7 @@ function syncDummyPlugTracking(source: Record<string, unknown>): void {
 }
 
 function selectCategory(id: string): void {
-  activeCategory.value = id;
-  search.value = '';
-  void router.push({ query: { category: id }, hash: '' });
+  void router.push({ query: { ...route.query, category: id, q: undefined }, hash: '' });
 }
 
 function updateCategory(event: Event): void {
@@ -375,7 +381,7 @@ async function save(): Promise<void> {
     );
     const patch = Object.fromEntries(Object.keys(submitted).map((key) => [key, saveValue(key)]));
     const result = await apiPatch<SaveResult>('/api/config', patch);
-    if (result.status === false) throw new Error('save-rejected');
+    if (result?.status !== true) throw new Error('save-rejected');
     original.value = acknowledgeSettings(original.value, submitted);
     if ('locale' in submitted && typeof submitted.locale === 'string') {
       void switchVibepolloLocale(submitted.locale, false);
@@ -389,8 +395,8 @@ async function save(): Promise<void> {
       : result.deferred
         ? t('ui.settings.notices.saved_deferred')
         : t('ui.settings.notices.saved');
-  } catch {
-    error.value = t('ui.settings.errors.save');
+  } catch (cause) {
+    error.value = requestFailure(cause, t('ui.settings.errors.save'));
   } finally {
     saving.value = false;
   }
@@ -403,6 +409,7 @@ function discard(): void {
   }
   Object.assign(values, restored);
   syncDummyPlugTracking(restored);
+  error.value = '';
   notice.value = '';
 }
 
@@ -459,16 +466,9 @@ async function focusLinkedField(): Promise<void> {
   element?.scrollIntoView({ block: 'center' });
   element?.focus({ preventScroll: true });
 }
-watch(search, (q) => {
-  if (q === (route.query.q ?? '')) return;
-  void router.replace({ query: { ...route.query, q: q || undefined } });
-});
 watch(
   () => route.fullPath,
   () => {
-    if (settingsCategories.some((item) => item.id === route.query.category))
-      activeCategory.value = String(route.query.category);
-    search.value = typeof route.query.q === 'string' ? route.query.q : '';
     void focusLinkedField();
   },
 );

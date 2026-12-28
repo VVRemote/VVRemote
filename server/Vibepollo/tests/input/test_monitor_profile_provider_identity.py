@@ -34,6 +34,11 @@ def fixture(root):
 #include "src/config_lutris.h"
 #include "src/steam_auto_sync.h"
 #include "src/lutris_auto_sync.h"
+#include <functional>
+#include <shared_mutex>
+namespace proc::catalog {struct config_apply_scope {};}
+void service_unavailable(int,const std::string&){fixture_http=503;}
+void gateway_timeout(int,const std::string&){fixture_http=504;}
 namespace platf {std::filesystem::path appdata(){return "/fixture";}}
 std::vector<platf::steam::game_t> steam_found;
 std::vector<platf::lutris::game_t> lutris_found;
@@ -42,7 +47,7 @@ namespace platf::steam {
  std::string launch_command(const game_t& game){return launch_command(game.app_id);}
  bool available(){return true;}
  std::vector<game_t> discover_catalog(const std::vector<std::filesystem::path>&){return steam_found;}
- namespace artwork {void prepare(std::vector<game_t>&,const std::filesystem::path&) {}}
+ namespace artwork {void prepare(std::vector<game_t>&,const std::filesystem::path&,int=0,const std::function<bool()>& = {}) {}}
  namespace autosync {void configure(settings_t){}}
 }
 namespace platf::lutris {
@@ -56,11 +61,14 @@ namespace platf::lutris {
 }
 namespace config {
  steam_t steam;lutris_t lutris;
+ std::shared_mutex& apply_gate_mutex(){static std::shared_mutex gate;return gate;}
+ auto acquire_apply_read_gate(){return std::shared_lock{apply_gate_mutex()};}
  steam_t parse_steam(std::unordered_map<std::string,std::string>&){return steam;}
  lutris_t parse_lutris(std::unordered_map<std::string,std::string>&){return lutris;}
 }
 '''
- providers+='namespace confighttp {\n'+function((root/'src/confighttp_steam.cpp').read_text(),'void postSteamForceSync(')+'\n'+function((root/'src/confighttp_lutris.cpp').read_text(),'void postLutrisForceSync(')+'\n}\n'
+ steam_http=(root/'src/confighttp_steam.cpp').read_text()
+ providers+='namespace confighttp {\n'+function(steam_http,'auto steam_snapshot(')+'\n'+function(steam_http,'bool same_sync_settings(')+'\n'+function(steam_http,'void postSteamForceSync(')+'\n'+function((root/'src/confighttp_lutris.cpp').read_text(),'void postLutrisForceSync(')+'\n}\n'
  providers+='namespace config {\n'+function((root/'src/config_steam.cpp').read_text(),'void apply_steam(')+'\n'+function((root/'src/config_lutris.cpp').read_text(),'void apply_lutris(')+'\n}\n'
  for name,raw,settings in [('steam','const auto text = file_handler::read_file(config::stream.file_apps.c_str());','platf::steam::autosync::settings_t'),('lutris','const auto contents = file_handler::read_file(config::stream.file_apps.c_str());','platf::lutris::autosync::settings_t')]:
   s=(root/f'src/{name}_auto_sync.cpp').read_text();start=s.index(raw);a=s.index('if (!'+('text' if name=='steam' else 'contents')+'.empty())',start)
@@ -81,6 +89,18 @@ void reset(const json& root,const std::string& raw={}) {
 }
 void assert_retained(const json& root,const json& marked) {
  assert(std::count(root["apps"].begin(),root["apps"].end(),marked)==1);
+}
+void interrupted_sync() {
+ const json before={{"apps",json::array()}};
+ reset(before);
+ auto request=std::make_shared<request_t>();
+ confighttp::postSteamForceSync(0,request,[]{return true;});
+ assert(fixture_http==504&&fixture_writes==0&&fixture_refreshes==0);
+ confighttp::postSteamForceSync(0,request,[]{
+   config::steam.exclude_games_meta.push_back({"42","Changed while fetching artwork"});
+   return false;
+ });
+ assert(fixture_http==503&&fixture_writes==0&&fixture_refreshes==0&&fixture_disk==before);
 }
 void steam_preservation() {
  const auto canonical=platf::steam::sync::policy::canonical_steam_app_uuid(42);
@@ -120,7 +140,7 @@ void invoke(int caller) {
  if(caller==0)confighttp::postLutrisForceSync(0,request);
  if(caller==1)config::apply_lutris(vars);
  if(caller==2)lutris_autosync_transaction();
- if(caller==3)confighttp::postSteamForceSync(0,request);
+ if(caller==3)confighttp::postSteamForceSync(0,request,[]{return false;});
  if(caller==4)config::apply_steam(vars);
  if(caller==5)steam_autosync_transaction();
 }
@@ -182,6 +202,7 @@ void environment_boundary() {
 int main(int argc,char**argv) {
  const std::string which=argc>1?argv[1]:"all";
  if(which=="all"||which=="steam")steam_preservation();
+ if(which=="all"||which=="steam")interrupted_sync();
  if(which=="all"||which=="lutris")lutris_preservation();
  if(which=="all"||which=="publication")publication();
  if(which=="all"||which=="environment")environment_boundary();
