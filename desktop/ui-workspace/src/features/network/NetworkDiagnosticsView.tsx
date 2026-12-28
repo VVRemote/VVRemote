@@ -53,9 +53,10 @@ export function NetworkDiagnosticsView() {
     remoteNodes.length > 0 ? Math.round((directCount / remoteNodes.length) * 100) : 0;
 
   const stages = [
-    { label: tr('diagnostics.capture'), us: telemetry.capture_dur_us ?? 0, tone: 'bg-vd-primary' },
-    { label: tr('encoder.section'), us: telemetry.encode_dur_us ?? 0, tone: 'bg-vd-secondary' },
+    { label: tr('diagnostics.capture'), us: telemetry.capture_dur_us ?? 0, tone: 'bg-vd-primary', pattern: '' },
+    { label: tr('encoder.section'), us: telemetry.encode_dur_us ?? 0, tone: 'bg-vd-secondary', pattern: 'vd-latency-stripe' },
   ];
+  const activeStages = stages.filter((s) => s.us > 0);
   const totalUs = telemetry.host_processing_us ?? stages.reduce((acc, s) => acc + s.us, 0);
   const hasHistory = Boolean(telemetry.experiment_duration_ms);
   const hasActiveTelemetry = !hasHistory && (totalUs > 0 || Boolean(telemetry.requested_fps)) &&
@@ -73,6 +74,7 @@ export function NetworkDiagnosticsView() {
     ? tr(hostDiagnostics.easytier_route_sync_stalled ? 'diagnostics.routeTimeout' : 'diagnostics.syncing')
     : tr('diagnostics.waiting');
   const lanIpDisplay = hostDiagnostics?.lan_ip || (isLiveTauri ? '127.0.0.1' : '100.64.0.11');
+  const mappedWanEndpoint = hostStatus?.mapped_wan_endpoint || hostDiagnostics?.mapped_wan_endpoint || '';
   const udpOk = Boolean(hostDiagnostics?.udp_quic_listening ?? hostStatus?.quic_running);
   const encoderLabel = hostDiagnostics?.hw_encoder || (isLiveTauri ? tr('diagnostics.pending') : 'NVENC AV1 / HEVC');
   const captureLabel = hostDiagnostics?.capture_backend || 'dxgi_duplication';
@@ -108,8 +110,10 @@ export function NetworkDiagnosticsView() {
           <span className="font-mono text-base font-semibold text-vd-fg tabular-nums">
             {String(hostStatus?.quic_bound_port || hostConfig.vsp_quic_port || 47999)}/udp
           </span>
-          <span className="truncate text-xs text-vd-muted">
-            {udpOk ? tr('diagnostics.listening') : tr('diagnostics.hostOff')}
+          <span className="truncate text-xs text-vd-muted" title={mappedWanEndpoint || undefined}>
+            {mappedWanEndpoint
+              ? tr('diagnostics.wanMapped', mappedWanEndpoint)
+              : (udpOk ? tr('diagnostics.listening') : tr('diagnostics.hostOff'))}
           </span>
         </Card>
 
@@ -198,7 +202,7 @@ export function NetworkDiagnosticsView() {
       </Card>
 
       <div className={probeBanner ? 'rounded-lg border border-vd-border bg-vd-container px-4 py-2.5 text-xs' : 'sr-only'}>
-        <LiveNotice isError={probeBanner?.isError} className="text-vd-primary">{probeBanner?.text}</LiveNotice>
+        <LiveNotice isError={probeBanner?.isError} tone="primary">{probeBanner?.text}</LiveNotice>
         {probeBanner?.summary && <code className="block break-words select-all">{probeBanner.summary}</code>}
       </div>
 
@@ -215,12 +219,12 @@ export function NetworkDiagnosticsView() {
           <table aria-labelledby="latency-heading" className="w-full text-left border-collapse min-w-[560px]">
             <thead>
               <tr className="border-b border-vd-border bg-vd-container">
-                <th className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.device')}</th>
-                <th className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.method')}</th>
-                <th className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.endpoint')}</th>
-                <th className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.rtt')}</th>
-                <th className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.jitterLoss')}</th>
-                <th className="px-4 py-2.5 text-right text-xs font-medium text-vd-muted">{tr('diagnostics.actions')}</th>
+                <th scope="col" className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.device')}</th>
+                <th scope="col" className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.method')}</th>
+                <th scope="col" className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.endpoint')}</th>
+                <th scope="col" className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.rtt')}</th>
+                <th scope="col" className="px-4 py-2.5 text-xs font-medium text-vd-muted">{tr('diagnostics.jitterLoss')}</th>
+                <th scope="col" className="px-4 py-2.5 text-right text-xs font-medium text-vd-muted">{tr('diagnostics.actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-vd-border/60">
@@ -249,9 +253,9 @@ export function NetworkDiagnosticsView() {
                     : tr('diagnostics.testHint');
                   return (
                     <tr key={node.device_id} className="hover:bg-vd-container/60">
-                      <td className="px-4 py-3 text-sm font-semibold text-vd-fg">
+                      <th scope="row" className="px-4 py-3 text-left text-sm font-semibold text-vd-fg">
                         {node.display_name}
-                      </td>
+                      </th>
                       <td className="px-4 py-3 text-xs font-medium">
                         <span
                           className={cn(
@@ -326,18 +330,26 @@ export function NetworkDiagnosticsView() {
 
         {(hasActiveTelemetry || hasHistory) && <StreamPerformanceMetrics data={telemetry} />}
         {hasActiveTelemetry && totalUs > 0 && (
-          <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-vd-highest">
-            {stages
-              .filter((s) => s.us > 0)
-              .map((s) => (
-                <div
-                  key={s.label}
-                  role="img" aria-label={`${s.label} ${formatMicrosToMs(s.us)}`}
-                  className={s.tone}
+          <div className="flex flex-col gap-2">
+            <div className="flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-vd-highest">
+              {activeStages.map((s) => (
+                <div key={s.label} role="img" aria-label={`${s.label} ${formatMicrosToMs(s.us)}`}
+                  className={cn(s.tone, s.pattern)}
                   style={{ width: `${Math.max(4, (s.us / Math.max(1, totalUs)) * 100)}%` }}
-                  title={`${s.label}: ${formatMicrosToMs(s.us)}`}
-                />
+                  title={`${s.label}: ${formatMicrosToMs(s.us)}`} />
               ))}
+            </div>
+            {activeStages.length > 0 && (
+              <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-vd-muted tabular-nums">
+                {activeStages.map((s) => (
+                  <li key={s.label} className="inline-flex items-center gap-1.5">
+                    <span aria-hidden="true" className={cn('h-2.5 w-3.5 shrink-0 rounded-[2px]', s.tone, s.pattern)} />
+                    <span className="font-medium text-vd-fg">{s.label}</span>
+                    <span className="font-mono">{formatMicrosToMs(s.us)} ({Math.round((s.us / Math.max(1, totalUs)) * 100)}%)</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 

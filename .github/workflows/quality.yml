@@ -1,0 +1,30 @@
+name: Source quality
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: source-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Test staged-content checks
+        run: |
+          test -x .githooks/pre-commit
+          python3 -B .github/ci/test_quality.py
+      - name: Check tracked tokens and changed source
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'HEAD^' }}
+        run: python3 -B .github/ci/quality.py --base "$BASE_SHA" --tools

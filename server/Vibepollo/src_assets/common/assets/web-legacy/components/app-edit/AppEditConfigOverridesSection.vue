@@ -203,7 +203,7 @@
     >
       <div class="absolute inset-0 bg-dark/50 dark:bg-black/70" />
       <div
-        class="relative mx-auto flex h-full max-w-[112rem] flex-col overflow-hidden rounded-[1.75rem] border border-dark/10 dark:border-light/10 bg-white/95 shadow-2xl dark:bg-surface/95"
+        class="overrides-picker-modal relative mx-auto flex h-full max-w-[112rem] flex-col overflow-hidden rounded-[1.75rem] border border-dark/10 dark:border-light/10 bg-white/95 shadow-2xl dark:bg-surface/95"
       >
         <div
           class="sticky top-0 z-20 border-b border-dark/10 dark:border-light/10 bg-white/95 px-4 py-4 backdrop-blur dark:bg-surface/95"
@@ -2130,8 +2130,15 @@ function commitAllJsonFor(target: EditTarget) {
   }
 }
 
+.overrides-picker-modal {
+  scroll-padding-block-start: 6.5rem;
+  scroll-padding-block-end: 5rem;
+}
+
 .vb-scroll {
   overflow-y: scroll;
+  scroll-padding-block-start: 1rem;
+  scroll-padding-block-end: 1rem;
 }
 
 @supports not selector(::-webkit-scrollbar) {

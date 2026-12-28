@@ -10,7 +10,9 @@ import android.os.Build;
 import com.limelight.LimeLog;
 import com.limelight.utils.CacheHelper;
 
+import java.io.BufferedOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -33,7 +35,8 @@ public class DiskAssetLoader {
     }
 
     public boolean checkCacheExists(CachedAppAssetLoader.LoaderTuple tuple) {
-        return CacheHelper.cacheFileExists(cacheDir, "boxart", tuple.computer.uuid, tuple.app.getAppId() + ".png");
+        File file = getFile(tuple.computer.uuid, tuple.app.getAppId());
+        return file != null && file.isFile();
     }
 
     // https://developer.android.com/topic/performance/graphics/load-bitmap.html
@@ -62,7 +65,7 @@ public class DiskAssetLoader {
         File file = getFile(tuple.computer.uuid, tuple.app.getAppId());
 
         // Don't bother with anything if it doesn't exist
-        if (!file.exists()) {
+        if (file == null || !file.isFile()) {
             return null;
         }
 
@@ -143,34 +146,45 @@ public class DiskAssetLoader {
         return null;
     }
 
-    public File getFile(String computerUuid, int appId) {
-        return CacheHelper.openPath(false, cacheDir, "boxart", computerUuid, appId + ".png");
+    private File getFile(String computerUuid, int appId) {
+        try {
+            return BoxArtCache.file(cacheDir, computerUuid, appId);
+        } catch (IOException | SecurityException invalid) {
+            return null;
+        }
     }
 
     public void deleteAssetsForComputer(String computerUuid) {
-        File dir = CacheHelper.openPath(false, cacheDir, "boxart", computerUuid);
-        File[] files = dir.listFiles();
-        if (files != null) {
-            for (File f : files) {
-                f.delete();
+        try {
+            File dir = BoxArtCache.directory(cacheDir, computerUuid);
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            for (File entry : files) {
+                String name = entry.getName();
+                if (name.endsWith(".png") && BoxArtCache.validId(name.substring(0, name.length() - 4))
+                        && entry.isFile() && entry.equals(entry.getCanonicalFile())) entry.delete();
             }
+        } catch (IOException | SecurityException invalid) {
+            LimeLog.warning("Unable to clear poster cache");
         }
     }
 
     public void populateCacheWithStream(CachedAppAssetLoader.LoaderTuple tuple, InputStream input) {
-        boolean success = false;
-        try (final OutputStream out = CacheHelper.openCacheFileForOutput(
-                cacheDir, "boxart", tuple.computer.uuid, tuple.app.getAppId() + ".png")
-        ) {
-            CacheHelper.writeInputStreamToOutputStream(input, out, MAX_ASSET_SIZE);
-            success = true;
-        } catch (IOException e) {
-            e.printStackTrace();
-        } finally {
-            if (!success) {
-                LimeLog.warning("Unable to populate cache with tuple: "+tuple);
-                CacheHelper.deleteCacheFile(cacheDir, "boxart", tuple.computer.uuid, tuple.app.getAppId() + ".png");
+        File temp = null;
+        try {
+            File target = BoxArtCache.file(cacheDir, tuple.computer.uuid, tuple.app.getAppId());
+            File dir = target.getParentFile();
+            if (dir == null || (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory())) return;
+            temp = File.createTempFile("poster-", ".tmp", dir);
+            try (OutputStream out = new BufferedOutputStream(new FileOutputStream(temp))) {
+                CacheHelper.writeInputStreamToOutputStream(input, out, MAX_ASSET_SIZE);
             }
+            if (!temp.renameTo(target)) throw new IOException("Unable to replace poster");
+            temp = null;
+        } catch (IOException | SecurityException invalid) {
+            LimeLog.warning("Unable to populate poster cache");
+        } finally {
+            if (temp != null) temp.delete();
         }
     }
 }

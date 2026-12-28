@@ -32,6 +32,10 @@ typedef struct {
 int32_t vv_wait_video(uint64_t client);
 int32_t vv_wait_audio(uint64_t client);
 ptrdiff_t vv_pop_video(uint64_t client, uint8_t *bytes, size_t capacity, VVVideoUnit *unit);
+// Exact decoded base only. The core has already checked session, serial, flags and DEFLATE.
+size_t vv_pop_desktop_patch(uint64_t client, uint32_t base, uint8_t *bytes, size_t capacity,
+                            uint32_t *serial);
+int32_t vv_patch_presented(uint64_t client, uint32_t base, uint32_t serial);
 ptrdiff_t vv_pop_audio(uint64_t client, uint8_t *bytes, size_t capacity, uint16_t *channels);
 void vv_video_stage(uint64_t client, uint32_t frame, uint8_t phase, uint32_t duration_us);
 void vv_repair(uint64_t client);
@@ -87,6 +91,7 @@ typedef struct {
 } VVCursorPacket;
 
 int32_t vv_set_cursor_mode(uint64_t client, int32_t local);
+int32_t vv_wait_cursor(uint64_t client, uint32_t timeout_ms);
 ptrdiff_t vv_take_cursor(uint64_t client, VVCursorPacket *meta, uint8_t *rgba, size_t capacity);
 
 // Live E2E telemetry, route tier, stream quality, display scale, privacy, and experiments.
@@ -113,26 +118,21 @@ typedef struct {
 } VVLiveStats;
 
 int32_t vv_set_observability(uint64_t client, uint8_t enable, uint32_t interval_frames);
+// Numeric diagnostics for the authenticated stream only. Release with vv_free_string.
+char *vv_network_debug_json(uint64_t client, uint8_t full);
 int32_t vv_live_stats(uint64_t client, VVLiveStats *stats);
 uint64_t vv_performance_plan(uint64_t client);
 int64_t vv_apply_experiments(uint64_t client, uint32_t requests);
-int32_t vv_reconfigure(uint64_t client, uint32_t width, uint32_t height, uint32_t fps,
-                       uint32_t codec, uint8_t hdr10, uint32_t scale_pct, uint32_t max_kbps);
+int32_t vv_reconfigure_x100(uint64_t client, uint32_t width, uint32_t height, uint32_t fps_x100,
+                           uint32_t codec, uint8_t hdr10, uint32_t scale_pct, uint32_t max_kbps);
 uint64_t vv_host_display_mode(uint64_t client);
 uint64_t vv_display_scale(uint64_t client, int32_t percent, uint32_t output);
 int32_t vv_set_audio_output_mode(uint64_t client, uint32_t mode);
 int32_t vv_set_privacy_curtain(uint64_t client, uint8_t enabled);
 int32_t vv_set_privacy_screen(uint64_t client, uint8_t enabled, uint8_t restore_curtain);
-// Release returned string with vv_free_string. Full exports are bounded dual-end JSONL.
-char *vv_network_debug_json(uint64_t client, uint8_t full);
-// VDP1 desktop patches (BGRA rect + move-rect binary payload) and presentation acknowledgement.
-size_t vv_pop_desktop_patch(uint64_t client, uint32_t base_frame_id, uint8_t *out, size_t cap, uint32_t *serial);
-int32_t vv_patch_presented(uint64_t client, uint32_t base_frame_id, uint32_t serial);
 
-// Path handover, socket prewarm, direct STUN probing, route cost, and relay consent policy.
+// Path handover, socket prewarm, route cost, and relay consent policy.
 int32_t vv_prewarm_mesh(const char *endpoint, const char *pinned_key);
-int32_t vv_probe_direct_stun_endpoint(const char *target_endpoint, int32_t physical_if_index,
-                                      uint32_t timeout_ms, char *out_mapped_buf, size_t mapped_buf_cap);
 int32_t vv_notify_handover(uint64_t client, uint64_t generation, uint32_t epoch, const char *new_address);
 int32_t vv_route_cost(uint64_t client);
 int32_t vv_set_relay_policy(uint64_t client, uint8_t allow_relay, uint32_t max_kbps, uint32_t *effective_kbps);
@@ -142,13 +142,22 @@ int32_t vv_clipboard_subscribe(uint64_t client, int32_t enable);
 int32_t vv_send_clipboard(uint64_t client, const char *utf8_text);
 // Blocks on the subscribed feed. Disabling the feed or closing the client wakes the worker.
 char *vv_poll_clipboard(uint64_t client);
+char *vv_read_clipboard(uint64_t client);
+int32_t vv_clipboard_once(uint64_t identity, const char *address, const char *host_key,
+                          const char *text_or_null, char **out_text);
 
 uint64_t vv_file_connect(uint64_t identity, const char *address, const char *host_key);
+int32_t vv_prefer_stream_candidate(uint64_t identity, const char *addresses_json, const char *host_key);
+int64_t vv_file_connect_any(uint64_t identity, const char *addresses_json, const char *host_key);
+int32_t vv_file_state(uint64_t file_session);
 void vv_file_close(uint64_t file_session);
 char *vv_file_list_json(uint64_t handle, int32_t is_stream_client, const char *utf8_path);
 int32_t vv_file_mkdir(uint64_t handle, int32_t is_stream_client, const char *base_dir, const char *rel_dir);
-char *vv_client_download_json(uint64_t client, const char *remote_path, int32_t is_folder, const char *save_dir);
-int32_t vv_client_upload_path(uint64_t client, const char *local_path);
+char *vv_file_walk_json(uint64_t handle, int32_t is_stream_client, const char *path);
+int64_t vv_file_open(uint64_t handle, int32_t is_stream_client, int32_t upload, const char *spec,
+                     int64_t expected_bytes, const char *expected_fp, char **out_meta);
+int64_t vv_file_io(uint64_t stream, uint8_t *bytes, size_t size);
+char *vv_file_end(uint64_t stream, int32_t commit, int32_t discard);
 char *vv_client_pop_file_notice_json(uint64_t client);
 int32_t vv_client_poll_host_offers(uint64_t client, const char *save_dir);
 
@@ -162,7 +171,6 @@ int32_t vv_mesh_status_json(uint64_t pipe_handle, const char **out_json);
 void vv_mesh_last_error(const char **out_err);
 void vv_mesh_free_string(const char *value);
 int32_t vv_mesh_refresh_routes(void);
-int32_t vv_mesh_min_route_cost(const char *status_json);
 
 #ifdef __cplusplus
 }

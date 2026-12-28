@@ -2,21 +2,19 @@ import Foundation
 
 /// One sheet owns one session. Rust's blocking FFI waits always run away from the main thread.
 final class VVSession: @unchecked Sendable {
-    let worker = DispatchQueue(label: "vv.ipad.connection", qos: .userInitiated)
+    private let worker = DispatchQueue(label: "vv.ipad.connection", qos: .userInitiated)
     let fileWorker = DispatchQueue(label: "vv.ipad.files", qos: .utility)
+    let fileBrowser = VVFileBrowser()
     private let state = NSLock()
     private var current: UUID?
     private var identity: UInt64?
     private var playback: VVPlayback?
-    private var diagnostics = false
+    private var streamPeer: String?
     private var observing = false
-    private var diagnosticClient: UInt64?  // worker queue only
 
     var onMetrics: ((VVStreamMetrics) -> Void)?
     var onCursor: ((VVCursorUpdate) -> Void)?
-    var onClipboard: ((String) -> Void)?
     var onFileNotice: ((String) -> Void)?
-    var onStunProbe: ((VVStunProbeResult) -> Void)?
 
     deinit { close() }
 
@@ -130,8 +128,8 @@ final class VVSession: @unchecked Sendable {
         var settings: VVStreamSettings
         var catalog: String
         let supportsAV1: Bool
-        let clipboardSync: Bool
         let meshIPs: Set<String>
+        let lanConfirmed: Bool
         let sink: VVMediaSink
         let health: (VVLinkHealth) -> Void
         let route: (Bool, Int) -> Void
@@ -139,16 +137,16 @@ final class VVSession: @unchecked Sendable {
     }
 
     func connect(_ device: VVDevice, settings: VVStreamSettings,
-                 supportsAV1: Bool = false, clipboardSync: Bool = false,
-                 reachableMeshIPs: Set<String> = [], sink: VVMediaSink,
+                 supportsAV1: Bool = false,
+                 reachableMeshIPs: Set<String> = [], lanConfirmed: Bool = false, sink: VVMediaSink,
                  onHealth: @escaping (VVLinkHealth) -> Void = { _ in },
                  onRouteTier: @escaping (Bool, Int) -> Void = { _, _ in },
                  onDisconnect: @escaping (Error) -> Void) async throws {
         try await withIdentity(allowCreation: false) { [self] token, identity, _ in
             let catalog = try settings.catalog(supportsHEVC: VVMediaPlayer.supportsHEVC,
-                                               supportsAV1: supportsAV1)
+                                               supportsAV1: supportsAV1, desktopRenderer: VVMediaPlayer.canComposite(sink))
             let launch = Launch(deviceID: device.id, settings: settings, catalog: catalog, supportsAV1: supportsAV1,
-                                clipboardSync: clipboardSync, meshIPs: reachableMeshIPs, sink: sink,
+                                meshIPs: reachableMeshIPs, lanConfirmed: lanConfirmed, sink: sink,
                                 health: onHealth, route: onRouteTier, disconnected: onDisconnect)
             try startStream(launch, token: token, identity: identity)
         }
@@ -159,14 +157,24 @@ final class VVSession: @unchecked Sendable {
               !stored.requiresPairing, VVEnrollment.validKey(stored.id)
         else { throw VVSessionError.authorizationDenied }
         let s = launch.settings
-        var candidates = Self.prioritizeCandidatesWithStun(
-            stored.candidateAddresses(reachableMeshIPs: launch.meshIPs)
-        ) { [weak self] result in
-            DispatchQueue.main.async { [weak self] in self?.onStunProbe?(result) }
-        }
+        var candidates = stored.candidateAddresses(reachableMeshIPs: launch.meshIPs, lanConfirmed: launch.lanConfirmed)
         var rescanned = false
         var handle: Int64 = 0
         var selected = ""
+        if candidates.count > 1 {
+            try check(token)
+            // Only the status transport races. A second concurrent stream
+            // handshake would evict the first, even before launch.
+            let batch = try JSONEncoder().encode(candidates)
+            let index = Int(vv_prefer_stream_candidate(identity, String(decoding: batch, as: UTF8.self), stored.id))
+            if candidates.indices.contains(index) {
+                let best = candidates.remove(at: index)
+                candidates.insert(best, at: 0)
+            } else if index == -403 || index == -409 {
+                handle = Int64(index)
+                candidates.removeAll()
+            }
+        }
         while !candidates.isEmpty {
             try check(token)
             selected = candidates.removeFirst()
@@ -200,9 +208,12 @@ final class VVSession: @unchecked Sendable {
         let client = UInt64(handle)
         do {
             try check(token)
+            // An older host might ignore a privacy request. Never start media
+            // for a requested lock that the authenticated host did not accept.
+            guard VVHostPrivacy(vv_host_display_mode(client)).accepts(s) else { throw VVSessionError.unavailable }
             let codec = try VVCodec(negotiated: vv_codec(client))
             let stream = VVPlayback(client: client, codec: codec, settings: s, address: selected,
-                                    clipboardSync: launch.clipboardSync, sink: launch.sink)
+                                    sink: launch.sink)
             // Reject delayed callbacks from previous transports even within the same sheet.
             let post: (@escaping (VVSession) -> Void) -> Void = { [weak self] effect in
                 DispatchQueue.main.async { [weak self] in
@@ -212,7 +223,6 @@ final class VVSession: @unchecked Sendable {
             }
             stream.onMetrics = { m in post { $0.onMetrics?(m) } }
             stream.onCursor = { c in post { $0.onCursor?(c) } }
-            stream.onClipboard = { text in post { $0.onClipboard?(text) } }
             stream.onFileNotice = { notice in post { $0.onFileNotice?(notice) } }
             stream.onHealth = { health in post { _ in launch.health(health) } }
             stream.onRouteTier = { lan, kbps in post { _ in launch.route(lan, kbps) } }
@@ -220,13 +230,13 @@ final class VVSession: @unchecked Sendable {
                 guard current == token else { throw CancellationError() }
                 stream.setObservation(observing)
                 playback = stream
+                streamPeer = stored.id
             }
             stream.start { [weak self] error in
                 self?.worker.async { [weak self] in
                     self?.handleDisconnect(launch, token: token, client: client, error: error)
                 }
             }
-            if state.withLock({ diagnostics }) { setObservability(true) }
             if rescanned {
                 try? VVKeychain.update { list in
                     if let i = list.firstIndex(where: { $0.id == stored.id }) {
@@ -256,7 +266,8 @@ final class VVSession: @unchecked Sendable {
         guard let previous else { return }
         var updated = launch
         updated.settings = previous.currentSettings
-        if let offer = try? updated.settings.catalog(supportsHEVC: VVMediaPlayer.supportsHEVC, supportsAV1: updated.supportsAV1) {
+        if let offer = try? updated.settings.catalog(supportsHEVC: VVMediaPlayer.supportsHEVC,
+                supportsAV1: updated.supportsAV1, desktopRenderer: VVMediaPlayer.canComposite(updated.sink)) {
             updated.catalog = offer
         }
         let launch = updated
@@ -297,14 +308,16 @@ final class VVSession: @unchecked Sendable {
 
     // Consume the handle exactly once. Destroying a pending identity unblocks
     // wait: PIN in the core, while a late connect result is explicitly torn down.
-    func close(completion: (() -> Void)? = nil) { _ = close(ifCurrent: nil, completion: completion) }
+    func close(completion: (() -> Void)? = nil) {
+        closeFileBrowser()
+        _ = close(ifCurrent: nil, completion: completion)
+    }
 
     private func close(ifCurrent token: UUID?, completion: (() -> Void)? = nil) -> Bool {
         let resources: (UInt64?, VVPlayback?)? = state.withLock {
             guard let current, token == nil || token == current else { return nil }
             let old = (identity, playback)
             self.current = nil
-            diagnostics = false
             observing = false
             identity = nil
             playback = nil
@@ -366,15 +379,18 @@ final class VVSession: @unchecked Sendable {
 
     var stream: VVPlayback? { state.withLock { playback } }
     var activeClient: UInt64? { state.withLock { playback?.client } }
+    func activeClient(for peer: String) -> UInt64? {
+        state.withLock { streamPeer == peer ? playback?.client : nil }
+    }
 
-    func setObservability(_ enabled: Bool) {
-        state.withLock { diagnostics = enabled }
-        guard let client = activeClient else { return }
+    func setObservability(_ enabled: Bool, client: UInt64, done: @escaping (Bool) -> Void) {
+        // Queue transitions in tap order, including a HUD close during an enable RPC.
         worker.async { [weak self] in
-            guard let self, self.activeClient == client, self.state.withLock({ self.diagnostics == enabled }) else { return }
-            guard (self.diagnosticClient == client) != enabled else { return }
-            if vv_set_observability(client, enabled ? 1 : 0, 15) == 0 {
-                self.diagnosticClient = enabled ? client : nil
+            guard let self, self.activeClient == client else { return }
+            let accepted = vv_set_observability(client, enabled ? 1 : 0, enabled ? 15 : 0) == 0
+            DispatchQueue.main.async { [weak self] in
+                guard self?.activeClient == client else { return }
+                done(accepted)
             }
         }
     }
@@ -420,29 +436,18 @@ final class VVSession: @unchecked Sendable {
         }
     }
 
-    func setRelayConsent(allowed: Bool, maxKbps: UInt32 = 12_000) async -> UInt32? {
-        guard let client = activeClient else { return nil }
-        return try? await perform { [self] in
-            var cap: UInt32 = 0
-            guard vv_set_relay_policy(client, allowed ? 1 : 0, maxKbps, &cap) == 0,
-                  activeClient == client else { return nil }
-            return cap
-        }
-    }
-
     func applyExperiments(mask: UInt32, restartVideo: Bool = false) async -> Int64 {
         guard let client = activeClient else { return -1 }
         let req = (mask & VVStreamSettings.clientExperiments) | (restartVideo ? 0x100 : 0)
         return (try? await perform { [self] in
             guard let stream, stream.client == client else { return Int64(-1) }
-            let result = vv_apply_experiments(client, req)
-            if result >= 0 { stream.setAcceptedExperiments(mask) }
-            return result
+            return stream.applyExperiments(req)
         }) ?? -1
     }
 
-    func applyVideo(_ edit: VVLiveVideo) async -> Bool {
-        guard let stream, await stream.applyVideo(edit) else { return false }
+    func applyVideo(_ edit: VVLiveVideo, client: UInt64) async -> Bool {
+        guard let stream, stream.client == client, stream.allowsLiveChange,
+              await stream.applyVideo(edit) else { return false }
         return activeClient == stream.client
     }
 
@@ -477,20 +482,5 @@ final class VVSession: @unchecked Sendable {
             stream.setAudioMode(mode)
             return true
         }) ?? false
-    }
-
-    func setPrivacyCurtain(_ enabled: Bool) async -> Bool {
-        guard let client = activeClient else { return false }
-        return (try? await perform { vv_set_privacy_curtain(client, enabled ? 1 : 0) == 0 }) ?? false
-    }
-
-    func setPrivacyScreen(_ enabled: Bool, restoreCurtain: Bool) async -> Bool {
-        guard let client = activeClient else { return false }
-        return (try? await perform { vv_set_privacy_screen(client, enabled ? 1 : 0, restoreCurtain ? 1 : 0) == 0 }) ?? false
-    }
-
-    func sendClipboard(_ text: String) {
-        guard let client = activeClient, !text.isEmpty, !text.utf8.contains(0) else { return }
-        worker.async { _ = vv_send_clipboard(client, text) }
     }
 }

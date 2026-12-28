@@ -31,7 +31,7 @@
 
     <string name="easytier_cat_status">Connection &amp; Pipe Status</string>
     <string name="easytier_enable_title">Enable EasyTier P2P Pipe</string>
-    <string name="easytier_enable_summary">In-process raw-frame P2P pipe (zero virtual NIC, no double encryption, RFC 8899 adaptive MTU)</string>
+    <string name="easytier_enable_summary">Direct peer-to-peer mesh transport without a system VPN or virtual network adapter</string>
     <string name="easytier_status_title">Status</string>
     <string name="easytier_status_need_network_name">Enter a network name below to connect</string>
     <string name="easytier_status_live_format">%1$s · Node %2$s · %3$d online</string>
@@ -59,8 +59,8 @@
     <string name="easytier_enable_ipv6_summary">Allow direct end-to-end IPv6 UDP paths when available</string>
     <string name="easytier_need_p2p_title">Active P2P Hole-Punching</string>
     <string name="easytier_need_p2p_summary">Immediately initiate direct UDP hole-punching to paired hosts</string>
-    <string name="easytier_sym_hole_punching_title">Symmetric NAT Birthday Hole-Punching</string>
-    <string name="easytier_sym_hole_punching_summary">Multi-port birthday-paradox probing to traverse symmetric NATs</string>
+    <string name="easytier_sym_hole_punching_title">Strict NAT Traversal</string>
+    <string name="easytier_sym_hole_punching_summary">Use multi-port probing to establish direct connections across strict NAT networks</string>
     <string name="easytier_latency_first_title">Latency First</string>
     <string name="easytier_latency_first_summary">Prefer lowest-RTT route dynamically for real-time streaming</string>
     <string name="easytier_strict_p2p_only_title">Strict P2P Only</string>
@@ -68,7 +68,7 @@
 
     <string name="easytier_cat_diagnostics">Diagnostics &amp; Maintenance</string>
     <string name="easytier_action_peers_summary">View online peers, NAT type, P2P/Relay routes, and RTT</string>
-    <string name="easytier_action_logs_summary">View recent EasyTier and VSP/1 diagnostic events</string>
+    <string name="easytier_action_logs_summary">View recent mesh and streaming diagnostic events</string>
     <string name="easytier_action_restart_summary">Reset peer cache and reconnect the EasyTier pipe</string>
 
     <string name="easytier_menu_toggle_relay_once">Toggle Relay Once / P2P</string>
@@ -81,7 +81,7 @@
     <string name="easytier_diag_instance_state">Status</string>
     <string name="easytier_diag_current_mode">Transport Policy</string>
     <string name="easytier_diag_data_plane_label">Data Plane</string>
-    <string name="easytier_diag_data_plane_value">In-Process Raw-Frame Pipe (Zero Virtual NIC · RFC 8899 MTU)</string>
+    <string name="easytier_diag_data_plane_value">Direct Peer-to-Peer Mesh Transport</string>
     <string name="easytier_diag_local_vip">Peer Node ID</string>
     <string name="easytier_diag_nat_type">NAT Type</string>
     <string name="easytier_diag_circuit_breaker">Startup Guard</string>
@@ -90,7 +90,7 @@
     <string name="easytier_diag_no_peers">No connected peers</string>
     <string name="easytier_diag_summary_template">%1$s: %2$s\n%3$s: %4$s\n%5$s: %6$s%7$s%8$s\n\n%9$s:\n%10$s</string>
     <string name="easytier_diag_peer_line_template"> • %1$s [%2$s]  %3$s · %4$s</string>
-    <string name="easytier_diag_native_ok">Loaded (EasyTier v2.7.2 Route A+ JNI)</string>
+    <string name="easytier_diag_native_ok">Ready</string>
     <string name="easytier_diag_native_missing_format">Unavailable (%1$s)</string>
     <string name="easytier_diag_error_label">Last Error</string>
     <string name="easytier_diag_path_p2p">P2P</string>

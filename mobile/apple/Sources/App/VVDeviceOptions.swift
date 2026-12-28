@@ -9,30 +9,31 @@ final class VVDeviceOptions: ObservableObject {
         case relaySize = "video.relaySize", relayRate = "video.relayRate"
         case localMbps = "video.mbps", remoteMbps = "video.remoteMbps", relayMbps = "video.relayMbps"
         case display = "video.displayMode", stretch = "video.stretch", hdr = "video.hdr10"
-        case privacyScreen = "privacy.screen", privacyCurtain = "privacy.curtain"
+        case privacyScreen = "video.privacyScreen", privacyCurtain = "video.privacyCurtain"
         case cursor = "video.localCursor", audio = "audio.mode", mic = "audio.mic"
         case virtualMouse = "input.virtualMouse"
         case trackpad = "input.trackpad", relative = "input.relativeMouse", gain = "input.sensitivity"
         case accelerate = "input.accelerate", caps = "input.capsEsc", clipboard = "clipboard.sync"
+        case sendClipboard = "clipboard.autoSend"
         case hud = "stream.hud", experiments = "video.experiments", pip = "video.pip"
         var id: String { rawValue }
         var label: LocalizedStringKey {
             switch self {
-            case .size: "settings.resolution"
-            case .rate: "settings.rate"
-            case .p2pSize: "settings.p2pResolution"
-            case .p2pRate: "settings.p2pRate"
-            case .relaySize: "settings.relayResolution"
-            case .relayRate: "settings.relayRate"
+            case .size: "net.lanSize"
+            case .rate: "net.lanRate"
+            case .p2pSize: "net.p2pSize"
+            case .p2pRate: "net.p2pRate"
+            case .relaySize: "net.relaySize"
+            case .relayRate: "net.relayRate"
             case .codec: "settings.codec"
-            case .localMbps: "settings.bitrate"
+            case .localMbps: "net.lanBitrate"
             case .remoteMbps: "settings.remoteBitrate"
             case .relayMbps: "settings.relayLimit"
             case .display: "settings.displayMode"
+            case .privacyScreen: "stream.privacyScreen"
+            case .privacyCurtain: "live.curtain"
             case .stretch: "settings.stretch"
             case .hdr: "settings.hdr10"
-            case .privacyScreen: "stream.privacyScreen"
-            case .privacyCurtain: "stream.privacyCurtain"
             case .cursor: "settings.localCursor"
             case .audio: "settings.audioRoute"
             case .mic: "settings.micUplink"
@@ -42,7 +43,8 @@ final class VVDeviceOptions: ObservableObject {
             case .gain: "settings.trackpadSensitivity"
             case .accelerate: "settings.trackpadAccel"
             case .caps: "settings.capsEsc"
-            case .clipboard: "settings.clipboardSync"
+            case .clipboard: "transfer.autoReceive"
+            case .sendClipboard: "transfer.autoSend"
             case .hud: "stream.hud"
             case .experiments: "exp.title"
             case .pip: "settings.pictureInPicture"
@@ -52,6 +54,10 @@ final class VVDeviceOptions: ObservableObject {
 
     private let defaults: UserDefaults
     private let key: String?
+    private let cacheLock = NSLock()
+    private var cachedLocal: [String: Any]?
+    private var cacheGeneration: UInt64 = 0
+    private var defaultsObserver: NSObjectProtocol?
     let deviceID: String?
     @Published private var revision = 0
 
@@ -59,6 +65,25 @@ final class VVDeviceOptions: ObservableObject {
         self.deviceID = deviceID?.lowercased()
         self.key = deviceID.map { Self.storageKey($0) }
         self.defaults = defaults
+        if self.key != nil {
+            self.defaultsObserver = NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification,
+                object: defaults,
+                queue: nil
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.cacheLock.withLock {
+                    self.cacheGeneration &+= 1
+                    self.cachedLocal = nil
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let defaultsObserver {
+            NotificationCenter.default.removeObserver(defaultsObserver)
+        }
     }
 
     private static func storageKey(_ id: String) -> String { "stream.host." + id.lowercased() }
@@ -67,7 +92,21 @@ final class VVDeviceOptions: ObservableObject {
         defaults.removeObject(forKey: storageKey(id))
     }
 
-    private var local: [String: Any] { key.flatMap { defaults.dictionary(forKey: $0) } ?? [:] }
+    private var local: [String: Any] {
+        guard let key else { return [:] }
+        // The session worker may forget a device while the lobby is reading it.
+        // Never install a snapshot obtained before a concurrent defaults notification.
+        while true {
+            let (cached, generation) = cacheLock.withLock { (cachedLocal, cacheGeneration) }
+            if let cached { return cached }
+            let loaded = defaults.dictionary(forKey: key) ?? [:]
+            if cacheLock.withLock({
+                guard cacheGeneration == generation else { return false }
+                cachedLocal = loaded
+                return true
+            }) { return loaded }
+        }
+    }
     var overrides: [Option] {
         let values = local
         return Option.allCases.filter { values[$0.rawValue] != nil }
@@ -99,15 +138,20 @@ final class VVDeviceOptions: ObservableObject {
         updateLocal { values in for item in options { values.removeValue(forKey: item.rawValue) } }
     }
 
-    /// Clears all global stream preference keys without touching Keychain identities or paired devices.
-    func resetGlobalDefaults() {
+    func resetStreamDefaults() {
         guard key == nil else { return }
-        for option in Option.allCases {
-            defaults.removeObject(forKey: option.rawValue)
-        }
+        // Keep device overrides, pairing, network rules and application preferences intact.
+        for item in Option.allCases { defaults.removeObject(forKey: item.rawValue) }
         defaults.removeObject(forKey: "video.virtual")
         defaults.removeObject(forKey: "audio.enabled")
         revision &+= 1
+    }
+
+    func savePrivacy(screen: Bool, curtain: Bool? = nil) {
+        updateLocal { values in
+            values[Option.privacyScreen.rawValue] = screen
+            if let curtain { values[Option.privacyCurtain.rawValue] = curtain }
+        }
     }
 
     private func updateLocal(_ edit: (inout [String: Any]) -> Void) {
@@ -116,6 +160,10 @@ final class VVDeviceOptions: ObservableObject {
         edit(&values)
         if values.isEmpty { defaults.removeObject(forKey: key) }
         else { defaults.set(values, forKey: key) }
+        cacheLock.withLock {
+            cacheGeneration &+= 1
+            cachedLocal = values
+        }
         revision &+= 1
     }
 

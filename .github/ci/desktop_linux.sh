@@ -16,8 +16,8 @@ cmake -S desktop/stage-worker -B desktop/stage-worker/build -G Ninja \
   -DVIBE_BUILD_HOST_DAEMON=ON \
   -DVIBE_BUILD_VIBEPOLLO_IPC_AND_E2E_TESTS=ON
 cmake --build desktop/stage-worker/build --parallel
-sccache -s || true
-sccache --stop-server 2>/dev/null || true
+sccache --show-stats --stats-format=json > desktop/stage-worker/build/sccache.json || true
+sccache --stop-server || true
 ctest --test-dir desktop/stage-worker/build --output-on-failure --verbose --no-tests=error
 mkdir -p _native
 cp "$sdk/FFmpeg-licenses.txt" _native/

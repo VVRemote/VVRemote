@@ -54,7 +54,7 @@ fn check_run(held: usize, cap: usize, bytes: usize, accepted: bool) {
     // An ordinary following picture may arrive before the decoder wakes.
     let mut next = q.back().unwrap().clone();
     next.frame_id += 1;
-    limits.note_release(q.len(), 1);
+    limits.note_release(0, &q, 1);
     q.push_back(next);
     let head = q.front().unwrap().queued_at.unwrap();
     limits.rate(14_400);

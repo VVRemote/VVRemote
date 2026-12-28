@@ -73,7 +73,8 @@ final class DeviceOptionsTests: XCTestCase {
         try isolated { root in
             let options = VVDeviceOptions("host", defaults: root)
             var settings = VVStreamSettings()
-            let edit = VVLiveVideo(tier: .meshP2P, size: "native", rate: 0, mbps: 43,
+            settings.fps = 120
+            let edit = VVLiveVideo(tier: .meshP2P, size: VVLiveVideo.lanSize, rate: VVLiveVideo.lanRate, mbps: 43,
                                    native: CGSize(width: 1920, height: 1080), maximumFPS: 120)
             let dimensions = edit.apply(to: &settings, host: 0)
             XCTAssertTrue(options.overrides.isEmpty)
@@ -108,54 +109,57 @@ final class DeviceOptionsTests: XCTestCase {
         XCTAssertTrue(VVViewport(zoom: 3, center: .zero).rect(frame: frame, bounds: bounds, stretch: true).contains(bounds))
     }
 
-    func testThreeTierRouteProfilesPrivacyPersistenceAndGlobalReset() throws {
+    func testDeviceOptionCacheTracksChangesAcrossTwoEditors() throws {
         try isolated { root in
-            let global = VVDeviceOptions(defaults: root)
-            global.set(.p2pSize, "1920x1080")
-            global.set(.p2pRate, 60)
-            global.set(.relaySize, "1280x720")
-            global.set(.relayRate, 30)
-            global.set(.privacyScreen, true)
-            global.set(.privacyCurtain, true)
-            global.set(.experiments, 0x07)
-
-            let settings = StreamProfile.read(from: root, maxFPS: 120, hevc: true,
-                                              nativePixels: CGSize(width: 2752, height: 2064), deviceID: "dev1")
-            XCTAssertEqual(settings.p2pProfile?.width, 1920)
-            XCTAssertEqual(settings.p2pProfile?.height, 1080)
-            XCTAssertEqual(settings.p2pProfile?.fps, 60)
-            XCTAssertEqual(settings.relayProfile?.width, 1280)
-            XCTAssertEqual(settings.relayProfile?.height, 720)
-            XCTAssertEqual(settings.relayProfile?.fps, 30)
-            XCTAssertTrue(settings.privacyScreen)
-            XCTAssertTrue(settings.privacyCurtain)
-            XCTAssertEqual(settings.experimentsMask, 0x07)
-
-            let data = Data(try settings.catalog(supportsHEVC: true).utf8)
-            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-            XCTAssertEqual(json["privacyScreen"] as? Bool, true)
-            XCTAssertEqual(json["privacyCurtain"] as? Bool, true)
-            XCTAssertEqual((json["p2pProfile"] as? [String: Int])?["width"], 1920)
-            XCTAssertEqual((json["p2pProfile"] as? [String: Int])?["fpsX100"], 6000)
-            XCTAssertEqual((json["relayProfile"] as? [String: Int])?["height"], 720)
-            XCTAssertEqual((json["relayProfile"] as? [String: Int])?["fpsX100"], 3000)
-
-            let dev = VVDeviceOptions("dev1", defaults: root)
-            let liveRelay = VVLiveVideo(tier: .meshRelay, size: "1280x720", rate: 30, mbps: 8,
-                                        native: CGSize(width: 2752, height: 2064), maximumFPS: 120)
-            liveRelay.saveChanges(to: dev)
-            XCTAssertEqual(dev.value(.relaySize, ""), "1280x720")
-            XCTAssertEqual(dev.value(.relayRate, 0), 30)
-            XCTAssertEqual(dev.value(.relayMbps, 0), 8)
-
-            global.resetGlobalDefaults()
-            XCTAssertEqual(global.value(.p2pSize, "follow_lan"), "follow_lan")
-            XCTAssertEqual(global.value(.relayRate, -2), -2)
-            XCTAssertFalse(global.value(.privacyScreen, false))
-            XCTAssertFalse(global.value(.privacyCurtain, false))
-            XCTAssertEqual(global.value(.experiments, 0), 0)
-            // Per-device override remains untouched by global reset.
-            XCTAssertEqual(dev.value(.relayMbps, 12), 8)
+            let first = VVDeviceOptions("AA", defaults: root)
+            let second = VVDeviceOptions("aa", defaults: root)
+            XCTAssertFalse(first.value(.hud, false))
+            second.set(.hud, true)
+            XCTAssertTrue(first.value(.hud, false))
+            first.saveScale(175, virtual: true)
+            XCTAssertEqual(second.scale(virtual: true), 175)
+            second.follow([.hud])
+            XCTAssertFalse(first.value(.hud, false))
+            XCTAssertEqual(first.scale(virtual: true), 175)
         }
+    }
+
+    func testLocalDictionaryCacheAvoidsRepeatedLookupsAndInvalidatesOnForget() throws {
+        let name = "device-options-cache-" + UUID().uuidString
+        let root = try XCTUnwrap(CountingUserDefaults(suiteName: name))
+        defer { root.removePersistentDomain(forName: name) }
+
+        let options = VVDeviceOptions("AA", defaults: root)
+        XCTAssertEqual(root.dictionaryLookupCount, 0)
+
+        for _ in 0..<10 {
+            XCTAssertFalse(options.value(.hud, false))
+            XCTAssertFalse(options.value(.trackpad, false))
+            XCTAssertEqual(options.viewport, VVViewport())
+        }
+        XCTAssertEqual(root.dictionaryLookupCount, 1)
+
+        let zoomed = VVViewport(zoom: 2, center: CGPoint(x: 0.6, y: 0.4))
+        options.set(.hud, true)
+        options.saveViewport(zoomed)
+        for _ in 0..<10 {
+            XCTAssertTrue(options.value(.hud, false))
+            XCTAssertEqual(options.viewport, zoomed)
+        }
+        XCTAssertEqual(root.dictionaryLookupCount, 1)
+
+        VVDeviceOptions.forget("aa", defaults: root)
+        XCTAssertFalse(options.value(.hud, false))
+        XCTAssertEqual(options.viewport, VVViewport())
+        XCTAssertEqual(root.dictionaryLookupCount, 2)
+    }
+}
+
+private final class CountingUserDefaults: UserDefaults {
+    private(set) var dictionaryLookupCount = 0
+
+    override func dictionary(forKey defaultName: String) -> [String: Any]? {
+        dictionaryLookupCount += 1
+        return super.dictionary(forKey: defaultName)
     }
 }

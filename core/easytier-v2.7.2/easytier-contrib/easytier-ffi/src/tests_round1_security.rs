@@ -38,6 +38,7 @@ fn test_json_run_network_instance_delegation_and_all_18_c_abi_symbols() {
         sym_hole_punching: true,
         latency_first: true,
         strict_p2p_only: true,
+        ..Default::default()
     };
     let cfg_json = CString::new(serde_json::to_string(&pipe_cfg).unwrap()).unwrap();
 
@@ -285,6 +286,7 @@ fn test_round2_pipe_replacement_and_retain_outside_global_locks() {
                 sym_hole_punching: true,
                 latency_first: true,
                 strict_p2p_only: true,
+                ..Default::default()
             })
             .unwrap(),
         )
@@ -353,6 +355,7 @@ fn test_sec_r2_01_02_03_live_mesh_public_forgery_and_secure_mode_zstd_bomb_drop(
         sym_hole_punching: true,
         latency_first: true,
         strict_p2p_only: false,
+        ..Default::default()
     })
     .unwrap();
 
@@ -370,6 +373,7 @@ fn test_sec_r2_01_02_03_live_mesh_public_forgery_and_secure_mode_zstd_bomb_drop(
         sym_hole_punching: true,
         latency_first: true,
         strict_p2p_only: false,
+        ..Default::default()
     })
     .unwrap();
 

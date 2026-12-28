@@ -13,10 +13,13 @@ pub extern "C" fn vibe_server_set_performance_options(handle: u64, options: u32)
         let Some(s) = get_server(handle) else {
             return -1;
         };
-        // Advertise only the SDR formats which passed the real encoder probe.
+        // Older callers supply a hardware mask only. Keep the desktop
+        // discriminator and do not assume a failed probe supports an old codec.
+        let mut boot = s.state.bootstrap.write().unwrap();
+        let desktop = s.state.performance_options.load(Ordering::Acquire)
+            & crate::desktop_media::DESKTOP;
         let mask = (options >> 16) & 7;
-        if mask != 0 {
-            let mut boot = s.state.bootstrap.write().unwrap();
+        if mask != 0 || desktop != 0 {
             let caps = &mut boot.capabilities;
             caps.video_codecs_mask = mask;
             caps.hdr10_capable = false;
@@ -28,9 +31,12 @@ pub extern "C" fn vibe_server_set_performance_options(handle: u64, options: u32)
                 catalog.dynamic_hdr = None;
                 catalog.slice_caps.clear();
             }
+            for app in &mut boot.apps {
+                app.hdr_supported = false;
+            }
         }
         s.state.performance_options.store(
-            (options & 0x700ff) | crate::performance_options::HOST_PROBED,
+            (options & 0x700ff) | crate::performance_options::HOST_PROBED | desktop,
             Ordering::Release,
         );
         0

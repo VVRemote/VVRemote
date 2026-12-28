@@ -1,119 +1,188 @@
 import Foundation
 
-/// Binary parser for VSP/1 VDP1 desktop patches (`BGRA` dirty rects + move-rect blits),
-/// bit-exact with `desktop/stage-worker/src/desktop_update.h`.
-struct VVDesktopPatch {
-    static let maxPatchBytes = 65_536
-    static let headerBytes = 12
-    static let maxMoveBytes = 256 * 1024 - headerBytes
-    static let maxBufferBytes = headerBytes + maxMoveBytes
-    static let maxRects = 16
-    static let maxMoves = 8
+/// Geometry is expressed in coded canvas pixel edges, without hardware padding.
+struct VVDesktopLayout {
+    let width: Int
+    let height: Int
+    let flags: UInt32
+    let fpsX100: Int
+    let deadline: VVDesktopDeadline
 
-    struct Rect: Equatable {
+    init(plan: UInt64, fpsX100: Int, started: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        width = Int((plan >> 16) & 0xffff)
+        height = Int((plan >> 32) & 0xffff)
+        flags = UInt32(plan & 0xff)
+        self.fpsX100 = fpsX100
+        deadline = VVDesktopDeadline(fpsX100: fpsX100, start: started)
+    }
+
+    var centered: Bool { flags & 0x80 != 0 }
+    var codedWidth: Int { centered ? Self.coded(width) : width }
+    var codedHeight: Int { centered ? Self.coded(height) : height }
+    var valid: Bool {
+        (1...8192).contains(width) && (1...8192).contains(height) && fpsX100 > 0 &&
+        (!centered || (flags & 0x68 == 0 && (width | height) & 1 == 0 &&
+                       max(width, height) >= 1280 && min(width, height) >= 720))
+    }
+
+    static func coded(_ n: Int) -> Int { n - 4 * ((3 * n + 20) / 40) }
+
+    // Invert the host's cubic once per axis/size, at logical pixel centers.
+    // The central interval retains its exact 1:1 sample spacing.
+    static func inverse(_ n: Int) -> [Float] {
+        let length = coded(n)
+        let margin = Double(n - length)
+        return (0..<n).map { i in
+            let x = Double(i) + 0.5
+            let d = min(x, Double(n) - x)
+            if d >= margin { return Float(x - margin * 0.5) }
+            let target = d / margin
+            var u = target
+            for _ in 0..<5 {
+                u -= (u * (1.25 - 0.25 * u * u) - target) / (1.25 - 0.75 * u * u)
+            }
+            let edge = 0.5 * margin * u
+            return Float(x < margin ? edge : Double(length) - edge)
+        }
+    }
+}
+
+struct VVDesktopDeadline {
+    let start: UInt64
+    let limit: UInt64
+
+    init(fpsX100: Int, start: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        self.start = start
+        // Never round a host's 59.94 / 119.88 Hz to an integer before admission.
+        limit = UInt64(80_000_000 / max(fpsX100, 1)) * 1_000
+    }
+
+    func admits(_ now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Bool {
+        now >= start && now - start <= limit
+    }
+}
+
+/// Identity travels with the asynchronous completion, even when a new epoch
+/// reuses the same wire frame number and the same receipt sequence.
+struct VVDesktopBase {
+    struct Receipt: Equatable {
+        fileprivate let revision: UInt64
+        let frame: UInt32
+        let serial: UInt32
+    }
+
+    private(set) var frame: UInt32?
+    private var revision: UInt64 = 0
+    private var expected: Receipt?
+
+    mutating func replace(with next: UInt32? = nil) {
+        revision &+= 1
+        frame = next
+        expected = nil
+    }
+
+    mutating func expect(serial: UInt32) -> Receipt? {
+        expected = nil
+        guard let frame, frame != 0, serial != 0 else { return nil }
+        expected = Receipt(revision: revision, frame: frame, serial: serial)
+        return expected
+    }
+
+    mutating func consume(_ receipt: Receipt) -> Bool {
+        guard expected == receipt else { return false }
+        expected = nil
+        return true
+    }
+}
+
+/// The Rust inbox validates the QUIC message and exposes exactly one decompressed
+/// VDP1 update. Check all descriptor offsets again before exposing pixels to Metal.
+struct VVDesktopPatch {
+    static let capacity = 256 * 1024
+    struct Region {
+        let bounds: SIMD4<Float>
         let width: Int
         let height: Int
-        let left: UInt16
-        let top: UInt16
-        let right: UInt16
-        let bottom: UInt16
-        let pixelOffset: Int
-        let byteCount: Int
+        let offset: Int
+    }
+    struct Move {
+        let source: SIMD4<Float>
+        let destination: SIMD4<Float>
     }
 
-    struct Move: Equatable {
-        let srcLeft: UInt16
-        let srcTop: UInt16
-        let srcRight: UInt16
-        let srcBottom: UInt16
-        let dstLeft: UInt16
-        let dstTop: UInt16
-        let dstRight: UInt16
-        let dstBottom: UInt16
-    }
-
-    let rects: [Rect]
+    let regions: [Region]
     let moves: [Move]
-    let detail: Bool
-    let payload: Data
+    let bytes: Data
+    let base: UInt32
+    let serial: UInt32
+    let deadline: VVDesktopDeadline
 
-    static func parse(_ bytes: UnsafeRawBufferPointer) -> VVDesktopPatch? {
-        guard bytes.count >= 16, bytes.count <= maxBufferBytes else { return nil }
-        var offset = 0
-        func readU16() -> UInt16? {
-            guard offset + 2 <= bytes.count else { return nil }
-            let value = UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
-            offset += 2
-            return value
-        }
-        func readWords(_ count: Int) -> [UInt16]? {
-            var out: [UInt16] = []
-            out.reserveCapacity(count)
-            for _ in 0..<count {
-                guard let w = readU16() else { return nil }
-                out.append(w)
-            }
-            return out
-        }
-
-        guard let header = readWords(6) else { return nil }
-        var rawRects: [[UInt16]] = []
-        var moves: [Move] = []
-        var detail = false
-
-        if header[0] != 0 {
-            rawRects.append(header)
-        } else {
-            let rectCount = Int(header[1])
-            let moveCount = Int(header[2])
-            guard rectCount <= maxRects, moveCount <= maxMoves, rectCount + moveCount > 0,
-                  header[3] <= 1 else { return nil }
-            detail = header[3] == 1
-            let declaredBody = Int(UInt32(header[4]) | (UInt32(header[5]) << 16))
-            guard declaredBody == bytes.count - offset else { return nil }
-            rawRects.reserveCapacity(rectCount)
-            for _ in 0..<rectCount {
-                guard let rect = readWords(6) else { return nil }
-                rawRects.append(rect)
-            }
-            moves.reserveCapacity(moveCount)
-            for _ in 0..<moveCount {
-                guard let v = readWords(8) else { return nil }
-                for k in 0..<2 {
-                    let src = Int(v[2 + k]) - Int(v[k])
-                    let dst = Int(v[6 + k]) - Int(v[4 + k])
-                    guard src > 0, dst > 0, abs(src - dst) <= 1 else { return nil }
-                }
-                moves.append(Move(
-                    srcLeft: v[0], srcTop: v[1], srcRight: v[2], srcBottom: v[3],
-                    dstLeft: v[4], dstTop: v[5], dstRight: v[6], dstBottom: v[7]
-                ))
-            }
-        }
-
-        let limit = moves.isEmpty ? maxPatchBytes : maxMoveBytes
-        guard !(detail && !moves.isEmpty), bytes.count <= headerBytes + limit else { return nil }
-
-        var rects: [Rect] = []
-        rects.reserveCapacity(rawRects.count)
-        var pixelTotal = 0
-        for r in rawRects {
-            let w = Int(r[0]), h = Int(r[1])
-            guard w > 0, h > 0, w <= 4096, h <= 4096, r[2] < r[4], r[3] < r[5] else { return nil }
-            let byteCount = 4 * w * h
-            guard pixelTotal + byteCount <= limit else { return nil }
-            rects.append(Rect(
-                width: w, height: h, left: r[2], top: r[3], right: r[4], bottom: r[5],
-                pixelOffset: pixelTotal, byteCount: byteCount
-            ))
-            pixelTotal += byteCount
-        }
-        guard pixelTotal == bytes.count - offset else { return nil }
-        let payload = Data(bytes[offset..<bytes.count])
-        return VVDesktopPatch(rects: rects, moves: moves, detail: detail, payload: payload)
+    static func isNewer(_ serial: UInt32, than previous: UInt32) -> Bool {
+        Int32(bitPattern: serial &- previous) > 0
     }
 
-    static func parse(_ data: Data) -> VVDesktopPatch? {
-        data.withUnsafeBytes { parse($0) }
+    init?(_ data: UnsafeRawBufferPointer, base: UInt32, serial: UInt32, layout: VVDesktopLayout,
+          started: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        guard layout.valid, !layout.centered, (12...Self.capacity).contains(data.count),
+              data.count % 4 == 0, serial == 0 || layout.flags & 64 != 0 else { return nil }
+        func word(_ i: Int) -> Int { Int(data[i]) | Int(data[i + 1]) << 8 }
+        func bounds(_ i: Int) -> SIMD4<Float>? {
+            let l = word(i), t = word(i + 2), r = word(i + 4), b = word(i + 6)
+            guard r > l, b > t else { return nil }
+            func scaled(_ value: Int, _ n: Int) -> Float {
+                Float((value * n + 32767) / 65535) / Float(n)
+            }
+            let box = SIMD4(scaled(l, layout.width), scaled(t, layout.height),
+                            scaled(r, layout.width), scaled(b, layout.height))
+            return box.x < box.z && box.y < box.w ? box : nil
+        }
+
+        let batch = word(0) == 0
+        let rectangles = batch ? word(2) : 1
+        let copies = batch ? word(4) : 0
+        let purpose = batch ? word(6) : 0
+        let descriptorEnd = batch ? 12 + 12 * rectangles + 16 * copies : 12
+        guard rectangles <= 16, copies <= 8, rectangles + copies > 0,
+              descriptorEnd <= data.count, purpose <= 1,
+              copies > 0 || data.count <= 12 + 65536 else { return nil }
+        if batch {
+            guard word(8) | (word(10) << 16) == data.count - 12,
+                  (rectangles <= 1 && (copies > 0 || purpose == 1)) || layout.flags & 8 != 0,
+                  copies == 0 || (layout.flags & 32 != 0 && purpose == 0),
+                  purpose == 0 || layout.flags & 64 != 0 else { return nil }
+        }
+
+        var records = [Region]()
+        var offset = descriptorEnd
+        for index in 0..<rectangles {
+            let i = batch ? 12 + 12 * index : 0
+            let width = word(i), height = word(i + 2)
+            let size = width * height * 4
+            guard (1...4096).contains(width), (1...4096).contains(height),
+                  size <= data.count - offset, let box = bounds(i + 4) else { return nil }
+            records.append(Region(bounds: box, width: width, height: height, offset: offset))
+            offset += size
+        }
+        guard offset == data.count else { return nil }
+
+        var shifts = [Move]()
+        for index in 0..<copies {
+            let i = 12 + 12 * rectangles + 16 * index
+            guard let src = bounds(i), let dst = bounds(i + 8),
+                  abs(word(i + 4) - word(i) - word(i + 12) + word(i + 8)) <= 1,
+                  abs(word(i + 6) - word(i + 2) - word(i + 14) + word(i + 10)) <= 1 else { return nil }
+            for move in shifts {
+                let box = move.destination
+                if dst.x < box.z && dst.z > box.x && dst.y < box.w && dst.w > box.y { return nil }
+            }
+            shifts.append(Move(source: src, destination: dst))
+        }
+        self.regions = records
+        self.moves = shifts
+        self.base = base
+        self.serial = serial
+        self.deadline = VVDesktopDeadline(fpsX100: layout.fpsX100, start: started)
+        // The receive scratch is reused immediately, including while VT is still decoding the base.
+        bytes = Data(data)
     }
 }

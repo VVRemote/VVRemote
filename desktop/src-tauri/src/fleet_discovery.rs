@@ -28,6 +28,8 @@ pub struct RemoteAppTile {
     pub title: String,
     pub category: String,
     pub supports_hdr10: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmd: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +68,10 @@ pub struct NatDiagnosticsReport {
     pub punch_strategy: String,
     pub upnp_pcp_status: String,
     pub ipv6_global_available: bool,
+    #[serde(default)]
+    pub fallback_recommended: bool,
+    #[serde(default)]
+    pub recommended_transport_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,7 +151,7 @@ pub fn broadcast_wake_on_lan_magic_packet(raw_mac: &str, udp_port: u16) -> WakeO
     match sock.send_to(&packet, &target) {
         Ok(sent) => WakeOnLanDispatchResult {
             ok: true,
-            message: crate::ui_language::wol_sent(&target, &sent, &normalized_mac),
+            message: crate::ui_language::wol_sent(&normalized_mac),
             normalized_mac,
             bytes_sent: sent,
             broadcast_target: target,
@@ -319,5 +325,7 @@ pub fn build_nat_diagnostics_report(mapped_wan_endpoint: &str) -> NatDiagnostics
         punch_strategy: crate::ui_language::authenticated_probes().into(),
         upnp_pcp_status: upnp_status,
         ipv6_global_available: true,
+        fallback_recommended: false,
+        recommended_transport_mode: None,
     }
 }

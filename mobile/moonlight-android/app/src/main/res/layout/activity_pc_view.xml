@@ -220,37 +220,7 @@
         android:layout_below="@id/vibeQuickStatusStrip"
         android:gravity="center">
 
-        <RelativeLayout
-            android:id="@+id/no_pc_found_layout"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_centerInParent="true"
-            android:background="@drawable/vibe_bg_card_static"
-            android:paddingLeft="24dp"
-            android:paddingTop="18dp"
-            android:paddingRight="24dp"
-            android:paddingBottom="18dp">
-
-            <ProgressBar
-                android:id="@+id/pcs_loading"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:layout_centerVertical="true"
-                android:indeterminate="true"
-                android:indeterminateTint="@color/vibe_primary" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_centerVertical="true"
-                android:layout_marginStart="14dp"
-                android:layout_marginLeft="14dp"
-                android:layout_toEndOf="@id/pcs_loading"
-                android:layout_toRightOf="@id/pcs_loading"
-                android:text="@string/searching_pc"
-                android:textColor="@color/vibe_on_surface"
-                android:textSize="13sp" />
-        </RelativeLayout>
+        <include layout="@layout/vibe_empty_lobby" />
     </RelativeLayout>
 
     <View

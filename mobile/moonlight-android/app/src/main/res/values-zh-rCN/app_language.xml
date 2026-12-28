@@ -10,7 +10,7 @@
     <string name="vv_no_hdr_decoder">解码器不支持 HDR10。</string>
     <string name="vv_no_hdr_display">屏幕不支持 HDR10。</string>
     <string name="vv_hdr_minimum">HDR 需要 Android 7.0 或更新版本。</string>
-    <string name="vv_probe_off">VSP/1 计时已关闭 · 无探针流量</string>
+    <string name="vv_probe_off">延迟采样已关闭 · 无探针流量</string>
     <string name="vv_probe_live">采集→提交估算 %1$.1f ms · 队列 %2$.1f · 解码 %3$.1f · P95 %4$.1f · 过期丢帧 %5$d</string>
     <string name="vv_probe_summary">估算 %1$.1f ms [采集 %2$.1f | 编码 %3$.1f | 网络 %4$.1f | 解码 %5$.1f] → %6$s</string>
     <string name="vv_probe_balanced">均衡</string>

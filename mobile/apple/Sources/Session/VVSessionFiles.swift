@@ -40,88 +40,92 @@ private struct DirectoryReply: Decodable {
     let mode: String
     let path: String?
     let parent: String?
+    let defaultReceiveDir: String?
     let quickDirs: [VVRemoteFileLocation]?
     let drives: [VVRemoteFileLocation]?
     let entries: [Entry]?
 }
 
 extension VVSession {
-    // Rust waits for the transfer in download_item_json. Never put that wait on
-    // the input, playback, or connection queues. Bind queued work to one client.
-    private func performFile<T>(for handle: UInt64?, _ operation: @escaping () throws -> T) async throws -> T {
+    // File operations never occupy the input, clipboard, playback or connection queues.
+    // A missing stream is a disconnect, never permission to launch a separate transfer.
+    private func performFile<T>(_ target: VVTransferTarget, job: VVTransferJob, listing: Bool = false,
+                                _ run: @escaping (VVFileChannel) throws -> T) async throws -> T {
         try Task.checkCancellation()
-        return try await withCheckedThrowingContinuation { continuation in
-            fileWorker.async { [self] in
-                guard handle == activeClient else {
-                    continuation.resume(throwing: VVSessionError.disconnected)
-                    return
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                fileWorker.async { [self] in
+                    continuation.resume(with: Result {
+                        try job.check()
+                        switch target {
+                        case .stream(let peer, let client):
+                            guard let client, activeClient(for: peer) == client else {
+                                throw VVSessionError.disconnected
+                            }
+                            let channel = VVFileChannel(handle: client, streaming: 1, peer: peer, job: job) {
+                                self.activeClient(for: peer) == client
+                            }
+                            return try run(channel)
+                        case .standalone(let peer, let route):
+                            return try withFileBrowser(peer: peer, route: route, job: job, listing: listing, run)
+                        }
+                    })
                 }
-                continuation.resume(with: Result { try operation() })
             }
+        } onCancel: {
+            job.stop(discard: false)
         }
     }
 
-    func listRemoteDirectory(path: String, fallbackDevice: VVDevice? = nil) async throws -> VVRemoteDirectoryListing {
+    static func withPairedIdentity<T>(_ peer: String, _ run: (UInt64, VVDevice, String) throws -> T) throws -> T {
+        // Reload trust for each action. A stale sheet or a discovery result cannot authorize an endpoint.
+        guard VVEnrollment.validKey(peer), let device = try VVKeychain.devices().first(where: { $0.id == peer }),
+              !device.requiresPairing else { throw VVSessionError.authorizationDenied }
+        let identity = try VVKeychain.openIdentity(allowCreation: false)
+        defer { vv_destroy_identity(identity.handle) }
+        return try run(identity.handle, device, identity.uuid)
+    }
+
+    func listRemoteDirectory(path: String, target: VVTransferTarget) async throws -> VVRemoteDirectoryListing {
         guard !path.utf8.contains(0) else { throw VVSessionError.unavailable }
-        let client = activeClient
-        return try await performFile(for: client) {
-            func read(_ handle: UInt64, streaming: Int32) throws -> VVRemoteDirectoryListing {
-                guard let ptr = vv_file_list_json(handle, streaming, path) else { throw VVSessionError.disconnected }
-                defer { vv_free_string(ptr) }
-                return try Self.parseDirectoryJSON(String(cString: ptr), requestedPath: path)
+        return try await performFile(target, job: VVTransferJob(), listing: true) { channel in
+            guard let ptr = vv_file_list_json(channel.handle, channel.streaming, path) else {
+                throw VVSessionError.disconnected
             }
-            if let client { return try read(client, streaming: 1) }
-            guard let fallbackDevice else { throw VVSessionError.disconnected }
-            // The sheet may still hold an old device after unpairing or revocation.
-            guard let stored = try VVKeychain.devices().first(where: { $0.id == fallbackDevice.id }),
-                  !stored.requiresPairing, VVEnrollment.validKey(stored.id)
-            else { throw VVSessionError.authorizationDenied }
-            let id = try VVKeychain.openIdentity(allowCreation: false)
-            defer { vv_destroy_identity(id.handle) }
-            for endpoint in stored.candidateAddresses() {
-                let fs = vv_file_connect(id.handle, endpoint, stored.id)
-                guard fs != 0 else { continue }
-                defer { vv_file_close(fs) }
-                return try read(fs, streaming: 0)
-            }
-            throw VVSessionError.unreachable
+            defer { vv_free_string(ptr) }
+            try channel.check()
+            return try Self.parseDirectoryJSON(String(cString: ptr), requestedPath: path)
         }
     }
 
-    func createRemoteFolder(baseDir: String, name: String) async -> Bool {
-        guard let client = activeClient, !baseDir.isEmpty, !baseDir.utf8.contains(0),
-              Self.isFolderName(name) else { return false }
-        return (try? await performFile(for: client) { vv_file_mkdir(client, 1, baseDir, name) }) == 0
+    func createRemoteFolder(baseDir: String, name: String, target: VVTransferTarget) async throws {
+        guard Self.isFolderName(name) else { throw VVSessionError.unavailable }
+        try await performFile(target, job: VVTransferJob()) { channel in
+            try channel.mkdir(base: baseDir, relative: name)
+        }
+    }
+
+    func downloadRemoteItem(_ item: VVRemoteFileItem, to directory: URL?, target: VVTransferTarget,
+                            job: VVTransferJob) async throws -> URL {
+        try await performFile(target, job: job) { channel in
+            try channel.download(item, to: directory)
+        }
+    }
+
+    func uploadLocalFile(_ source: URL, to base: String, target: VVTransferTarget,
+                         job: VVTransferJob) async throws {
+        try await performFile(target, job: job) { channel in
+            job.beginItem()
+            let staged = try VVFileStaging.copy(source)
+            defer { VVFileStaging.discard(staged) }
+            try channel.upload(staged, to: base)
+        }
     }
 
     static func isFolderName(_ name: String) -> Bool {
         !name.isEmpty && name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&
         name != "." && name != ".." && !name.contains("/") && !name.contains("\\") &&
         !name.contains(":") && !name.utf8.contains(where: { $0 < 32 })
-    }
-
-    func downloadRemoteItem(path: String, isDirectory: Bool) async throws -> String {
-        guard let client = activeClient else { throw VVSessionError.disconnected }
-        guard !path.isEmpty, !path.utf8.contains(0) else { throw VVSessionError.unavailable }
-        return try await performFile(for: client) {
-            let saveDir = VVPlayback.downloadsDirectoryPath()
-            guard !saveDir.isEmpty else { throw VVSessionError.unavailable }
-            guard let ptr = vv_client_download_json(client, path, isDirectory ? 1 : 0, saveDir) else {
-                throw VVSessionError.disconnected
-            }
-            defer { vv_free_string(ptr) }
-            let raw = Data(String(cString: ptr).utf8)
-            guard let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
-                  (obj["ok"] as? Bool) == true, let saved = obj["saved"] as? String,
-                  !saved.isEmpty, !saved.utf8.contains(0) else { throw VVSessionError.unavailable }
-            return saved
-        }
-    }
-
-    func uploadLocalFile(path: String) async -> Bool {
-        guard let client = activeClient, !path.isEmpty, !path.utf8.contains(0) else { return false }
-        // A successful enqueue is not a completed transfer. The caller retains its staged copy.
-        return (try? await performFile(for: client) { vv_client_upload_path(client, path) }) == 0
     }
 
     static func parseDirectoryJSON(_ raw: String, requestedPath: String) throws -> VVRemoteDirectoryListing {
@@ -157,8 +161,13 @@ extension VVSession {
             return VVRemoteFileItem(name: name, fullPath: full, isDirectory: row.isDir,
                                     sizeBytes: row.size, modifiedMs: row.mtimeMs)
         }
+        var quick = locations(reply.quickDirs)
+        if reply.mode == "roots", let receive = reply.defaultReceiveDir, !receive.isEmpty,
+           !receive.utf8.contains(0), !quick.contains(where: { $0.path == receive }) {
+            quick.insert(VVRemoteFileLocation(kind: "receive", label: "", path: receive), at: 0)
+        }
         return VVRemoteDirectoryListing(mode: reply.mode, currentPath: current, parentPath: parent,
-                                        quickDirs: locations(reply.quickDirs), drives: locations(reply.drives),
+                                        quickDirs: quick, drives: locations(reply.drives),
                                         entries: entries)
     }
 }
