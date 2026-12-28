@@ -13,7 +13,8 @@ import {
   invokeDesktopCommand,
   type WorkbenchBootstrapPayload,
 } from '@/lib/tauriBridge';
-import { createControllerActionsSlice, stageResult } from '@/store/controllerStoreSlice';
+import { createControllerActionsSlice } from '@/store/controllerStoreSlice';
+import { createStageActions, stageResult } from './stageSessions';
 import { createHostActionsSlice } from '@/store/hostStoreSlice';
 import {
   applyThemeToDom,
@@ -112,7 +113,10 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   lastProbeLabel: tr('errors.notChecked'),
   natDiagnostics: null,
   stageStatus: null,
-  launchingSession: null,
+  keepWorkbenchOpen: false,
+  pendingLaunches: [],
+  stageCommandError: null,
+  savingKeepWorkbenchOpen: false,
   lastFailedLaunch: null,
   autostartStatus: null,
   hostAudioDriver: null,
@@ -303,6 +307,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
           ? pruneCommittedDirtyPatch(s.dirtyConfigPatch, data.host_config)
           : {};
         const baseFleet = paintedCache ? s.fleet : data.fleet.filter((c) => !c.is_self_host);
+        const status = s.stageStatus && (s.stageStatus.revision ?? 0) > (data.stage_status.revision ?? 0)
+          ? s.stageStatus : data.stage_status;
         return {
           ready: true,
           controllerReady: true,
@@ -325,7 +331,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
             data.autostart_status === undefined ? s.autostartStatus : data.autostart_status,
           hostAudioDriver: data.host_audio_driver ?? s.hostAudioDriver,
           ...restoreProfiles(data, s, savedDir || s.streamPreset.downloadDir),
-          ...stageResult(data.stage_status, baseFleet),
+          keepWorkbenchOpen: data.controller_profiles?.keep_workbench_open ?? s.keepWorkbenchOpen,
+          ...stageResult(status, baseFleet),
         };
       });
       if (mayPoll(get())) void get().refreshControllerAdapterSnapshot().catch(() => null);
@@ -363,7 +370,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
           hostDiagnostics: retainSnapshot(s.hostDiagnostics, snap.host_diagnostics ?? s.hostDiagnostics),
           telemetry: retainSnapshot(s.telemetry, snap.telemetry ?? s.telemetry),
           ...invitationResult(s, nextHost),
-          ...(stage && stage !== s.stageStatus ? stageResult(stage, s.fleet) : {}),
+          ...(stage && stage !== s.stageStatus ? stageResult(stage, s.fleet, s.stageStatus) : {}),
         };
         return (Object.keys(patch) as (keyof WorkbenchStore)[]).some(k => patch[k] !== s[k]) ? patch : s;
       });
@@ -374,6 +381,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
 
   ...createHostActionsSlice(set, get, api),
   ...createControllerActionsSlice(set, get, api),
+  ...createStageActions(set, get, api),
 }));
 
 export function markProbeTimestampRecorded() {

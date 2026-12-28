@@ -1,16 +1,15 @@
 import { version as appVersion } from '../../package.json';
 import { tr } from '@/i18n';
+import { handleMockStageCommand } from '@/lib/tauriMockStage';
 import {
   EASYTIER_LISTENER_PORT_MAX,
   VDD_GRACE_MAX_SEC,
-  VSP_CONNECT_ERR_SECURITY_PIN_REJECTED,
-  VSP_CONNECT_ERR_SELF_LOOPBACK,
   VSP_PERM_ALL_DEFAULT,
   VSP_PORT_MIN,
   VSP_QUIC_PORT_MAX,
 } from '@/generated/vspConstants';
 import type {
-  FleetDeviceCard, HostAppEntry, MeshNodeProbeMetric, StageLaunchRequest, WorkbenchBootstrapPayload,
+  FleetDeviceCard, HostAppEntry, MeshNodeProbeMetric, WorkbenchBootstrapPayload,
 } from '@/lib/tauriBridge';
 import { validateEasyTierUrisLocal } from '@/lib/tauriBridge';
 import { initialMockBootstrap, LOCAL_MOCK_HOST_FP } from '@/lib/tauriMockFixture';
@@ -243,33 +242,14 @@ export function invokeMockDesktopCommand<T>(
       return validateEasyTierUrisLocal(String(args.rawUris ?? '')) as T;
     case 'generate_direct_shortcut':
       return `"vv-remote" --connect ${String(args.targetEndpoint)} --pin ${String(args.pinnedServerEd25519Hex)} --app ${Number(args.appId ?? 1)}` as T;
-    case 'launch_controller_stage': {
-      const req = args.request as StageLaunchRequest;
-      if (req.pinned_server_ed25519_hex.toLowerCase() === LOCAL_MOCK_HOST_FP.toLowerCase()) {
-        mockMemory.stage_status = {
-          phase: 'self_loopback_blocked',
-          active_worker_pid: null,
-          last_exit_code: VSP_CONNECT_ERR_SELF_LOOPBACK,
-          security_alert_banner: tr('errors.loopback'),
-          webview_destroyed_for_zero_ram: false,
-        };
-      } else if (req.pinned_server_ed25519_hex.length !== 64) {
-        mockMemory.stage_status = {
-          phase: 'security_pin_rejected',
-          active_worker_pid: null,
-          last_exit_code: VSP_CONNECT_ERR_SECURITY_PIN_REJECTED,
-          security_alert_banner: tr('errors.pairingRequired'),
-          webview_destroyed_for_zero_ram: false,
-        };
-      } else {
-        mockMemory.stage_status = {
-          phase: 'exited_cleanly',
-          active_worker_pid: null,
-          last_exit_code: 0,
-          security_alert_banner: null,
-          webview_destroyed_for_zero_ram: true,
-        };
-      }
+    case 'cancel_stage_launch':
+    case 'dismiss_stage_security_banner':
+    case 'launch_controller_stage':
+    case 'set_keep_workbench_open':
+    case 'focus_stage_session':
+    case 'disconnect_stage_session': {
+      const next = handleMockStageCommand(cmd, args, mockMemory.stage_status);
+      if (next) mockMemory.stage_status = { ...next, revision: (mockMemory.stage_status.revision ?? 0) + 1 };
       return structuredClone(mockMemory.stage_status) as T;
     }
     case 'pair_remote_host': {
@@ -357,13 +337,6 @@ export function invokeMockDesktopCommand<T>(
       const path = current || 'C:\\Users\\Studio\\Downloads\\VVRemote';
       return { ok: true, cancelled: false, path } as T;
     }
-    case 'cancel_stage_launch':
-      mockMemory.stage_status = { phase: 'idle', active_worker_pid: null, last_exit_code: 0, security_alert_banner: null, webview_destroyed_for_zero_ram: false };
-      return structuredClone(mockMemory.stage_status) as T;
-    case 'dismiss_stage_security_banner':
-      mockMemory.stage_status.security_alert_banner = null;
-      mockMemory.stage_status.phase = 'idle';
-      return structuredClone(mockMemory.stage_status) as T;
     case 'set_autostart_enabled': {
       const en = Boolean(args.enabled);
       mockMemory.host_config.vsp_autostart_enabled = en;

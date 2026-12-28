@@ -1,4 +1,5 @@
 import { tr } from '@/i18n';
+export { stageResult } from './stageSessions';
 import type { StateCreator } from 'zustand';
 import { hasMeshInvite, pairMeshInvitation } from '@/lib/meshInvitation';
 import { pendingPreferences } from './controllerPreferences';
@@ -12,14 +13,11 @@ import {
   type PairRemoteHostResult,
   type PickedFileEntry,
   type RemoteTextResult,
-  type StageSupervisorStatus,
   type WakeOnLanDispatchResult,
 } from '@/lib/tauriBridge';
 import { markProbeTimestampRecorded } from '@/store/useWorkbenchStore';
 import {
-  buildStageRequest,
   type CustomRemoteAppEntry,
-  type StageLaunchTarget,
   type WorkbenchStore,
 } from '@/store/workbenchTypes';
 
@@ -38,80 +36,9 @@ export type ControllerActionsSlice = Pick<
   | 'pushRemoteClipboard'
   | 'pullRemoteClipboard'
   | 'addCustomRemoteApp'
-  | 'connectToRemoteDevice'
-  | 'cancelStageLaunch'
-  | 'retryLastStageLaunch'
   | 'buildShortcutCommand'
   | 'sendWakeOnLan'
-  | 'dismissSecurityBanner'
 >;
-
-export function stageResult(stageStatus: StageSupervisorStatus, fleet: FleetDeviceCard[]): Partial<WorkbenchStore> {
-  const target = stageStatus.phase === 'security_pin_rejected' ? stageStatus.pairing_target : null;
-  if (!target) {
-    const retry = stageStatus.phase === 'failed' && stageStatus.retry_target;
-    const host = retry && fleet.find(d => d.paired && d.connectable && !d.is_self_host &&
-      d.ed25519_pubkey_hex.toLowerCase() === retry[0].toLowerCase());
-    return { stageStatus, lastFailedLaunch: host && retry ? {
-      deviceId: host.device_id,
-      displayName: host.display_name || host.endpoint,
-      pinnedEd25519Hex: retry[0],
-      appId: retry[1],
-    } : null };
-  }
-  const key = target.ed25519_pubkey_hex.toLowerCase();
-  return {
-    stageStatus,
-    lastFailedLaunch: null,
-    activeSection: 'controller',
-    settingsTarget: null,
-    fleetViewMode: 'cards',
-    deviceSubView: { mode: 'none', deviceId: null },
-    fleet: fleet.map(host => key && host.ed25519_pubkey_hex.toLowerCase() === key
-      ? { ...host, paired: false, connectable: false, apps: [] } : host),
-  };
-}
-
-async function runStageLaunch(
-  set: (partial: Partial<WorkbenchStore> | ((state: WorkbenchStore) => Partial<WorkbenchStore> | WorkbenchStore)) => void,
-  get: () => WorkbenchStore,
-  target: StageLaunchTarget,
-  buildRequest: () => ReturnType<typeof buildStageRequest>,
-) {
-  set({ launchingSession: target, lastFailedLaunch: null });
-  try {
-    await pendingPreferences();
-    if (get().launchingSession !== target) return;
-    const request = buildRequest();
-    const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('launch_controller_stage', { request });
-    set((state) => {
-      const stillCurrent = state.launchingSession === target;
-      const hasRetryableAlert = Boolean(stageStatus.security_alert_banner) && stageStatus.phase === 'failed';
-      if (!stillCurrent) return state;
-      return {
-        ...stageResult(stageStatus, state.fleet),
-        launchingSession: null,
-        lastFailedLaunch: hasRetryableAlert ? target : null,
-      };
-    });
-  } catch {
-    set((state) => {
-      if (state.launchingSession !== target) return state;
-      return {
-        launchingSession: null,
-        lastFailedLaunch: target,
-        stageStatus: {
-          phase: 'failed',
-          active_worker_pid: null,
-          last_exit_code: -1,
-          security_alert_banner: tr('connection.failed'),
-          pairing_target: null,
-          webview_destroyed_for_zero_ram: false,
-        },
-      };
-    });
-  }
-}
 
 export const createControllerActionsSlice: StateCreator<
   WorkbenchStore,
@@ -281,56 +208,6 @@ export const createControllerActionsSlice: StateCreator<
     }
   },
 
-  connectToRemoteDevice: async (device, appId = 1) => {
-    if (get().launchingSession) return;
-    if (device.is_self_host) {
-      await pendingPreferences();
-      set({ activeSection: 'host', settingsTarget: null, deviceSubView: { mode: 'none', deviceId: null } });
-      return;
-    }
-    const target: StageLaunchTarget = {
-      deviceId: device.device_id,
-      displayName: device.display_name || device.endpoint,
-      pinnedEd25519Hex: device.paired ? device.ed25519_pubkey_hex : '',
-      appId,
-    };
-    await runStageLaunch(set, get, target, () =>
-      buildStageRequest(
-        get().devicePresets[device.ed25519_pubkey_hex.toLowerCase()] ?? get().streamPreset,
-        device.endpoint,
-        device.paired ? device.ed25519_pubkey_hex : '',
-        appId,
-        device.hdr10_capable,
-        device.route_badge,
-      ),
-    );
-  },
-
-  cancelStageLaunch: async () => {
-    const launch = get().launchingSession;
-    if (!launch || launch.cancelling) return;
-    const cancelling = { ...launch, cancelling: true };
-    set({ launchingSession: cancelling, lastFailedLaunch: null });
-    try {
-      const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('cancel_stage_launch');
-      if (get().launchingSession === cancelling) {
-        set({ ...stageResult(stageStatus, get().fleet), launchingSession: null });
-      }
-    } catch {
-      if (get().launchingSession === cancelling) set({ launchingSession: null });
-    }
-  },
-
-  retryLastStageLaunch: async () => {
-    const last = get().lastFailedLaunch;
-    if (!last || get().launchingSession) return;
-    const current = get().fleet.find((device) =>
-      last.pinnedEd25519Hex.length === 64 && device.paired && device.connectable && !device.is_self_host &&
-      device.ed25519_pubkey_hex.toLowerCase() === last.pinnedEd25519Hex.toLowerCase());
-    if (current) await get().connectToRemoteDevice(current, last.appId);
-    else await get().dismissSecurityBanner();
-  },
-
   buildShortcutCommand: async (device, appId = 1) => {
     const cmd = await invokeDesktopCommand<string>('generate_direct_shortcut', {
       targetEndpoint: device.endpoint,
@@ -344,9 +221,4 @@ export const createControllerActionsSlice: StateCreator<
     invokeDesktopCommand<WakeOnLanDispatchResult>('send_wake_on_lan', {
       macAddress,
     }),
-
-  dismissSecurityBanner: async () => {
-    const stageStatus = await invokeDesktopCommand<StageSupervisorStatus>('dismiss_stage_security_banner');
-    set({ stageStatus, lastFailedLaunch: null });
-  },
 });

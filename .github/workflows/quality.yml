@@ -1,6 +1,8 @@
 name: Source quality
 
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -8,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: source-quality-${{ github.ref }}
-  cancel-in-progress: true
+  group: source-quality-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   quality:
@@ -20,11 +22,12 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - uses: ./.github/actions/diff-base
       - name: Test staged-content checks
         run: |
           test -x .githooks/pre-commit
           python3 -B .github/ci/test_quality.py
       - name: Check tracked tokens and changed source
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'HEAD^' }}
-        run: python3 -B .github/ci/quality.py --base "$BASE_SHA" --tools
+          BASE_SHA: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
+        run: python3 -B .github/ci/quality.py --ci --tools
