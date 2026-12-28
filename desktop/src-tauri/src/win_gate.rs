@@ -260,7 +260,7 @@ pub mod tauri_shell {
         #[cfg(windows)]
         show_event_handle: isize,
         #[cfg(target_os = "macos")]
-        _owner: std::fs::File,
+        _owner: crate::macos_instance::OwnerLock,
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         listener: std::os::unix::net::UnixListener,
     }

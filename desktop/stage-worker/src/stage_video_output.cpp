@@ -1,6 +1,7 @@
 #include "stage_video_output.h"
 #include "cursor_resample.h"
 #include "stage_video_projection.h"
+#include "stage_viewport.h"
 #include <cmath>
 
 #if defined(VIBE_HAS_SDL2)
@@ -345,7 +346,20 @@ namespace vibe::stage {
     if (SDL_RenderClear(renderer_) < 0) return Result::Failed;
     if (surface && texture_ && surface->logical_width && surface->logical_height)
       return draw_inverse(*surface,dst) ? Result::Ready : Result::Failed;
-    if (surface && texture_ && SDL_RenderCopy(renderer_, texture_, nullptr, &dst) < 0) return Result::Failed;
+    if (surface && texture_) {
+      int out_w = 0, out_h = 0;
+      SDL_GetWindowSize(window_, &out_w, &out_h);
+      ViewportRect c_src {}, c_dst {};
+      if (out_w > 0 && out_h > 0 && (dst.x < 0 || dst.y < 0 || dst.x + dst.w > out_w || dst.y + dst.h > out_h)) {
+        if (clip_video_rects(out_w, out_h, width_, height_, from_sdl_rect(dst), c_src, c_dst)) {
+          const SDL_Rect s_rect = to_sdl_rect(c_src);
+          const SDL_Rect d_rect = to_sdl_rect(c_dst);
+          if (SDL_RenderCopy(renderer_, texture_, &s_rect, &d_rect) < 0) return Result::Failed;
+        }
+      } else if (SDL_RenderCopy(renderer_, texture_, nullptr, &dst) < 0) {
+        return Result::Failed;
+      }
+    }
     if (surface && texture_ && move_count_) {
       const auto box = [](const video::PatchMove &m, unsigned p, SDL_Rect canvas) {
         const auto scale = [](uint16_t v, int n) { return int((uint64_t(v)*n + 32767)/65535); };

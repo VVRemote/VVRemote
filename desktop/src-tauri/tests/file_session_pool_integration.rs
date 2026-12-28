@@ -70,7 +70,7 @@ fn build_test_state(
         exit_requests: Default::default(),
         host_ipc: HostIpcClient::new("/nonexistent/test/ctrl.sock"),
         host_daemon_sup: HostDaemonSupervisor::new(),
-        stage_sup: StageSupervisor::with_store(store.clone()),
+        stage_sup: Arc::new(StageSupervisor::with_store(store.clone())),
         store,
         network: Arc::new(NetworkSettings::open(config_dir.to_path_buf())),
         cached_nat: Arc::new(Mutex::new(None)),

@@ -36,6 +36,7 @@ final class PcViewRenderSync {
             if (DeviceStreamSettings.storage(context, details.uuid) != null) {
                 flags |= 4;
             }
+            if (StreamResume.available(context, details)) flags |= 8;
         }
         return flags;
     }

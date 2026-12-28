@@ -102,6 +102,7 @@ describe('stage launch single-flight, cancel, and global retry banner', () => {
     fireEvent.click(cancelBtn);
 
     await waitFor(() => expect(cancelSpy).toHaveBeenCalledTimes(1));
+    expect(bridge.invokeDesktopCommand).toHaveBeenCalledWith('cancel_stage_launch', { sessionId: studioHost.ed25519_pubkey_hex });
     await waitFor(() => expect(screen.queryByRole('button', { name: tr('connection.cancel') })).toBeNull());
     expect(screen.queryByRole('alert')).toBeNull();
     expect(within(card).getByRole('button', { name: tr('nav.openDesktop') })).not.toBeDisabled();
@@ -322,16 +323,16 @@ describe('stage launch single-flight, cancel, and global retry banner', () => {
     const state = useWorkbenchStore.getState;
     const first = state().connectToRemoteDevice(studioHost, 1);
     await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
-    await state().cancelStageLaunch();
+    await state().cancelStageLaunch(state().pendingLaunches[0]);
     const second = state().connectToRemoteDevice(studioHost, 2);
     await waitFor(() => expect(invoke).toHaveBeenCalledTimes(3));
     old.resolve({ ...idle, phase: 'failed', security_alert_banner: 'old failure' });
     await first;
-    expect(state().launchingSession?.appId).toBe(2);
+    expect(state().pendingLaunches[0]?.appId).toBe(2);
     expect(state().lastFailedLaunch).toBeNull();
     next.resolve(idle);
     await second;
-    expect(state().launchingSession).toBeNull();
+    expect(state().pendingLaunches).toHaveLength(0);
     expect(state().stageStatus).toEqual(idle);
   });
 });

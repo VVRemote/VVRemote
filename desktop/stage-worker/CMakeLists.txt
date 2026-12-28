@@ -89,6 +89,25 @@ if(NOT VIBE_FFMPEG_FOUND AND PkgConfig_FOUND)
     else()
         pkg_check_modules(AVCODEC QUIET IMPORTED_TARGET libavcodec libavutil)
     endif()
+    if(TARGET PkgConfig::FFMPEG_PKG)
+        pkg_check_modules(AVFORMAT_PKG QUIET IMPORTED_TARGET libavformat)
+    endif()
+endif()
+
+# Use the muxer from the same SDK as the decoder. Never fall back to a
+# system libavformat when the selected SDK does not include the muxer.
+if(TARGET PkgConfig::AVFORMAT_PKG)
+    set(VV_STAGE_AVFORMAT PkgConfig::AVFORMAT_PKG)
+elseif(VIBE_FFMPEG_FOUND AND DEFINED FFMPEG_ROOT AND EXISTS "${FFMPEG_ROOT}/include/libavformat/avformat.h")
+    if(TARGET vv_linux_media)
+        set(VV_STAGE_AVFORMAT vv_linux_media)
+    elseif(TARGET vv_apple_media)
+        if(EXISTS "${FFMPEG_ROOT}/lib/libavformat.a")
+            set(VV_STAGE_AVFORMAT "${FFMPEG_ROOT}/lib/libavformat.a")
+        endif()
+    else()
+        find_library(VV_STAGE_AVFORMAT NAMES avformat PATHS "${FFMPEG_ROOT}/lib" NO_DEFAULT_PATH)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -293,6 +312,8 @@ add_library(vibe_stage_core STATIC
     src/stage_appearance.cpp
     src/stage_ffmpeg_decoder.cpp
     src/stage_live_window.cpp
+    src/stage_local_capture.cpp
+    src/stage_recording.cpp
     src/stage_controls.cpp
     src/stage_ui_font.cpp
     src/clipboard_platform.cpp
@@ -335,11 +356,15 @@ if(TARGET PkgConfig::GIO_THEME)
     target_compile_definitions(vibe_stage_core PRIVATE VV_WITH_DESKTOP_SETTINGS=1)
     target_link_libraries(vibe_stage_core PRIVATE PkgConfig::GIO_THEME)
 elseif(WIN32)
-    target_link_libraries(vibe_stage_core PRIVATE advapi32 ole32 windowscodecs)
+    target_link_libraries(vibe_stage_core PRIVATE advapi32 shell32 ole32 uuid windowscodecs)
 endif()
 
 if(NOT VIBE_FFMPEG_FOUND AND TARGET PkgConfig::AVCODEC)
     target_link_libraries(vibe_stage_core PUBLIC PkgConfig::AVCODEC)
+endif()
+if(VV_STAGE_AVFORMAT)
+    target_compile_definitions(vibe_stage_core PUBLIC VIBE_HAS_AVFORMAT=1)
+    target_link_libraries(vibe_stage_core PUBLIC ${VV_STAGE_AVFORMAT})
 endif()
 
 if(VIBE_SDL2_FOUND)
@@ -450,6 +475,10 @@ if(VIBE_STAGE_BUILD_TESTS)
     target_include_directories(test_cursor_display PRIVATE src)
     target_link_libraries(test_cursor_display PRIVATE nlohmann_json::nlohmann_json)
     if(WIN32)
+        add_executable(test_encoder_replacement tests/test_encoder_replacement.cpp)
+        target_include_directories(test_encoder_replacement PRIVATE src)
+        add_test(NAME test_encoder_replacement COMMAND test_encoder_replacement)
+        set_tests_properties(test_encoder_replacement PROPERTIES TIMEOUT 10)
         add_executable(test_host_privacy_curtain tests/test_host_privacy_curtain.cpp)
         target_include_directories(test_host_privacy_curtain PRIVATE "${VIBEPOLLO_ROOT}")
         target_compile_definitions(test_host_privacy_curtain PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -484,6 +513,9 @@ if(VIBE_STAGE_BUILD_TESTS)
         VIBE_STAGE_WORKER_BIN_PATH="$<TARGET_FILE:vv-stage-worker>"
     )
     add_test(NAME test_stage_worker_contracts COMMAND test_stage_worker_contracts)
+    add_executable(test_stage_recording tests/test_stage_recording.cpp)
+    target_link_libraries(test_stage_recording PRIVATE vibe_stage_core)
+    add_test(NAME test_stage_recording COMMAND test_stage_recording)
     if(VIBE_SDL2_FOUND)
         add_executable(test_stage_panel tests/test_stage_panel.cpp)
         target_link_libraries(test_stage_panel PRIVATE vibe_stage_core)

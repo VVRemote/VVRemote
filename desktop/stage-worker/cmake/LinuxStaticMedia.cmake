@@ -16,7 +16,7 @@ find_package(Threads REQUIRED)
 execute_process(
     COMMAND ${CMAKE_COMMAND} -E env "PKG_CONFIG_LIBDIR=${FFMPEG_ROOT}/lib/pkgconfig"
         "PKG_CONFIG_PATH=" "${PKG_CONFIG_EXECUTABLE}" --static --libs-only-l
-        libavcodec libswscale libswresample libavutil
+        libavformat libavcodec libswscale libswresample libavutil
     OUTPUT_VARIABLE media_flags OUTPUT_STRIP_TRAILING_WHITESPACE
     RESULT_VARIABLE pkg_status)
 if(NOT pkg_status EQUAL 0)
@@ -24,7 +24,9 @@ if(NOT pkg_status EQUAL 0)
 endif()
 separate_arguments(media_flags UNIX_COMMAND "${media_flags}")
 set(archives "")
-foreach(name avcodec avutil swscale swresample dav1d opus SvtAv1Enc x264 x265)
+# The static muxer also pulls in codec and utility symbols. Keep it in the
+# same archive group so GNU ld can resolve them regardless of object order.
+foreach(name avformat avcodec avutil swscale swresample dav1d opus SvtAv1Enc x264 x265)
     set(archive "${FFMPEG_ROOT}/lib/lib${name}.a")
     if(NOT EXISTS "${archive}" OR NOT "-l${name}" IN_LIST media_flags)
         message(FATAL_ERROR "Missing static media component ${name}")

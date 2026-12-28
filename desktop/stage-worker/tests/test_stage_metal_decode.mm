@@ -69,7 +69,12 @@ int main() {
       CHECK(decoder.decode_annex_b_slice(unit)==0 && decoder.has_new_frame());
       const auto &frame = decoder.consume_latest_surface();
       CHECK(frame.width==320 && frame.height==240 && frame.frame_id==42);
+      DecodedVideoSurface scratch;
+      const auto *still = decoder.screenshot_surface(scratch);
+      CHECK(still && still->width == 320 && still->height == 240 && still->frame_id == 42);
+      CHECK(!still->y_plane.empty() && still->y_plane.front() <= 18);
       if (frame.format==DecodedSurfaceFormat::VideoToolbox) {
+        CHECK(still == &scratch);
         CHECK(frame.pixel_buffer && frame.y_plane.empty());
         CHECK(CVPixelBufferGetWidth(static_cast<CVPixelBufferRef>(frame.pixel_buffer))==320);
         CHECK(decoder.fallback_to_cpu_surfaces());

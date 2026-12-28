@@ -1,4 +1,6 @@
 import { tr, useI18n } from '@/i18n';
+import { matchesDevice } from '@/store/stageSessions';
+import { useStageLaunches } from '@/store/useStageLaunches';
 import { useEffect, useMemo, useState } from 'react';
 import { Box, Code2, Film, Gamepad2, Loader2, Monitor, Play, Plus, Search, Terminal } from 'lucide-react';
 import { Button, Card, Input, LiveNotice, ModalDialog } from '@/components/ui/Primitives';
@@ -177,7 +179,7 @@ export function DeviceAppListView() {
   const device = useWorkbenchStore(s => s.fleet.find(d => d.device_id === s.deviceSubView.deviceId));
   const customAppsByHost = useWorkbenchStore(s => s.customAppsByHost);
   const runningAppIds = useWorkbenchStore(s => s.runningAppIds);
-  const launchingSession = useWorkbenchStore(s => s.launchingSession);
+  const launchingSession = useStageLaunches().find(l => device && matchesDevice(device, l.pinnedEd25519Hex));
   const { connectToRemoteDevice, addCustomRemoteApp, syncDeviceCatalog } = useWorkbenchStore.getState();
   const uiActive = useActiveVisibility();
   const deviceId = device?.device_id;
@@ -320,7 +322,7 @@ export function DeviceAppListView() {
                 disabled={Boolean(launchingSession)}
                 onClick={() => void connectToRemoteDevice(device, app.appId)}
               >
-                {launchingSession?.deviceId === device.device_id && launchingSession.appId === app.appId ? (
+                {launchingSession && launchingSession.appId === app.appId ? (
                   <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tr('connection.connecting')}</>
                 ) : (
                   <>

@@ -152,6 +152,7 @@
     <string name="vibe_route_lan">LAN</string>
     <string name="vibe_route_wan">WAN</string>
     <string name="vibe_route_offline">Offline</string>
+    <string name="vibe_pc_active_stream">In session</string>
     <string name="vibe_route_probing">Probing</string>
     <string name="vibe_route_self_node">This Device</string>
     <string name="vibe_sidebar_display_section">Stream Display &amp; Bitrate</string>

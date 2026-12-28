@@ -51,7 +51,7 @@ enum StreamProfile {
         stream.micUplink = config.value(.mic, false)
         stream.privacyScreen = config.value(.privacyScreen, false)
         stream.privacyCurtain = config.value(.privacyCurtain, false)
-        stream.experimentsMask = config.value(.experiments, 0) & Int(VVStreamSettings.clientExperiments)
+        stream.experimentsMask = Int(config.experimentMask)
         return stream
     }
 
@@ -174,6 +174,7 @@ struct StreamSettingsView: View {
                     }
                 } header: { Text("settings.playback") }
                 footer: { if VVPictureInPicture.supported { Text("settings.pictureHelp") } }
+                VVExperimentSection(mask: $options.experimentMask)
                 if device == nil {
                     Section {
                         Button("live.reset", role: .destructive) { restoreDefaults = true }
