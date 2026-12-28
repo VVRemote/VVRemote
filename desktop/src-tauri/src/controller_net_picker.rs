@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 fn choose_linux_paths(folder: bool, initial_dir: String) -> Vec<String> {
     use gtk::prelude::*;
     use gtk::{FileChooserAction, FileChooserNative, ResponseType};

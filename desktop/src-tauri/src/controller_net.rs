@@ -860,7 +860,6 @@ pub async fn upload_file_to_remote_host(
     }))
 }
 
-#[cfg(target_os = "linux")]
 include!("controller_net_picker.rs");
 
 #[cfg(test)]
