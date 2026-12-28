@@ -24,6 +24,7 @@ pub const DEFAULT_TERM_COLS: u16 = 80;
 pub const DEFAULT_TERM_ROWS: u16 = 24;
 pub const MAX_TERM_COLS: u16 = 500;
 pub const MAX_TERM_ROWS: u16 = 200;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 const PTY_READ_BUF_BYTES: usize = 4096;
 
 #[inline]
@@ -219,6 +220,10 @@ async fn serve_terminal_stream(
 }
 
 enum PtyOutput {
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos", windows)),
+        allow(dead_code)
+    )]
     Data(Vec<u8>),
     #[cfg_attr(not(windows), allow(dead_code))]
     Exited(i32),
