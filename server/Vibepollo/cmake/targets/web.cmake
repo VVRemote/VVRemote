@@ -1,8 +1,8 @@
 set(SUNSHINE_WEB_SOURCE_DIR "${SUNSHINE_SOURCE_ASSETS_DIR}/common/assets/web")
 set(SUNSHINE_LEGACY_WEB_SOURCE_DIR "${SUNSHINE_SOURCE_ASSETS_DIR}/common/assets/web-legacy")
 set(SUNSHINE_WEB_ROOT_OUTPUT_DIR "${CMAKE_BINARY_DIR}/assets/web")
-set(SUNSHINE_WEB_OUTPUT_DIR "${SUNSHINE_WEB_ROOT_OUTPUT_DIR}/v2")
-set(SUNSHINE_LEGACY_WEB_OUTPUT_DIR "${SUNSHINE_WEB_ROOT_OUTPUT_DIR}")
+set(SUNSHINE_WEB_OUTPUT_DIR "${SUNSHINE_WEB_ROOT_OUTPUT_DIR}")
+set(SUNSHINE_LEGACY_WEB_OUTPUT_DIR "${SUNSHINE_WEB_ROOT_OUTPUT_DIR}/classic")
 set(SUNSHINE_WEB_STAMP "${SUNSHINE_WEB_ROOT_OUTPUT_DIR}/.build-stamp")
 
 set(SUNSHINE_WEB_SOURCES)
@@ -41,17 +41,17 @@ if(SUNSHINE_NPM_EXECUTABLE)
     add_custom_command(
         OUTPUT
             "${SUNSHINE_WEB_STAMP}"
-            "${SUNSHINE_LEGACY_WEB_OUTPUT_DIR}/index.html"
             "${SUNSHINE_WEB_OUTPUT_DIR}/index.html"
+            "${SUNSHINE_LEGACY_WEB_OUTPUT_DIR}/index.html"
         COMMAND "${CMAKE_COMMAND}" -E chdir "${SUNSHINE_LEGACY_WEB_SOURCE_DIR}"
                 "${SUNSHINE_NPM_EXECUTABLE}" ci --ignore-scripts --no-audit --no-fund --prefer-offline
-        COMMAND "${CMAKE_COMMAND}" -E chdir "${SUNSHINE_LEGACY_WEB_SOURCE_DIR}"
-                "${CMAKE_COMMAND}" -E env
-                "SUNSHINE_LEGACY_WEB_OUTPUT_DIR=${SUNSHINE_LEGACY_WEB_OUTPUT_DIR}"
-                "${SUNSHINE_NPM_EXECUTABLE}" run build
         COMMAND "${SUNSHINE_NPM_EXECUTABLE}" ci --ignore-scripts --no-audit --no-fund --prefer-offline
         COMMAND "${CMAKE_COMMAND}" -E env
                 "SUNSHINE_WEB_OUTPUT_DIR=${SUNSHINE_WEB_OUTPUT_DIR}"
+                "${SUNSHINE_NPM_EXECUTABLE}" run build
+        COMMAND "${CMAKE_COMMAND}" -E chdir "${SUNSHINE_LEGACY_WEB_SOURCE_DIR}"
+                "${CMAKE_COMMAND}" -E env
+                "SUNSHINE_LEGACY_WEB_OUTPUT_DIR=${SUNSHINE_LEGACY_WEB_OUTPUT_DIR}"
                 "${SUNSHINE_NPM_EXECUTABLE}" run build
         COMMAND "${CMAKE_COMMAND}" -E touch "${SUNSHINE_WEB_STAMP}"
         WORKING_DIRECTORY "${SUNSHINE_WEB_SOURCE_DIR}"
@@ -61,8 +61,8 @@ if(SUNSHINE_NPM_EXECUTABLE)
     )
     add_custom_target(web_ui DEPENDS
         "${SUNSHINE_WEB_STAMP}"
-        "${SUNSHINE_LEGACY_WEB_OUTPUT_DIR}/index.html"
-        "${SUNSHINE_WEB_OUTPUT_DIR}/index.html")
+        "${SUNSHINE_WEB_OUTPUT_DIR}/index.html"
+        "${SUNSHINE_LEGACY_WEB_OUTPUT_DIR}/index.html")
 else()
     add_custom_target(web_ui
         COMMAND "${CMAKE_COMMAND}" -E echo "npm is required to build the Vibepollo browser interface"

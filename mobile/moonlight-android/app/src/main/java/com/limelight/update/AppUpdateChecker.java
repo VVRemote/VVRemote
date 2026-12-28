@@ -515,7 +515,7 @@ public final class AppUpdateChecker {
             finalFile.delete();
         }
 
-        HttpsURLConnection conn = AppUpdateHttpCache.openTrustedHttpsConnection(
+        HttpsURLConnection conn = AppUpdateHttpCache.SHARED.openTrustedHttpsConnection(
                 report.assetUrl, false, 15_000, 30_000, null);
         if (activeConnectionRef != null) activeConnectionRef.set(conn);
         try {
@@ -639,7 +639,7 @@ public final class AppUpdateChecker {
     @NonNull
     private static String fetchHttpsTextBlocking(@NonNull String url, boolean githubJsonAccept)
             throws IOException {
-        return AppUpdateHttpCache.fetchHttpsTextBlocking(url, githubJsonAccept);
+        return AppUpdateHttpCache.SHARED.fetchHttpsTextBlocking(url, githubJsonAccept);
     }
 
     static boolean isTrustedGithubHost(@Nullable String host) {

@@ -1,9 +1,8 @@
 name: Publish signed release
-run-name: Release · ${{ inputs.tag || github.event.workflow_run.head_branch }}
+run-name: Release · ${{ inputs.tag }}
 on:
-  workflow_run:
-    workflows: [Desktop CI, Android APK, Apple platforms]
-    types: [completed]
+  # workflow_run only filters branches. Tag builds dispatch this workflow on
+  # main via notify-publish.yml, including on re-runs of a single platform.
   workflow_dispatch:
     inputs:
       tag:
@@ -15,6 +14,10 @@ on:
         required: true
         default: true
         type: boolean
+      source_run:
+        description: Build notification only (run.attempt), leave blank for manual runs
+        required: false
+        type: string
 
 # All executable workflow code comes from the default branch. Never check
 # out triggering code, execute artifacts or interpolate inputs into a shell.
@@ -23,24 +26,18 @@ permissions:
   actions: read
 
 concurrency:
-  group: vv-publish-${{ inputs.tag || github.event.workflow_run.head_branch || github.run_id }}
+  group: vv-publish-${{ inputs.dry_run && github.run_id || inputs.tag }}
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
-  SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+  RELEASE_TAG: ${{ inputs.tag }}
+  DRY_RUN: ${{ toJSON(inputs.dry_run) }}
   GH_PROMPT_DISABLED: "1"
   PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
   plan:
-    if: >-
-      github.repository == 'VVRemote/VVRemote' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        startsWith(github.event.workflow_run.head_branch, 'v')))
+    if: github.repository == 'VVRemote/VVRemote' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -49,7 +46,7 @@ jobs:
       target: ${{ steps.gate.outputs.target }}
       channel: ${{ steps.gate.outputs.channel }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -62,13 +59,14 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
           MODE: ${{ inputs.dry_run && 'verify' || 'plan' }}
         run: python3 .github/ci/release.py "$MODE"
 
   approve:
     name: Approve stable release
     needs: plan
-    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.channel == 'stable'
+    if: inputs.dry_run == false && needs.plan.outputs.ready == 'true' && needs.plan.outputs.channel == 'stable'
     environment: stable-release
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -83,7 +81,8 @@ jobs:
     name: Verify packages and publish
     needs: [plan, approve]
     if: >-
-      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.ready == 'true' &&
+      !cancelled() && inputs.dry_run == false &&
+      needs.plan.result == 'success' && needs.plan.outputs.ready == 'true' &&
       ((needs.plan.outputs.channel == 'preview' && needs.approve.result == 'skipped') ||
        (needs.plan.outputs.channel == 'stable' && needs.approve.result == 'success'))
     runs-on: ubuntu-latest
@@ -95,22 +94,39 @@ jobs:
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
+    env:
+      SOURCE_SHA: ${{ needs.plan.outputs.target }}
+      PLAN_DIGEST: ${{ needs.plan.outputs.digest }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: .github/ci
-      - name: Publish only the exact reviewed packages
+      - name: Prepare the six verified packages and SHA256SUMS.txt
+        id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ needs.plan.outputs.target }}
-          PLAN_DIGEST: ${{ needs.plan.outputs.digest }}
+        run: python3 .github/ci/release.py prepare
+      - name: Attest build provenance of the seven release files
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.prepare.outputs.subjects }}
+      - name: Verify provenance and publish only the exact reviewed packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_DIR: ${{ steps.prepare.outputs.directory }}
+          ASSET_DIGEST: ${{ steps.prepare.outputs.digest }}
+          ATTESTATION_ID: ${{ steps.provenance.outputs.attestation-id }}
+          ATTESTATION_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
         run: python3 .github/ci/release.py publish
       # Releases made with GITHUB_TOKEN do not trigger a second workflow.
       - name: Keep the newest preview and archive the older ones
         if: needs.plan.outputs.channel == 'preview'
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const retain = require('./.github/ci/preview_retention.cjs');

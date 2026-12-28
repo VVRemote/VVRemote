@@ -119,7 +119,7 @@ trap 'exit 143' TERM HUP
 cp -a -- "$payload"/. "$stage"/
 [[ -f "$stage/bin/vibepollo" && -x "$stage/bin/vibepollo" && ! -L "$stage/bin/vibepollo" ]] || \
   die "copied payload failed validation"
-for asset in apps.json web/index.html web/v2/index.html; do
+for asset in apps.json web/index.html web/classic/index.html; do
   [[ -f "$stage/share/vibepollo/$asset" ]] || die "payload is missing share/vibepollo/$asset"
 done
 if ! "$stage/bin/vibepollo" --help > "$transaction/preflight.log" 2>&1; then

@@ -17,9 +17,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use zeroize::Zeroize;
 
+#[path = "stage_diagnostics.rs"]
+mod diagnostics;
+use diagnostics::*;
+
 use crate::ssot_constants::{
     VIBE_ERR_EINVAL, VSP_CONNECT_ERR_SECURITY_PIN_REJECTED, VSP_CONNECT_ERR_SELF_LOOPBACK,
     VSP_ERR_CONNECTION_TIMED_OUT, VSP_ERR_HOST_DISCONNECTED, VSP_ERR_PRIVACY_UNAVAILABLE,
+    VSP_ERR_APP_UNAVAILABLE, VSP_ERR_DISPLAY_UNAVAILABLE,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +73,26 @@ pub struct StageSupervisorStatus {
     #[serde(default)]
     pub pairing_target: Option<crate::fleet_discovery::FleetDeviceCard>,
     pub webview_destroyed_for_zero_ram: bool,
+    #[serde(default)]
+    pub progress: Option<StageProgressInfo>,
+    #[serde(default)]
+    pub abort_reason: Option<String>,
+    #[serde(default)]
+    pub p2p_startup: Option<P2pStartupDiagnostic>,
+    // The original WebView may have been destroyed before an unexpected exit.
+    // Retain only the public pin and app id, never the one-shot launch payload.
+    #[serde(default)]
+    pub retry_target: Option<(String, u32)>,
+}
+
+impl StageSupervisorStatus {
+    pub fn should_reopen_lobby_webview(&self) -> bool {
+        self.active_worker_pid.is_none()
+            && !matches!(
+                self.phase,
+                StageLifecyclePhase::Handshaking | StageLifecyclePhase::StreamingZeroWebview
+            )
+    }
 }
 
 impl Default for StageSupervisorStatus {
@@ -79,6 +104,10 @@ impl Default for StageSupervisorStatus {
             security_alert_banner: None,
             pairing_target: None,
             webview_destroyed_for_zero_ram: false,
+            progress: None,
+            abort_reason: None,
+            p2p_startup: None,
+            retry_target: None,
         }
     }
 }
@@ -139,11 +168,33 @@ pub fn build_direct_connect_shortcut_command(
     )
 }
 
+#[derive(Default)]
+struct StageSupervisorInner {
+    status: StageSupervisorStatus,
+    session_generation: u64,
+    active_generation: Option<u64>,
+    cancel_tx: Option<tokio::sync::watch::Sender<bool>>,
+}
+
+impl StageSupervisorInner {
+    fn is_session_active(&self) -> bool {
+        matches!(
+            self.status.phase,
+            StageLifecyclePhase::Handshaking | StageLifecyclePhase::StreamingZeroWebview
+        ) || self.status.active_worker_pid.is_some()
+    }
+}
+
+pub(crate) struct LaunchSlot {
+    generation: u64,
+    cancel_rx: tokio::sync::watch::Receiver<bool>,
+}
+
 pub struct StageSupervisor {
     pub peers: std::sync::Arc<crate::peer_cache::PeerCache>,
     worker_bin_override: Option<PathBuf>,
     store: Option<std::sync::Arc<crate::local_store::LocalDesktopStore>>,
-    state: Mutex<StageSupervisorStatus>,
+    state: Mutex<StageSupervisorInner>,
 }
 
 impl Default for StageSupervisor {
@@ -158,7 +209,7 @@ impl StageSupervisor {
             worker_bin_override,
             store: None,
             peers: Default::default(),
-            state: Mutex::new(StageSupervisorStatus::default()),
+            state: Mutex::new(StageSupervisorInner::default()),
         }
     }
 
@@ -167,20 +218,55 @@ impl StageSupervisor {
     }
 
     pub fn status(&self) -> StageSupervisorStatus {
-        self.state.lock().expect("stage supervisor mutex").clone()
+        self.state.lock().expect("stage supervisor mutex").status.clone()
+    }
+
+    // Reserve before the first asynchronous IPC query so cancellation during
+    // host discovery also applies to this launch.
+    pub(crate) fn reserve_launch(&self) -> Result<LaunchSlot, StageSupervisorStatus> {
+        let mut inner = self.state.lock().expect("stage supervisor mutex");
+        if inner.is_session_active() {
+            return Err(inner.status.clone());
+        }
+        let (tx, cancel_rx) = tokio::sync::watch::channel(false);
+        inner.session_generation = inner.session_generation.wrapping_add(1);
+        let generation = inner.session_generation;
+        inner.active_generation = Some(generation);
+        inner.cancel_tx = Some(tx);
+        inner.status = StageSupervisorStatus {
+            phase: StageLifecyclePhase::Handshaking,
+            ..Default::default()
+        };
+        Ok(LaunchSlot { generation, cancel_rx })
+    }
+
+    pub fn cancel_stage_launch(&self) -> StageSupervisorStatus {
+        let mut inner = self.state.lock().expect("stage supervisor mutex");
+        if inner.status.phase == StageLifecyclePhase::Handshaking
+            && let Some(tx) = inner.cancel_tx.take()
+        {
+            let _ = tx.send(true);
+            inner.active_generation = None;
+            inner.status = StageSupervisorStatus::default();
+        }
+        inner.status.clone()
     }
 
     pub fn clear_security_banner(&self) {
-        let mut st = self.state.lock().expect("stage supervisor mutex");
-        st.security_alert_banner = None;
-        st.pairing_target = None;
+        let mut inner = self.state.lock().expect("stage supervisor mutex");
+        inner.status.security_alert_banner = None;
+        inner.status.pairing_target = None;
+        inner.status.progress = None;
+        inner.status.abort_reason = None;
+        inner.status.p2p_startup = None;
+        inner.status.retry_target = None;
         if matches!(
-            st.phase,
+            inner.status.phase,
             StageLifecyclePhase::SecurityPinRejected
                 | StageLifecyclePhase::SelfLoopbackBlocked
                 | StageLifecyclePhase::Failed
         ) {
-            st.phase = StageLifecyclePhase::Idle;
+            inner.status.phase = StageLifecyclePhase::Idle;
         }
     }
 
@@ -237,12 +323,39 @@ impl StageSupervisor {
         mut req: StageLaunchRequest,
         local_host_ed25519_hex: &str,
         dry_run_handshake: bool,
+        on_stage_ready_close_webview: FReady,
+    ) -> StageSupervisorStatus
+    where
+        FReady: FnMut(),
+    {
+        let slot = match self.reserve_launch() {
+            Ok(slot) => slot,
+            Err(status) => {
+                req.client_pkcs8_hex.zeroize();
+                req.easytier_pipe_json.zeroize();
+                return status;
+            }
+        };
+        self.launch_reserved(slot, req, local_host_ed25519_hex, dry_run_handshake, on_stage_ready_close_webview).await
+    }
+
+    pub(crate) async fn launch_reserved<FReady>(
+        &self,
+        slot: LaunchSlot,
+        mut req: StageLaunchRequest,
+        local_host_ed25519_hex: &str,
+        dry_run_handshake: bool,
         mut on_stage_ready_close_webview: FReady,
     ) -> StageSupervisorStatus
     where
         FReady: FnMut(),
     {
-        self.state.lock().expect("stage mutex").pairing_target = None;
+        let LaunchSlot { generation, mut cancel_rx } = slot;
+        if *cancel_rx.borrow() {
+            req.client_pkcs8_hex.zeroize();
+            req.easytier_pipe_json.zeroize();
+            return self.status();
+        }
         // 1. Pre-spawn `-409` Anti-Self-Loopback check against both client identity and local Vibepollo host!
         let is_self_loopback = (!local_host_ed25519_hex.is_empty()
             && req
@@ -255,14 +368,19 @@ impl StageSupervisor {
         if is_self_loopback {
             req.client_pkcs8_hex.zeroize();
             req.easytier_pipe_json.zeroize();
-            let mut st = self.state.lock().expect("stage mutex");
-            st.phase = StageLifecyclePhase::SelfLoopbackBlocked;
-            st.last_exit_code = VSP_CONNECT_ERR_SELF_LOOPBACK;
-            st.webview_destroyed_for_zero_ram = false;
-            st.security_alert_banner = Some(
+            let mut inner = self.state.lock().expect("stage mutex");
+            if inner.active_generation != Some(generation) {
+                return inner.status.clone();
+            }
+            inner.active_generation = None;
+            inner.cancel_tx = None;
+            inner.status.phase = StageLifecyclePhase::SelfLoopbackBlocked;
+            inner.status.last_exit_code = VSP_CONNECT_ERR_SELF_LOOPBACK;
+            inner.status.webview_destroyed_for_zero_ram = false;
+            inner.status.security_alert_banner = Some(
                 crate::ui_language::own_address().into(),
             );
-            return st.clone();
+            return inner.status.clone();
         }
 
         // Reject stale shortcuts before they can use a suspended identity.
@@ -272,24 +390,33 @@ impl StageSupervisor {
         if blocked || !req.target_supports_vsp1 || key.len() != 64 {
             req.client_pkcs8_hex.zeroize();
             req.easytier_pipe_json.zeroize();
-            let mut st = self.state.lock().expect("stage mutex");
-            st.phase = StageLifecyclePhase::SecurityPinRejected;
+            let mut inner = self.state.lock().expect("stage mutex");
+            if inner.active_generation != Some(generation) {
+                return inner.status.clone();
+            }
+            inner.active_generation = None;
+            inner.cancel_tx = None;
+            inner.status.phase = StageLifecyclePhase::SecurityPinRejected;
             if blocked {
-                st.pairing_target = self.store.as_ref().and_then(|store| store.saved_hosts()
+                inner.status.pairing_target = self.store.as_ref().and_then(|store| store.saved_hosts()
                     .into_iter().find(|card| card.ed25519_pubkey_hex.eq_ignore_ascii_case(&key)));
             }
-            st.last_exit_code = VSP_CONNECT_ERR_SECURITY_PIN_REJECTED;
-            st.webview_destroyed_for_zero_ram = false;
-            st.security_alert_banner = Some(
+            inner.status.last_exit_code = VSP_CONNECT_ERR_SECURITY_PIN_REJECTED;
+            inner.status.webview_destroyed_for_zero_ram = false;
+            inner.status.security_alert_banner = Some(
                 crate::ui_language::enter_pairing_code().into(),
             );
-            return st.clone();
+            return inner.status.clone();
         }
 
         {
-            let mut st = self.state.lock().expect("stage mutex");
-            st.phase = StageLifecyclePhase::Handshaking;
-            st.security_alert_banner = None;
+            let mut inner = self.state.lock().expect("stage mutex");
+            if inner.active_generation != Some(generation) {
+                req.client_pkcs8_hex.zeroize();
+                req.easytier_pipe_json.zeroize();
+                return inner.status.clone();
+            }
+            inner.status.retry_target = Some((key, req.app_id));
         }
 
         let worker_override = self.worker_bin_override.clone();
@@ -300,33 +427,56 @@ impl StageSupervisor {
             serialized.zeroize();
             req.client_pkcs8_hex.zeroize();
             req.easytier_pipe_json.zeroize();
-            let mut st = self.state.lock().expect("stage mutex");
+            let mut inner = self.state.lock().expect("stage mutex");
+            if inner.active_generation != Some(generation) || *cancel_rx.borrow() {
+                return inner.status.clone();
+            }
+            inner.active_generation = None;
+            inner.cancel_tx = None;
+            inner.status.active_worker_pid = None;
             if dry_run_handshake {
                 on_stage_ready_close_webview();
-                st.phase = StageLifecyclePhase::ExitedCleanly;
-                st.last_exit_code = 0;
-                st.webview_destroyed_for_zero_ram = true;
+                inner.status.phase = StageLifecyclePhase::ExitedCleanly;
+                inner.status.last_exit_code = 0;
+                inner.status.webview_destroyed_for_zero_ram = true;
             } else {
-                st.phase = StageLifecyclePhase::Failed;
-                st.last_exit_code = VIBE_ERR_EINVAL;
-                st.webview_destroyed_for_zero_ram = false;
-                st.security_alert_banner = Some(
+                inner.status.phase = StageLifecyclePhase::Failed;
+                inner.status.last_exit_code = VIBE_ERR_EINVAL;
+                inner.status.webview_destroyed_for_zero_ram = false;
+                inner.status.security_alert_banner = Some(
                     crate::ui_language::missing_player().into(),
                 );
             }
-            return st.clone();
+            return inner.status.clone();
         };
 
-        self.spawn_worker_process(&worker_path, req, approval, dry_run_handshake, on_stage_ready_close_webview)
-            .await
+        if *cancel_rx.borrow() {
+            req.client_pkcs8_hex.zeroize();
+            req.easytier_pipe_json.zeroize();
+            return self.status();
+        }
+
+        self.spawn_worker_process(
+            &worker_path,
+            req,
+            approval,
+            dry_run_handshake,
+            generation,
+            &mut cancel_rx,
+            on_stage_ready_close_webview,
+        )
+        .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn spawn_worker_process<FReady>(
         &self,
         worker_path: &Path,
         mut req: StageLaunchRequest,
         approval: u64,
         dry_run_handshake: bool,
+        generation: u64,
+        cancel_rx: &mut tokio::sync::watch::Receiver<bool>,
         mut on_stage_ready_close_webview: FReady,
     ) -> StageSupervisorStatus
     where
@@ -338,14 +488,22 @@ impl StageSupervisor {
         let Ok(snapshot) = route else {
             req.client_pkcs8_hex.zeroize();
             req.easytier_pipe_json.zeroize();
-            let mut st = self.state.lock().expect("stage mutex");
-            st.phase = StageLifecyclePhase::Failed;
-            st.last_exit_code = VIBE_ERR_EINVAL;
-            st.security_alert_banner = Some(crate::ui_language::review_network().into());
-            return st.clone();
+            let mut inner = self.state.lock().expect("stage mutex");
+            if inner.active_generation != Some(generation) || *cancel_rx.borrow() {
+                return inner.status.clone();
+            }
+            inner.active_generation = None;
+            inner.cancel_tx = None;
+            inner.status.active_worker_pid = None;
+            inner.status.phase = StageLifecyclePhase::Failed;
+            inner.status.last_exit_code = VIBE_ERR_EINVAL;
+            inner.status.security_alert_banner = Some(crate::ui_language::review_network().into());
+            return inner.status.clone();
         };
         cmd.env("VVREMOTE_UI_LANGUAGE", crate::ui_language::current().tag());
         cmd.env(vibe_quic_core::controller_route::STAGE_ROUTE_ENV, snapshot);
+        cmd.env("VVREMOTE_ALLOW_OVERLAY_ADAPTERS",
+            if vibe_quic_core::phys_net::allow_overlay_adapters() { "1" } else { "0" });
         let hint_env = vibe_quic_core::p2p_prewarm::STAGE_HINT_ENV;
         cmd.env_remove(hint_env);
         let prepared = self.peers.take(&req.pinned_server_ed25519_hex, &req.target_endpoint);
@@ -387,38 +545,110 @@ impl StageSupervisor {
 
         let Ok(Ok(mut child)) = tokio::task::spawn_blocking(move || cmd.spawn()).await else {
             payload_bytes.zeroize();
-            let mut st = self.state.lock().expect("stage mutex");
-            st.phase = StageLifecyclePhase::Failed;
-            st.last_exit_code = VIBE_ERR_EINVAL;
-            st.security_alert_banner = Some(crate::ui_language::start_player().into());
-            return st.clone();
+            let mut inner = self.state.lock().expect("stage mutex");
+            if inner.active_generation != Some(generation) || *cancel_rx.borrow() {
+                return inner.status.clone();
+            }
+            inner.active_generation = None;
+            inner.cancel_tx = None;
+            inner.status.active_worker_pid = None;
+            inner.status.phase = StageLifecyclePhase::Failed;
+            inner.status.last_exit_code = VIBE_ERR_EINVAL;
+            inner.status.security_alert_banner = Some(crate::ui_language::start_player().into());
+            return inner.status.clone();
         };
 
         let pid = child.id();
-        {
-            let mut st = self.state.lock().expect("stage mutex");
-            st.active_worker_pid = pid;
+        let still_active = {
+            let mut inner = self.state.lock().expect("stage mutex");
+            if inner.active_generation == Some(generation) && !*cancel_rx.borrow() {
+                inner.status.active_worker_pid = pid;
+                true
+            } else {
+                false
+            }
+        };
+        if !still_active {
+            payload_bytes.zeroize();
+            drop(prepared);
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return self.status();
         }
 
         // Write one-shot launch block to anonymous pipe and zeroize buffer immediately (`§4.2`).
         // The child cannot dial until it reads this block. Release the probed
         // UDP port as late as possible so the child can claim it for QUIC.
         drop(prepared);
+        let mut cancelled = false;
         if let Some(mut child_stdin) = child.stdin.take() {
-            let _ = child_stdin.write_all(&payload_bytes).await;
-            let _ = child_stdin.shutdown().await;
+            tokio::select! {
+                biased;
+                changed = cancel_rx.changed() => {
+                    if changed.is_ok() && *cancel_rx.borrow() {
+                        cancelled = true;
+                    }
+                }
+                _ = async {
+                    let _ = child_stdin.write_all(&payload_bytes).await;
+                    let _ = child_stdin.shutdown().await;
+                } => {}
+            }
         }
         payload_bytes.zeroize();
+
+        if cancelled || *cancel_rx.borrow() {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return self.status();
+        }
 
         let mut structured_abort_code: Option<i32> = None;
         let mut saw_stage_ready = false;
 
         if let Some(child_stdout) = child.stdout.take() {
             let mut lines = BufReader::new(child_stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            loop {
+                let next_line = if saw_stage_ready {
+                    lines.next_line().await
+                } else {
+                    tokio::select! {
+                        biased;
+                        changed = cancel_rx.changed() => {
+                            if changed.is_ok() && *cancel_rx.borrow() {
+                                cancelled = true;
+                                break;
+                            }
+                            continue;
+                        }
+                        line = lines.next_line() => line,
+                    }
+                };
+                let Ok(Some(line)) = next_line else {
+                    break;
+                };
                 if let Ok(ev) = serde_json::from_str::<Value>(&line) {
                     let event = ev.get("event").and_then(Value::as_str);
-                    if (event == Some("STAGE_READY") || (saw_stage_ready && event == Some("CAPABILITIES")))
+                    if !saw_stage_ready && *cancel_rx.borrow() {
+                        cancelled = true;
+                        break;
+                    }
+                    if event == Some("STAGE_READY") && !saw_stage_ready {
+                        {
+                            let mut inner = self.state.lock().expect("stage mutex");
+                            if inner.active_generation != Some(generation) || *cancel_rx.borrow() {
+                                cancelled = true;
+                                break;
+                            }
+                            inner.cancel_tx = None;
+                            inner.status.phase = StageLifecyclePhase::StreamingZeroWebview;
+                            inner.status.progress = None;
+                            inner.status.webview_destroyed_for_zero_ram = true;
+                        }
+                        saw_stage_ready = true;
+                        on_stage_ready_close_webview();
+                    }
+                    if saw_stage_ready && matches!(event, Some("STAGE_READY" | "CAPABILITIES"))
                         && let Some(store) = &self.store
                         && let Some(bits) = ev["experimentCapabilities"].as_u64().and_then(|v| u8::try_from(v).ok())
                     {
@@ -433,12 +663,31 @@ impl StageSupervisor {
                                 let _ = store.write(move |s| s.save_theme(theme)).await;
                             }
                         }
-                        Some("STAGE_READY") => {
-                            saw_stage_ready = true;
-                            on_stage_ready_close_webview();
-                            let mut st = self.state.lock().expect("stage mutex");
-                            st.phase = StageLifecyclePhase::StreamingZeroWebview;
-                            st.webview_destroyed_for_zero_ram = true;
+                        Some("STAGE_PROGRESS") if !saw_stage_ready => {
+                            if let Some(progress) = parse_stage_progress_event(&ev) {
+                                let mut inner = self.state.lock().expect("stage mutex");
+                                if inner.active_generation == Some(generation) && !*cancel_rx.borrow() {
+                                    inner.status.progress = Some(progress);
+                                }
+                            }
+                        }
+                        // The locked display may prevent STAGE_READY. Accept only
+                        // this fixed patch for the same still-paired launch.
+                        Some("STARTUP_PRIVACY_RELEASED") if !dry_run_handshake => {
+                            if let Some(store) = &self.store {
+                                let key = req.pinned_server_ed25519_hex.clone();
+                                let saved = store.write(move |s| {
+                                    if !s.is_paired_pubkey(&key) || s.pairing_revision(&key) != approval {
+                                        return Ok(());
+                                    }
+                                    s.update_live(&key, &serde_json::json!({
+                                        "privacyScreen": false, "privacyCurtain": false
+                                    }))
+                                }).await;
+                                if let Err(error) = saved.and_then(|r| r) {
+                                    eprintln!("privacy settings: {error}");
+                                }
+                            }
                         }
                         Some("CONTROLLER_SETTINGS") if saw_stage_ready => {
                             if let Some(store) = &self.store {
@@ -455,8 +704,13 @@ impl StageSupervisor {
                             }
                         }
                         Some("STAGE_ABORT") => {
-                            structured_abort_code =
-                                ev.get("code").and_then(Value::as_i64).map(|c| c as i32);
+                            let (code, reason, diag) = parse_stage_abort_event(&ev);
+                            let mut inner = self.state.lock().expect("stage mutex");
+                            if inner.active_generation == Some(generation) && !*cancel_rx.borrow() {
+                                structured_abort_code = code;
+                                inner.status.abort_reason = reason;
+                                inner.status.p2p_startup = diag;
+                            }
                         }
                         _ => {}
                     }
@@ -464,12 +718,35 @@ impl StageSupervisor {
             }
         }
 
-        let os_code = child
-            .wait()
-            .await
-            .ok()
-            .and_then(|s| s.code())
-            .unwrap_or(VIBE_ERR_EINVAL);
+        if cancelled || (!saw_stage_ready && *cancel_rx.borrow()) {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return self.status();
+        }
+
+        // A worker can close stdout before exiting. Cancellation must also
+        // interrupt this last wait, until the ready handshake is accepted.
+        let result = if saw_stage_ready {
+            child.wait().await
+        } else {
+            tokio::select! {
+                biased;
+                _ = cancel_rx.changed() => {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return self.status();
+                }
+                result = child.wait() => result,
+            }
+        };
+        let os_code = result.ok().and_then(|s| s.code()).unwrap_or(VIBE_ERR_EINVAL);
+        {
+            let mut inner = self.state.lock().expect("stage mutex");
+            if inner.active_generation != Some(generation) || inner.status.active_worker_pid != pid {
+                return inner.status.clone();
+            }
+            inner.cancel_tx = None;
+        }
         let final_code = structured_abort_code.unwrap_or(os_code);
         let pairing_target = if structured_abort_code == Some(VSP_CONNECT_ERR_SECURITY_PIN_REJECTED)
             && let Some(store) = &self.store
@@ -483,51 +760,86 @@ impl StageSupervisor {
             self.peers.invalidate();
         }
 
-        let mut st = self.state.lock().expect("stage mutex");
-        st.active_worker_pid = None;
-        st.last_exit_code = final_code;
-        st.pairing_target = pairing_target;
-        st.webview_destroyed_for_zero_ram = saw_stage_ready;
+        self.finish_worker_exit(generation, pid, final_code, saw_stage_ready, pairing_target)
+    }
+
+    fn finish_worker_exit(
+        &self,
+        generation: u64,
+        pid: Option<u32>,
+        final_code: i32,
+        saw_stage_ready: bool,
+        pairing_target: Option<crate::fleet_discovery::FleetDeviceCard>,
+    ) -> StageSupervisorStatus {
+        let mut inner = self.state.lock().expect("stage mutex");
+        if inner.active_generation != Some(generation) || inner.status.active_worker_pid != pid {
+            return inner.status.clone();
+        }
+        inner.active_generation = None;
+        inner.cancel_tx = None;
+        inner.status.active_worker_pid = None;
+        inner.status.last_exit_code = final_code;
+        inner.status.pairing_target = pairing_target;
+        inner.status.webview_destroyed_for_zero_ram = saw_stage_ready;
+        inner.status.progress = None;
+        if final_code == 0 {
+            inner.status.abort_reason = None;
+            inner.status.p2p_startup = None;
+        }
 
         match final_code {
             0 => {
-                st.phase = StageLifecyclePhase::ExitedCleanly;
-                st.security_alert_banner = None;
+                inner.status.phase = StageLifecyclePhase::ExitedCleanly;
+                inner.status.security_alert_banner = None;
             }
             VSP_CONNECT_ERR_SECURITY_PIN_REJECTED => {
-                st.phase = StageLifecyclePhase::SecurityPinRejected;
-                st.security_alert_banner = Some(
+                inner.status.phase = StageLifecyclePhase::SecurityPinRejected;
+                inner.status.security_alert_banner = Some(
                     crate::ui_language::key_mismatch().into(),
                 );
             }
             VSP_CONNECT_ERR_SELF_LOOPBACK => {
-                st.phase = StageLifecyclePhase::SelfLoopbackBlocked;
-                st.security_alert_banner = Some(
+                inner.status.phase = StageLifecyclePhase::SelfLoopbackBlocked;
+                inner.status.security_alert_banner = Some(
                     crate::ui_language::self_connection().into(),
                 );
             }
             VSP_ERR_PRIVACY_UNAVAILABLE => {
-                st.phase = StageLifecyclePhase::Failed;
-                st.security_alert_banner = Some(
+                inner.status.phase = StageLifecyclePhase::Failed;
+                inner.status.security_alert_banner = Some(
                     crate::ui_language::privacy_unsupported().into(),
                 );
             }
-            VSP_ERR_HOST_DISCONNECTED => {
-                st.phase = StageLifecyclePhase::ExitedCleanly;
-                st.security_alert_banner = Some(crate::ui_language::closed_by_host().into());
+            VSP_ERR_APP_UNAVAILABLE | VSP_ERR_DISPLAY_UNAVAILABLE => {
+                inner.status.phase = StageLifecyclePhase::Failed;
+                inner.status.security_alert_banner = Some(if final_code == VSP_ERR_APP_UNAVAILABLE {
+                    crate::ui_language::app_unavailable()
+                } else {
+                    crate::ui_language::display_unavailable()
+                }.into());
             }
-            VSP_ERR_CONNECTION_TIMED_OUT => {
-                st.phase = StageLifecyclePhase::Failed;
-                st.security_alert_banner = Some(
-                    crate::ui_language::reconnect_timeout().into(),
-                );
+            VSP_ERR_HOST_DISCONNECTED => {
+                inner.status.phase = StageLifecyclePhase::ExitedCleanly;
+                inner.status.security_alert_banner = Some(crate::ui_language::closed_by_host().into());
             }
             _ => {
-                st.phase = StageLifecyclePhase::Failed;
-                st.security_alert_banner =
-                    Some(crate::ui_language::player_exit(&final_code));
+                inner.status.phase = StageLifecyclePhase::Failed;
+                inner.status.security_alert_banner = Some(resolve_p2p_failure_banner(
+                    inner.status.abort_reason.as_deref(), inner.status.p2p_startup.as_ref(),
+                ).unwrap_or_else(|| if final_code == VSP_ERR_CONNECTION_TIMED_OUT {
+                    crate::ui_language::reconnect_timeout().into()
+                } else {
+                    crate::ui_language::player_exit().into()
+                }));
             }
         }
-        st.clone()
+        if inner.status.phase != StageLifecyclePhase::Failed {
+            inner.status.retry_target = None;
+        }
+        inner.status.clone()
     }
 }
+
+#[cfg(test)]
+#[path = "stage_supervisor_tests.rs"]
+mod tests;

@@ -193,6 +193,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     volatile boolean explicitExitRequested = false;
     public volatile boolean streamBackgrounded = false;
     volatile boolean sessionTornDown = false;
+    volatile boolean restartingSession = false;
 
     final SafeServiceBinder<UsbDriverService.UsbDriverBinder> usbDriverServiceBinder =
             GameSessionControlFacade.createUsbDriverBinder(this);

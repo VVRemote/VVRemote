@@ -33,7 +33,6 @@
     <string name="pcview_menu_delete_pc">Delete PC</string>
     <string name="pcview_menu_test_network">Test Network Connection</string>
     <string name="pcview_menu_details">View Details</string>
-    <string name="pcview_menu_eol">NVIDIA GameStream End-of-Service</string>
     <string name="pcview_menu_open_management_page">Go to Server Config</string>
     <string name="pcview_error_no_management_url">Cannot open server config page, cannot find server address.</string>
 
@@ -54,9 +53,9 @@
     <string name="pair_pc_ingame">Computer is currently in a game. You must close the game before pairing.</string>
     <string name="pair_pairing_title">Pairing</string>
     <string name="pair_pairing_msg">Please enter the following PIN on the target PC:</string>
-    <string name="pair_pairing_help">If your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.</string>
+    <string name="pair_pairing_help">Enter this PIN on your computer in the host settings in VV Remote.</string>
     <string name="pair_otp_pairing_msg">Pairing, please wait…</string>
-    <string name="pair_otp_pairing_help">OTP pairing is only available with Apollo, enter the PIN you just provided on the web UI manually if you\'re using other host software.</string>
+    <string name="pair_otp_pairing_help">Scan the QR code or enter the pairing key shown on the computer. On the same LAN, you can enter the PIN on the computer instead.</string>
     <string name="pair_incorrect_pin">Incorrect PIN or Passphrase</string>
     <string name="pair_fail">Pairing failed</string>
     <string name="pair_already_in_progress">Pairing already in progress</string>
@@ -83,9 +82,7 @@
     <string name="error_pc_offline">Computer is offline</string>
     <string name="error_manager_not_running">The ComputerManager service is not running. Please wait a few seconds or restart the app.</string>
     <string name="error_unknown_host">Failed to resolve host</string>
-    <string name="error_404">GFE returned an HTTP 404 error. Make sure your PC is running a supported GPU.
-	    Using remote desktop software can also cause this error. Try rebooting your machine or reinstalling GFE.
-    </string>
+    <string name="error_404">The host could not find the requested resource (HTTP 404). Check that the host is running and try again.</string>
     <string name="title_decoding_error">Video Decoder Crashed</string>
     <string name="message_decoding_error">VV Remote has crashed due to an incompatibility with this device\'s video decoder. Try adjusting the streaming settings if the crashes continue.</string>
     <string name="title_decoding_reset">Video Settings Reset</string>
@@ -115,8 +112,7 @@
 
     <!-- General strings -->
     <string name="ip_hint">IP address of host PC</string>
-    <string name="searching_pc">Searching for host PCs on your local network…\n\n
-        Ensure Apollo is running on your host PC.</string>
+    <string name="searching_pc">Searching for computers on your local network…\n\nMake sure VV Remote is running on the computer you want to connect to.</string>
     <string name="yes">Yes</string>
     <string name="no">No</string>
     <string name="lost_connection">Lost connection to PC</string>
@@ -181,14 +177,14 @@
     <string name="title_resolution_list">Video resolution</string>
     <string name="summary_resolution_list">Increase to improve image clarity. Decrease for better performance on lower end devices and slower networks.</string>
     <string name="title_native_res_dialog">Native Resolution Warning</string>
-    <string name="text_native_res_dialog">Native resolution and/or FPS may not be supported by the streaming server. You will probably need to configure a matching custom display mode for the host PC manually.\n\nIf you choose to create a custom resolution in NVIDIA Control Panel to match your screen settings, please ensure you have read and understood NVIDIA\'s warning regarding possible monitor damage, PC instability, and other potential problems.\n\nWe are not responsible for any problems resulting from creating a custom resolution on your PC.\n\nIt may be that your monitor does not support a necessary display configuration. If so, you may try to set up a virtual monitor. Finally, if your device or host PC does not support streaming at a specific resolution or refresh rate, you\'re out of luck unfortunately.</string>
+    <string name="text_native_res_dialog">Native resolution or frame rate may not be supported by the host display. You may need to enable a virtual display or configure a matching display mode on the host PC.\n\nIf you create a custom display mode on your host PC, review your GPU driver\'s warnings regarding display compatibility and system stability.\n\nIf your monitor does not support the required mode, try enabling Use Virtual Display in Stream Settings.</string>
     <string name="title_fps_list">Video frame rate</string>
     <string name="summary_fps_list">Increase for a smoother video stream. Decrease for better performance on lower end devices.</string>
     <string name="title_seekbar_bitrate">Video bitrate</string>
     <string name="summary_seekbar_bitrate">Increase for better image quality. Decrease to improve performance on slower connections.</string>
     <string name="suffix_seekbar_bitrate_mbps">Mbps</string>
     <string name="title_resolution_scale_factor">Resolution Scale Factor</string>
-    <string name="summary_resolution_scale_factor" formatted="false">Server side requested virtual screen resolution will be multiplied by this factor. Streaming resolution are not affected.\ne.g. 120% will make 2000x1000 become 2400x1200.\nSetting a higher scale factor will improve image quality for some games.\nRequires Apollo to take effect.</string>
+    <string name="summary_resolution_scale_factor" formatted="false">On supported hosts, scale the virtual display resolution without changing the video resolution. At 120%, a 2000×1000 display becomes 2400×1200.</string>
     <string name="resolution_prefix_native">Native</string>
     <string name="resolution_prefix_native_fullscreen">Native Full-Screen</string>
     <string name="resolution_prefix_native_landscape">(Landscape)</string>
@@ -276,7 +272,7 @@
 
     <string name="category_host_settings">Host Settings</string>
     <string name="title_checkbox_enable_sops">Optimize game settings</string>
-    <string name="summary_checkbox_enable_sops">Allow GFE to modify game settings for optimal streaming</string>
+    <string name="summary_checkbox_enable_sops">Allow the host to adjust game settings for streaming.</string>
     <string name="title_checkbox_host_audio">Play audio on PC</string>
     <string name="summary_checkbox_host_audio">Play audio from the computer and this device</string>
 
@@ -307,8 +303,8 @@
     <string name="summary_troubleshooting">View tips for diagnosing and fixing common streaming issues</string>
     <string name="title_privacy_policy">Privacy policy</string>
     <string name="summary_privacy_policy">View VV Remote\'s privacy policy</string>
-    <string name="title_special_key_help">Custom Keys help</string>
-    <string name="summary_special_key_help">Instructions about how to setup custom special keys</string>
+    <string name="title_special_key_help">Keyboard and touch controls</string>
+    <string name="summary_special_key_help">Learn how to use the keyboard, shortcuts and touch gestures.</string>
 
     <!-- Toasts -->
     <string name="toast_controller_type_changed">Gamepad type may be changed due to motion sensor emulation</string>
@@ -356,7 +352,7 @@
     <string name="game_menu_enable_zoom_mode">Enable Pan/Zoom</string>
     <string name="game_menu_disable_zoom_mode">Disable Pan/Zoom</string>
     <string name="game_menu_rotate_screen">Rotate Screen</string>
-    <string name="game_menu_toggle_keyboard_model">Toggle Special keys</string>s
+    <string name="game_menu_toggle_keyboard_model">Toggle Special keys</string>
     <string name="game_menu_toggle_virtual_model">Toggle On-screen controller</string>
     <string name="game_menu_toggle_virtual_keyboard_model">Toggle On-screen full keyboard</string>
     <string name="game_menu_switch_touch_sensitivity_model">Switch touch sensitivity</string>
@@ -411,7 +407,7 @@
     <string name="summary_manual_enter_bitrate">Enter bitrate manually.\nCan exceed the maximum range of the seekbar.</string>
     <string name="dialog_manual_enter_bitrate">Enter bitrate in Mbps. Round to 0.5.</string>
     <string name="title_custom_refresh_rate">Custom refresh rate</string>
-    <string name="summary_custom_refresh_rate">Enter refresh rate manually. Only supports Apollo.</string>
+    <string name="summary_custom_refresh_rate">Enter a refresh rate supported by the host.</string>
     <string name="dialog_custom_refresh_rate">Enter refresh rate in Hz. Can be fractional.</string>
     <string name="title_render_mode">Render Mode</string>
     <string name="title_render_mode_convergence_title">3D Convergence</string>
@@ -504,7 +500,7 @@
     <string name="title_trackpad_swap_axis">Swap X and Y axis of the trackpad input</string>
     <string name="summary_trackpad_swap_axis">On some devices, trackpad input may be rotated in axis. Enabling this option may help.</string>
     <string name="title_checkbox_force_qwerty">Force QWERTY layout</string>
-    <string name="summary_checkbox_force_qwerty">Force use QWERTY keyboard layout.\nRequired by GFE.\nTurn off if you want to use a different keyboard layout.</string>
+    <string name="summary_checkbox_force_qwerty">Turn this off to use another keyboard layout.</string>
     <string name="title_checkbox_back_as_meta">Back button as Meta</string>
     <string name="summary_back_as_meta">Send Meta(Win) key on physical back button press.</string>
     <string name="title_checkbox_right_alt_as_meta">Right Alt sends the system key</string>
@@ -514,7 +510,7 @@
     <string name="title_checkbox_ignore_synth_events">Ignore synthetic key and pointer events</string>
     <string name="summary_ignore_synth_events">May prevent extra mouse clicks or key presses on some devices. Can interfere with software keyboards.</string>
     <string name="title_smart_clipboard_sync">Smart Clipboard Sync (Experimental)</string>
-    <string name="summary_smart_clipboard_sync">Automatically upload clipboard content to server when the stream starts/resumes, download clipboard from server when losing focus(requires Apollo)</string>
+    <string name="summary_smart_clipboard_sync">@string/clip_auto_detail</string>
     <string name="title_smart_clipboard_sync_toast">Clipboard Sync Toast</string>
     <string name="summary_smart_clipboard_sync_toast">Show toast for clipboard sync result</string>
     <string name="title_hide_clipboard_content">Hide clipboard content</string>
@@ -592,10 +588,10 @@
     <string name="game_menu_quit_session">Quit Session</string>
     <string name="game_menu_server_cmd">Server Commands</string>
     <string name="game_dialog_title_server_cmd_empty">No Server Commands</string>
-    <string name="game_dialog_message_server_cmd_empty">Please make sure you\'re using Apollo as server software and has been granted this client with "Server Command" permission.</string>
+    <string name="game_dialog_message_server_cmd_empty">No host commands are available. Check that this device has permission to run commands on the host.</string>
     <string name="vdisplay_not_ready">Virtual display driver is not ready on the host. Continue anyway?</string>
     <string name="vdisplay_not_supported">This host did not report virtual display support. Continue with standard display?</string>
-    <string name="clipboard_sync_unsupported">This server does not support clipboard sync. Please install or upgrade your server to the latest version of Apollo.</string>
+    <string name="clipboard_sync_unsupported">The host does not support clipboard sync. Check for updates on the computer.</string>
     <string name="external_display_info">External Display connected with: %1$dx%2$d at %3$.1fHz</string>
     <string name="notification_channel_name">External Display Control</string>
     <string name="notification_title">External Display Active</string>
@@ -651,8 +647,8 @@
     <!-- AppView Toast Messages -->
     <string name="file_export_cancelled">File export cancelled.</string>
     <string name="app_removed_from_pc">App removed from PC</string>
-    <string name="title_export_sunshine_launcher_file">Export Launcher File for Sunshine</string>
-    <string name="message_export_sunshine_launcher_file">Exporting launcher file for Sunshine is unstable, and may break at any moment. You\'ll need to export again every time if you changed the app name or image.\nUse Apollo for a more stable experience.</string>
+    <string name="title_export_sunshine_launcher_file">Export launcher file</string>
+    <string name="message_export_sunshine_launcher_file">If the app name or icon changes on the host, you may need to export the launcher file again.</string>
 
     <string name="title_enable_commit_text">Enable commit-text input (swipe/voice)</string>
     <string name="summary_enable_commit_text">Forward multi-character text from soft keyboards (gesture typing, predictions, voice dictation). May break games that rely on key-by-key input.</string>
@@ -678,8 +674,10 @@
 
     <string name="title_checkbox_full_screen">Enable Full Screen</string>
     <string name="summary_checkbox_full_screen">Hide system bars with immersive mode</string>
-    <string name="title_vsp_quic_transport">VSP/1 Multiplexed QUIC Transport</string>
-    <string name="summary_vsp_quic_transport">Single-UDP-port TLS 1.3 QUIC streams + datagrams with Ed25519 zero-PIN auth on VV Remote VSP/1 hosts</string>
+    <string name="title_vsp_quic_transport">QUIC transport</string>
+    <string name="summary_vsp_quic_transport">Use a single port for encrypted streaming with VV Remote.</string>
+    <string name="summary_hdr_firmware_update">Update your device firmware to enable HDR.</string>
+    <string name="vv_host_update_for_4k">The host does not support 4K streaming. Using 1080p for this session.</string>
     <string name="title_vsp_local_hw_cursor">120Hz Local Hardware Cursor Channel</string>
     <string name="summary_vsp_local_hw_cursor">Render host cursor shapes and hotspots locally via vsp.cursor.v1 for zero-latency pointer feedback</string>
     <string name="vsp_sidebar_utf8_ime_action">UTF-8 Direct Text (IME)</string>
@@ -692,6 +690,7 @@
     <string name="summary_vsp_duplex_mic">Auto-negotiate hardware / automatic echo cancellation (AEC)</string>
     <string name="sidebar_vsp_duplex_mic">Use Local Microphone</string>
     <string name="sidebar_vsp_duplex_mic_desc">Auto-negotiate hardware / automatic echo cancellation (AEC)</string>
+    <string name="vsp_mic_unavailable">Microphone unavailable. Enable it in streaming settings, check the host permission and virtual microphone, then reconnect.</string>
     <string name="vsp_mic_permission_required">Grant Microphone permission in system settings to enable voice uplink</string>
     <string name="title_vsp_wire_e2e_timestamps">Wire-Level E2E Latency Timestamps</string>
     <string name="summary_vsp_wire_e2e_timestamps">Optional 32B standalone capture/encode/flight/decode probe (0 wire overhead when off)</string>
@@ -779,4 +778,7 @@
     <string name="vsp_ft_toast_queued_download">Queued download: %1$s</string>
     <string name="vsp_ft_toast_host_incoming">Receiving from PC: %1$s</string>
     <string name="vsp_ft_open_failed">No app found to open this item. Check Downloads/VVRemote.</string>
+    <string name="vv_host_audio_capture_unavailable">No audio capture device is available. Check the audio settings on the host.</string>
+    <string name="vv_host_app_missing">The host app list does not contain %1$s.</string>
+    <string name="vv_host_hdr_unavailable">The host does not support HDR streaming. Using SDR for this session.</string>
 </resources>

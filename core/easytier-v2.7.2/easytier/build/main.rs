@@ -78,6 +78,17 @@ fn git_output(args: &[&str]) -> Option<String> {
 }
 
 fn set_git_commit_date() {
+    // In a VV release the upstream revision tracks only the vendored sources.
+    // Do not rebuild the whole networking engine for a new GUI commit.
+    println!("cargo:rustc-check-cfg=cfg(vv_easytier_revision)");
+    println!("cargo:rerun-if-env-changed=VV_EASYTIER_REVISION");
+    if let Ok(revision) = env::var("VV_EASYTIER_REVISION") {
+        assert!(revision.len() == 12 && revision.bytes().all(|b| b.is_ascii_hexdigit()));
+        println!("cargo:rustc-cfg=vv_easytier_revision");
+        println!("cargo:rustc-env=VV_EASYTIER_REVISION={revision}");
+        println!("cargo:rustc-env=EASYTIER_COMMIT_DATE=");
+        return;
+    }
     let suffix = git_output(&["log", "-1", "--format=%cd", "--date=format-local:%Y%m%d"])
         .map(|date| format!("-{date}"))
         .unwrap_or_default();

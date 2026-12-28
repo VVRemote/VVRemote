@@ -218,6 +218,8 @@ final class GameSessionControlFacade {
             restoreForegroundInteractiveState();
             return;
         }
+        game.lifecycleHelper.clearPendingBackgroundFailure();
+        game.restartingSession = true;
         game.explicitExitRequested = true;
         teardownStreamSession(false);
         game.setIntent(intent);
@@ -225,6 +227,10 @@ final class GameSessionControlFacade {
     }
 
     void handleOnStart() {
+        if (game.lifecycleHelper.hasPendingBackgroundFailure()) {
+            game.streamBackgrounded = false;
+            return;
+        }
         if (game.prefConfig != null) {
             SharedPreferences activePrefs =
                     DeviceStreamSettings.effective(game, DeviceStreamSettings.deviceId(game));
@@ -275,6 +281,9 @@ final class GameSessionControlFacade {
     }
 
     void handleOnResume() {
+        if (game.lifecycleHelper.presentPendingBackgroundFailureIfNeeded()) {
+            return;
+        }
         game.immersion.restore();
         game.displayModeHelper.refreshDisplayRequest();
         if (!game.explicitExitRequested && !game.isFinishing() && game.hasWindowFocus()
@@ -349,7 +358,7 @@ final class GameSessionControlFacade {
 
         VibeProgressDialog.dismissFor(game);
         Dialog.closeDialogs(game);
-        teardownStreamSession(true);
+        teardownStreamSession(!game.restartingSession);
     }
 
     void handleSurfaceDestroyed(boolean attemptedConnection) {

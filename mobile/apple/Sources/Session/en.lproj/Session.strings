@@ -12,6 +12,8 @@
 "session.unreachable" = "Couldn’t connect to the computer. Check that it’s online and allows remote connections.";
 "session.selfConnection" = "You can’t connect to this device from itself.";
 "session.unavailable" = "The computer can’t complete the requested operation right now.";
+"session.appUnavailable" = "The host could not launch this app. Check its settings or open the desktop.";
+"session.displayUnavailable" = "The host could not switch to this resolution. Choose another resolution or keep the physical display unchanged.";
 "session.unsupportedCodec" = "The selected video format isn’t supported. Try automatic selection in Settings.";
 "session.disconnected" = "The connection was lost. Check your network and try again.";
 "session.hostDisconnected" = "The computer ended the session.";

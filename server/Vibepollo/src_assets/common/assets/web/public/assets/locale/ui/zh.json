@@ -1165,7 +1165,7 @@
       "controls": {
         "description": "点击画面区域即可捕获鼠标、键盘与滚轮输入；当窗口聚焦可见且输入转发开启时，已连接的手柄也会自动透传。",
         "input": "转发浏览器键鼠与手柄输入",
-        "input_help": "点击串流画面后即可使用鼠标、键盘与滚轮远控。",
+        "input_help": "点击串流画面后即可使用鼠标、键盘与滚轮远控；按 Ctrl+Alt+Shift+Esc 可释放键盘焦点。",
         "performance_overlay_help": "串流时在画面角落显示实时网络延迟、解码器耗时与帧步进统计。",
         "title": "网页端交互控制"
       },
@@ -1192,6 +1192,7 @@
       "input_paused": "画面最小化期间已暂停输入转发",
       "input_ready": "键鼠与手柄输入转发已就绪",
       "input_unavailable": "输入转发不可用",
+      "keyboard_release_hint": "按 Ctrl+Alt+Shift+Esc 可释放串流画面的键盘焦点。",
       "install": {
         "action": "优化 iPad 全屏体验",
         "description": "若要彻底隐藏 Safari 顶部地址栏，请点击 Safari“分享 → 添加到主屏幕”并保持“以 Web 应用打开”，随后从主屏幕图标启动 Vibepollo。",
@@ -1242,7 +1243,7 @@
         "video": "视频参数",
         "width": "宽度"
       },
-      "stage_description": "串流画面将在此区域展开；点击画面即可激活键鼠控制。",
+      "stage_description": "串流画面将在此区域展开；点击画面即可激活键鼠控制，按 Ctrl+Alt+Shift+Esc 可释放键盘焦点。",
       "start": "启动网页串流",
       "status": {
         "connected": "已连接",

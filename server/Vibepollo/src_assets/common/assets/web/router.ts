@@ -15,7 +15,7 @@ const SettingsView = () => import('@/views/SettingsView.vue');
 const StatsView = () => import('@/views/StatsView.vue');
 
 const router = createRouter({
-  history: createWebHistory('/v2/'),
+  history: createWebHistory('/'),
   routes: [
     {
       path: '/',

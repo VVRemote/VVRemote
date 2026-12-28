@@ -242,6 +242,27 @@ public class VibeUnifiedPairingAndQrTest {
     }
 
     @Test
+    public void microphoneNeedsExplicitPreferenceAndNegotiationBeforeCapture() {
+        android.content.Context context = ApplicationProvider.getApplicationContext();
+        PreferenceConfiguration prefs = PreferenceConfiguration.readPreferences(context);
+        VibeMediaCapCatalog.CatalogSnapshot catalog =
+                VibeMediaCapCatalog.flagshipSnapdragon8EliteProvider().buildSnapshot().forStandaloneAvc();
+        com.google.gson.Gson gson = new com.google.gson.Gson();
+        prefs.enableVspDuplexMic = false;
+        com.google.gson.JsonObject off = gson.fromJson(catalog.forLaunch(prefs, false), com.google.gson.JsonObject.class);
+        assertFalse(off.get("requestMicUplink").getAsBoolean());
+        prefs.enableVspDuplexMic = true;
+        com.google.gson.JsonObject on = gson.fromJson(catalog.forLaunch(prefs, false), com.google.gson.JsonObject.class);
+        assertTrue(on.get("requestMicUplink").getAsBoolean());
+        assertTrue(on.get("supportsDuplexMicVm").getAsBoolean());
+        VibeDuplexMicController mic = new VibeDuplexMicController(context);
+        mic.setSessionBindingQuietly(12345L, null);
+        assertFalse(mic.negotiated());
+        assertFalse(mic.start());
+        assertFalse(mic.isRunning());
+    }
+
+    @Test
     public void standaloneCatalogMatchesConfiguredAvcDecoderAndPreservesAudio() {
         VibeMediaCapCatalog.CatalogSnapshot device =
                 VibeMediaCapCatalog.flagshipSnapdragon8EliteProvider().buildSnapshot();

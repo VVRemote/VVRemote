@@ -65,6 +65,36 @@ impl crate::VibeQuicClient {
             }
         }
     }
+
+    pub async fn wait_cursor(&self, timeout: std::time::Duration) -> i32 {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.cursor_ready.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.connection.close_reason().is_some() {
+                return -1;
+            }
+            match self.received_cursors.lock() {
+                Ok(q) if !q.is_empty() => return 1,
+                Err(_) => return -1,
+                Ok(_) => {}
+            }
+            tokio::select! {
+                _ = self.connection.closed() => return -1,
+                _ = &mut notified => {}
+                _ = tokio::time::sleep_until(deadline) => {
+                    if self.connection.close_reason().is_some() {
+                        return -1;
+                    }
+                    return match self.received_cursors.lock() {
+                        Ok(q) => i32::from(!q.is_empty()),
+                        Err(_) => -1,
+                    };
+                }
+            }
+        }
+    }
 }
 
 /// # Safety
@@ -114,10 +144,33 @@ pub unsafe extern "C" fn vibe_client_take_cursor(handle: u64, meta: *mut [i32; M
     })
 }
 
+/// Bounded blocking wait for synchronous cursor consumers after an empty
+/// `vibe_client_take_cursor()`. Never call from inside a Tokio worker thread.
+/// Returns `1` when at least one cursor packet is queued, `0` on healthy timeout,
+/// and `-1` when the client handle is invalid or the connection is closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_client_wait_cursor(client_handle: u64, timeout_ms: u32) -> i32 {
+    ffi_catch!(-1, || {
+        let Some(c) = get_client(client_handle) else { return -1; };
+        if c.connection.close_reason().is_some() { return -1; }
+        match c.received_cursors.lock() {
+            Ok(q) if !q.is_empty() => return 1,
+            Err(_) => return -1,
+            Ok(_) => {}
+        }
+        if timeout_ms == 0 { return 0; }
+        let timeout = std::time::Duration::from_millis(timeout_ms.min(1000) as u64);
+        ffi_block_on(c.wait_cursor(timeout))
+    })
+}
+
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::CString;
+    use std::time::{Duration, Instant};
+
     #[test]
     fn moves_keep_shape_and_latest_position_without_a_video_frame() {
         let q = Mutex::new(VecDeque::new());
@@ -140,5 +193,92 @@ mod tests {
         assert_eq!(&meta[9..], &[65535, 65535]);
         assert_eq!(meta[7] as u32, 0x98765432);
         assert_eq!(meta[8] as u32, 0xfedcba98);
+    }
+
+    #[test]
+    fn wait_cursor_handles_queued_enqueue_timeout_and_close() {
+        assert_eq!(vibe_client_wait_cursor(0, 50), -1);
+        assert_eq!(vibe_client_wait_cursor(u64::MAX, 50), -1);
+
+        let (mut srv_hex, mut cli_hex) = (std::ptr::null_mut(), std::ptr::null_mut());
+        let cn_s = CString::new("HostCur").unwrap();
+        let cn_c = CString::new("CliCur").unwrap();
+        let bind_c = CString::new("127.0.0.1:0").unwrap();
+        let cat = CString::new(r#"{"videoProfiles":[{"codec":1}],"preferLocalCursorChannel":true}"#).unwrap();
+
+        unsafe {
+            let sh_id = crate::ffi::vibe_identity_generate(cn_s.as_ptr(), &mut srv_hex);
+            let ch_id = crate::ffi::vibe_identity_generate(cn_c.as_ptr(), &mut cli_hex);
+            let mut port = 0u16;
+            let srv_h = crate::vibe_server_start(bind_c.as_ptr(), sh_id, cn_s.as_ptr(), &mut port);
+            assert!(srv_h != 0 && crate::vibe_server_authorize_ed25519(srv_h, cli_hex, crate::protocol::PERM_ALL_DEFAULT) == 0);
+            let addr_c = CString::new(format!("127.0.0.1:{}", port)).unwrap();
+            let mut init_kbps = 0u32;
+            let cli_h = crate::vibe_client_connect_and_launch_with_catalog(
+                addr_c.as_ptr(), ch_id, srv_hex, 1, 1280, 720, 6000, 15000, cat.as_ptr(), &mut init_kbps,
+            );
+            assert_ne!(cli_h, 0);
+            let client = get_client(cli_h).expect("client handle must exist");
+
+            // 1. Empty queue returns 0 after bounded timeout.
+            let t_timeout = Instant::now();
+            assert_eq!(vibe_client_wait_cursor(cli_h, 30), 0);
+            assert!(t_timeout.elapsed() >= Duration::from_millis(20));
+
+            let sample = CursorShapeMessage {
+                standard_kind: CURSOR_KIND_CUSTOM_RGBA,
+                visible: true,
+                width: 2,
+                height: 2,
+                shape_hash: 0x1122334455667788,
+                pixels_rgba: vec![0xaa; 16],
+                position: Some(100 | (200 << 16)),
+                ..Default::default()
+            };
+
+            // 2. Returns 1 immediately when a cursor packet is already queued.
+            enqueue(&client.received_cursors, &client.cursor_ready, sample.clone());
+            assert_eq!(vibe_client_wait_cursor(cli_h, 0), 1);
+            let mut meta = [0i32; META];
+            let mut rgba = [0u8; 64];
+            assert_eq!(vibe_client_take_cursor(cli_h, &mut meta, rgba.as_mut_ptr(), rgba.len()), 16);
+
+            // 3. Enqueue wakes the waiter before its deadline. Allow scheduler jitter on CI.
+            let waiter = std::thread::spawn(move || {
+                let rc = vibe_client_wait_cursor(cli_h, 1000);
+                (rc, Instant::now())
+            });
+            std::thread::sleep(Duration::from_millis(15));
+            let t_enqueue = Instant::now();
+            enqueue(&client.received_cursors, &client.cursor_ready, sample);
+            let (rc, t_wake) = waiter.join().unwrap();
+            assert_eq!(rc, 1);
+            let wake_latency = t_wake.saturating_duration_since(t_enqueue);
+            assert!(
+                wake_latency < Duration::from_millis(500),
+                "expected enqueue to wake the cursor waiter, got {:?}",
+                wake_latency
+            );
+            assert_eq!(vibe_client_take_cursor(cli_h, &mut meta, rgba.as_mut_ptr(), rgba.len()), 16);
+
+            // 4. Returns -1 promptly when the connection closes while blocked.
+            let close_waiter = std::thread::spawn(move || {
+                let rc = vibe_client_wait_cursor(cli_h, 1000);
+                (rc, Instant::now())
+            });
+            std::thread::sleep(Duration::from_millis(15));
+            let t_close = Instant::now();
+            crate::vibe_client_close(cli_h);
+            let (close_rc, t_close_wake) = close_waiter.join().unwrap();
+            assert_eq!(close_rc, -1);
+            assert!(t_close_wake.saturating_duration_since(t_close) < Duration::from_millis(750));
+            assert_eq!(vibe_client_wait_cursor(cli_h, 250), -1);
+
+            crate::vibe_server_stop(srv_h);
+            crate::ffi::vibe_identity_destroy(sh_id);
+            crate::ffi::vibe_identity_destroy(ch_id);
+            crate::ffi::vibe_free_string(srv_hex);
+            crate::ffi::vibe_free_string(cli_hex);
+        }
     }
 }
