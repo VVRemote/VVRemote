@@ -113,6 +113,8 @@ Windows、Linux、macOS 和 Android 的更新器读取官方仓库最近 30 个 
 | `vX.Y.Z-preview.N` | 自动发布预览版，不改变最新正式版。核对上传完成后，旧预览转回草稿，保留原有标签和文件。 |
 | `vX.Y.Z` | 重新构建。管理员在 GitHub Actions 的 **Publish signed release → Review deployments** 中确认版本、提交和更新说明，选择 **stable-release** 并批准后才会发布。 |
 
+预览版默认等所有平台就绪。若 Apple 仍在排队，可在 **Publish signed release** 手动选择同一预览标签，启用 `defer_apple` 并关闭 `dry_run`，先发布 Windows、Linux 和安卓安装包。Apple 构建成功后自动补齐同一发布页，保留原四个下载链接，重新验证六个包并更新校验清单和来源证明。补齐中断时，重跑同一标签的发布流程，保持 `defer_apple` 关闭。正式版不允许分批发布。
+
 主线和普通测试分支的构建不会发布。正式发布还会核对 GitHub 的人工批准记录。审批前后若标签或构建产物变化，将停止发布。确认需要的标签后，在 **Publish signed release → Run workflow** 输入原标签，默认仅校验。只有取消 `dry_run` 才会重新发起发布流程，正式版仍需人工批准。
 
 发布前，工作流为六个安装文件及 `SHA256SUMS.txt` 签发 GitHub 来源证明，并复验签发身份和每个文件的摘要。证明标识主线的发布工作流。发布脚本另外核对版本标签和三条平台构建的源码提交。此流程启用之前的版本没有追补证明。验证新版本的下载文件时，把下面的文件名替换为实际文件名。
@@ -121,4 +123,4 @@ Windows、Linux、macOS 和 Android 的更新器读取官方仓库最近 30 个 
 gh attestation verify ./VVRemote-setup.exe --repo VVRemote/VVRemote --signer-workflow VVRemote/VVRemote/.github/workflows/publish.yml --source-ref refs/heads/main --deny-self-hosted-runners
 ```
 
-在 `release-notes/` 下按 `vX.Y.Z-简短英文主题.json` 维护中英文更新条目，文件名主题使用小写英文字母、数字和连字符。每项依次填写中文和英文，示例见 [1.1.1 更新条目](../release-notes/v1.1.1-apple-and-desktop.json)。同版本上一份公开预览的更新会按语言合并到本次列表，新增内容排在前面，相同条目只显示一次。文案只描述用户可见的变化。
+在 `release-notes/` 下按 `vX.Y.Z-简短英文主题.json` 维护中英文更新条目，文件名主题使用小写英文字母、数字和连字符。每项依次填写中文、英文、类别和平台，例如 `["修复安卓连接提示。", "Fixed connection messages on Android.", "fixes", "android"]`。类别可选 `improvements`、`fixes`、`updates`，平台可选 `general`、`desktop`、`windows`、`linux`、`macos`、`android`、`ipad`。原有双语条目仍可使用。同版本的预览日志按语言合并，分为优化、修复、更新三组，每组按平台归类，新内容排在同类条目前面，相同条目只显示一次。文案只描述用户可见的变化。

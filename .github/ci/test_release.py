@@ -74,6 +74,31 @@ class PublisherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 app.generate_plan(TAG, SHA, source="1.1")
 
+    def test_only_the_matching_deferred_preview_can_receive_apple_packages(self):
+        prior = {"id": 11, "name": "Title", "tag_name": TAG, "target_commitish": SHA, "draft": False,
+                 "prerelease": True, "body": app.deferred_body("Changes").replace("\n", "\r\n")}
+        with patch.dict(app.os.environ, ENV, clear=True), \
+                patch.object(app, "verified_target", return_value=SHA), \
+                patch.object(app, "all_pages", return_value=[prior]), \
+                patch.object(app, "tag_runs", return_value=RUNS[:2]) as latest, \
+                patch.object(app, "archives", return_value=[]), \
+                patch.object(app, "notes_for", return_value=("Title", "Changes")) as notes:
+            self.assertIsNone(app.generate_plan(TAG, SHA))
+            latest.return_value = RUNS
+            plan = app.generate_plan(TAG, SHA, source="3.1")
+            notes.assert_called_once_with(TAG, SHA, prior)
+            self.assertEqual(plan["completion"], {"id": 11, "body": app.deferred_body("Changes")})
+            self.assertEqual(len(app.release_files(plan)), 7)
+            with patch.dict(prior, target_commitish="0"*40), self.assertRaises(ValueError):
+                app.generate_plan(TAG, SHA)
+            with patch.dict(prior, body=app.deferred_body("Edited")), self.assertRaises(ValueError):
+                app.generate_plan(TAG, SHA)
+            for change in (dict(prerelease=False), dict(body="Changes")):
+                with patch.dict(prior, change):
+                    self.assertIsNone(app.generate_plan(TAG, SHA))
+            with patch.dict(app.os.environ, DEFER_APPLE="true"):
+                self.assertIsNone(app.generate_plan(TAG, SHA))
+
     def test_same_commit_tags_and_retried_build_remain_separate(self):
         retried = [dict(RUNS[0], run_attempt=2), *RUNS[1:]]
         other = [dict(r, head_branch="v1.1.1", id=r["id"]+10) for r in RUNS]
@@ -168,16 +193,35 @@ class PublisherTests(unittest.TestCase):
         prior = dict(tag_name="v1.1.1-preview.5", body=old.replace("\n", "\r\n"))
         _, preview = app.format_notes(TAG, pairs, prior)
         cn, en = preview.split("## 安装说明", 1)[0].split("## English")
-        for block, expected in [(cn, ["新内容", "配对改进", "侧栏", "发现", "缩放"]),
-                                (en, ["New VV远程 update", "Better pairing", "Sidebar", "Discovery", "Scaling"])]:
+        for block, expected in [(cn, ["新内容", "配对改进", "缩放", "侧栏", "发现"]),
+                                (en, ["New VV远程 update", "Better pairing", "Scaling", "Sidebar", "Discovery"])]:
             bullets = [line for line in block.splitlines() if line.startswith("- ")]
             self.assertEqual(len(bullets), len(expected))
             for line, item in zip(bullets, expected):
                 self.assertIn(item, line)
-        for removed in ["此前的更新", "Earlier previews", "Preview 2", "### ", "Obsolete notice"]:
+        for removed in ["此前的更新", "Earlier previews", "Preview 2", "Obsolete notice"]:
             self.assertNotIn(removed, preview)
         _, stable = app.format_notes("v1.1.1", pairs, dict(tag_name=TAG, body=preview))
         self.assertEqual(preview, stable)
+
+    def test_notes_keep_platforms_together_in_each_language_and_section(self):
+        rows = [
+            ["手机 A", "Phone A", "fixes", "android"],
+            ["跨端", "Cross-platform", "updates", "general"],
+            ["电脑", "Computer", "fixes", "desktop"],
+            ["平板", "Tablet", "improvements", "ipad"],
+            ["手机 B", "Phone B", "fixes", "android"],
+        ]
+        _, first = app.format_notes(TAG, rows, None)
+        self.assertIn("### 修复\n\n**桌面端**\n\n- 电脑\n\n**安卓**\n\n- 手机 A\n- 手机 B", first)
+        self.assertIn("### Fixes\n\n**Desktop**\n\n- Computer\n\n**Android**\n\n- Phone A\n- Phone B", first)
+        for block in ("### 优化", "### 修复", "### 更新", "### Improvements", "### Fixes", "### Updates"):
+            self.assertEqual(first.count(block), 1)
+        prior = dict(tag_name=TAG, body=app.deferred_body(first))
+        _, stable = app.format_notes("v1.1.1", [pair[:2] for pair in rows], prior)
+        self.assertEqual(stable, first)
+        _, next_body = app.format_notes("v1.1.1", [["手机 C", "Phone C", "fixes", "android"]], prior)
+        self.assertIn("- Phone C\n- Phone A\n- Phone B", next_body)
 
     def test_old_bullet_substrings_do_not_suppress_new_notes(self):
         _, old = app.format_notes(TAG, [["添加文件", "Send files"]], None)
@@ -424,4 +468,9 @@ class PublisherTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # CI and the publisher share this entry point.
+    import test_preview_completion
+    from unittest import defaultTestLoader
+    suite = defaultTestLoader.loadTestsFromTestCase(PublisherTests)
+    suite.addTests(defaultTestLoader.loadTestsFromModule(test_preview_completion))
+    raise SystemExit(not unittest.TextTestRunner().run(suite).wasSuccessful())

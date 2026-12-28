@@ -299,30 +299,46 @@ def notes_for(tag, sha, previous):
         pairs = json.loads(base64.b64decode(item["content"]))
         require(isinstance(pairs, list), "Expected an array of release notes")
         for pair in pairs:
-            require(isinstance(pair, list) and len(pair) == 2 and
-                    all(isinstance(s, str) and 0 < len(s.strip()) <= 350 and "\n" not in s for s in pair),
-                    "Each release note must have a Chinese and English sentence")
+            require(isinstance(pair, list) and len(pair) in (2, 4) and
+                    all(isinstance(s, str) and 0 < len(s.strip()) <= 350
+                        and "\n" not in s and "\r" not in s for s in pair) and
+                    (len(pair) == 2 or (pair[2] in SECTIONS and pair[3] in PLATFORMS)),
+                    "Expected Chinese, English and optional section and platform identifiers")
             if pair not in changes:
                 changes.append(pair)
     return format_notes(tag, changes, previous)
 
 
+SECTIONS = {"improvements": ("优化", "Improvements"), "fixes": ("修复", "Fixes"),
+            "updates": ("更新", "Updates")}
+PLATFORMS = {"general": ("通用", "General"), "desktop": ("桌面端", "Desktop"), "windows": ("Windows", "Windows"),
+             "linux": ("Linux", "Linux"), "macos": ("macOS", "macOS"), "android": ("安卓", "Android"),
+             "ipad": ("iPad", "iPad")}
+
+
 def previous_bullets(previous):
-    """Read the two language lists, including older previews with mixed platform headings."""
-    groups = ([], [])
-    language = platform = None
+    """Index historical bullets by language, keeping their device and section."""
+    groups = ({}, {})
+    language, section, platform = None, "updates", "general"
+    sections = {s: key for key, labels in SECTIONS.items() for s in labels}
+    platforms = {s: key for key, labels in PLATFORMS.items() for s in labels}
     for raw in ((previous or {}).get("body") or "").splitlines():
         line = raw.strip()
         if line.startswith("#"):
             heading = line.lstrip("#").strip()
             if heading in {"安装说明 · Installation", "验证下载来源 · Verify downloads"}:
                 break
-            language = {"简体中文": 0, "English": 1}.get(heading)
-            platform = heading if heading in {"Windows", "安卓", "Android"} else None
+            if heading in sections:
+                section, platform = sections[heading], "general"
+            else:
+                language = {"简体中文": 0, "English": 1}.get(heading)
+                section, platform = "updates", platforms.get(heading, "general")
+        elif line.startswith("**") and line.endswith("**"):
+            platform = platforms.get(line[2:-2], "general")
         elif line.startswith("- ") and (item := line[2:].strip()):
             # Preview 1–4 listed Chinese and English together without language headings.
             group = language if language is not None else int(not re.search(r"[\u3400-\u9fff]", item))
-            groups[group].append(f"**{platform}** {item}" if platform else item)
+            groups[group].setdefault(item, (section, platform))
     return groups
 
 
@@ -333,12 +349,20 @@ def format_notes(tag, changes, previous):
     prior = previous_bullets(previous)
     lines = []
     for index, heading in enumerate(("## 简体中文", "## English")):
-        existing = set(prior[index])
-        additions = (pair[index].strip() for pair in changes if pair[index].strip() not in existing)
-        items = dict.fromkeys([*additions, *prior[index]])
+        items = {row[index].strip(): tuple(row[2:]) or ("updates", "general")
+                 for row in changes if row[index].strip() not in prior[index]}
+        items.update(prior[index])
         lines.extend([heading, ""])
-        lines.extend("- " + text for text in items)
-        lines.append("")
+        for section, titles in SECTIONS.items():
+            if not any(pair[0] == section for pair in items.values()):
+                continue
+            lines.extend(["### " + titles[index], ""])
+            for platform, labels in PLATFORMS.items():
+                notes = [text for text, pair in items.items() if pair == (section, platform)]
+                if notes:
+                    lines.extend(["**" + labels[index] + "**", ""])
+                    lines.extend("- " + text for text in notes)
+                    lines.append("")
     if not changes and not any(prior):
         lines.append(f"[查看版本内容 · View changes](https://github.com/{REPO}/commits/{tag}/)")
     marker = "## 安装说明 · Installation\n"
@@ -402,7 +426,10 @@ def generate_plan(tag, required_sha, dry_run=False, source=None):
         require(sha == required_sha, "Tag no longer points at the original build")
     releases = list(all_pages("/releases"))
     exists = next((r for r in releases if r["tag_name"] == tag), None)
-    if exists and not dry_run and not exists["draft"]:
+    public = exists and not exists["draft"]
+    pending = public and not defer and version[3] and exists["prerelease"] and (
+        exists.get("body") or "").replace("\r\n", "\n").startswith(PREVIEW_WAIT)
+    if public and not dry_run and not pending:
         print(f"{tag} is already published. Leaving it untouched.")
         return None
     runs = tag_runs(tag, sha, source)
@@ -415,10 +442,18 @@ def generate_plan(tag, required_sha, dry_run=False, source=None):
                 "Source build was superseded")
     plan = {"tag": tag, "sha": sha, "preview": bool(version[3]), "builds": builds,
             "artifacts": archives(builds, tag, sha)}
-    if dry_run and exists and not exists["draft"]:
+    if dry_run and public:
         return existing_set(plan, exists)
     prior = find_previous(tag, releases)
-    title, body = notes_for(tag, sha, prior)
+    # The previous public preview may now be a draft. Keep the cumulative
+    # notes from this exact release, and remove only our pending notice.
+    title, body = notes_for(tag, sha, exists if pending else prior)
+    if pending:
+        require(exists["target_commitish"] == sha and exists["name"] == title
+                and exists["body"].replace("\r\n", "\n") == deferred_body(body),
+                "Deferred preview no longer matches its signed build")
+        return dict(plan, title=title, body=body,
+                    completion={"id": exists["id"], "body": deferred_body(body)})
     if defer:
         return dict(plan, defer_apple=True, title=title, body=deferred_body(body))
     return dict(plan, title=title, body=body)
@@ -448,6 +483,11 @@ def publish(plan, root, files):
     entries = list(all_pages("/releases"))
     find_previous(tag, entries)
     release = next((r for r in entries if r["tag_name"] == tag), None)
+    if "completion" in plan:
+        import sys
+        from preview_completion import complete
+        require(release is not None, "Original preview was removed")
+        return complete(sys.modules[__name__], plan, root, files, hashes, release)
     if release is None:
         release = api("/releases", {"tag_name": tag, "target_commitish": plan["sha"],
                                     "name": plan["title"], "body": plan["body"],

@@ -24,6 +24,7 @@ CHECK_ONLY = {
     ".github/ci/preview_retention.cjs", ".github/ci/preview_retention.test.cjs",
     ".github/ci/prune.cjs", ".github/ci/prune.test.cjs",
     ".github/ci/release.py", ".github/ci/test_release.py",
+    ".github/ci/preview_completion.py", ".github/ci/test_preview_completion.py",
     ".github/ci/quality.py", ".github/ci/quality_tokens.py", ".github/ci/test_quality.py",
     ".github/ci/pin_actions.py", ".github/ci/test_pin_actions.py",
     ".github/ci/test_easytier_cache.py", ".github/ci/check_apple_metal.swift",
