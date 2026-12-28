@@ -17,6 +17,7 @@
   #include <objbase.h>
   #include <mmdeviceapi.h>
   #include <mmreg.h>
+  #include <ks.h>
   #include <ksmedia.h>
   #include <audioclient.h>
   #include <audioclientactivationparams.h>
@@ -227,7 +228,7 @@ namespace vibe::host_daemon::win_audio {
       wfxe.Format.wBitsPerSample = 32;
       wfxe.Format.nBlockAlign = static_cast<WORD>(channels * (wfxe.Format.wBitsPerSample / 8U));
       wfxe.Format.nAvgBytesPerSec = wfxe.Format.nSamplesPerSec * wfxe.Format.nBlockAlign;
-      wfxe.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+      wfxe.Format.cbSize = static_cast<WORD>(sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX));
       wfxe.Samples.wValidBitsPerSample = 32;
       wfxe.dwChannelMask = audio_mask_from_channels(channels);
       wfxe.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
