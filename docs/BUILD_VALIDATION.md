@@ -121,4 +121,4 @@ Windows、Linux、macOS 和 Android 的更新器读取官方仓库最近 30 个 
 gh attestation verify ./VVRemote-setup.exe --repo VVRemote/VVRemote --signer-workflow VVRemote/VVRemote/.github/workflows/publish.yml --source-ref refs/heads/main --deny-self-hosted-runners
 ```
 
-在 `release-notes/` 下按 `vX.Y.Z-简短英文主题.json` 维护中英文更新条目，文件名主题使用小写英文字母、数字和连字符。每项依次填写中文和英文，示例见 [1.1.1 更新条目](../release-notes/v1.1.1-apple-and-desktop.json)。同版本上一份公开预览的日志会附在本次更新之后。文案只描述用户可见的变化。
+在 `release-notes/` 下按 `vX.Y.Z-简短英文主题.json` 维护中英文更新条目，文件名主题使用小写英文字母、数字和连字符。每项依次填写中文和英文，示例见 [1.1.1 更新条目](../release-notes/v1.1.1-apple-and-desktop.json)。同版本上一份公开预览的更新会按语言合并到本次列表，新增内容排在前面，相同条目只显示一次。文案只描述用户可见的变化。

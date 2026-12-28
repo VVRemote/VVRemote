@@ -286,27 +286,41 @@ def notes_for(tag, sha, previous):
     return format_notes(tag, changes, previous)
 
 
+def previous_bullets(previous):
+    """Read the two language lists, including older previews with mixed platform headings."""
+    groups = ([], [])
+    language = platform = None
+    for raw in ((previous or {}).get("body") or "").splitlines():
+        line = raw.strip()
+        if line.startswith("#"):
+            heading = line.lstrip("#").strip()
+            if heading in {"安装说明 · Installation", "验证下载来源 · Verify downloads"}:
+                break
+            language = {"简体中文": 0, "English": 1}.get(heading)
+            platform = heading if heading in {"Windows", "安卓", "Android"} else None
+        elif line.startswith("- ") and (item := line[2:].strip()):
+            # Preview 1–4 listed Chinese and English together without language headings.
+            group = language if language is not None else int(not re.search(r"[\u3400-\u9fff]", item))
+            groups[group].append(f"**{platform}** {item}" if platform else item)
+    return groups
+
+
 def format_notes(tag, changes, previous):
     a, b, c, n = parse_tag(tag)
     name = f"{a}.{b}.{c}"
     title = f"VV Remote {name}" + (f" Preview {n} · VV远程 {name} 预览版 {n}" if n else f" · VV远程 {name}")
-    old = (previous.get("body") or "").replace("\r\n", "\n").strip() if previous else ""
-    fresh = [(zh, en) for zh, en in changes if zh not in old or en not in old]
-    lines = ["## 简体中文", ""]
-    if not fresh:
-        lines.append("此版本包含此前预览版的更新。" if old else "本次更新详见下方的版本记录。")
-    lines.extend("- " + pair[0] for pair in fresh)
-    lines.extend(["", "## English", ""])
-    if not fresh:
-        lines.append("This build includes the previous preview updates." if old else "See the version history below for this update.")
-    lines.extend("- " + pair[1] for pair in fresh)
-    # The latest changes come first. Only one distribution notice is retained.
-    marker = "\n## 安装说明 · Installation\n"
-    if old:
-        history = old.split(marker, 1)[0].strip()
-        lines.extend(["", "### " + previous["tag_name"], "", history])
-    if not fresh and not old:
-        lines.extend(["", f"[查看版本内容 · View changes](https://github.com/{REPO}/commits/{tag}/)"])
+    prior = previous_bullets(previous)
+    lines = []
+    for index, heading in enumerate(("## 简体中文", "## English")):
+        existing = set(prior[index])
+        additions = (pair[index].strip() for pair in changes if pair[index].strip() not in existing)
+        items = dict.fromkeys([*additions, *prior[index]])
+        lines.extend([heading, ""])
+        lines.extend("- " + text for text in items)
+        lines.append("")
+    if not changes and not any(prior):
+        lines.append(f"[查看版本内容 · View changes](https://github.com/{REPO}/commits/{tag}/)")
+    marker = "## 安装说明 · Installation\n"
     verify = (f"gh attestation verify ./{CHECKSUMS} --repo {REPO} "
               f"--signer-workflow {REPO}/.github/workflows/publish.yml "
               "--source-ref refs/heads/main --deny-self-hosted-runners")

@@ -101,9 +101,59 @@ class PublisherTests(unittest.TestCase):
         _, old = app.format_notes(TAG, notes, None)
         _, now = app.format_notes("v1.1.1", notes + [["第二项", "Second change"]],
                                   dict(tag_name=TAG, body=old))
-        for label in ["第一项", "First change", "第二项", "Second change", "## 安装说明", "v1.1.1-preview.6"]:
+        for label in ["第一项", "First change", "第二项", "Second change", "## 安装说明", "## 简体中文", "## English"]:
             self.assertEqual(now.count(label), 1)
         self.assertLess(now.index("Second change"), now.index("First change"))
+        self.assertLess(now.index("第一项"), now.index("## English"))
+        self.assertNotIn("preview.", now)
+
+    def test_merge_legacy_bullets_by_language_without_nested_preview_headers(self):
+        old = """### 简体中文
+- 配对改进
+
+### English
+- Better pairing
+
+## 此前的更新 · Earlier previews
+
+### 1.1.1 预览版 2 · Preview 2
+#### Windows
+- 侧栏
+#### 安卓
+- 发现
+#### Windows
+- Sidebar
+#### Android
+- Discovery
+
+### 1.1.1 预览版 1 · Preview 1
+- 配对改进
+- 缩放
+- Better pairing
+- Scaling
+
+## 安装说明 · Installation
+- Obsolete notice"""
+        pairs = [["配对改进", "Better pairing"], ["新内容", "New VV远程 update"]]
+        prior = dict(tag_name="v1.1.1-preview.5", body=old.replace("\n", "\r\n"))
+        _, preview = app.format_notes(TAG, pairs, prior)
+        cn, en = preview.split("## 安装说明", 1)[0].split("## English")
+        for block, expected in [(cn, ["新内容", "配对改进", "侧栏", "发现", "缩放"]),
+                                (en, ["New VV远程 update", "Better pairing", "Sidebar", "Discovery", "Scaling"])]:
+            bullets = [line for line in block.splitlines() if line.startswith("- ")]
+            self.assertEqual(len(bullets), len(expected))
+            for line, item in zip(bullets, expected):
+                self.assertIn(item, line)
+        for removed in ["此前的更新", "Earlier previews", "Preview 2", "### ", "Obsolete notice"]:
+            self.assertNotIn(removed, preview)
+        _, stable = app.format_notes("v1.1.1", pairs, dict(tag_name=TAG, body=preview))
+        self.assertEqual(preview, stable)
+
+    def test_old_bullet_substrings_do_not_suppress_new_notes(self):
+        _, old = app.format_notes(TAG, [["添加文件", "Send files"]], None)
+        _, body = app.format_notes("v1.1.1", [["文件", "Send"]], dict(tag_name=TAG, body=old))
+        self.assertIn("- 文件\n- 添加文件", body)
+        self.assertIn("- Send\n- Send files", body)
 
     def test_notes_include_one_verification_command_across_previews(self):
         _, preview = app.format_notes(TAG, [["改进", "Improvement"]], None)
