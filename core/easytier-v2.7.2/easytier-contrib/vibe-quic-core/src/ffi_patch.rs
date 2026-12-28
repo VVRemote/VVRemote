@@ -110,7 +110,7 @@ pub extern "C" fn vibe_server_patch_presented(handle: u64, session: u64, base: u
         };
         s.state.streaming_client().is_some_and(|client| {
             client.media_session_id.load(Ordering::Acquire) == session
-                && client.patches.is_presented(session, base)
+                && client.patches.is_presented(session, s.state.media_epoch.load(Ordering::Acquire), base)
         }) as c_int
     })
 }

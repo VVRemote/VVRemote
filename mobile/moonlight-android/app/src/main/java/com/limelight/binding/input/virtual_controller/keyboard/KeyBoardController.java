@@ -24,6 +24,7 @@ import com.limelight.Game;
 import com.limelight.R;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.utils.VibratorCompat;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -91,7 +92,7 @@ public class KeyBoardController {
                 ? gameHost.getPrefConfig()
                 : PreferenceConfiguration.readPreferences(context));
         this.handler = new Handler(Looper.getMainLooper());
-        this.vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+        this.vibrator = VibratorCompat.systemVibrator(context);
         reloadRenderPreferences();
 
         buttonConfigure = new Button(context);
@@ -102,9 +103,7 @@ public class KeyBoardController {
         buttonConfigure.setOnLongClickListener(v -> {
             Toast.makeText(context, context.getString(R.string.keyboard_configure_movable), Toast.LENGTH_SHORT).show();
             buttonConfigure.setTag("movable");
-            if (vibrator != null) {
-                vibrator.vibrate(100);
-            }
+            VibratorCompat.pulse(vibrator, 100);
             return true;
         });
 

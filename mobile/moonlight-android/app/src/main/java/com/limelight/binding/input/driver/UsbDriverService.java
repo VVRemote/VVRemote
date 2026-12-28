@@ -14,8 +14,11 @@ import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.view.InputDevice;
 import android.widget.Toast;
+
+import androidx.core.content.IntentCompat;
 
 import com.limelight.LimeLog;
 import com.limelight.R;
@@ -84,8 +87,9 @@ public class UsbDriverService extends Service implements UsbDriverListener {
             String action = intent.getAction();
 
             // Initial attachment broadcast
-            if (action.equals(UsbManager.ACTION_USB_DEVICE_ATTACHED)) {
-                final UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+            if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                UsbDevice device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice.class);
+                if (device == null) return;
 
                 // shouldClaimDevice() looks at the kernel's enumerated input
                 // devices to make its decision about whether to prompt to take
@@ -94,7 +98,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
                 // kernel is capable of running the device. Let's post a delayed
                 // message to process this state change to allow the kernel
                 // some time to bring up the stack.
-                new Handler().postDelayed(new Runnable() {
+                new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                     @Override
                     public void run() {
                         // Continue the state machine
@@ -103,8 +107,8 @@ public class UsbDriverService extends Service implements UsbDriverListener {
                 }, 1000);
             }
             // Subsequent permission dialog completion intent
-            else if (action.equals(ACTION_USB_PERMISSION)) {
-                UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+            else if (ACTION_USB_PERMISSION.equals(action)) {
+                UsbDevice device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice.class);
 
                 // Permission dialog is now closed
                 if (stateListener != null) {
@@ -112,7 +116,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
                 }
 
                 // If we got this far, we've already found we're able to handle this device
-                if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
+                if (device != null && intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
                     handleUsbDeviceState(device);
                 }
             }

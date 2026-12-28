@@ -42,9 +42,8 @@ impl VspTraversalPolicy {
     pub const STUN_IPV6_RESPONSE_BYTES: usize = 56;
     pub const STUN_MAX_PRFLX_RESPONSE_BYTES: usize = 76;
     pub const STUN_MAX_TUNNEL_RESPONSE_BYTES: usize = 112;
-    /// Zero-amplification VSP STUN request size (`20B hdr + 20B VP01 + 16B SOFTWARE + 8B FINGERPRINT = 64 B`,
-    /// guaranteeing `resp_len <= req_len` on IPv4 and `<= 1.18x` even with IPv6 `VP01` echo).
-    pub const STUN_VSP_ZERO_AMP_REQUEST_BYTES: usize = 64;
+    /// Header, VP01, padded SOFTWARE and FINGERPRINT. Covers the largest IPv6 echo.
+    pub const STUN_VSP_ZERO_AMP_REQUEST_BYTES: usize = Self::STUN_HEADER_BYTES + 20 + 28 + 8;
     /// Rolling `300 s` (`5 min`) `HMAC-SHA256` time-window slot (`slot ± 1`) for `0-RTT` offline `VP01` tokens.
     pub const VP01_TOKEN_WINDOW_SECS: u64 = 300;
     /// Per-socket lock-free token-bucket ceiling (`<= 200 pps`) protecting `47999/udp` against STUN floods.

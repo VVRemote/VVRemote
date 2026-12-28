@@ -51,6 +51,7 @@ namespace vibe::host_daemon {
       uint32_t software_codecs = 0;
       // Hardware encoders that have also passed the CPU upload path.
       uint32_t cpu_input_codecs = 0;
+      Avc444Support avc444 {};
       uint32_t hdr10_codecs = 0;
     };
     [[nodiscard]] static HardwareSupport probe_support(const HostEncoderSettings &settings = {});

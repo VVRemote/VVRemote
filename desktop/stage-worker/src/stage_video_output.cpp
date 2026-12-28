@@ -1,6 +1,8 @@
 #include "stage_video_output.h"
+#include "stage_chroma.h"
 #include "cursor_resample.h"
 #include "stage_video_projection.h"
+#include "stage_viewport.h"
 #include <cmath>
 
 #if defined(VIBE_HAS_SDL2)
@@ -34,8 +36,18 @@ namespace vibe::stage {
   }
 
   bool StageVideoOutput::open(SDL_Window *window, StageFfmpegVideoDecoder &decoder,
-                              uint32_t video_width, uint32_t video_height, bool hdr10) {
+                              uint32_t video_width, uint32_t video_height, uint64_t plan, bool hdr10) {
     window_ = window;
+    yuv444_ = plan_uses_yuv444(plan);
+    hdr10_ = hdr10 && !yuv444_;
+    if (yuv444_) {
+#if defined(_WIN32)
+      decoder.set_render_device(nullptr);
+#elif defined(__APPLE__)
+      decoder.set_metal_output(false);
+#endif
+      return open_sdl();
+    }
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
     SDL_SysWMinfo wm {};
     SDL_VERSION(&wm.version);
@@ -74,6 +86,15 @@ namespace vibe::stage {
     (void)hdr10;
 #endif
     return open_sdl();
+  }
+
+  bool StageVideoOutput::restart_stream(StageFfmpegVideoDecoder &decoder, uint64_t plan) {
+    // A new connection can change chroma without changing codec or size.
+    // Preserve the window, and restore native presentation on return to 420.
+    decoder.restart_stream();
+    if (plan_uses_yuv444(plan) == yuv444_) return true;
+    close();
+    return open(window_, decoder, 0, 0, plan, hdr10_);
   }
 
   void StageVideoOutput::close() {
@@ -278,21 +299,25 @@ namespace vibe::stage {
 
   bool StageVideoOutput::upload(const DecodedVideoSurface &s) {
     const bool nv12 = s.format == DecodedSurfaceFormat::Nv12;
-    if (!nv12 && s.format != DecodedSurfaceFormat::Yuv420p) return false;
+    const bool bgra = s.format == DecodedSurfaceFormat::Bgra444;
+    if (!bgra && !nv12 && s.format != DecodedSurfaceFormat::Yuv420p) return false;
     const auto matrix = s.full_range ? SDL_YUV_CONVERSION_JPEG :
                         s.bt709 ? SDL_YUV_CONVERSION_BT709 : SDL_YUV_CONVERSION_BT601;
     if (!texture_ || s.width != width_ || s.height != height_ || s.format != format_ ||
-        SDL_GetYUVConversionMode() != matrix) {
-      SDL_SetYUVConversionMode(matrix);
+        (!bgra && SDL_GetYUVConversionMode() != matrix)) {
+      if (!bgra) SDL_SetYUVConversionMode(matrix);
       if (texture_) SDL_DestroyTexture(texture_);
       width_ = s.width;
       height_ = s.height;
       format_ = s.format;
-      texture_ = SDL_CreateTexture(renderer_, nv12 ? SDL_PIXELFORMAT_NV12 : SDL_PIXELFORMAT_IYUV,
+      const auto pixels = bgra ? SDL_PIXELFORMAT_BGRA32 : nv12 ? SDL_PIXELFORMAT_NV12 : SDL_PIXELFORMAT_IYUV;
+      texture_ = SDL_CreateTexture(renderer_, pixels,
         SDL_TEXTUREACCESS_STREAMING, static_cast<int>(width_), static_cast<int>(height_));
       if (!texture_) return false;
+      if (bgra) SDL_SetTextureBlendMode(texture_, SDL_BLENDMODE_NONE);
       SDL_SetTextureScaleMode(texture_, SDL_ScaleModeLinear);
     }
+    if (bgra) return SDL_UpdateTexture(texture_, nullptr, s.y_plane.data(), s.y_stride) == 0;
     if (nv12) {
       return SDL_UpdateNVTexture(texture_, nullptr, s.y_plane.data(), s.y_stride,
                                  s.u_plane.data(), s.u_stride) == 0;
@@ -351,7 +376,20 @@ namespace vibe::stage {
     if (SDL_RenderClear(renderer_) < 0) return Result::Failed;
     if (surface && texture_ && surface->logical_width && surface->logical_height)
       return draw_inverse(*surface,dst) ? Result::Ready : Result::Failed;
-    if (surface && texture_ && SDL_RenderCopy(renderer_, texture_, nullptr, &dst) < 0) return Result::Failed;
+    if (surface && texture_) {
+      int out_w = 0, out_h = 0;
+      SDL_GetWindowSize(window_, &out_w, &out_h);
+      ViewportRect c_src {}, c_dst {};
+      if (out_w > 0 && out_h > 0 && (dst.x < 0 || dst.y < 0 || dst.x + dst.w > out_w || dst.y + dst.h > out_h)) {
+        if (clip_video_rects(out_w, out_h, width_, height_, from_sdl_rect(dst), c_src, c_dst)) {
+          const SDL_Rect s_rect = to_sdl_rect(c_src);
+          const SDL_Rect d_rect = to_sdl_rect(c_dst);
+          if (SDL_RenderCopy(renderer_, texture_, &s_rect, &d_rect) < 0) return Result::Failed;
+        }
+      } else if (SDL_RenderCopy(renderer_, texture_, nullptr, &dst) < 0) {
+        return Result::Failed;
+      }
+    }
     if (surface && texture_ && move_count_) {
       const auto box = [](const video::PatchMove &m, unsigned p, SDL_Rect canvas) {
         const auto scale = [](uint16_t v, int n) { return int((uint64_t(v)*n + 32767)/65535); };

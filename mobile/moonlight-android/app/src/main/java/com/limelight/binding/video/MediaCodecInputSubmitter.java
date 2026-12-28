@@ -4,7 +4,6 @@ import android.annotation.SuppressLint;
 import android.media.MediaCodec;
 import android.net.TrafficStats;
 import android.os.AsyncTask;
-import android.os.Build;
 import android.os.Process;
 import android.os.SystemClock;
 
@@ -39,7 +38,6 @@ final class MediaCodecInputSubmitter {
     private final AtomicBoolean inSubmitDecodeUnit = new AtomicBoolean(false);
     private final AtomicBoolean netStatsSampleInFlight = new AtomicBoolean(false);
 
-    private ByteBuffer[] legacyInputBuffers;
     private int nextInputBufferIndex = -1;
     private ByteBuffer nextInputBuffer;
     private boolean submittedCsd;
@@ -73,8 +71,7 @@ final class MediaCodecInputSubmitter {
         return inSubmitDecodeUnit.get();
     }
 
-    @SuppressWarnings("deprecation")
-    void onDecoderConfigured(MediaCodec videoDecoder) {
+    void onDecoderConfigured() {
         submittedCsd = false;
         pendingIdrCsdFrameNumber = -1;
         lastTimestampUs = 0L;
@@ -82,9 +79,6 @@ final class MediaCodecInputSubmitter {
         spsBuffers.clear();
         ppsBuffers.clear();
         r.resetProactiveIdrThrottle();
-        if (videoDecoder != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
-            legacyInputBuffers = videoDecoder.getInputBuffers();
-        }
     }
 
     void onQuiescedForRecovery() {
@@ -417,18 +411,9 @@ final class MediaCodecInputSubmitter {
                     nextInputBufferIndex = -1;
                     return false;
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    nextInputBuffer = decoder.getInputBuffer(nextInputBufferIndex);
-                    if (nextInputBuffer == null) {
-                        nextInputBufferIndex = -1;
-                    }
-                } else {
-                    if (legacyInputBuffers == null || nextInputBufferIndex >= legacyInputBuffers.length) {
-                        nextInputBufferIndex = -1;
-                        return false;
-                    }
-                    nextInputBuffer = legacyInputBuffers[nextInputBufferIndex];
-                    nextInputBuffer.clear();
+                nextInputBuffer = decoder.getInputBuffer(nextInputBufferIndex);
+                if (nextInputBuffer == null) {
+                    nextInputBufferIndex = -1;
                 }
             }
         } catch (IllegalStateException e) {

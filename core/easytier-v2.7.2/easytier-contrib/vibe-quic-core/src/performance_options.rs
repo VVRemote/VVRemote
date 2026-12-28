@@ -19,6 +19,8 @@ pub(crate) const RESTART: u32 = 1 << 8;
 pub(crate) const HOST_PROBED: u32 = 1 << 15;
 pub(crate) const MEDIA_BITS: u64 = (1 << 48) - 1;
 const KNOWN: u64 = 1 << 56;
+// Session format, outside both experiment masks and the mutable resize fields.
+pub(crate) const YUV444: u64 = 1 << 57;
 
 /// Unknown and a successful probe of zero supported options are distinct.
 pub(crate) fn capabilities(host: u32) -> Option<u32> {
@@ -30,7 +32,11 @@ pub(crate) fn with_capabilities(plan: u64, supported: Option<u32>) -> u64 {
 }
 
 pub(crate) fn valid_capabilities(plan: u64) -> bool {
-    plan >> 48 == 0 || (plan >> 56 == 1 && (plan & 255) & !(plan >> 48) == 0)
+    if plan & YUV444 != 0 && (plan & 0xffff != u64::from(CODEC_H264) << 8 || plan & KNOWN == 0) {
+        return false;
+    }
+    let meta = plan & !YUV444;
+    meta >> 48 == 0 || (meta >> 56 == 1 && (meta & 255) & !(meta >> 48) == 0)
 }
 pub(crate) fn valid_change(mask: u32) -> bool {
     mask <= 0x1ff

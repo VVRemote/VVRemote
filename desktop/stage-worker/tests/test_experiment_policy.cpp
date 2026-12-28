@@ -78,6 +78,23 @@ int main() {
   const auto returned = policy.offer(config, automatic, true, true, hardware);
   CHECK(returned.video_codecs() == 3 && returned.hardware_codecs() == 3 && probes == 4);
   CHECK(policy.offer(config, automatic, true, true, hardware).options == returned.options && probes == 4);
+  HostExperiments full_chroma;
+  const auto chroma_offer = full_chroma.offer(config, automatic, false, true, [](const auto &) {
+    return Support {1u, 0u, 1u, 1u, {true, true}};
+  });
+  CHECK(chroma_offer.video_codecs() == 1u && chroma_offer.available_codecs == 1u);
+#if defined(_WIN32) || defined(__linux__)
+  CHECK(chroma_offer.wire_software() == 257u);
+  CHECK(chroma_offer.wire_options() == (chroma_offer.options | (1u << 24)));
+#else
+  CHECK(chroma_offer.wire_software() == 1u && chroma_offer.wire_options() == chroma_offer.options);
+#endif
+  const auto no_capture = full_chroma.offer(config, automatic, true, false, hardware);
+  CHECK(!no_capture.wire_options() && !no_capture.wire_software());
+  const auto no_avc = full_chroma.offer(config, automatic, true, true, [](const auto &) {
+    return Support {2u, 0u, 2u, 2u, {true, true}};
+  });
+  CHECK(no_avc.wire_options() == no_avc.options && no_avc.wire_software() == 2u);
 #if defined(_WIN32)
   CHECK((explicit_vendor.options & 255) == (7u | xp::fixed_center));
   HostExperiments partial;
@@ -94,7 +111,7 @@ int main() {
   CHECK(!(uploaded.options & (xp::parallel_damage | xp::frame_reuse | xp::fused_color | xp::fixed_center)));
   HostExperiments hdr_policy;
   nlohmann::json hdr_cfg = {};
-  const auto hdr_probe = [](const auto &) { return Support {7u, xp::all, 0u, 0u, 6u}; };
+  const auto hdr_probe = [](const auto &) { return Support {7u, xp::all, 0u, 0u, {}, 6u}; };
   const auto hdr_offer = hdr_policy.offer(hdr_cfg, automatic, true, true, hdr_probe).options;
   CHECK(!(hdr_offer & 0xff00ff00U));
   CHECK(((hdr_offer >> 16) & 7u) == 7u && ((hdr_offer >> 20) & 6u) == 6u && hdr_policy.hdr10_capable());

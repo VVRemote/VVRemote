@@ -49,7 +49,6 @@ public class ComputerManagerService extends Service {
 
     private ComputerDatabaseManager dbManager;
     private final AtomicInteger dbRefCount = new AtomicInteger(0);
-    private final Object dbWriteLock = new Object();
 
     private IdentityManager idManager;
     private final LinkedList<PollingTuple> pollingTuples = new LinkedList<>();
@@ -156,33 +155,22 @@ public class ComputerManagerService extends Service {
             }
 
             ComputerAddressSanitizer.sanitizePersistedComputer(details, etCtrl);
-            ComputerDetails existingComputer = dbManager.getComputerByUUID(details.uuid);
-
-            if (!newPc && existingComputer == null && !isTupleTracked(details)) {
-                return false;
-            }
-
-            boolean shouldPersist = VibeHostDiscoveryBridge.isComputerPaired(this, details);
-            if (existingComputer != null) {
-                if (shouldPersist) {
-                    existingComputer.update(details);
-                    if (explicitlyCleared) existingComputer.easyTierAddress = null;
-                    ComputerAddressSanitizer.sanitizePersistedComputer(existingComputer, etCtrl);
-                    synchronized (dbWriteLock) { dbManager.updateComputer(existingComputer); }
-                } else {
-                    synchronized (dbWriteLock) { dbManager.deleteComputer(existingComputer); }
-                }
-            } else if (shouldPersist) {
+            if (!newPc && !isTupleTracked(details)) return false;
+            boolean lookupIfNew = details.easyTierAddress == null && details.remoteAddress == null
+                    && details.activeAddress != null
+                    && !NetHelper.isLoopbackOrUnspecifiedOrMulticastHost(details.activeAddress.address);
+            boolean saved = persistOnline(details, etCtrl, !lookupIfNew);
+            if (lookupIfNew && !saved) {
+                // Never hold the database lock over DNS/STUN. Recheck pairing and
+                // merge with any row that appeared while the lookup was running.
                 try {
-                    if (details.easyTierAddress == null && details.remoteAddress == null && details.activeAddress != null
-                            && !NetHelper.isLoopbackOrUnspecifiedOrMulticastHost(details.activeAddress.address)) {
-                        InetAddress addr = InetAddress.getByName(details.activeAddress.address);
-                        if (addr.isSiteLocalAddress()) populateExternalAddress(details);
-                    }
+                    InetAddress addr = InetAddress.getByName(details.activeAddress.address);
+                    if (addr.isSiteLocalAddress()) populateExternalAddress(details);
                 } catch (UnknownHostException ignored) {
                 }
                 ComputerAddressSanitizer.sanitizePersistedComputer(details, etCtrl);
-                synchronized (dbWriteLock) { dbManager.updateComputer(details); }
+                if (!isTupleTracked(details)) return false;
+                persistOnline(details, etCtrl, true);
             }
         }
 
@@ -190,6 +178,22 @@ public class ComputerManagerService extends Service {
             stateHub.broadcast(details);
         }
         return true;
+    }
+
+    private boolean persistOnline(ComputerDetails details, EasyTierController etCtrl, boolean allowInsert) {
+        synchronized (ComputerDatabaseManager.WRITE_LOCK) {
+            if (!VibeHostDiscoveryBridge.isComputerPaired(this, details)) {
+                if (dbManager.getComputerByUUID(details.uuid) != null) dbManager.deleteComputer(details);
+                return true;
+            }
+            boolean cleared = etCtrl.isExplicitlyCleared(details.uuid);
+            if (cleared) details.easyTierAddress = null;
+            return dbManager.saveComputer(details.uuid, allowInsert ? details : null, stored -> {
+                stored.update(details);
+                if (cleared) stored.easyTierAddress = null;
+                ComputerAddressSanitizer.sanitizePersistedComputer(stored, etCtrl);
+            });
+        }
     }
 
     private Thread createPollingThread(final PollingTuple tuple) {
@@ -362,7 +366,7 @@ public class ComputerManagerService extends Service {
                 try {
                     EasyTierController etCtrl = EasyTierController.getInstance(ComputerManagerService.this);
                     ComputerAddressSanitizer.sanitizePersistedComputer(paired, etCtrl);
-                    synchronized (dbWriteLock) { dbManager.updateComputer(paired); }
+                    dbManager.updateComputer(paired);
                 } finally {
                     releaseLocalDatabaseReference();
                 }
@@ -374,7 +378,7 @@ public class ComputerManagerService extends Service {
             VibeHostDiscoveryBridge.forgetComputer(ComputerManagerService.this, target);
             if (getLocalDatabaseReference()) {
                 try {
-                    synchronized (dbWriteLock) { dbManager.deleteComputer(target); }
+                    dbManager.deleteComputer(target);
                 } finally {
                     releaseLocalDatabaseReference();
                 }
@@ -431,32 +435,26 @@ public class ComputerManagerService extends Service {
             EasyTierController etCtrl = EasyTierController.getInstance(ComputerManagerService.this);
             final ComputerDetails.AddressTuple easyTierAddress =
                     ComputerAddressSanitizer.sanitizeEasyTierEndpoint(rawEasyTierAddress, etCtrl);
-            ComputerDetails snapshotToPersist = null;
             synchronized (pollingTuples) {
                 for (PollingTuple tuple : pollingTuples) {
                     if (uuid.equals(tuple.computer.uuid)) {
                         tuple.revision++;
                         tuple.computer.easyTierAddress = easyTierAddress;
-                        snapshotToPersist = new ComputerDetails(tuple.computer);
-                        snapshotToPersist.easyTierAddress = easyTierAddress;
                         break;
                     }
                 }
             }
-            final ComputerDetails toSave = snapshotToPersist;
             new Thread(() -> {
                 if (!getLocalDatabaseReference()) {
                     return;
                 }
                 try {
-                    synchronized (dbWriteLock) {
-                        ComputerDetails target = toSave != null ? toSave : dbManager.getComputerByUUID(uuid);
-                        if (target != null) {
-                            target.easyTierAddress = easyTierAddress;
-                            ComputerAddressSanitizer.sanitizePersistedComputer(target, etCtrl);
-                            dbManager.updateComputer(target);
-                        }
-                    }
+                    // Change just this address on the latest saved row. A delayed
+                    // edit must not restore a deleted row or stale pairing fields.
+                    dbManager.saveComputer(uuid, null, target -> {
+                        target.easyTierAddress = easyTierAddress;
+                        ComputerAddressSanitizer.sanitizePersistedComputer(target, etCtrl);
+                    });
                 } catch (Throwable t) {
                     LimeLog.error(LogSubsystem.STORAGE, "DB_UPDATE_ET_ADDR_ERR",
                             "Failed persisting EasyTier virtual IP update", t);
@@ -555,7 +553,7 @@ public class ComputerManagerService extends Service {
             try {
                 ComputerDetails ghost = new ComputerDetails();
                 ghost.uuid = staleUuid;
-                synchronized (dbWriteLock) { dbManager.deleteComputer(ghost); }
+                dbManager.deleteComputer(ghost);
             } finally { releaseLocalDatabaseReference(); }
         }
     }
@@ -609,9 +607,7 @@ public class ComputerManagerService extends Service {
             return;
         }
 
-        synchronized (dbWriteLock) {
-            dbManager.deleteComputer(computer);
-        }
+        dbManager.deleteComputer(computer);
 
         synchronized (pollingTuples) {
             for (PollingTuple tuple : pollingTuples) {
@@ -663,7 +659,7 @@ public class ComputerManagerService extends Service {
         EasyTierController etCtrl = EasyTierController.getInstance(this);
         for (ComputerDetails computer : dbManager.getAllComputers()) {
             if (!VibeHostDiscoveryBridge.isComputerPaired(this, computer)) {
-                synchronized (dbWriteLock) { dbManager.deleteComputer(computer); }
+                dbManager.deleteComputer(computer);
                 continue;
             }
             com.limelight.profiles.DeviceStreamSettings.migrateExistingPair(this, computer.uuid);
@@ -676,9 +672,7 @@ public class ComputerManagerService extends Service {
                 dirty = true;
             }
             if (dirty) {
-                synchronized (dbWriteLock) {
-                    dbManager.updateComputer(computer);
-                }
+                dbManager.updateComputer(computer);
             }
             addTuple(computer);
         }

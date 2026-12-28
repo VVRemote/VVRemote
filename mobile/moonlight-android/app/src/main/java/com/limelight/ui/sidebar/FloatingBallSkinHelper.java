@@ -60,19 +60,17 @@ final class FloatingBallSkinHelper {
         int iconPadV = hitPadVPx + PillSwitchView.dp(ctx, 9);
         ballView.setPadding(iconPadH, iconPadV, iconPadH, iconPadV);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            ballView.setClipToOutline(false);
-            ballView.setOutlineProvider(new ViewOutlineProvider() {
-                @Override
-                public void getOutline(View view, Outline outline) {
-                    if (stealthActiveSupplier.getAsBoolean()) {
-                        outline.setEmpty();
-                    } else {
-                        outline.setOval(hitPadHPx, hitPadVPx, hitPadHPx + ballSizePx, hitPadVPx + ballSizePx);
-                    }
+        ballView.setClipToOutline(false);
+        ballView.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                if (stealthActiveSupplier.getAsBoolean()) {
+                    outline.setEmpty();
+                } else {
+                    outline.setOval(hitPadHPx, hitPadVPx, hitPadHPx + ballSizePx, hitPadVPx + ballSizePx);
                 }
-            });
-        }
+            }
+        });
     }
 
     static void applyVisualSkin(
@@ -85,18 +83,12 @@ final class FloatingBallSkinHelper {
             ballView.setBackgroundResource(dockedRight
                     ? R.drawable.sidebar_bg_stealth_edge_handle_right
                     : R.drawable.sidebar_bg_stealth_edge_handle_left);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                ballView.setElevation(PillSwitchView.dp(ballView.getContext(), 2));
-                ballView.invalidateOutline();
-            }
         } else {
             ballView.setImageResource(R.drawable.ic_quick_sidebar_ball);
             ballView.setBackgroundResource(R.drawable.sidebar_bg_ball_hit_target);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                ballView.setElevation(PillSwitchView.dp(ballView.getContext(), 8));
-                ballView.invalidateOutline();
-            }
         }
+        ballView.setElevation(PillSwitchView.dp(ballView.getContext(), stealth ? 2 : 8));
+        ballView.invalidateOutline();
     }
 
     static float getPointerRawX(@NonNull MotionEvent event, int pointerIndex, @NonNull View view) {
@@ -120,10 +112,7 @@ final class FloatingBallSkinHelper {
     }
 
     static void performTickHaptic(@NonNull View v) {
-        int constant = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
-                ? HapticFeedbackConstants.CLOCK_TICK
-                : HapticFeedbackConstants.VIRTUAL_KEY;
-        v.performHapticFeedback(constant);
+        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
     }
 
     static void clearExclusion(@NonNull ImageButton ballView, @NonNull Rect lastApplied) {

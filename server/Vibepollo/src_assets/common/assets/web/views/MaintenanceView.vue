@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n';
 import ReleaseNotes from '@/components/settings/ReleaseNotes.vue';
 import LinuxCaptureStatus from '@/components/settings/LinuxCaptureStatus.vue';
 import { ApiError, apiDelete, apiGet, apiPost } from '@/api/client';
+import { requestFailure } from '@/services/requestFailure';
 import {
   AppButton,
   ConfirmDialog,
@@ -176,7 +177,9 @@ const isLinux = computed(
 );
 
 function message(cause: unknown, fallback: string): string {
-  return cause instanceof ApiError ? fallback : cause instanceof Error ? cause.message : fallback;
+  return cause instanceof Error && !(cause instanceof ApiError)
+    ? cause.message
+    : requestFailure(cause, fallback);
 }
 
 function crashBundlePartName(part: CrashBundlePart): string {
@@ -609,7 +612,7 @@ async function runConfirmedAction(): Promise<void> {
     if (action.kind === 'golden-export') {
       const result = await apiPost<MutationResponse>('/api/display/export_golden', {});
       if (result.status === false) {
-        throw new Error(result.error || t('ui.maintenance.errors.snapshotCapture'));
+        throw new Error(t('ui.maintenance.errors.snapshotCapture'));
       }
       notice.value = t('ui.maintenance.notices.snapshotCaptured');
       await load();
@@ -663,7 +666,7 @@ async function dismissCrash(): Promise<void> {
       filename: crashDump.value.filename,
     });
     if (result.status === false) {
-      throw new Error(result.error || t('ui.maintenance.errors.crashDismiss'));
+      throw new Error(t('ui.maintenance.errors.crashDismiss'));
     }
     crashDump.value = { ...crashDump.value, dismissed: true };
     notice.value = t('ui.maintenance.notices.crashAcknowledged');
@@ -705,7 +708,7 @@ async function changePassword(): Promise<void> {
       newUsername: credentials.username.trim(),
     });
     if (result.status === false) {
-      throw new Error(result.error || t('ui.maintenance.errors.passwordUnchanged'));
+      throw new Error(t('ui.maintenance.errors.passwordUnchanged'));
     }
     credentials.currentPassword = '';
     credentials.newPassword = '';

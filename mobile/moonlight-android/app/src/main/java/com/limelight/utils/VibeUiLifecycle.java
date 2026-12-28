@@ -4,11 +4,12 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.ComponentCallbacks2;
 import android.content.res.Configuration;
-import android.os.Build;
 import android.os.Bundle;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.os.ConfigurationCompat;
+import androidx.core.os.LocaleListCompat;
 
 import com.limelight.Game;
 import com.limelight.GameMenu;
@@ -64,9 +65,8 @@ public final class VibeUiLifecycle implements Application.ActivityLifecycleCallb
     @NonNull
     private static String primaryLocaleTag(@Nullable Configuration cfg) {
         if (cfg == null) return "";
-        Locale loc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-                ? (cfg.getLocales().isEmpty() ? Locale.getDefault() : cfg.getLocales().get(0))
-                : cfg.locale;
+        LocaleListCompat locales = ConfigurationCompat.getLocales(cfg);
+        Locale loc = locales.isEmpty() ? Locale.getDefault() : locales.get(0);
         return loc != null ? loc.toLanguageTag() : "";
     }
 

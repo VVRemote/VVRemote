@@ -150,11 +150,41 @@ impl LinkSample {
     }
 }
 
+#[derive(Default)]
+struct Presentation {
+    latest_serial: u32,
+    // Only publish (epoch, base) after the latest update has a FIN.
+    expected: Option<(u32, u32)>,
+    presented: bool,
+}
+
+impl Presentation {
+    fn begin(&mut self, serial: u32) -> bool {
+        if self.latest_serial != 0 && !crate::seq_arith::seq_gt_u32(serial, self.latest_serial) {
+            return false;
+        }
+        *self = Self { latest_serial: serial, ..Default::default() };
+        true
+    }
+
+    fn sent(&mut self, serial: u32, epoch: u32, base: u32) {
+        if self.latest_serial == serial {
+            self.expected = Some((epoch, base));
+        }
+    }
+
+    fn stopped(&mut self, serial: u32, epoch: u32, base: u32) {
+        if self.latest_serial == serial && self.expected == Some((epoch, base)) {
+            self.expected = None;
+            self.presented = false;
+        }
+    }
+}
+
 pub(crate) struct PatchSender {
     session: AtomicU64,
     sequence: AtomicU32,
-    expected: AtomicU64,
-    presented: AtomicU64,
+    presentation: Mutex<Presentation>,
     available: Arc<Semaphore>,
     path: Mutex<Option<LinkSample>>,
 }
@@ -164,8 +194,7 @@ impl Default for PatchSender {
         Self {
             session: AtomicU64::new(0),
             sequence: AtomicU32::new(1),
-            expected: AtomicU64::new(0),
-            presented: AtomicU64::new(0),
+            presentation: Mutex::default(),
             available: Arc::new(Semaphore::new(2)),
             path: Mutex::new(None),
         }
@@ -175,13 +204,9 @@ impl Default for PatchSender {
 impl PatchSender {
     pub fn start(&self, session: u64) {
         *self.path.lock().unwrap() = None;
-        self.expected.store(0, Ordering::Release);
-        self.presented.store(0, Ordering::Release);
+        let mut presentation = self.presentation.lock().unwrap();
+        *presentation = Presentation::default();
         self.session.store(session, Ordering::Release);
-    }
-
-    fn ticket(base: u32, serial: u32) -> u64 {
-        (u64::from(base) << 32) | u64::from(serial)
     }
 
     pub(crate) fn acknowledge(&self, data: &[u8]) {
@@ -191,24 +216,25 @@ impl PatchSender {
         let session = u64::from_le_bytes(data[1..9].try_into().unwrap());
         let base = u32::from_le_bytes(data[9..13].try_into().unwrap());
         let serial = u32::from_le_bytes(data[13..17].try_into().unwrap());
-        let ticket = Self::ticket(base, serial);
+        let mut p = self.presentation.lock().unwrap();
         if session != 0
             && serial != 0
             && base != 0
             && self.session.load(Ordering::Acquire) == session
-            && self.expected.load(Ordering::Acquire) == ticket
+            && p.latest_serial == serial
+            && p.expected.is_some_and(|(_, sent_base)| sent_base == base)
         {
-            self.presented.store(ticket, Ordering::Release);
+            p.presented = true;
         }
     }
 
-    pub(crate) fn is_presented(&self, session: u64, base: u32) -> bool {
-        let ticket = self.expected.load(Ordering::Acquire);
+    pub(crate) fn is_presented(&self, session: u64, epoch: u32, base: u32) -> bool {
+        let p = self.presentation.lock().unwrap();
         session != 0
             && base != 0
             && self.session.load(Ordering::Acquire) == session
-            && ticket >> 32 == u64::from(base)
-            && self.presented.load(Ordering::Acquire) == ticket
+            && p.expected == Some((epoch, base))
+            && p.presented
     }
 
     fn limit(&self, state: &VibeServerState, client: &ServerClient, session: u64) -> usize {
@@ -305,7 +331,9 @@ impl VibeServerState {
         let Ok(permit) = sender.available.clone().try_acquire_owned() else {
             return 0;
         };
-        let seq = sender.sequence.fetch_add(1, Ordering::Relaxed);
+        let seq = sender.sequence.try_update(Ordering::Relaxed, Ordering::Relaxed, |s| {
+            Some(s.wrapping_add(1).max(1))
+        }).unwrap();
         let Some(wire) = desktop_patch::encode(session, base, seq, geometry, pixels, limit) else {
             return 0;
         };
@@ -313,13 +341,19 @@ impl VibeServerState {
             return 0;
         }
         let len = wire.len();
-        if client.performance_plan.load(Ordering::Acquire) as u32
+        let detail = client.performance_plan.load(Ordering::Acquire) as u32
             & crate::performance_options::DETAIL
-            != 0
-        {
-            sender
-                .expected
-                .store(PatchSender::ticket(base, seq), Ordering::Release);
+            != 0;
+        if detail {
+            // Invalidate the old confirmation immediately. Cancellation,
+            // including before the task's first poll, leaves no valid ticket.
+            let mut p = sender.presentation.lock().unwrap();
+            if sender.session.load(Ordering::Acquire) != session
+                || self.media_epoch.load(Ordering::Acquire) != epoch
+                || !p.begin(seq)
+            {
+                return 0;
+            }
         }
         let state = self.clone();
         let emit = async move {
@@ -327,17 +361,20 @@ impl VibeServerState {
             if !state.can_finish_patch(&client, session, epoch, deadline, len) {
                 return;
             }
-            let _cwnd_guard = state.pacing_handle.enter_video_uni_stream();
-            state.pacing_handle.arm_video_uni_serialization_lease(len);
             let Ok(Ok(mut stream)) =
                 tokio::time::timeout_at(deadline.into(), client.conn.open_uni()).await
             else {
                 return;
             };
-            if !state.can_finish_patch(&client, session, epoch, deadline, len) {
+            if !state.can_finish_patch(&client, session, epoch, deadline, len)
+                || stream.set_priority(90).is_err()
+            {
+                let _ = stream.reset(quinn::VarInt::from_u32(
+                    crate::dgram_video::ERR_VIDEO_STREAM_DEADLINE_EXPIRED,
+                ));
                 return;
             }
-            let _ = stream.set_priority(90);
+            let cwnd = state.pacing_handle.enter_video_write(len);
             let written = matches!(
                 tokio::time::timeout_at(deadline.into(), stream.write_all(&wire)).await,
                 Ok(Ok(()))
@@ -350,10 +387,29 @@ impl VibeServerState {
                 ));
                 return;
             }
-            if stream.finish().is_ok() {
-                let ack = (client.conn.rtt() * 2)
-                    .clamp(Duration::from_millis(50), Duration::from_millis(120));
-                let _ = tokio::time::timeout(ack, stream.stopped()).await;
+            {
+                // A fast peer can respond during finish(). Serialize only
+                // this synchronous operation with application receipts.
+                let mut p = detail.then(|| client.patches.presentation.lock().unwrap());
+                if stream.finish().is_err() {
+                    return;
+                }
+                if let Some(p) = p.as_mut() {
+                    p.sent(seq, epoch, base);
+                }
+            }
+            let _tail_guard = cwnd.finished();
+            let ack = (client.conn.rtt() * 2)
+                .clamp(Duration::from_millis(50), Duration::from_millis(120));
+            // Quinn can report successful finish() after STOP_SENDING. A
+            // slow transport ACK alone does not invalidate an application ACK.
+            if matches!(tokio::time::timeout(ack, stream.stopped()).await, Ok(Ok(Some(_)) | Err(_)))
+                && detail
+            {
+                let mut p = client.patches.presentation.lock().unwrap();
+                if client.patches.session.load(Ordering::Acquire) == session {
+                    p.stopped(seq, epoch, base);
+                }
             }
         };
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
@@ -369,36 +425,93 @@ impl VibeServerState {
 mod tests {
     use super::lan_address;
 
+    #[tokio::test]
+    async fn blocked_patch_expires_without_a_receipt_or_a_video_window() {
+        use crate::performance_options::DETAIL;
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+        use tokio::time::{sleep, timeout};
+
+        let (server, _client, _, session) = crate::tests_experiment_control::connect().await;
+        let state = &server.state;
+        let peer = state.streaming_client().unwrap();
+        peer.performance_plan.fetch_or(u64::from(DETAIL), Ordering::Release);
+        let mut held = Vec::new();
+        while let Ok(stream) = timeout(Duration::from_millis(5), peer.conn.open_uni()).await {
+            held.push(stream.unwrap());
+            assert!(held.len() <= crate::congestion::MAX_CONCURRENT_UNI_STREAMS as usize);
+        }
+        timeout(Duration::from_secs(3), async {
+            while state.patch_limit(session) == 0 {
+                sleep(Duration::from_millis(20)).await;
+            }
+        }).await.unwrap();
+        let serial = peer.patches.sequence.load(Ordering::Relaxed);
+        let epoch = state.media_epoch.load(Ordering::Acquire);
+        let deadline = Instant::now() + Duration::from_millis(60);
+        assert!(state.send_patch(session, 3, &[1, 1, 0, 0, 1, 1], &[0; 4], deadline) > 0);
+        let receiver = crate::desktop_patch::PatchInbox::default();
+        receiver.start_with_flags(session, DETAIL);
+        let receipt = receiver.receipt(3, serial).unwrap();
+        tokio::task::yield_now().await;
+        assert!(!state.pacing_handle.is_video_uni_cwnd_elevated());
+        timeout(Duration::from_secs(1), async {
+            while peer.patches.available.available_permits() != 2 {
+                sleep(Duration::from_millis(2)).await;
+            }
+        }).await.unwrap();
+        peer.patches.acknowledge(&receipt);
+        assert!(!peer.patches.is_presented(session, epoch, 3));
+        assert!(!state.pacing_handle.is_video_uni_tail_ack_pending());
+        drop(held);
+    }
+
     #[test]
     fn only_newest_presentation_for_current_base_can_cancel_settling() {
         use super::PatchSender;
-        use std::sync::atomic::Ordering;
         let s = PatchSender::default();
         let receiver = crate::desktop_patch::PatchInbox::default();
         s.start(10);
         receiver.start_with_flags(10, crate::performance_options::DETAIL);
         let receipt = receiver.receipt(7, 42).unwrap();
-        s.expected
-            .store(PatchSender::ticket(7, 42), Ordering::Release);
+        assert!(s.presentation.lock().unwrap().begin(42));
+        s.acknowledge(&receipt);
+        assert!(!s.is_presented(10, 1, 7));
+        s.presentation.lock().unwrap().sent(42, 1, 7);
         for n in 0..receipt.len() {
             s.acknowledge(&receipt[..n]);
-            assert!(!s.is_presented(10, 7));
+            assert!(!s.is_presented(10, 1, 7));
         }
         s.acknowledge(&receiver.receipt(7, 41).unwrap());
         s.acknowledge(&receiver.receipt(8, 42).unwrap());
-        assert!(!s.is_presented(10, 7));
+        assert!(!s.is_presented(10, 1, 7));
         s.acknowledge(&receipt);
-        assert!(s.is_presented(10, 7));
-        assert!(!s.is_presented(11, 7));
-        s.expected
-            .store(PatchSender::ticket(7, 43), Ordering::Release);
+        assert!(s.is_presented(10, 1, 7));
+        assert!(!s.is_presented(11, 1, 7));
+        assert!(!s.is_presented(10, 17, 7));
+        assert!(s.presentation.lock().unwrap().begin(43));
+        // A cancelled write and the late FIN of the prior write cannot
+        // authorize either receipt for the new edits on the same base.
+        s.presentation.lock().unwrap().sent(42, 1, 7);
         s.acknowledge(&receipt);
-        assert!(!s.is_presented(10, 7));
+        s.acknowledge(&receiver.receipt(7, 43).unwrap());
+        assert!(!s.is_presented(10, 1, 7));
+        assert!(s.presentation.lock().unwrap().begin(44));
+        s.presentation.lock().unwrap().sent(44, 1, 7);
+        s.acknowledge(&receiver.receipt(7, 44).unwrap());
+        assert!(!s.presentation.lock().unwrap().begin(43));
+        s.presentation.lock().unwrap().sent(43, 1, 7);
+        s.presentation.lock().unwrap().stopped(43, 1, 7);
+        s.presentation.lock().unwrap().stopped(44, 17, 7);
+        assert!(s.is_presented(10, 1, 7));
+        s.presentation.lock().unwrap().stopped(44, 1, 7);
+        s.acknowledge(&receiver.receipt(7, 44).unwrap());
+        assert!(!s.is_presented(10, 1, 7));
         s.start(11);
-        s.expected
-            .store(PatchSender::ticket(7, 42), Ordering::Release);
+        assert!(s.presentation.lock().unwrap().begin(42));
+        s.presentation.lock().unwrap().sent(42, 1, 7);
         s.acknowledge(&receipt);
-        assert!(!s.is_presented(11, 7));
+        assert!(!s.is_presented(11, 1, 7));
         receiver.start_with_flags(11, 0);
         assert!(receiver.receipt(7, 43).is_none());
     }

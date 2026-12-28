@@ -311,8 +311,15 @@ def extract_backend_classifier(path):
 
 sunshine_classifier = extract_backend_classifier("src/platform/windows/virtual_display_sunshine.cpp")
 sudovda_classifier = extract_backend_classifier("src/platform/windows/virtual_display_sudovda.cpp")
+config_source = "src/platform/windows/virtual_display_config.h"
+lookup_functions = "\n".join(
+    extract_backend_function(config_source, "inline std::optional<std::string> " + name + "(")
+    for name in ("resolve_any_device_id", "resolve_device_id", "resolve_client_device_id", "resolve_active_device_id")
+)
 classifier_program = r'''
+#include "src/platform/windows/virtual_display_match.h"
 #include <cassert>
+#include <iostream>
 #include <optional>
 #include <string>
 #include <vector>
@@ -323,7 +330,9 @@ namespace display_device {
     std::string m_device_id, m_display_name, m_monitor_device_path, m_friendly_name;
     std::optional<Edid> m_edid;
     bool sunshine_managed = false, sudovda_managed = false;
+    bool m_info = true;
   };
+  using EnumeratedDevice = Device;
 }
 namespace fake {
   std::optional<std::vector<display_device::Device>> devices = std::vector<display_device::Device>{};
@@ -336,13 +345,22 @@ namespace platf::display_helper {
     }
   };
 }
+namespace platf {
+  std::string to_utf8(const std::wstring &name) { return {name.begin(), name.end()}; }
+}
+#define BOOST_LOG(level) std::clog
+namespace vdisplay_win32 {
+  using DevicePredicate = bool (*)(const display_device::EnumeratedDevice &);
+  using SelectionPredicate = bool (*)(const std::string &);
+''' + lookup_functions + r'''
+}
 namespace VDISPLAY_SUNSHINE {
-  bool equals_ci(const std::string &left, const std::string &right) { return left == right; }
+  using vdisplay_win32::equals_ci;
   bool is_virtual_display_device(const display_device::Device &device) { return device.sunshine_managed; }
 ''' + sunshine_classifier + r'''
 }
 namespace VDISPLAY_SUDOVDA {
-  bool equals_ci(const std::string &left, const std::string &right) { return left == right; }
+  using vdisplay_win32::equals_ci;
   bool is_virtual_display_device(const display_device::Device &device) { return device.sudovda_managed; }
 ''' + sudovda_classifier + r'''
 }
@@ -353,6 +371,26 @@ int main() {
                                       {"sun-vd", "SUN", "\\\\?\\sun", "Sunshine display", Edid{}, true, false},
                                       {"sudo-vd", "SUDO", "\\\\?\\sudo", "SudoVDA display", Edid{}, false, true},
                                       {"metadata-missing", "", "", "", {}, false, false}};
+  const auto sun = VDISPLAY_SUNSHINE::is_virtual_display_device;
+  const auto sudo = VDISPLAY_SUDOVDA::is_virtual_display_device;
+  const auto selection = [](const std::string &name) { return name == "sunshine:virtual_display"; };
+  using namespace vdisplay_win32;
+  assert(resolve_device_id(LR"( \\.\sun )", sun) == "sun-vd");
+  assert(!resolve_device_id(L"SUN", sudo));
+  assert(resolve_device_id(L"", sudo) == "sudo-vd");
+  assert(resolve_client_device_id("sudovda DISPLAY", sudo) == "sudo-vd");
+  assert(!resolve_client_device_id("Physical display", sun));
+  assert(!resolve_active_device_id("sudo-vd", "", false, sun, selection));
+  assert(resolve_active_device_id("sudo-vd", "", true, sun, selection) == "sun-vd");
+  assert(resolve_active_device_id("sunshine:virtual_display", "SudoVDA display", false, sudo, selection) == "sudo-vd");
+  auto inactive = fake::devices->at(1);
+  inactive.m_device_id = "old-vd";
+  inactive.m_info = false;
+  fake::devices->insert(fake::devices->begin(), inactive);
+  assert(resolve_any_device_id(sun) == "sun-vd");
+  assert(resolve_client_device_id("Sunshine display", sun) == "sun-vd");
+  assert(resolve_active_device_id("old-vd", "", false, sun, selection) == "old-vd");
+  fake::devices->erase(fake::devices->begin());
   assert(VDISPLAY_SUNSHINE::classify_virtual_display_output("physical-a") == false);
   assert(VDISPLAY_SUDOVDA::classify_virtual_display_output("physical-a") == false);
   assert(VDISPLAY_SUNSHINE::classify_virtual_display_output("sun-vd") == true);
@@ -376,6 +414,8 @@ int main() {
   fake::devices = std::vector<Device>{{"sun-vd", "SUN", "", "", {}, true, false}};
   assert(VDISPLAY_SUNSHINE::classify_virtual_display_output("sun-vd") == true);
   fake::devices = std::nullopt;
+  assert(!resolve_any_device_id(sudo));
+  assert(!resolve_active_device_id("", "", true, sun, selection));
   assert(!VDISPLAY_SUNSHINE::classify_virtual_display_output("physical-a").has_value());
   assert(!VDISPLAY_SUDOVDA::classify_virtual_display_output("physical-a").has_value());
 }

@@ -16,7 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
-#include <sstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -145,12 +145,15 @@ int main(int argc, char **argv) {
 #endif
 
   bool live_network = true;
+  bool session_control = false;
   uint32_t simulated_frames = 3U;
   uint64_t max_live_ticks = 0U;
 
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg(argv[i]);
-    if (arg == "--dry-run-handshake") {
+    if (arg == "--session-control") {
+      session_control = true;
+    } else if (arg == "--dry-run-handshake") {
       live_network = false;
     } else if (arg == "--version") {
       std::cout << "vv-stage-worker " VV_PRODUCT_VERSION " (VSP/1 Qt-Free Native Media Stage)\n";
@@ -162,11 +165,20 @@ int main(int argc, char **argv) {
     }
   }
 
-  std::ostringstream stdin_acc;
-  stdin_acc << std::cin.rdbuf();
-  std::string raw_pipe_payload = stdin_acc.str();
+  std::string raw_pipe_payload;
+  if (session_control) {
+    // The supervisor sends one JSON line and waits for READY before any
+    // window requests. Never accept an unterminated launch on a closed pipe.
+    if (!std::getline(std::cin, raw_pipe_payload) || std::cin.eof()) {
+      vibe::stage::secure_zero_memory(raw_pipe_payload.data(), raw_pipe_payload.size());
+      raw_pipe_payload.clear();
+    }
+  } else {
+    raw_pipe_payload.assign(std::istreambuf_iterator<char>(std::cin), {});
+  }
 
   vibe::stage::StageLaunchConfig launch_cfg {};
+  launch_cfg.session_control = session_control;
   if (!parse_launch_json_and_wipe_buffer(raw_pipe_payload, launch_cfg)) {
     const nlohmann::json err_msg = {
       {"event", "STAGE_ABORT"},

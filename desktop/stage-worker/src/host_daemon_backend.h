@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -155,6 +154,12 @@ namespace vibe::host_daemon {
     [[nodiscard]] std::shared_ptr<const HostEncoderSettings> encoder_settings() const {
       std::lock_guard lock(settings_mutex_);
       return encoder_settings_;
+    }
+    [[nodiscard]] HostEncoderSettings stream_encoder_settings(bool avc444) const {
+      std::lock_guard lock(settings_mutex_);
+      auto settings = *encoder_settings_;
+      if (avc444) settings.avc444 = avc444_;
+      return settings;
     }
     [[nodiscard]] std::string output_name() const {
       std::lock_guard lock(settings_mutex_);
@@ -628,25 +633,16 @@ namespace vibe::host_daemon {
 
     bool load_persisted_state() {
       try {
-#if defined(_WIN32)
         const auto data = host_storage::read_file(state_file_);
         if (!data) return true;
         auto root = nlohmann::json::parse(*data);
         if (!root.is_object()) return false;
-#else
-        std::ifstream ifs(state_file_);
-        if (!ifs.is_open()) return true;
-        nlohmann::json root;
-        ifs >> root;
-#endif
         if (root.contains("host_enabled") && root["host_enabled"].is_boolean()) {
           host_enabled_ = root["host_enabled"].get<bool>();
         }
         if (root.contains("host_ed25519_pubkey_hex") && root["host_ed25519_pubkey_hex"].is_string()) {
           const std::string saved_fp = to_lower_ascii(root["host_ed25519_pubkey_hex"].get<std::string>());
-#if defined(_WIN32)
           if (is_hex64(saved_fp) && !host_storage::present(pkcs8_file_)) return false;
-#endif
           if (is_hex64(saved_fp)) persisted_host_ed25519_hex_ = saved_fp;
         }
         if (root.contains("config") && root["config"].is_object()) {
@@ -694,9 +690,7 @@ namespace vibe::host_daemon {
           }
         }
       } catch (...) {
-#if defined(_WIN32)
         return false;
-#endif
       }
       return true;
     }
@@ -815,7 +809,11 @@ namespace vibe::host_daemon {
       if (!is_self_test() && vibe_server_set_mic_probe(srv, []() -> uint8_t {
             return host_uplink_mic_supported() ? 1U : 0U;
           }) != 0) return false;
-      if (vibe_server_set_desktop_media_capabilities(srv, offer.options, offer.software_codecs,
+      {
+        std::lock_guard lock(settings_mutex_);
+        avc444_ = offer.avc444;
+      }
+      if (vibe_server_set_desktop_media_capabilities(srv, offer.wire_options(), offer.wire_software(),
                                                      frame_us, microphone) != 0) return false;
       (void) vibe_server_enable_desktop_patches(srv, (offer.options & video::experiment::multi_rect) != 0);
       capture_available_ = capture;
@@ -958,6 +956,7 @@ namespace vibe::host_daemon {
     std::string probed_encoder_;
     mutable std::mutex settings_mutex_;
     std::shared_ptr<const HostEncoderSettings> encoder_settings_;
+    Avc444Support avc444_ {};
     std::string output_name_, native_res_label_, persisted_host_ed25519_hex_;
     std::atomic<uint32_t> host_max_kbps_ {80000U};
     HostOsBridge os_bridge_;

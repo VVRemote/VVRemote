@@ -148,6 +148,28 @@ int32_t vv_gamepad(uint64_t client, uint8_t controller_id, uint32_t seq, uint32_
     return vibe_client_send_gamepad_state(client, controller_id, seq, buttons, lt, rt, lx, ly, rx, ry);
 }
 
+int32_t vv_gamepad_capabilities(uint64_t client, uint8_t slot, uint8_t flags) {
+    return vibe_client_set_gamepad_capabilities(client, slot, flags);
+}
+
+int32_t vv_gamepad_allowed(uint64_t client, uint8_t slot) {
+    return vibe_client_gamepad_allowed_capabilities(client, slot);
+}
+
+int32_t vv_gamepad_motion(uint64_t client, uint8_t slot, uint8_t kind, uint64_t timestamp_us,
+                         float x, float y, float z) {
+    return vibe_client_send_gamepad_motion(client, slot, kind, timestamp_us, x, y, z);
+}
+
+int32_t vv_gamepad_rumble(uint64_t client, VVGamepadRumble *out) {
+    static_assert(sizeof(VVGamepadRumble) == 8 && sizeof(VibeCGamepadRumble) == 8);
+    if (!out) return VIBE_ERR_EINVAL;
+    VibeCGamepadRumble pad{};
+    const auto rc = vibe_client_pop_gamepad_rumble(client, &pad);
+    if (rc == 1) *out = {pad.low, pad.high, pad.duration_ms, pad.controller_id, 0};
+    return rc;
+}
+
 int32_t vv_mic_active(uint64_t client) {
     return vibe_client_mic_uplink_active(client);
 }

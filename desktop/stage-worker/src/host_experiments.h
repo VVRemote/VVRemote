@@ -19,8 +19,12 @@ namespace vibe::host_daemon {
       uint32_t options = 0;
       uint32_t software_codecs = 0;
       uint32_t available_codecs = 0;
+      Avc444Support avc444 {};
       uint32_t hardware_codecs() const noexcept { return (options >> 16) & 7; }
       uint32_t video_codecs() const noexcept { return hardware_codecs() | software_codecs; }
+      // Keep the extra wire bits out of the local three-bit codec masks.
+      uint32_t wire_options() const noexcept { return options | (avc444.nvenc ? 1u << 24 : 0u); }
+      uint32_t wire_software() const noexcept { return software_codecs | (avc444.software ? 1u << 8 : 0u); }
     };
 
     static constexpr bool retired(std::string_view key) noexcept {
@@ -89,7 +93,12 @@ namespace vibe::host_daemon {
       if (settings.vendor != "auto")
         options &= ~(xp::codec_auto | xp::multi_rect | xp::move_rect | xp::detail_refine);
       hdr10_capable_ = hdr10_mask != 0;
-      return {options | (hardware << 16) | (hdr10_mask << 20), software, available};
+      Avc444Support avc444 {};
+#if defined(_WIN32) || defined(__linux__)
+      avc444.software = (software & 1u) && support_.avc444.software;
+      avc444.nvenc = (hardware & 1u) && support_.avc444.nvenc;
+#endif
+      return {options | (hardware << 16) | (hdr10_mask << 20), software, available, avc444};
     }
   };
 } // namespace vibe::host_daemon

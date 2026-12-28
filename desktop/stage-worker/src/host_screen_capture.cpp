@@ -223,9 +223,19 @@ namespace vibe::host_daemon {
     // Lazy CPU path for previews, GDI fallback and video drivers that don't
     // support D3D11 encoder surfaces. No CPU allocation on the GPU path.
     bool readback(ID3D11Texture2D *texture, CapturedDesktopFrame &frame) {
+      if (!texture) return false;
+      D3D11_TEXTURE2D_DESC desc {};
+      texture->GetDesc(&desc);
+      if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.Width != dupl_w || desc.Height != dupl_h)
+        return false;
+      if (staging_tex) {
+        // Shared desktop textures can change size without changing desktop.
+        D3D11_TEXTURE2D_DESC old {};
+        staging_tex->GetDesc(&old);
+        if (old.Width != desc.Width || old.Height != desc.Height || old.Format != desc.Format)
+          staging_tex.Reset();
+      }
       if (!staging_tex) {
-        D3D11_TEXTURE2D_DESC desc {};
-        texture->GetDesc(&desc);
         desc.BindFlags = 0;
         desc.MiscFlags = 0;
         desc.Usage = D3D11_USAGE_STAGING;

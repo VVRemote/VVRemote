@@ -15,7 +15,6 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
@@ -48,14 +47,8 @@ public final class QuickSidebarDrawer {
     private static final long ROUTE_POLL_INTERVAL_MS = 2000L;
 
     private static final Interpolator SCRIM_INTERPOLATOR = new DecelerateInterpolator();
-    private static final Interpolator ENTER_INTERPOLATOR =
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
-                    ? new PathInterpolator(0.2f, 0f, 0f, 1f)
-                    : new DecelerateInterpolator();
-    private static final Interpolator EXIT_INTERPOLATOR =
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
-                    ? new PathInterpolator(0.4f, 0f, 1f, 1f)
-                    : new AccelerateInterpolator();
+    private static final Interpolator ENTER_INTERPOLATOR = new PathInterpolator(0.2f, 0f, 0f, 1f);
+    private static final Interpolator EXIT_INTERPOLATOR = new PathInterpolator(0.4f, 0f, 1f, 1f);
 
     private final Game game;
     private final Context hostContext;
@@ -134,8 +127,7 @@ public final class QuickSidebarDrawer {
     }
 
     private static boolean isActivityDead(@NonNull Activity activity) {
-        return activity.isFinishing()
-                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed());
+        return activity.isFinishing() || activity.isDestroyed();
     }
 
     public void show(@Nullable GameInputDevice device) {
@@ -177,9 +169,7 @@ public final class QuickSidebarDrawer {
         drawerSheet.setTranslationX(dockedRight ? sheetWidthPx : -sheetWidthPx);
         hostRoot.addView(overlayRoot, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
-            overlayRoot.requestApplyInsets();
-        }
+        overlayRoot.requestApplyInsets();
 
         open = true;
         closing = false;
@@ -275,9 +265,7 @@ public final class QuickSidebarDrawer {
             inflateOverlayHierarchy(refreshedRoot);
             refreshedRoot.addView(overlayRoot, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
-                overlayRoot.requestApplyInsets();
-            }
+            overlayRoot.requestApplyInsets();
             ensureActivePageAttached();
             scrimView.setAlpha(1f);
             drawerSheet.setTranslationX(0f);
@@ -357,11 +345,9 @@ public final class QuickSidebarDrawer {
         overlayRoot = (SidebarOverlayRootView) LayoutInflater.from(ctx)
                 .inflate(R.layout.sidebar_drawer_overlay, hostRoot, false);
         overlayRoot.setGameContext(game);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            float z = PillSwitchView.dp(ctx, 48);
-            overlayRoot.setElevation(z);
-            overlayRoot.setTranslationZ(z);
-        }
+        float z = PillSwitchView.dp(ctx, 48);
+        overlayRoot.setElevation(z);
+        overlayRoot.setTranslationZ(z);
         overlayRoot.setCallback(new SidebarOverlayRootView.Callback() {
             @Override
             public void onDismissRequested() {
@@ -735,9 +721,7 @@ public final class QuickSidebarDrawer {
             scrimView.setAlpha(1f);
             hostRoot.addView(overlayRoot, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
-                overlayRoot.requestApplyInsets();
-            }
+            overlayRoot.requestApplyInsets();
             ensureActivePageAttached();
             requestInitialDrawerFocus();
         }

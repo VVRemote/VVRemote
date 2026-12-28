@@ -40,7 +40,7 @@ impl VibeQuicServer {
         let desktop = host & desktop_media::DESKTOP != 0;
         let (host_cat, accelerated) = if desktop {
             req.enable_hdr10 &= caps.hdr10_capable;
-            let Some((codec, accelerated)) = desktop_media::choose(&caps, policy, &req) else {
+            let Some((codec, chroma, accelerated)) = desktop_media::launch_format(&caps, policy, &req) else {
                 return StartSessionResponse {
                     error_message: "no shared desktop video format".into(),
                     ..Default::default()
@@ -48,7 +48,7 @@ impl VibeQuicServer {
             };
             req.codec = codec;
             let mut catalog = caps.media_catalog.unwrap();
-            catalog.video_profiles.retain(|p| p.codec == codec);
+            catalog.video_profiles.retain(|p| p.codec == codec && p.chroma_subsampling == chroma);
             if !req.enable_hdr10 {
                 catalog.video_profiles.retain(|p| p.bit_depth == 8);
             }
@@ -195,8 +195,12 @@ impl VibeQuicServer {
             applist_etag: state.bootstrap.read().unwrap().applist_etag.clone(),
         });
         let peer = crate::performance_options::offered(req.client_media_catalog.as_ref());
+        // The full-chroma path uses the unmodified desktop. Do not negotiate
+        // texture optimizations or a VDP1 overlay against a different base.
+        let full_chroma = desktop && neg_video.chroma_subsampling == crate::media_caps::CHROMA_444;
+        let policy = if full_chroma { 0 } else { policy };
         let center = !requested_hdr && crate::performance_options::center_allowed(policy,peer,&req);
-        let desktop_patches = !center && req.app_id != 0 && !req.enable_hdr10 &&
+        let desktop_patches = !full_chroma && !center && req.app_id != 0 && !req.enable_hdr10 &&
             crate::server_patch::negotiate(state, conn, req.client_media_catalog.as_ref(), policy & peer);
         let mut performance_flags = crate::performance_options::negotiate(policy, peer, desktop_patches);
         if accelerated { performance_flags |= crate::performance_options::CODEC; }

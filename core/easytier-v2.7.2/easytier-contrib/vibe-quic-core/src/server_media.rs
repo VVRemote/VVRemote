@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use crate::audio_duplex::{
     AlignedUplinkMicPacket, SpatialAudioObject, encode_audio_frame_with_spatial,
 };
-use crate::gcc::LossRecoveryAction;
+use crate::gcc::{LossRecoveryAction, LtrSlotTracker};
 use crate::media_caps::{MAX_VIDEO_AUX_UNCOMPRESSED_BYTES, VideoAuxShardHeader, VideoSidebandTlv};
 use crate::observability::VideoE2eTimingExt;
 use crate::packetizer::{PacketizeFrameInput, PacketizeFrameStats, VideoPacketizer};
@@ -16,8 +16,57 @@ use crate::protocol::{
     write_control_frame,
 };
 use crate::relay_gate::{MediaGateVerdict, legacy_hops_indicator};
-use crate::server::VibeQuicServer;
+use crate::server::{TrackDecoderSyncState, VibeQuicServer};
 use crate::server_uni_video::ServerQuicVideoChannel;
+
+impl ServerQuicVideoChannel<'_> {
+    // The caller holds the connection owner lock. For reliable frames it
+    // also holds the queue lock, so a writer failure always wins over this
+    // admission. No feedback or queue lock spans packetization or FEC.
+    pub(crate) fn admitted(&self, track_id: u8, frame_id: u32, flags: u8) {
+        let marked = flags & VIDEO_FLAG_LTR_MARK != 0;
+        let anchor = flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR) != 0;
+        let current = || {
+            self.session_id != 0
+                && self.session_id == self.client.media_session_id.load(Ordering::Acquire)
+                && self.epoch == self.state.media_epoch.load(Ordering::Acquire)
+        };
+        if track_id == 0 {
+            if marked {
+                let mut gcc = self.state.gcc.lock().unwrap();
+                if !current() {
+                    return;
+                }
+                gcc.ltr_tracker.record_admitted_slot(frame_id, self.mark_slot);
+                let next = gcc.ltr_tracker.choose_next_writable_slot();
+                drop(gcc);
+                let mut abr = self.state.latest_abr.write().unwrap();
+                if current() {
+                    abr.next_ltr_mark_slot = next;
+                }
+            }
+            if anchor && current() {
+                self.state.primary_anchor_admitted(self.client, frame_id);
+            }
+        } else if current() {
+            let entry = self.state.track_states.entry(track_id).or_insert_with(|| {
+                std::sync::Mutex::new(TrackDecoderSyncState::new(self.active_slots))
+            });
+            let mut ts = entry.lock().unwrap();
+            if !current() {
+                return;
+            }
+            ts.ltr_tracker.set_active_slots(self.active_slots);
+            if marked {
+                ts.ltr_tracker.record_admitted_slot(frame_id, self.mark_slot);
+            }
+            if anchor {
+                ts.pending_repair_requested = false;
+                ts.latest_recovery_action = LossRecoveryAction::None;
+            }
+        }
+    }
+}
 
 impl VibeQuicServer {
     #[inline]
@@ -104,72 +153,48 @@ impl VibeQuicServer {
         }
     }
 
-    fn allocate_track_ltr_slots(
+    fn plan_track_ltr_slots(
         &self,
         track_id: u8,
         frame_id: u32,
         base_flags: &mut u8,
         mark_as_ltr: bool,
         explicit_ref_slot: Option<u8>,
-        auto_create_track_state: bool,
-    ) -> Result<(u8, u8), &'static str> {
+    ) -> Result<(u8, u8, u8), &'static str> {
         let want_ltr = mark_as_ltr || (*base_flags & VIDEO_FLAG_LTR_MARK) != 0;
         // A mark is optional metadata. A directed repair depends on an
         // agreed reference buffer and cannot be relabelled as a normal P frame.
         *base_flags &= !VIDEO_FLAG_LTR_MARK;
-        let is_repair_or_idr =
-            (*base_flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR)) != 0;
-        let mut gcc = self.state.gcc.lock().unwrap();
+        let gcc = self.state.gcc.lock().unwrap();
         let active_slots = gcc.ltr_tracker.active_slots();
         if active_slots == 0 && (*base_flags & VIDEO_FLAG_LTR_REPAIR) != 0 {
             return Err("LTR repair requires a negotiated slot");
         }
 
-        if track_id == 0
-            || (!auto_create_track_state && !self.state.track_states.contains_key(&track_id))
-        {
-            if active_slots == 0 {
-                return Ok((0, 0));
-            }
-            let r_slot = explicit_ref_slot
-                .or_else(|| gcc.ltr_tracker.acked_slot().map(|(s, _)| s))
-                .unwrap_or(0);
-            let m_slot = if want_ltr {
-                *base_flags |= VIDEO_FLAG_LTR_MARK;
-                gcc.ltr_tracker.record_server_ltr_emitted(frame_id)
-            } else {
-                0
-            };
-            let next_writable = gcc.ltr_tracker.choose_next_writable_slot();
-            drop(gcc);
-            if track_id == 0
-                && let Ok(mut abr) = self.state.latest_abr.write()
-            {
-                abr.next_ltr_mark_slot = next_writable;
-            }
-            return Ok((m_slot, r_slot));
+        if active_slots == 0 {
+            return Ok((0, 0, 0));
         }
-
-        drop(gcc);
-        let entry = self.state.track_states.entry(track_id).or_insert_with(|| {
-            std::sync::Mutex::new(crate::server::TrackDecoderSyncState::new(active_slots))
-        });
-        let mut ts = entry.lock().unwrap();
-        ts.ltr_tracker.set_active_slots(active_slots);
-        let r_slot = explicit_ref_slot
-            .or_else(|| ts.ltr_tracker.acked_slot().map(|(s, _)| s))
-            .unwrap_or(0);
-        let m_slot = if want_ltr && active_slots > 0 {
+        if want_ltr {
             *base_flags |= VIDEO_FLAG_LTR_MARK;
-            ts.ltr_tracker.record_server_ltr_emitted(frame_id)
-        } else {
-            0
-        };
-        if is_repair_or_idr {
-            ts.pending_repair_requested = false;
-            ts.latest_recovery_action = LossRecoveryAction::None;
         }
-        Ok((m_slot, r_slot))
+        let plan = |tracker: &LtrSlotTracker| {
+            let r_slot = explicit_ref_slot
+                .or_else(|| tracker.acked_slot().map(|(s, _)| s))
+                .unwrap_or(0);
+            let m_slot = if want_ltr { tracker.planned_slot(frame_id) } else { 0 };
+            (m_slot, r_slot, active_slots)
+        };
+        if track_id == 0 {
+            return Ok(plan(&gcc.ltr_tracker));
+        }
+        drop(gcc);
+        if let Some(entry) = self.state.track_states.get(&track_id) {
+            let ts = entry.lock().unwrap();
+            if ts.ltr_tracker.active_slots() == active_slots {
+                return Ok(plan(&ts.ltr_tracker));
+            }
+        }
+        Ok((0, explicit_ref_slot.unwrap_or(0), active_slots))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -219,13 +244,14 @@ impl VibeQuicServer {
         let _ = self.state.sync_migration_path_validation(&client.conn);
         self.check_media_gate_or_trip(&client.conn, frame_id)?;
 
-        let (mark_slot, ref_slot) = self.allocate_track_ltr_slots(
+        let submission = (mark_as_ltr || base_flags & VIDEO_FLAG_LTR_MARK != 0)
+            .then(|| client.ltr_submission.lock().unwrap());
+        let (mark_slot, ref_slot, active_slots) = self.plan_track_ltr_slots(
             track_id,
             frame_id,
             &mut base_flags,
             mark_as_ltr,
             explicit_ref_slot,
-            true,
         )?;
 
         let (fec_pct, min_parity_shards) = self.state.video_fec(
@@ -261,6 +287,8 @@ impl VibeQuicServer {
             state: &self.state,
             session_id,
             epoch,
+            mark_slot,
+            active_slots,
         };
         let stats = VideoPacketizer::send_frame(
             &transport,
@@ -280,11 +308,15 @@ impl VibeQuicServer {
                 host_timing_probe: probe_opt,
             },
         )?;
-        if !stats.used_uni_stream && track_id == 0 && stats.total_wire_bytes != 0
-            && base_flags & (VIDEO_FLAG_KEYFRAME | VIDEO_FLAG_LTR_REPAIR) != 0
+        if !stats.used_uni_stream && stats.total_wire_bytes != 0
+            && (track_id != 0 || base_flags & (VIDEO_FLAG_LTR_MARK | VIDEO_FLAG_LTR_REPAIR) != 0)
         {
-            self.state.primary_anchor_admitted(&client, frame_id);
+            let owner = self.state.active_connection.read().unwrap();
+            if owner.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(c, &client)) {
+                transport.admitted(track_id, frame_id, base_flags);
+            }
         }
+        drop(submission);
         if !stats.used_uni_stream {
             // Include this train before sampling, even at a cadence below
             // the activity meter's 150 ms expiry.

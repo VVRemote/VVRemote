@@ -71,6 +71,15 @@ int32_t vv_touch_contacts(uint64_t client, uint32_t seq, uint64_t client_ts_us,
                           const VVTouchPoint *points, size_t count);
 int32_t vv_gamepad(uint64_t client, uint8_t controller_id, uint32_t seq, uint32_t buttons,
                    uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, int16_t rx, int16_t ry);
+typedef struct {
+    uint16_t low, high, duration_ms;
+    uint8_t controller_id, reserved;
+} VVGamepadRumble;
+int32_t vv_gamepad_capabilities(uint64_t client, uint8_t slot, uint8_t flags);
+int32_t vv_gamepad_allowed(uint64_t client, uint8_t slot);
+int32_t vv_gamepad_motion(uint64_t client, uint8_t slot, uint8_t kind, uint64_t timestamp_us,
+                         float x, float y, float z);
+int32_t vv_gamepad_rumble(uint64_t client, VVGamepadRumble *out);
 
 // Uplink microphone ("VM" 164-byte 16 kHz G.711 mu-law speech frame, flag 0x10).
 int32_t vv_mic_active(uint64_t client);

@@ -61,6 +61,11 @@ final class VVFileTransferTests: XCTestCase {
         XCTAssertEqual(try VVFileChannel.uploadFingerprint(file, size: 65_537, modified: source),
                        "0299e5daa746bec97d6d03da02722d9dad03ba73ede38f78e5ac23a9bff99261")
         XCTAssertThrowsError(try VVFileChannel.uploadFingerprint(file, size: 65_536, modified: source))
+        let meta = VVFileMeta(fp_hex: "0299e5daa746bec97d6d03da02722d9dad03ba73ede38f78e5ac23a9bff99261",
+                              mtime_ms: 1_700_000_000_000)
+        XCTAssertTrue(meta.matchesCache(source, size: 65_537))
+        try Data(repeating: 43, count: 65_537).write(to: source)
+        XCTAssertFalse(meta.matchesCache(source, size: 65_537))
     }
 
     func testSavingNeverOverwritesExistingFile() throws {
@@ -133,20 +138,67 @@ final class VVFileTransferTests: XCTestCase {
         let payload = Data(repeating: 13, count: 131_077)
         try fm.createDirectory(at: source.appendingPathComponent("empty"), withIntermediateDirectories: true)
         try payload.write(to: source.appendingPathComponent("sample.dat"))
+        let nested = source.appendingPathComponent("nested", isDirectory: true)
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        for index in 0..<10 {
+            try Data([UInt8(index)]).write(to: nested.appendingPathComponent("item\(index)"))
+        }
         try await session.createRemoteFolder(baseDir: tmp.path, name: "host", target: target)
         let hostPath = tmp.appendingPathComponent("host").path
-        try await session.uploadLocalFile(source, to: hostPath, target: target, job: VVTransferJob())
+        let checkpoint = VVUploadCheckpoint()
+        weak var running: VVTransferJob?
+        let pauseAtEnd: (VVTransferProgress) -> Void = { progress in
+            if progress.total > 0, progress.done == progress.total { running?.stop(discard: false) }
+        }
+        let upload = VVTransferJob(checkpoint: checkpoint, progress: pauseAtEnd)
+        running = upload
+        do {
+            try await session.uploadLocalFile(source, to: hostPath, target: target, job: upload)
+            XCTFail("Paused upload must not finish its final stream")
+        } catch is CancellationError {}
+        XCTAssertEqual(checkpoint.committed.count, 10)
+        XCTAssertEqual(checkpoint.nextItem, 0)
+        try await session.uploadLocalFile(source, to: hostPath, target: target,
+                                          job: VVTransferJob(checkpoint: checkpoint))
+        XCTAssertEqual(checkpoint.nextItem, 1)
         let listing = try await session.listRemoteDirectory(path: hostPath, target: target)
         let directory = try XCTUnwrap(listing.entries.first(where: { $0.name == "Team" && $0.isDirectory }))
+        let download = VVTransferJob(progress: pauseAtEnd)
+        running = download
+        do {
+            _ = try await session.downloadRemoteItem(directory, to: tmp, target: target, job: download)
+            XCTFail("A paused folder must not be published")
+        } catch is CancellationError {}
+        XCTAssertFalse(fm.fileExists(atPath: tmp.appendingPathComponent("Team (1)").path))
         let saved = try await session.downloadRemoteItem(directory, to: tmp, target: target, job: VVTransferJob())
         XCTAssertEqual(saved.lastPathComponent, "Team (1)")
         XCTAssertEqual(try Data(contentsOf: saved.appendingPathComponent("sample.dat")), payload)
         XCTAssertTrue(fm.fileExists(atPath: saved.appendingPathComponent("empty").path))
+        for index in 0..<10 {
+            XCTAssertEqual(try Data(contentsOf: saved.appendingPathComponent("nested/item\(index)")), Data([UInt8(index)]))
+        }
         XCTAssertNil(session.activeClient)
 
-        try VVKeychain.update { list in
-            if let idx = list.firstIndex(where: { $0.id == device.id }) { list[idx].requiresPairing = true }
+        // Revoke while the standalone file worker owns the connection. The
+        // queued close cannot run yet, and no history sheet drives this job.
+        let revoked = tmp.appendingPathComponent("revoked.dat")
+        try payload.write(to: revoked)
+        let revoke = VVTransferJob { progress in
+            guard progress.done == 0 else { return }
+            do {
+                try VVKeychain.update { list in
+                    if let idx = list.firstIndex(where: { $0.id == device.id }) { list[idx].requiresPairing = true }
+                }
+            } catch { XCTFail("Could not revoke test pairing") }
         }
+        do {
+            try await session.uploadLocalFile(revoked, to: hostPath, target: target, job: revoke)
+            XCTFail("A revoked standalone channel committed a file")
+        } catch {
+            let reason = error as? VVSessionError
+            XCTAssertTrue(reason == .disconnected || reason == .authorizationDenied)
+        }
+        XCTAssertFalse(fm.fileExists(atPath: tmp.appendingPathComponent("host/revoked.dat").path))
         do {
             try await session.createRemoteFolder(baseDir: tmp.path, name: "revoked", target: target)
             XCTFail("Stale paired card performed a file action")

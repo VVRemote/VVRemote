@@ -6,8 +6,10 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "vsp_stream_transport.h"
@@ -25,6 +27,7 @@ namespace vibe::stage {
     Nv12 = 2,
     D3d11 = 3,
     VideoToolbox = 4,
+    Bgra444 = 5,  // Packed SDR pixels converted directly from YUV444P.
   };
 
   struct DecodedVideoSurface {
@@ -39,9 +42,9 @@ namespace vibe::stage {
     // Borrowed CVPixelBufferRef, backed by a retained AVFrame. The Metal
     // presenter takes a separate reference for each submitted GPU command.
     void *pixel_buffer = nullptr;
+#endif
     bool bt2020 = false;
     bool hdr_pq = false;
-#endif
     bool bt709 = true;
     bool full_range = false;
     uint32_t frame_id = 0;
@@ -55,7 +58,7 @@ namespace vibe::stage {
     uint32_t y_stride = 0;
     uint32_t u_stride = 0;
     uint32_t v_stride = 0;
-    std::vector<uint8_t> y_plane;
+    std::vector<uint8_t> y_plane;  // Packed BGRA with byte pitch y_stride for Bgra444.
     std::vector<uint8_t> u_plane;  // UV interleaved plane when `format == Nv12`
     std::vector<uint8_t> v_plane;
   };
@@ -78,7 +81,15 @@ namespace vibe::stage {
     bool fallback_to_cpu_surfaces();
 #endif
 
-    /// 0 for an output frame matching this packet, 1 when pending, <0 on error.
+    using PacketTap = std::function<void(const uint8_t *, size_t, uint64_t, bool)>;
+    void set_packet_tap(PacketTap tap) { packet_tap_ = std::move(tap); }
+    [[nodiscard]] uint8_t active_codec_code() const noexcept;
+    [[nodiscard]] bool active_yuv444() const noexcept;
+    /// Borrow an existing software frame, or read back just the current GPU
+    /// frame into scratch. Does not change the decoder or the live surface.
+    [[nodiscard]] const DecodedVideoSurface *screenshot_surface(DecodedVideoSurface &scratch);
+    /// 0 for matching output, 1 when pending, -1 for a damaged reference
+    /// chain (resume at a keyframe), VIBE_ERR_EINVAL for invalid setup.
     int decode_annex_b_slice(const VibeCSliceView &slice);
     void restart_stream();
 
@@ -91,6 +102,7 @@ namespace vibe::stage {
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    PacketTap packet_tap_;
   };
 
   class StageFfmpegAudioDecoder {

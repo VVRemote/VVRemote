@@ -1,0 +1,22 @@
+[
+  [
+    "电脑端新增 YUV 4:4:4 选项，可让远程桌面上的彩色文字和细线更清晰。需要两端都支持，默认关闭。",
+    "Desktop clients can now use YUV 4:4:4 for sharper colored text and fine lines. Both computers must support it. The option is off by default."
+  ],
+  [
+    "支持在串流中使用兼容手柄的震动和体感功能。可用功能取决于手柄、被控电脑和游戏。",
+    "Compatible controllers can now provide rumble and motion input while streaming. Available features depend on the controller, host and game."
+  ],
+  [
+    "在电脑上上传文件时可以查看进度或取消传输，切换页面后仍能继续查看。iPad 上可以重试未完成的传输。",
+    "Track or cancel desktop uploads even after switching pages. On iPad, you can retry unfinished transfers."
+  ],
+  [
+    "改善设备列表和应用列表的加载速度，减少部分电脑离线时的等待。",
+    "Device and app lists load faster when some computers are offline."
+  ],
+  [
+    "改善短暂断网后的画面恢复。安卓端打开帮助或切回应用后可以继续处理连接问题。",
+    "Improved video recovery after brief network interruptions. On Android, you can resume troubleshooting after opening Help or returning to the app."
+  ]
+]
