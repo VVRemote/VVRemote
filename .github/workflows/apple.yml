@@ -31,15 +31,16 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/diff-base
-      - name: Check shared contracts, translations and the Apple build plan
+      - name: Check product versions, shared contracts, translations and the Apple build plan
         run: |
+          python3 -B .github/ci/build_version.py
           python3 -B .github/ci/verify_contracts.py
           python3 -B .github/ci/verify_localization.py
           python3 -B .github/ci/test_apple_plan.py
       - id: select
         env:
           REQUESTED_PLATFORM: ${{ inputs.platform }}
-          BEFORE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BEFORE_SHA: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         run: python3 -B .github/ci/apple_plan.py
   apple:
     needs: plan
@@ -47,6 +48,11 @@ jobs:
     name: ${{ matrix.platform }} (Apple Silicon)
     runs-on: macos-26
     timeout-minutes: 45
+    # Keep tag builds independent of PR bursts and preserve every main push.
+    concurrency:
+      group: apple-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && 'pr' || github.event_name == 'push' && github.ref_type == 'tag' && 'release' || 'build' }}
+      queue: max
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:

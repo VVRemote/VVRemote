@@ -259,6 +259,15 @@ namespace {
         !enc.encode_bgra_frame(frame, au) || !au.is_keyframe ||
         !host_daemon::independent_refresh(au.annex_b_bytes, 1)) return 26;
     if (require_qsv && enc.active_encoder_name() != "h264_qsv") return 27;
+    // Snapshot only on demand, outside the steady-state presentation deadline.
+    const auto &live = dec.consume_latest_surface();
+    const auto *texture = live.texture;
+    stage::DecodedVideoSurface scratch;
+    const auto *snapshot = dec.screenshot_surface(scratch);
+    if (snapshot != &scratch || snapshot->width != 1280 || snapshot->height != 720 ||
+        snapshot->frame_id != live.frame_id || snapshot->y_plane.empty() ||
+        live.texture != texture || !texture || !live.y_plane.empty() ||
+        live.format != stage::DecodedSurfaceFormat::D3d11) return 28;
     if (!dec.fallback_to_cpu_surfaces() || dec.consume_latest_surface().y_plane.empty()) return 11;
     return 0;
   }

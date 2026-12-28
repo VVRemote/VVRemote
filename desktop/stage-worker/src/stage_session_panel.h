@@ -6,13 +6,56 @@
 #include "stage_quick_keys.h"
 #include "stage_relay_consent.h"
 #include "stage_controls.h"
+#include "stage_viewport.h"
 #include <cstdio>
 #include <initializer_list>
 
 namespace vibe::stage {
   namespace panel {
     enum class Page { Controls, Network, Shortcuts };
-    struct Changes { bool fullscreen = false, capture = false, theme = false, mute = false, viewport = false; };
+    struct Changes {
+      bool fullscreen = false, capture = false, theme = false, mute = false, viewport = false;
+      bool screenshot = false, record = false;
+    };
+
+    struct CaptureActions {
+      bool requested = false, recording = false;
+      const char *screenshot_disabled = nullptr, *record_disabled = nullptr;
+      bool with_audio = true;
+      bool waiting_for_video = false;
+    };
+
+    inline void capture_buttons(const VibeHudTheme &theme, const CaptureActions &state,
+                                bool toolbar, Changes &change) {
+      namespace ui = ::vv::ui;
+      const char *record_label = state.recording ? ui::session_record_stop() :
+                                 state.requested ? ui::session_record_cancel() : ui::session_record_start();
+      const auto &style = ImGui::GetStyle();
+      const float half = (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x) * .5f;
+      const bool single_row = toolbar || half >= 2 * style.FramePadding.x +
+        std::max(ImGui::CalcTextSize(ui::session_local_screenshot()).x, ImGui::CalcTextSize(record_label).x);
+      const auto button = [&](Icon icon, const char *text, const char *disabled, bool active = false) {
+        ImGui::BeginDisabled(disabled != nullptr);
+        const bool pressed = toolbar ? tile(icon, text, 2.4f * ImGui::GetFontSize(), theme, active, true)
+                                    : ImGui::Button(text, {single_row ? half : -1.f, 0});
+        ImGui::EndDisabled();
+        if (disabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+          ImGui::SetTooltip("%s", disabled);
+        return pressed;
+      };
+      change.screenshot = button(Icon::Screenshot, ui::session_local_screenshot(), state.screenshot_disabled);
+      if (single_row) ImGui::SameLine();
+      change.record = button(Icon::Record, record_label, state.record_disabled, state.requested);
+      if (!toolbar) {
+        if (state.screenshot_disabled) hint(state.screenshot_disabled);
+        if (state.record_disabled) {
+          if (!state.waiting_for_video) hint(state.record_disabled);
+        } else {
+          hint(ui::session_record_source());
+          hint(state.with_audio ? ui::session_record_audio() : ui::session_record_silent());
+        }
+      }
+    }
 
     inline Bounds sheet_bounds(float w, float h, float scale) {
       const float budget=std::min(w,std::max(264.f*scale,std::round(w*.86f)));
@@ -234,6 +277,7 @@ namespace vibe::stage {
 
   public:
     bool contains(int x, int y) const { return bounds_.contains(x,y); }
+    panel::Bounds toolbar_bounds() const { return bar_; }
     bool toolbar_visible() const { return hover_.shown(); }
     bool capture_pointer(const SDL_Event &ev, const ImGuiStageHud &hud, int width,
                          bool allowed, bool remote_drag) {
@@ -246,7 +290,8 @@ namespace vibe::stage {
     }
 
     void toolbar(ImGuiStageHud &hud, const HudPassOutput &pass, panel::RouteBadge route,
-                 uint32_t width, uint32_t height, bool fullscreen, panel::Changes &change, bool muted) {
+                 uint32_t width, uint32_t height, bool fullscreen, panel::Changes &change,
+                 bool muted, panel::CaptureActions capture = {}) {
       namespace ui = ::vv::ui;
       const auto &theme=pass.calibrated_theme;
       const float f=ImGui::GetFontSize();
@@ -261,7 +306,7 @@ namespace vibe::stage {
         if (panel::tile(Icon::Controls,ui::controls(),2.4f*f,theme,false,true)) {
           page_=Page::Controls;hud.set_expanded(true,false);
         }
-        const float badge=route.width(window-(wide ? 23.f : 10.f)*f);
+        const float badge=route.width(window-(wide ? 29.f : 10.f)*f);
         if (wide && width && height) {
           char size_label[48];
           std::snprintf(size_label,sizeof(size_label),"%u × %u",width,height);
@@ -283,6 +328,8 @@ namespace vibe::stage {
           if (panel::tile(Icon::Keys,ui::session_shortcuts(),2.4f*f,theme,false,true)) {
             page_=Page::Shortcuts;hud.set_expanded(true,false);
           }
+          ImGui::SameLine();
+          panel::capture_buttons(theme,capture,true,change);
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
           ImGui::SameLine();
           change.mute=panel::tile(muted ? Icon::Mute : Icon::Sound,
@@ -314,7 +361,8 @@ namespace vibe::stage {
 
     template<class Send, class Content>
     panel::Changes draw(ImGuiStageHud &hud, panel::RouteBadge route, bool fullscreen, bool locked,
-                        bool available, Send send, Content content, bool muted=false, ViewportState *view=nullptr) {
+                        bool available, Send send, Content content, bool muted=false, ViewportState *view=nullptr,
+                        panel::CaptureActions capture={}) {
       namespace ui = ::vv::ui;
       const auto theme=hud.calibrated_active_theme();
       panel::Changes change;
@@ -411,6 +459,7 @@ namespace vibe::stage {
               ImGui::SameLine();
               if (ImGui::Button(ui::disconnect())) (void)hud.handle_hotkey(true,true,true,'Q');
             }
+            panel::card("##local_capture", [&] { panel::capture_buttons(theme,capture,false,change); });
             if (view) panel::card("##viewport_zoom", [&] {
               const char *modes[] = {ui::session_fit(), ui::session_actual(), ui::session_stretch(), ui::session_custom_zoom()};
               ImGui::TextUnformatted(ui::session_viewport());

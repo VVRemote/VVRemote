@@ -6,8 +6,10 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "vsp_stream_transport.h"
@@ -37,9 +39,9 @@ namespace vibe::stage {
     // Borrowed CVPixelBufferRef, backed by a retained AVFrame. The Metal
     // presenter takes a separate reference for each submitted GPU command.
     void *pixel_buffer = nullptr;
+#endif
     bool bt2020 = false;
     bool hdr_pq = false;
-#endif
     bool bt709 = true;
     bool full_range = false;
     uint32_t frame_id = 0;
@@ -76,6 +78,12 @@ namespace vibe::stage {
     bool fallback_to_cpu_surfaces();
 #endif
 
+    using PacketTap = std::function<void(const uint8_t *, size_t, uint64_t, bool)>;
+    void set_packet_tap(PacketTap tap) { packet_tap_ = std::move(tap); }
+    [[nodiscard]] uint8_t active_codec_code() const noexcept;
+    /// Borrow an existing software frame, or read back just the current GPU
+    /// frame into scratch. Does not change the decoder or the live surface.
+    [[nodiscard]] const DecodedVideoSurface *screenshot_surface(DecodedVideoSurface &scratch);
     /// 0 for an output frame matching this packet, 1 when pending, <0 on error.
     int decode_annex_b_slice(const VibeCSliceView &slice);
     void restart_stream();
@@ -89,6 +97,7 @@ namespace vibe::stage {
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    PacketTap packet_tap_;
   };
 
   class StageFfmpegAudioDecoder {

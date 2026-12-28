@@ -6,22 +6,7 @@ on:
     tags: ["v*"]
   pull_request:
     branches: ["main"]
-    paths:
-      - "mobile/moonlight-android/**"
-      - "core/easytier-v2.7.2/**"
-      - ".github/workflows/android-apk.yml"
-      - ".github/ci/android*"
-      - ".github/ci/easytier_cache.py"
-      - ".github/actions/*easytier/**"
-      - ".github/ci/build_version.py"
-      - ".github/actions/diff-base/**"
-      - ".github/workflows/notify-publish.yml"
-      - ".github/ci/prune.cjs"
-      - ".github/ci/verify_localization.py"
-      - "LICENSE"
-      - "NOTICE"
-      - "TRADEMARKS.md"
-      - "THIRD_PARTY.md"
+    # The plan reads the complete merge diff, including changes beyond the paths filter limit.
   workflow_dispatch:
     inputs:
       abi_filter:
@@ -69,35 +54,16 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/diff-base
-      - name: Validate ABI selection and compute version
+      - name: Check translations and Android build selection
+        run: |
+          python3 -B .github/ci/verify_localization.py
+          python3 -B .github/ci/android_plan_test.py
+      - name: Validate versions and select APK variants
         id: meta
         env:
           ABI_FILTER: ${{ inputs.abi_filter || 'arm64-v8a' }}
-          BEFORE_SHA: ${{ github.event.before || '' }}
-        run: |
-          python3 .github/ci/verify_localization.py
-          python3 .github/ci/android_plan.py
-          should_build=true
-          gradle_unchanged=false
-          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" != "tag" && -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            if git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- \
-                mobile/moonlight-android/ core/easytier-v2.7.2/ .github/workflows/android-apk.yml \
-                '.github/ci/android*' .github/actions/diff-base/ \
-                '.github/actions/*easytier/**' .github/ci/{easytier_cache.py,prune.cjs,verify_localization.py,build_version.py} \
-                LICENSE NOTICE TRADEMARKS.md THIRD_PARTY.md; then
-              should_build=false
-            fi
-            # A changed Rust library still goes through both test suites and APK packaging.
-            # Skip only the Gradle cache upload when the project and its external inputs match.
-            if git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- mobile/moonlight-android/ \
-                core/easytier-v2.7.2/{LICENSE,easytier-contrib/vv_mesh_seed.inc} \
-                LICENSE NOTICE TRADEMARKS.md THIRD_PARTY.md .github/workflows/android-apk.yml \
-                '.github/ci/android*' .github/ci/build_version.py; then
-              gradle_unchanged=true
-            fi
-          fi
-          echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
-          echo "gradle_unchanged=$gradle_unchanged" >> "$GITHUB_OUTPUT"
+          BEFORE_SHA: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
+        run: python3 -B .github/ci/android_plan.py
 
   jni:
     name: JNI (${{ matrix.abi }})
@@ -524,6 +490,7 @@ jobs:
     if: needs.plan.outputs.should_build == 'true' && github.ref == 'refs/heads/main'
     needs: [plan, sign-release]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       actions: write
       contents: read

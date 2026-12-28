@@ -107,6 +107,51 @@ static void check_scale_model() {
   CHECK(session.restore_once(0)==0);
 }
 
+// Exercise the same screenshot/record controls used by the floating bar and
+// the drawer. Use the measured item rectangles at the current font scale.
+static void check_capture_buttons(ImGuiStageHud &hud) {
+  auto &io=ImGui::GetIO();
+  for (bool toolbar : {false,true}) {
+    panel::CaptureActions state;
+    ImVec2 shot{}, record{};
+    auto draw=[&](ImVec2 at, bool down=false) {
+      io.AddMousePosEvent(at.x,at.y);
+      io.AddMouseButtonEvent(0,down);
+      ImGui::NewFrame();
+      const auto pass=hud.begin_and_record_same_swapchain_pass(uint32_t(io.DisplaySize.x));
+      ImGui::SetNextWindowPos({0,0});
+      ImGui::SetNextWindowSize(io.DisplaySize);
+      ImGui::Begin("##test-capture",nullptr,ImGuiWindowFlags_NoDecoration);
+      const auto start=ImGui::GetCursorScreenPos();
+      const auto f=ImGui::GetFontSize();
+      const float width=toolbar ? 2.4f*f : (ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)*.5f;
+      shot={start.x+width*.5f,start.y+(toolbar ? f : ImGui::GetFrameHeight()*.5f)};
+      record={shot.x+width+ImGui::GetStyle().ItemSpacing.x,shot.y};
+      panel::Changes result;
+      panel::capture_buttons(pass.calibrated_theme,state,toolbar,result);
+      ImGui::End();
+      ImGui::Render();
+      return result;
+    };
+    auto click=[&](ImVec2 at) {
+      draw(at); draw(at,true); return draw(at);
+    };
+    draw({-1,-1});
+    const auto png=click(shot);
+    CHECK(png.screenshot && !png.record);
+    const auto start=click(record);
+    CHECK(start.record && !start.screenshot);
+    state.requested=true;
+    CHECK(click(record).record);
+    state.recording=true;
+    CHECK(click(record).record);
+    state={};
+    state.screenshot_disabled="disabled";
+    state.record_disabled="disabled";
+    CHECK(!click(shot).screenshot && !click(record).record);
+  }
+}
+
 static void check_menu(bool compact, const char *language) {
   vv::ui::set_language(language);
   ImGui::CreateContext();
@@ -199,17 +244,21 @@ static void check_menu(bool compact, const char *language) {
     ImGui::Render();
   };
   for (int i=0;i<3;++i) toolbar();
+  const auto tb = pane.toolbar_bounds();
+  const int first_btn_x = int(std::lround(tb.x + 22.f));
+  const int last_btn_x = int(std::lround(tb.x + tb.w - 22.f));
   auto press = [&](int x) { toolbar(x); toolbar(x,true); toolbar(x); };
-  press(compact ? 149 : 205);
+  press(first_btn_x);
   CHECK(hud.is_expanded() && !hud.teardown_requested());
   draw();
   CHECK(page==panel::Page::Controls);
   pane.close(hud);
   for (int i=0;i<3;++i) toolbar();
-  press(compact ? 281 : 535);
+  press(last_btn_x);
   CHECK(hud.is_expanded() && !hud.teardown_requested());
   draw();
   CHECK(page==panel::Page::Controls);
+  check_capture_buttons(hud);
   ImGui::DestroyContext();
 }
 

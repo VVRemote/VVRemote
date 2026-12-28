@@ -183,6 +183,8 @@ pub struct ControllerProfiles {
     // Workbench and native player share a single appearance, across hosts.
     pub theme: ThemeChoice,
     pub language: crate::ui_language::Language,
+    #[serde(default)]
+    pub keep_workbench_open: bool,
     pub defaults: ControllerSettings,
     // Keep resolved values for both the player and webview. An empty set means
     // follow all defaults. Only legacy snapshots have no entry for a device.
@@ -199,6 +201,8 @@ pub struct ControllerProfiles {
 struct StoredProfiles {
     theme: ThemeChoice,
     language: crate::ui_language::Language,
+    #[serde(default)]
+    keep_workbench_open: bool,
     defaults: ControllerSettings,
     devices: HashMap<String, Value>,
     overrides: HashMap<String, BTreeSet<String>>,
@@ -227,7 +231,8 @@ impl From<StoredProfiles> for ControllerProfiles {
             }
         }
         Self {
-            theme: stored.theme, language: stored.language, defaults, devices,
+            theme: stored.theme, language: stored.language,
+            keep_workbench_open: stored.keep_workbench_open, defaults, devices,
             overrides: stored.overrides, capabilities: stored.capabilities,
         }
     }
