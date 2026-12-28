@@ -3,6 +3,7 @@
 extern "C" {
   #include <libavcodec/avcodec.h>
   #include <libavutil/mastering_display_metadata.h>
+  #include <libavutil/opt.h>
   #include <libswscale/swscale.h>
 }
 
@@ -23,6 +24,23 @@ namespace vibe::host_daemon {
     target.color_range = AVCOL_RANGE_MPEG;
     target.color_primaries = AVCOL_PRI_BT2020;
     target.color_trc = AVCOL_TRC_SMPTE2084;
+  }
+
+  inline void configure_hdr10_profile(AVCodecContext &ctx) noexcept {
+    if (ctx.codec_id == AV_CODEC_ID_HEVC) {
+#if defined(AV_PROFILE_HEVC_MAIN_10)
+      ctx.profile = AV_PROFILE_HEVC_MAIN_10;
+#elif defined(FF_PROFILE_HEVC_MAIN_10)
+      ctx.profile = FF_PROFILE_HEVC_MAIN_10;
+#endif
+      if (ctx.priv_data) (void) av_opt_set(ctx.priv_data, "profile", "main10", 0);
+    } else if (ctx.codec_id == AV_CODEC_ID_AV1) {
+#if defined(AV_PROFILE_AV1_MAIN)
+      ctx.profile = AV_PROFILE_AV1_MAIN;
+#elif defined(FF_PROFILE_AV1_MAIN)
+      ctx.profile = FF_PROFILE_AV1_MAIN;
+#endif
+    }
   }
 
   inline void attach_hdr10_static_metadata(AVFrame &frame) noexcept {

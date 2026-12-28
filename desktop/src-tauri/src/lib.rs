@@ -349,7 +349,9 @@ pub fn run_desktop_daemon() {
         .build(tauri::generate_context!())
         .expect("Failed to initialize VV Remote");
 
-    app.run(|app_handle, event| {
+    #[cfg(target_os = "macos")]
+    let mut session_guard = _session_guard;
+    app.run(move |app_handle, event| {
         #[cfg(target_os = "macos")]
         if matches!(&event, RunEvent::Reopen { has_visible_windows: false, .. }) {
             // The Dock can reopen the workbench even after the last webview was destroyed.
@@ -360,7 +362,11 @@ pub fn run_desktop_daemon() {
             let state = app_handle.state::<AppDaemonState>();
             state.file_sessions.close_all();
             #[cfg(target_os = "macos")]
-            state.host_daemon_sup.shutdown_owned_daemon();
+            {
+                state.host_daemon_sup.shutdown_owned_daemon();
+                // ExitRequested can be cancelled. Hand off only on final exit.
+                drop(session_guard.take());
+            }
         }
         if let RunEvent::ExitRequested { api, code, .. } = event {
             use tauri::Manager;

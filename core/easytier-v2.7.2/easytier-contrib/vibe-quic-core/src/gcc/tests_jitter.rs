@@ -547,3 +547,61 @@ fn missing_quic_rtt_falls_back_to_40ms_cooldown_and_path_change_resets_fields() 
     assert_eq!(gcc.last_rate_update_us, None);
     assert_eq!(gcc.isolated_overuse_base_kbps, None);
 }
+
+#[test]
+fn a_pre_cut_train_cannot_charge_the_same_queue_twice() {
+    // Twelve 1400-byte shards per report, on unrelated host and receiver clocks.
+    // Stretch the early trains to build a delay gradient, then report the
+    // last high-rate train just after QUIC has already responded to that queue.
+    let train = |feedback_seq: u32, send: u64, recv: u64, dense: bool| TransportFeedbackPacket {
+        feedback_seq,
+        received_packets_window: 12,
+        samples: (0..12)
+            .map(|i| {
+                let burst = if dense { i / 6 } else { i / 3 };
+                let dt = u64::from(burst) * if dense { 2_500 } else { 5_000 };
+                crate::protocol::PacketArrivalSample {
+                    tw_seq: feedback_seq * 12 + i,
+                    send_ts_us: send + dt,
+                    recv_ts_us: recv + 2 * dt,
+                    wire_bytes: 1_400,
+                }
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let mut gcc = full_rate();
+    sample(&mut gcc, 1_010_000, 29_785, 160, 60_000);
+    for i in 0..3 {
+        let offset = u64::from(i) * 20_000;
+        let fb = train(i + 1, 1_000_000 + offset, 2_000_000 + 2 * offset, false);
+        gcc.on_peer_feedback(&fb, 29_785, 1_030_000 + 2 * offset);
+    }
+    assert_eq!(sample(&mut gcc, 1_149_000, 29_785, 900, 60_000), 92_000);
+    let old = train(4, 1_060_000, 2_120_000, true);
+    let repeated = gcc.on_peer_feedback(&old, 29_785, 1_150_000);
+    assert!(repeated.trendline_slope > repeated.adaptive_threshold_gamma);
+    assert_eq!(repeated.recommended_encoder_bitrate_kbps, 92_000);
+    assert!(repeated.should_drop_pending_non_ref);
+    // The idle gap between reports can reset the trendline's overuse hold.
+    // Resume dense traffic and check the first confirmed post-cut overload.
+    for i in 0..4 {
+        let dt = u64::from(i) * 10_000;
+        let fresh = train(5 + i, 1_155_000 + dt, 2_220_000 + 2 * dt, true);
+        let cliff = gcc.on_peer_feedback(&fresh, 29_785, 1_230_000 + 2 * dt);
+        if gcc.detector.overuse_accum_us >= 5_000 {
+            assert!(cliff.recommended_encoder_bitrate_kbps < 30_000, "{cliff:?}");
+            return;
+        }
+    }
+    panic!("the sustained delay gradient did not trigger overuse");
+}
+
+#[test]
+fn packet_loss_and_congestion_still_override_a_recent_queue_cut() {
+    let mut gcc = full_rate();
+    sample(&mut gcc, 1_010_000, 29_785, 160, 60_000);
+    assert_eq!(sample(&mut gcc, 1_149_000, 29_785, 900, 60_000), 92_000);
+    let loss = gcc.observe_quic_path_stats(30_000, 1000, 20, 1, 1_150_000);
+    assert_eq!(loss.recommended_encoder_bitrate_kbps, 64_400);
+}

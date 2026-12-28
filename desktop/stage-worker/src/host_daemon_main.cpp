@@ -567,7 +567,8 @@ namespace {
           s.last_idr_frame = s.frame_id - 1;
           ++s.idrs;
         }
-        s.cadence.submitted_video(deadline.start, action, s.encoded.annex_b_bytes.size());
+        s.cadence.submitted_video(deadline.start, action, s.encoded.annex_b_bytes.size(),
+                                  s.encoded.is_keyframe);
         s.patch.commit_base(s.frame_id - 1);
         s.waiting_patch = false;
         s.capturer.committed();
