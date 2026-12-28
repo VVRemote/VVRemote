@@ -18,7 +18,9 @@ use crate::protocol::{
     AppSummary, HostCapabilities, PERM_ALL_DEFAULT, PERM_RESERVED, PERM_TERMINAL,
 };
 use crate::terminal::clamp_terminal_size;
-use crate::terminal_client::{StandaloneTerminalSession, TerminalEvent, TerminalReader};
+use crate::terminal_client::StandaloneTerminalSession;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::terminal_client::{TerminalEvent, TerminalReader};
 
 fn make_test_server() -> (VibeQuicServer, VibeIdentity) {
     let srv_id = VibeIdentity::generate("term-host").unwrap();
@@ -54,6 +56,7 @@ fn make_test_server() -> (VibeQuicServer, VibeIdentity) {
     (server, srv_id)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn collect_until(reader: &mut TerminalReader, needle: &str, timeout: Duration) -> String {
     let mut acc = String::new();
     let deadline = tokio::time::Instant::now() + timeout;
@@ -283,6 +286,14 @@ async fn terminal_session_does_not_evict_active_stream_and_runs_pty_io_resize_cl
             gone,
             "remote shell pid {pid} should be terminated on disconnect"
         );
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        writer.resize(117, 37).await.expect("send resize");
+        let _ = writer.close().await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), reader.recv_event()).await;
+        term_session.close();
     }
 
     // Stream session must STILL be alive after terminal closed.
