@@ -44,6 +44,36 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(app.build_set([dict(RUNS[0], **changes), *RUNS[1:]], TAG, SHA))
         self.assertIsNone(app.build_set([*RUNS, dict(RUNS[1], id=10, conclusion="failure")], TAG, SHA))
 
+    def test_defer_apple_only_on_manual_preview_with_both_non_apple_builds(self):
+        self.assertIsNone(app.build_set(RUNS[:2], TAG, SHA))
+        early = app.build_set(RUNS[:2], TAG, SHA, defer_apple=True)
+        self.assertEqual(set(early), {"desktop", "android"})
+        self.assertEqual(len(app.expected_archives(early, TAG)), 3)
+        self.assertIsNone(app.build_set(RUNS[:1], TAG, SHA, defer_apple=True))
+        self.assertIsNone(app.build_set(RUNS[1:], TAG, SHA, defer_apple=True))
+        broken = [RUNS[0], dict(RUNS[1], head_sha="d"*40)]
+        self.assertIsNone(app.build_set(broken, TAG, SHA, defer_apple=True))
+        with self.assertRaises(ValueError):
+            app.build_set(RUNS, "v1.1.1", SHA, defer_apple=True)
+        with patch.dict(app.os.environ, dict(ENV, DEFER_APPLE="true"), clear=True), \
+                patch.object(app, "verified_target", return_value=SHA), \
+                patch.object(app, "all_pages", return_value=[]), \
+                patch.object(app, "tag_runs", return_value=RUNS[:2]), \
+                patch.object(app, "archives", return_value=[]), \
+                patch.object(app, "notes_for", return_value=("Title", "Changes")):
+            plan = app.generate_plan(TAG, SHA)
+            self.assertEqual(plan["body"], app.deferred_body("Changes"))
+            files = app.release_files(plan)
+            self.assertEqual(len(files), 5)
+            self.assertEqual(set(files.values()), {10075, 10076, None})
+            self.assertFalse(any(name.endswith((".ipa", ".dmg")) for name in files))
+            for bad in [dict(plan, tag="v1.1.1"), dict(plan, preview=False),
+                        dict(plan, builds={"desktop": early["desktop"]}), dict(plan, defer_apple=False)]:
+                with self.assertRaises(ValueError):
+                    app.release_files(bad)
+            with self.assertRaises(ValueError):
+                app.generate_plan(TAG, SHA, source="1.1")
+
     def test_same_commit_tags_and_retried_build_remain_separate(self):
         retried = [dict(RUNS[0], run_attempt=2), *RUNS[1:]]
         other = [dict(r, head_branch="v1.1.1", id=r["id"]+10) for r in RUNS]
