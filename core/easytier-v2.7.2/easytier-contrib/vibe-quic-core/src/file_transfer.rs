@@ -318,7 +318,7 @@ async fn handle_download_stream(
             ACTION_DOWNLOAD_CHUNK,
             req.transfer_id,
             start_offset,
-            &|_| 0,
+            None,
         )
         .await
     {

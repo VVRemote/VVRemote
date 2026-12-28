@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use quinn::Connection;
 use serde_json::json;
 mod workers;
+pub(crate) use workers::UploadProgress;
 use workers::{BatchProgress, run_bounded};
 
 use crate::channels::FileTransferMessage;
@@ -106,7 +107,9 @@ pub(crate) async fn upload_with_progress(
     let tracker = &batch;
     run_bounded(dirs.iter(), &batch, |rel| async move {
         tracker.check(batch_total_bytes)?;
-        client_mkdir_remote(conn, remote_base_dir, rel).await
+        tracker
+            .network(client_mkdir_remote(conn, remote_base_dir, rel))
+            .await
     })
     .await?;
     let Some((last_item, head_files)) = files.split_last() else {
@@ -180,8 +183,14 @@ async fn upload_single_file(
         })
         .to_string();
 
-        let stream =
-            client_open_upload_stream(conn, pacing.clone(), &spec, cur_size as i64).await?;
+        let stream = batch
+            .network(client_open_upload_stream(
+                conn,
+                pacing.clone(),
+                &spec,
+                cur_size as i64,
+            ))
+            .await?;
         let ActiveClientFileStream::Upload {
             mut tx,
             mut rx,
@@ -193,12 +202,7 @@ async fn upload_single_file(
             return Err("unexpected download stream state".into());
         };
 
-        let sent_so_far = AtomicU64::new(0);
-        let report = |sent| {
-            let previous = sent_so_far.swap(sent, Ordering::Relaxed);
-            batch.add(sent.saturating_sub(previous));
-            batch.report(batch_total_bytes)
-        };
+        let mut progress = UploadProgress::new(batch, batch_total_bytes);
         if let Err(failure) = source
             .send(
                 &mut tx,
@@ -206,11 +210,11 @@ async fn upload_single_file(
                 ACTION_UPLOAD_CHUNK,
                 transfer_id,
                 accepted_offset,
-                &report,
+                Some(&mut progress),
             )
             .await
         {
-            batch.rollback(sent_so_far.load(Ordering::Relaxed));
+            progress.rollback();
             let code = match failure {
                 SendFailure::Stopped { discard } => {
                     close_uncommitted_upload(&mut tx, &mut rx, transfer_id, discard).await?;
@@ -236,18 +240,19 @@ async fn upload_single_file(
             continue;
         }
 
-        send_file_msg(
-            &mut tx,
-            &FileTransferMessage {
-                transfer_id,
-                action: ACTION_UPLOAD_COMMIT,
-                total_bytes: cur_size,
-                ..Default::default()
-            },
-        )
-        .await?;
+        batch
+            .network(send_file_msg(
+                &mut tx,
+                &FileTransferMessage {
+                    transfer_id,
+                    action: ACTION_UPLOAD_COMMIT,
+                    total_bytes: cur_size,
+                    ..Default::default()
+                },
+            ))
+            .await?;
         let _ = tx.finish();
-        let resp = recv_file_msg(&mut rx).await?;
+        let resp = batch.network(recv_file_msg(&mut rx)).await?;
         if resp.action != ACTION_OK {
             return Err(format!("远端写入失败: {}", resp.file_name));
         }
@@ -609,11 +614,16 @@ async fn download_single_file(
         .map_err(|e| e.to_string())?;
         let req = json!({"path": remote_path, "offer_id":offer_id, "resume_offset":resume_off})
             .to_string();
-        let opened = match client_open_download_stream(conn, &req, exp_size, &exp_fp).await {
+        let opened = match batch
+            .network(client_open_download_stream(conn, &req, exp_size, &exp_fp))
+            .await
+        {
             Ok(stream) => stream,
             Err(e) => {
-                if e.starts_with("ERR:3:") {
+                // A sibling can invalidate this active resume while we await META.
+                if e.starts_with("ERR:3:") || batch.stopped() == 1 {
                     tokio::task::spawn_blocking(move || {
+                        let _lease = lease;
                         let _ = fs::remove_file(part_path);
                         let _ = fs::remove_file(meta_path);
                     })
@@ -661,7 +671,11 @@ async fn download_single_file(
                 }
                 return Err(TRANSFER_CANCELLED.into());
             }
-            let frame = recv_file_msg(&mut rx).await?;
+            let frame = match batch.network(recv_file_msg(&mut rx)).await {
+                // Use the same discard/resume policy as between chunks.
+                Err(_) if batch.stopped() != 0 => continue,
+                result => result?,
+            };
             match frame.action {
                 ACTION_DOWNLOAD_CHUNK => {
                     let n = frame.chunk_bytes.len() as u64;

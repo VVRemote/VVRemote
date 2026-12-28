@@ -64,7 +64,7 @@ jobs:
       version_name: ${{ steps.meta.outputs.version_name }}
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -113,7 +113,7 @@ jobs:
       TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Setup Rust
@@ -125,7 +125,7 @@ jobs:
       - name: Restore exact JNI output
         if: matrix.abi != 'host'
         id: jni
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: _jni
           key: jni-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-o2-ndk27-16k-${{ matrix.abi }}-${{ needs.plan.outputs.tree_sha }}-${{ hashFiles('.github/ci/android_sdk.sh') }}
@@ -199,7 +199,7 @@ jobs:
 
       - name: Save exact JNI output
         if: matrix.abi != 'host' && steps.jni.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: _jni
           key: ${{ steps.jni.outputs.cache-primary-key }}
@@ -227,11 +227,11 @@ jobs:
       SCCACHE_CACHE_SIZE: '256M'
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Setup JDK
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
@@ -254,7 +254,7 @@ jobs:
           echo "prefix=sccache-ndk-c-v3-$RUNNER_OS-$RUNNER_ARCH-${ANDROID_NDK_PATH##*/}-${version##* }" >> "$GITHUB_OUTPUT"
 
       - name: Cache native C/C++ objects
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/sccache-ndk-c
           key: ${{ steps.ndk-cache.outputs.prefix }}-${{ needs.plan.outputs.abi_key }}-${{ needs.plan.outputs.jni_c_sha }}
@@ -293,12 +293,14 @@ jobs:
           cp -a "$libs/jniLibs/." app/src/main/jniLibs/
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
+          # Keep the open-source Gradle User Home cache on GitHub Actions.
+          cache-provider: basic
           cache-read-only: ${{ github.ref_name != github.event.repository.default_branch || needs.plan.outputs.gradle_unchanged == 'true' }}
 
       - name: Cache Robolectric Android runtimes
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository/org/robolectric/android-all-instrumented
           key: robolectric-v1-${{ hashFiles('.github/ci/android_robolectric.sha512') }}
@@ -528,7 +530,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0

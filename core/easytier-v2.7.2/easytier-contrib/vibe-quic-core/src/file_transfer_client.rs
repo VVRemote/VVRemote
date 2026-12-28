@@ -220,19 +220,19 @@ pub(crate) async fn close_uncommitted_upload(
     transfer_id: u64,
     discard: bool,
 ) -> Result<(), String> {
-    if discard {
-        send_file_msg(
-            tx,
-            &FileTransferMessage {
-                transfer_id,
-                action: ACTION_UPLOAD_ABORT,
-                ..Default::default()
-            },
-        )
-        .await?;
-    }
-    tx.finish().map_err(|e| e.to_string())?;
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        if discard {
+            send_file_msg(
+                tx,
+                &FileTransferMessage {
+                    transfer_id,
+                    action: ACTION_UPLOAD_ABORT,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        }
+        tx.finish().map_err(|e| e.to_string())?;
         if discard {
             let ack = recv_file_msg(rx).await?;
             if ack.action != ACTION_OK {
