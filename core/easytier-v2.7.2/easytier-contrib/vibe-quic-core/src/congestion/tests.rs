@@ -3,6 +3,27 @@ use super::*;
 const MS: Duration = Duration::from_millis(1);
 
 #[test]
+fn cancelled_writes_neither_extend_nor_revoke_overlapping_serialization_leases() {
+    let handle = Arc::new(SharedGccPacingHandle::new(80_000));
+    let cancelled = handle.enter_video_write(64 * 1024);
+    assert!(handle.is_video_uni_cwnd_elevated());
+    drop(cancelled);
+    assert!(!handle.is_video_uni_cwnd_elevated());
+    assert!(!handle.is_video_uni_tail_ack_pending());
+
+    let pending = handle.enter_video_write(256 * 1024);
+    let accepted = handle.enter_video_write(32 * 1024);
+    let deadline = accepted.lease_until_ns;
+    let ack = accepted.finished();
+    drop(pending);
+    assert_eq!(handle.active_video_uni_stream_count(), 0);
+    assert_eq!(handle.video_uni_cwnd_lease_until_ns.load(Ordering::Acquire), deadline);
+    assert!(handle.is_video_uni_tail_ack_pending());
+    drop(ack);
+    assert!(!handle.is_video_uni_tail_ack_pending());
+}
+
+#[test]
 fn ack_batches_and_large_frames_respect_the_loss_window() {
     for (persistent, factor) in [(false, 85), (true, 70)] {
         let handle = Arc::new(SharedGccPacingHandle::new(80_000));

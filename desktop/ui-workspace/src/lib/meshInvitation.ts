@@ -15,6 +15,27 @@ import {
   type RelayServerPin,
 } from './relayBundle';
 import type { WorkbenchStore } from '@/store/workbenchTypes';
+import {
+  formatMeshJoinProgress,
+  hasMeshInvite,
+  isEncryptedMeshInvite,
+  isLegacyPlaintextMeshInvite,
+  type MeshInvitePairOptions,
+  type MeshInviteParseOptions,
+  type MeshJoinPhase,
+  type MeshJoinProgress,
+} from './meshInvitationDetect';
+
+export {
+  formatMeshJoinProgress,
+  hasMeshInvite,
+  isEncryptedMeshInvite,
+  isLegacyPlaintextMeshInvite,
+  type MeshInvitePairOptions,
+  type MeshInviteParseOptions,
+  type MeshJoinPhase,
+  type MeshJoinProgress,
+};
 
 export interface MeshInvite {
   mesh: string;
@@ -27,11 +48,6 @@ export interface MeshInvite {
 export interface ParsedMeshInvite extends MeshInvite {
   request: string;
   legacyPlaintext: boolean;
-}
-
-export interface MeshInviteParseOptions {
-  passphrase?: string;
-  allowLegacyPlaintext?: boolean;
 }
 
 export type MeshInviteErrorCode = 'invalid' | 'passphrase_required' | 'decrypt_failed' | 'legacy_confirmation_required';
@@ -151,11 +167,6 @@ export async function buildEncryptedMeshInvite(
   return withMesh(invitation, clean, bundle);
 }
 
-export const isEncryptedMeshInvite = (s: string) => s.trim().startsWith('vsp://') && /[?&]bundle=/.test(s);
-export const isLegacyPlaintextMeshInvite = (s: string) =>
-  s.trim().startsWith('vsp://') && /[?&](?:mesh|room|secret|peers)=/.test(s) && !/[?&]bundle=/.test(s);
-export const hasMeshInvite = (s: string) => isEncryptedMeshInvite(s) || isLegacyPlaintextMeshInvite(s);
-
 function buildCleanRequest(mesh: string, port: number, fp: string, token: string): string {
   const request = new URL('vsp://pair');
   request.searchParams.set('host', `${mesh}:${port}`);
@@ -237,28 +248,6 @@ export async function parseMeshInvite(
 }
 
 let joining = false;
-
-export type MeshJoinPhase = 'applying_config' | 'starting_mesh' | 'syncing_routes' | 'discovering_peer' | 'pairing_rpc';
-
-export interface MeshJoinProgress {
-  phase: MeshJoinPhase;
-  elapsedMs: number;
-}
-
-export interface MeshInvitePairOptions extends MeshInviteParseOptions {
-  onProgress?: (progress: MeshJoinProgress) => void;
-}
-
-export function formatMeshJoinProgress(progress: MeshJoinProgress): string {
-  const sec = String(Math.floor(progress.elapsedMs / 1000));
-  switch (progress.phase) {
-    case 'applying_config': return tr('connection.meshPhaseApplying', sec);
-    case 'starting_mesh': return tr('connection.meshPhaseStarting', sec);
-    case 'syncing_routes': return tr('connection.meshPhaseSyncing', sec);
-    case 'discovering_peer': return tr('connection.meshPhaseDiscovering', sec);
-    case 'pairing_rpc': return tr('connection.meshPhasePairing', sec);
-  }
-}
 
 export async function pairMeshInvitation(
   get: () => WorkbenchStore,

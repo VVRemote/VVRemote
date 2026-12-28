@@ -36,13 +36,9 @@ final class GameConnectionLifecycleHelper {
     private NetworkHandoverCoordinator networkHandoverCoordinator;
     private boolean keepAliveServiceStarted = false;
     private StreamErrorFormatter.FormattedError pendingBackgroundFailure;
-    private boolean pendingBackgroundScheduleSecondScreenFinish = false;
-
-    final Runnable finishSecondScreenRunnable;
 
     GameConnectionLifecycleHelper(Game game) {
         this.game = game;
-        this.finishSecondScreenRunnable = game::finish;
     }
 
     @SuppressWarnings("deprecation")
@@ -270,7 +266,6 @@ final class GameConnectionLifecycleHelper {
             }
             game.connecting = false;
             if (!game.displayedFailureDialog) {
-                game.displayedFailureDialog = true;
                 LimeLog.severe(stage + " failed: " + errorCode);
 
                 Surface currentSurface = game.streamContainer != null ? game.streamContainer.getSurface() : null;
@@ -284,12 +279,7 @@ final class GameConnectionLifecycleHelper {
 
                 game.relayConsent.reset();
                 stopKeepAliveServiceIfNeeded();
-                if (game.streamBackgrounded) {
-                    pendingBackgroundFailure = formatted;
-                    pendingBackgroundScheduleSecondScreenFinish = true;
-                } else {
-                    showRecoveryDialog(formatted, true);
-                }
+                showRecoveryDialog(formatted);
             }
         });
         return false;
@@ -339,7 +329,6 @@ final class GameConnectionLifecycleHelper {
             game.setInputGrabState(false);
 
             if (!game.displayedFailureDialog) {
-                game.displayedFailureDialog = true;
                 LimeLog.severe("Connection terminated: " + errorCode);
                 stopConnectionAsync();
 
@@ -347,13 +336,9 @@ final class GameConnectionLifecycleHelper {
                     StreamErrorFormatter.FormattedError formatted =
                             StreamErrorFormatter.formatConnectionTermination(
                                     game, errorCode, startupMessage, portFlags, portTestResult);
-                    if (game.streamBackgrounded) {
-                        pendingBackgroundFailure = formatted;
-                        pendingBackgroundScheduleSecondScreenFinish = false;
-                    } else {
-                        showRecoveryDialog(formatted, false);
-                    }
+                    showRecoveryDialog(formatted);
                 } else {
+                    game.displayedFailureDialog = true;
                     game.finish();
                 }
             }
@@ -366,7 +351,6 @@ final class GameConnectionLifecycleHelper {
 
     void clearPendingBackgroundFailure() {
         pendingBackgroundFailure = null;
-        pendingBackgroundScheduleSecondScreenFinish = false;
     }
 
     boolean presentPendingBackgroundFailureIfNeeded() {
@@ -374,17 +358,13 @@ final class GameConnectionLifecycleHelper {
         if (pending == null || game.isFinishing() || game.explicitExitRequested) {
             return false;
         }
-        boolean scheduleSecondScreen = pendingBackgroundScheduleSecondScreenFinish;
         clearPendingBackgroundFailure();
-        showRecoveryDialog(pending, scheduleSecondScreen);
+        showRecoveryDialog(pending);
         return true;
     }
 
     void restartSessionForReconnect() {
         if (game.explicitExitRequested || game.sessionTornDown || game.isFinishing() || game.isDestroyed()) return;
-        if (game.timerHandler != null) {
-            game.timerHandler.removeCallbacks(finishSecondScreenRunnable);
-        }
         clearPendingBackgroundFailure();
         // A status response can revoke the saved pairing while the dialog is open.
         if (PairingRecovery.returnToDevices(game)) {
@@ -398,33 +378,15 @@ final class GameConnectionLifecycleHelper {
         game.recreate();
     }
 
-    private void showRecoveryDialog(
-            StreamErrorFormatter.FormattedError failure,
-            boolean scheduleSecondScreenFinish
-    ) {
+    void showRecoveryDialog(StreamErrorFormatter.FormattedError failure) {
         if (game.explicitExitRequested || game.sessionTornDown || game.isFinishing() || game.isDestroyed()) return;
-        Runnable onReconnect = failure.recoverable ? this::restartSessionForReconnect : null;
-        Runnable onClose = () -> {
-            if (game.timerHandler != null) {
-                game.timerHandler.removeCallbacks(finishSecondScreenRunnable);
-            }
-            if (!game.isFinishing()) {
-                game.finish();
-            }
-        };
-        Dialog.displayRecoveryDialog(
-                game,
-                failure.title,
-                failure.summary,
-                failure.diagnostics,
-                onReconnect,
-                onClose
-        );
-        if (scheduleSecondScreenFinish && game.prefConfig != null
-                && game.prefConfig.enableFullExDisplay && game.timerHandler != null) {
-            game.timerHandler.removeCallbacks(finishSecondScreenRunnable);
-            game.timerHandler.postDelayed(finishSecondScreenRunnable, 2000);
+        game.displayedFailureDialog = true;
+        if (game.streamBackgrounded) {
+            pendingBackgroundFailure = failure;
+            return;
         }
+        Dialog.displayRecoveryDialog(game, failure.title, failure.summary, failure.diagnostics,
+                failure.recoverable ? this::restartSessionForReconnect : null, game::finish);
     }
 
     void handleConnectionStarted() {

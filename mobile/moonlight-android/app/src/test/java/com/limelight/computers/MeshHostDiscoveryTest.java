@@ -15,6 +15,7 @@ import com.limelight.preferences.StreamRouteProfile;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.ComputerDetails.AddressTuple;
 import com.limelight.nvstream.http.PairingManager.PairState;
+import com.limelight.profiles.DeviceStreamSettings;
 import com.limelight.shadows.ShadowMoonBridge;
 import com.limelight.vibe.VibeEd25519IdentityManager;
 import com.limelight.vibe.VibeHostDiscoveryBridge;
@@ -190,6 +191,61 @@ public class MeshHostDiscoveryTest {
             ComputerDatabaseManager db = ReflectionHelpers.getField(service, "dbManager");
             assertEquals(1, db.getAllComputers().size());
             assertEquals(NOW, db.getComputerByUUID(card.uuid).easyTierAddress);
+        } finally {
+            owner.destroy();
+            EasyTierJNI.setForceNativeUnavailableForTest(false);
+        }
+    }
+
+    private static void publishPoll(ComputerManagerService service, ComputerDetails result) {
+        boolean accepted = ReflectionHelpers.callInstanceMethod(service, "publishComputer",
+                ReflectionHelpers.ClassParameter.from(ComputerDetails.class, result),
+                ReflectionHelpers.ClassParameter.from(boolean.class, false));
+        assertTrue(accepted);
+    }
+
+    @Test public void stableOnlinePollsStillNotifyAndRevocationStillDeletes() {
+        EasyTierJNI.setForceNativeUnavailableForTest(true);
+        var owner = Robolectric.buildService(ComputerManagerService.class).create();
+        try {
+            ComputerManagerService service = owner.get();
+            ComputerManagerService.ComputerManagerBinder binder =
+                    (ComputerManagerService.ComputerManagerBinder) service.onBind(null);
+            ComputerDatabaseManager db = ReflectionHelpers.getField(service, "dbManager");
+            var writes = new ComputerDatabaseManagerTest.Writes(db);
+            card.state = ComputerDetails.State.ONLINE;
+            card.remoteAddress = new AddressTuple("192.0.2.3", 47989);
+            binder.upsertPairedVspComputer(card);
+            assertEquals(1, writes.saves());
+            AtomicInteger updates = new AtomicInteger();
+            ComputerStateHub stateHub = ReflectionHelpers.getField(service, "stateHub");
+            stateHub.addSubscriber(ignored -> updates.incrementAndGet());
+            // Polls can omit an address that is retained from the previous row.
+            card.remoteAddress = null;
+            for (int round = 0; round < 32; round++) {
+                card.activeAddress = new AddressTuple("192.0.2.9", 47989 + round);
+                card.meshRouteCost = round;
+                card.runningGameId = round;
+                card.rawAppList = "apps-" + round;
+                publishPoll(service, card);
+            }
+            assertEquals(32, updates.get());
+            assertEquals(1, writes.saves());
+            assertEquals(47989, db.getComputerByUUID(card.uuid).remoteAddress.port);
+
+            // ComputerDetails.update mutates the previously saved tuple in place.
+            card.externalPort = 48001;
+            publishPoll(service, card);
+            publishPoll(service, card);
+            assertEquals(2, writes.saves());
+            assertEquals(48001, db.getComputerByUUID(card.uuid).remoteAddress.port);
+            assertTrue(identities.suspendRejectedPairing(card.uuid, identities.getPinnedHost(card.uuid)));
+            publishPoll(service, card);
+            assertEquals(1, writes.deletes());
+            assertEquals(2, writes.saves());
+            assertNull(db.getComputerByUUID(card.uuid));
+            assertNull(DeviceStreamSettings.storage(app, card.uuid));
+            assertEquals(35, updates.get());
         } finally {
             owner.destroy();
             EasyTierJNI.setForceNativeUnavailableForTest(false);

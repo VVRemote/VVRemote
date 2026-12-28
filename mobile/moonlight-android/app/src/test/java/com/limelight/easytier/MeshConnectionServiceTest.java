@@ -68,6 +68,9 @@ public class MeshConnectionServiceTest {
             assertNotNull(notice);
             assertEquals(MeshConnectionService.NOTICE, shadowOf(s).getLastForegroundNotificationId());
             assertTrue((notice.flags & Notification.FLAG_ONGOING_EVENT) != 0);
+            assertTrue((notice.flags & Notification.FLAG_LOCAL_ONLY) != 0);
+            assertEquals(Notification.VISIBILITY_PRIVATE, notice.visibility);
+            assertEquals(Notification.CATEGORY_SERVICE, notice.category);
             assertEquals(MeshConnectionService.CHANNEL, notice.getChannelId());
             if (Build.VERSION.SDK_INT >= 29)
                 assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE, s.getForegroundServiceType());

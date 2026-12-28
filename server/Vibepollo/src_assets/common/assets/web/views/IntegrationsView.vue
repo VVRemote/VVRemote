@@ -8,6 +8,7 @@ import { useI18n } from 'vue-i18n';
 
 import PlaynitePolicySettings from '@/components/settings/PlaynitePolicySettings.vue';
 import { ApiError, apiGet, apiPatch, apiPost } from '@/api/client';
+import { requestFailure } from '@/services/requestFailure';
 import {
   AppButton,
   ConfirmDialog,
@@ -234,7 +235,9 @@ const isLinux = computed(() =>
 );
 
 function message(cause: unknown, fallback: string): string {
-  return cause instanceof ApiError ? fallback : cause instanceof Error ? cause.message : fallback;
+  return cause instanceof Error && !(cause instanceof ApiError)
+    ? cause.message
+    : requestFailure(cause, fallback);
 }
 
 function steamGameId(game: SteamGame): string {
@@ -980,7 +983,7 @@ async function runConfirmedAction(): Promise<void> {
       notice.value = t('ui.integrations.notices.vulkanRefreshed');
     }
     if (result.status === false) {
-      throw new Error(result.error || t('ui.integrations.errors.actionIncomplete'));
+      throw new Error(t('ui.integrations.errors.actionIncomplete'));
     }
     await load(true);
   } catch (cause) {
@@ -1022,7 +1025,7 @@ async function launchPlaynite(): Promise<void> {
   try {
     const result = await apiPost<MutationResult>('/api/playnite/launch', {});
     if (result.status === false) {
-      throw new Error(result.error || t('ui.integrations.errors.playniteLaunchRejected'));
+      throw new Error(t('ui.integrations.errors.playniteLaunchRejected'));
     }
     notice.value = t('ui.integrations.notices.playniteLaunched');
     window.setTimeout(() => void load(true), 1000);
@@ -1050,7 +1053,7 @@ async function syncPlaynite(): Promise<void> {
   try {
     const result = await apiPost<MutationResult>('/api/playnite/force_sync', {});
     if (result.status === false) {
-      throw new Error(result.error || t('ui.integrations.errors.playniteSyncRejected'));
+      throw new Error(t('ui.integrations.errors.playniteSyncRejected'));
     }
     notice.value = t('ui.integrations.notices.playniteSynced');
     await load(true);
@@ -1071,7 +1074,7 @@ async function syncSteam(): Promise<void> {
   try {
     const result = await apiPost<MutationResult>('/api/steam/force_sync', {});
     if (result.status === false)
-      throw new Error(result.error || t('ui.integrations.errors.steamSyncRejected'));
+      throw new Error(t('ui.integrations.errors.steamSyncRejected'));
     notice.value = t('ui.integrations.notices.steamSynced');
     await load(true);
   } catch (cause) {
@@ -1090,7 +1093,7 @@ async function syncLutris(): Promise<void> {
   notice.value = '';
   try {
     const result = await apiPost<MutationResult>('/api/lutris/force_sync', {});
-    if (result.status === false) throw new Error(result.error || t('ui.integrations.errors.lutrisSyncRejected'));
+    if (result.status === false) throw new Error(t('ui.integrations.errors.lutrisSyncRejected'));
     notice.value = t('ui.integrations.notices.lutrisSynced');
     await load(true);
   } catch (cause) {

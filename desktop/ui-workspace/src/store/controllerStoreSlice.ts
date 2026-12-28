@@ -1,7 +1,7 @@
 import { tr } from '@/i18n';
 export { stageResult } from './stageSessions';
 import type { StateCreator } from 'zustand';
-import { hasMeshInvite, pairMeshInvitation } from '@/lib/meshInvitation';
+import { hasMeshInvite } from '@/lib/meshInvitationDetect';
 import { pendingPreferences } from './controllerPreferences';
 import {
   type ClipboardSyncResult,
@@ -79,7 +79,7 @@ export const createControllerActionsSlice: StateCreator<
       });
     const invite = hasMeshInvite(pinCode) ? pinCode : endpoint;
     const res = hasMeshInvite(invite)
-      ? await pairMeshInvitation(get, invite, clean => pair(clean, clean, true), options)
+      ? await (await import('@/lib/meshInvitation')).pairMeshInvitation(get, invite, clean => pair(clean, clean, true), options)
       : await pair(endpoint, pinCode);
     if (res.ok) await get().bootstrap('changed');
     return res;
@@ -133,17 +133,10 @@ export const createControllerActionsSlice: StateCreator<
       pinnedEd25519Hex: pinnedHex ?? null,
     }),
 
-  queueRemoteFileTransfer: async (endpoint, fileName, sizeLabel, sourcePath, pinnedHex) => {
-    const targetDir = get().streamPreset.downloadDir;
-    return invokeDesktopCommand<FileTransferDispatchResult>('queue_remote_file_transfer', {
-      endpoint,
-      fileName,
-      sizeLabel,
-      targetDir,
-      sourcePath: sourcePath ?? null,
-      pinnedEd25519Hex: pinnedHex ?? null,
-    });
-  },
+  queueRemoteFileTransfer: (deviceId, fileName, sourcePath, pinnedEd25519Hex, transferId) =>
+    invokeDesktopCommand<FileTransferDispatchResult>('queue_remote_file_transfer', {
+      deviceId, fileName, sourcePath, pinnedEd25519Hex, transferId,
+    }),
 
   pushRemoteClipboard: async (endpoint, text, pinnedHex) => {
     const res = await invokeDesktopCommand<ClipboardSyncResult>(

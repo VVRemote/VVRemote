@@ -7,7 +7,7 @@ import {
   isEncryptedMeshInvite,
   isLegacyPlaintextMeshInvite,
   type MeshInvitePairOptions,
-} from '@/lib/meshInvitation';
+} from '@/lib/meshInvitationDetect';
 import type { FleetDeviceCard, PairRemoteHostResult } from '@/lib/tauriBridge';
 import { fromCommandError, type DisplayError } from '@/lib/uiErrors';
 

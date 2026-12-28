@@ -2,6 +2,7 @@
 #if defined(VIBE_HAS_SDL2) && defined(VIBE_HAS_DEAR_IMGUI)
 
 #include "stage_local_capture.h"
+#include "stage_chroma.h"
 #include "stage_session_panel.h"
 #include <algorithm>
 #include <array>
@@ -73,9 +74,11 @@ namespace vibe::stage {
       height_ = transport_.active_height();
       recording_ = Recording::Waiting;
       record_deadline_ = Clock::now() + std::chrono::seconds(5);
-      decoder_.set_packet_tap([this](const uint8_t *data, size_t size, uint64_t pts, bool key) {
-        // Never append samples of another codec to the original track.
-        if (decoder_.active_codec_code() != codec_) worker_->stop_recording();
+      decoder_.set_packet_tap([this, yuv444 = decoder_.active_yuv444()](
+          const uint8_t *data, size_t size, uint64_t pts, bool key) {
+        // Remux the original samples, keeping a single chroma profile per track.
+        if (decoder_.active_codec_code() != codec_ || plan_uses_yuv444(transport_.plan()) != yuv444)
+          worker_->stop_recording();
         else worker_->enqueue_video_packet(data, size, pts, key);
       });
       // A static desktop may otherwise never send an independent frame.

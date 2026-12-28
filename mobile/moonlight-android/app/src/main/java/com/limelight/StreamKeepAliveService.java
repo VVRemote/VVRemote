@@ -16,6 +16,9 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.ServiceCompat;
+
 import com.limelight.diagnostics.LogSubsystem;
 
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -239,10 +242,6 @@ public class StreamKeepAliveService extends Service {
         disconnectIntent.setAction(ACTION_DISCONNECT);
         PendingIntent disconnectPendingIntent = PendingIntent.getService(this, 3, disconnectIntent, pendingFlags);
 
-        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, CHANNEL_ID)
-                : new Notification.Builder(this);
-
         String subtitle = getString(muted
                 ? R.string.stream_keepalive_status_muted
                 : R.string.stream_keepalive_status_active);
@@ -250,32 +249,20 @@ public class StreamKeepAliveService extends Service {
                 ? R.string.stream_keepalive_action_unmute
                 : R.string.stream_keepalive_action_mute);
 
-        builder.setSmallIcon(R.drawable.ic_play)
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_play)
                 .setContentTitle(title)
                 .setContentText(subtitle)
                 .setContentIntent(contentPendingIntent)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setShowWhen(false);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            builder.setCategory(Notification.CATEGORY_SERVICE)
-                    .setVisibility(Notification.VISIBILITY_PUBLIC);
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            builder.addAction(new Notification.Action.Builder(null, muteActionText, mutePendingIntent).build());
-            builder.addAction(new Notification.Action.Builder(
-                    null, getString(R.string.stream_keepalive_action_disconnect), disconnectPendingIntent).build());
-        } else {
-            builder.addAction(0, muteActionText, mutePendingIntent);
-            builder.addAction(0, getString(R.string.stream_keepalive_action_disconnect), disconnectPendingIntent);
-        }
-
-        return builder.build();
+                .setShowWhen(false)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .addAction(0, muteActionText, mutePendingIntent)
+                .addAction(0, getString(R.string.stream_keepalive_action_disconnect), disconnectPendingIntent)
+                .build();
     }
 
     private void stopForegroundCompat() {
@@ -283,11 +270,7 @@ public class StreamKeepAliveService extends Service {
             sForegroundActive.set(false);
         }
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE);
-            } else {
-                stopForeground(true);
-            }
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
         } catch (Throwable ignored) {
         }
     }

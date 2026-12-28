@@ -2,7 +2,7 @@
 //! Binding Success Responder (`XOR-MAPPED-ADDRESS 0x0020` + IEEE CRC-32 `FINGERPRINT 0x8028 ^ 0x5354554e`),
 //! Strict `<= 1.00x` Zero-Amplification `VP01` Gate (`76 B` padded request >= `64 B / 76 B` response,
 //! dropping bare `20 B` unauthenticated STUN scans on `47999/udp`), `0-RTT` `HMAC-SHA256` Rolling
-//! `VP01` `punch_token` KDF, and Physical-NIC STUN Probers (`< 620` lines, 100% Clean-Room RFC 5389).
+//! `VP01` `punch_token` KDF, and physical-NIC STUN probes.
 //!
 //! ## Physical Socket vs. In-Process Overlay Demux Isolation (RFC 7983 / RFC 9443)
 //! - **Physical OS `47999/udp` Socket**: Demultiplexes **ONLY** RFC 5389 STUN (`(pkt[0] & 0xC0) == 0x00`,
@@ -15,13 +15,15 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Mutex, RwLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ring::hmac;
-use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::net_policy::{VspSyntheticFirewallPolicy, VspTraversalPolicy};
-use crate::phys_net::{bind_physical_udp_socket, resolve_host_bypassing_fake_ip};
+
+mod probe;
+pub(crate) use probe::probe_stun_on_bound_socket;
+pub use probe::{probe_stun_binding_async, probe_stun_binding_sync, probe_stun_binding_sync_with_token};
 
 const VP01_KDF_DOMAIN: &[u8] = b"VSP1-VP01-PRFLX-TOKEN-v1";
 const ZERO_AMP_SOFTWARE_PAD_24B: &[u8; 24] = b"VSP/1.2-ZEROAMP-PRFLX-V1";
@@ -553,11 +555,11 @@ pub fn encode_stun_binding_request_stack(
 pub fn encode_vsp_zero_amp_stun_request_stack(
     tx_id: &[u8; 12],
     prflx: PrflxProbePayload,
-    out_buf: &mut [u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES],
+    out_buf: &mut [u8; VspTraversalPolicy::STUN_VSP_ZERO_AMP_REQUEST_BYTES],
 ) -> usize {
     out_buf[0..2].copy_from_slice(&VspTraversalPolicy::STUN_BINDING_REQUEST.to_be_bytes());
-    // Body length = 20B (VP01) + 28B (SOFTWARE 24B) + 8B (FINGERPRINT) = 56B -> total 76B!
-    out_buf[2..4].copy_from_slice(&56u16.to_be_bytes());
+    let body_len = (out_buf.len() - VspTraversalPolicy::STUN_HEADER_BYTES) as u16;
+    out_buf[2..4].copy_from_slice(&body_len.to_be_bytes());
     out_buf[4..8].copy_from_slice(&VspTraversalPolicy::STUN_MAGIC_COOKIE.to_be_bytes());
     out_buf[8..20].copy_from_slice(tx_id);
 
@@ -576,8 +578,8 @@ pub fn encode_vsp_zero_amp_stun_request_stack(
     let fp = crc32_ieee(&out_buf[..68]) ^ VspTraversalPolicy::STUN_FINGERPRINT_XOR;
     out_buf[68..70].copy_from_slice(&VspTraversalPolicy::STUN_ATTR_FINGERPRINT.to_be_bytes());
     out_buf[70..72].copy_from_slice(&4u16.to_be_bytes());
-    out_buf[72..76].copy_from_slice(&fp.to_be_bytes());
-    76
+    out_buf[72..].copy_from_slice(&fp.to_be_bytes());
+    out_buf.len()
 }
 
 /// Encodes a stack-only zero-heap-allocation RFC 5389 `0x0101` Binding Success Response (`44..=76 B`).
@@ -968,224 +970,4 @@ fn resolve_client_vp01_token_for_target(
         }
     }
     0
-}
-
-/// Synchronous clean-room RFC 5389 STUN Binding prober emitting a `76 B` zero-amplification `VP01`
-/// probe (`0x8056` + `0x8022` + `0x8028` CRC-32 `FINGERPRINT`) interoperable with both VSP `47999/udp`
-/// and public RFC 5389 STUN servers.
-pub fn probe_stun_binding_sync(
-    target_endpoint: &str,
-    physical_if_index: Option<u32>,
-    timeout: Duration,
-) -> Result<StunProbeOutcome, String> {
-    let (clean_ep, explicit_tok, hinted_pk) = split_stun_endpoint_and_hint(target_endpoint);
-    let targets = resolve_host_bypassing_fake_ip(clean_ep, physical_if_index)?;
-    let target = *targets
-        .first()
-        .ok_or_else(|| "no target SocketAddr resolved for STUN probe".to_string())?;
-    let tok = resolve_client_vp01_token_for_target(target, explicit_tok, hinted_pk);
-    probe_stun_binding_sync_with_token(clean_ep, physical_if_index, tok, timeout)
-}
-
-/// Token-authenticated variant of [`probe_stun_binding_sync`] carrying a derived `64-bit` `VP01` `punch_token`.
-pub fn probe_stun_binding_sync_with_token(
-    target_endpoint: &str,
-    physical_if_index: Option<u32>,
-    punch_token: u64,
-    timeout: Duration,
-) -> Result<StunProbeOutcome, String> {
-    let targets = resolve_host_bypassing_fake_ip(target_endpoint, physical_if_index)?;
-    let target = *targets
-        .first()
-        .ok_or_else(|| "no target SocketAddr resolved for STUN probe".to_string())?;
-    if let Some(tun) = crate::transport_ula::default_client_tunnel() {
-        let canon_ip = VspSyntheticFirewallPolicy::canonicalize_embedded_ip(target.ip());
-        if let Some(dst_peer_id) = crate::transport_ula::decode_stateless_tunnel_ula(target)
-            .map(|(p, _)| p)
-            .or_else(|| tun.resolve_virtual_ip(canon_ip))
-        {
-            return probe_stun_over_tunnel(tun.as_ref(), dst_peer_id, punch_token, timeout);
-        }
-    }
-    ensure_physical_stun_target_allowed(target)?;
-    let sock = bind_physical_udp_socket(target.is_ipv6(), physical_if_index)
-        .map_err(|e| format!("STUN socket bind failed: {}", e))?;
-    probe_stun_on_bound_socket(&sock, target, punch_token, timeout)
-}
-
-fn probe_stun_over_tunnel(
-    tun: &dyn crate::transport_ula::InProcessTunnelEndpoint,
-    dst_peer_id: u32,
-    punch_token: u64,
-    timeout: Duration,
-) -> Result<StunProbeOutcome, String> {
-    let bounded_timeout = VspTraversalPolicy::clamp_stun_probe_timeout(timeout);
-    let mut tx_id = [0u8; 12];
-    SystemRandom::new()
-        .fill(&mut tx_id)
-        .map_err(|_| "SystemRandom tx_id failed".to_string())?;
-    let mut req_buf = [0u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
-    let req_len = encode_vsp_zero_amp_stun_request_stack(
-        &tx_id,
-        PrflxProbePayload {
-            punch_token,
-            role: 0,
-            flags: 1,
-            wave_seq: 0,
-        },
-        &mut req_buf,
-    );
-    let (resp, rtt_us) = tun
-        .probe_stun_roundtrip(
-            dst_peer_id,
-            tx_id,
-            bytes::Bytes::copy_from_slice(&req_buf[..req_len]),
-            bounded_timeout,
-        )
-        .ok_or_else(|| "tunnel STUN probe timed out".to_string())?;
-    let (mapped_addr, prflx_echo, host_ed25519) = parse_stun_binding_response_full(&resp, &tx_id)
-        .ok_or_else(|| "invalid tunnel STUN response".to_string())?;
-    Ok(StunProbeOutcome {
-        mapped_addr,
-        rtt_us: rtt_us.max(1),
-        prflx_echo,
-        host_ed25519,
-    })
-}
-
-pub(crate) fn probe_stun_on_bound_socket(
-    sock: &std::net::UdpSocket,
-    target: SocketAddr,
-    punch_token: u64,
-    timeout: Duration,
-) -> Result<StunProbeOutcome, String> {
-    ensure_physical_stun_target_allowed(target)?;
-    let bounded_timeout = VspTraversalPolicy::clamp_stun_probe_timeout(timeout);
-    sock.set_read_timeout(Some(bounded_timeout))
-        .map_err(|e| e.to_string())?;
-    sock.set_write_timeout(Some(bounded_timeout))
-        .map_err(|e| e.to_string())?;
-
-    let mut tx_id = [0u8; 12];
-    SystemRandom::new()
-        .fill(&mut tx_id)
-        .map_err(|_| "SystemRandom tx_id failed".to_string())?;
-    let mut req_buf = [0u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
-    let req_len = encode_vsp_zero_amp_stun_request_stack(
-        &tx_id,
-        PrflxProbePayload {
-            punch_token,
-            role: 0,
-            flags: 1,
-            wave_seq: 0,
-        },
-        &mut req_buf,
-    );
-
-    let t0 = Instant::now();
-    sock.send_to(&req_buf[..req_len], target)
-        .map_err(|e| format!("STUN send_to failed: {}", e))?;
-
-    let expected_ip = VspSyntheticFirewallPolicy::canonicalize_embedded_ip(target.ip());
-    let mut rbuf = [0u8; 256];
-    loop {
-        let elapsed = t0.elapsed();
-        if elapsed >= bounded_timeout {
-            return Err("STUN probe timed out".to_string());
-        }
-        let rem = bounded_timeout
-            .saturating_sub(elapsed)
-            .max(Duration::from_millis(1));
-        let _ = sock.set_read_timeout(Some(rem));
-        let (n, from) = sock
-            .recv_from(&mut rbuf)
-            .map_err(|e| format!("STUN recv_from failed: {}", e))?;
-        if from.port() != target.port()
-            || VspSyntheticFirewallPolicy::canonicalize_embedded_ip(from.ip()) != expected_ip
-        {
-            continue;
-        }
-        if let Some((mapped_addr, prflx_echo, host_ed25519)) =
-            parse_stun_binding_response_full(&rbuf[..n], &tx_id)
-        {
-            return Ok(StunProbeOutcome {
-                mapped_addr,
-                rtt_us: (t0.elapsed().as_micros() as u64).max(1),
-                prflx_echo,
-                host_ed25519,
-            });
-        }
-    }
-}
-
-/// Asynchronous Tokio clean-room RFC 5389 STUN Binding prober (`76 B` zero-amplification `VP01` when `prflx.is_some()`).
-pub async fn probe_stun_binding_async(
-    target: SocketAddr,
-    physical_if_index: Option<u32>,
-    prflx: Option<PrflxProbePayload>,
-    timeout: Duration,
-) -> Result<StunProbeOutcome, String> {
-    if let Some(tun) = crate::transport_ula::default_client_tunnel() {
-        let canon_ip = VspSyntheticFirewallPolicy::canonicalize_embedded_ip(target.ip());
-        if let Some(dst_peer_id) = crate::transport_ula::decode_stateless_tunnel_ula(target)
-            .map(|(p, _)| p)
-            .or_else(|| tun.resolve_virtual_ip(canon_ip))
-        {
-            let tok = prflx.map_or(0, |p| p.punch_token);
-            return tokio::task::spawn_blocking(move || {
-                probe_stun_over_tunnel(tun.as_ref(), dst_peer_id, tok, timeout)
-            })
-            .await
-            .map_err(|e| e.to_string())?;
-        }
-    }
-    ensure_physical_stun_target_allowed(target)?;
-    let std_sock = bind_physical_udp_socket(target.is_ipv6(), physical_if_index)
-        .map_err(|e| format!("async STUN bind failed: {}", e))?;
-    std_sock.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let sock = tokio::net::UdpSocket::from_std(std_sock).map_err(|e| e.to_string())?;
-
-    let mut tx_id = [0u8; 12];
-    SystemRandom::new()
-        .fill(&mut tx_id)
-        .map_err(|_| "SystemRandom tx_id failed".to_string())?;
-    let mut req_buf = [0u8; VspTraversalPolicy::STUN_MAX_PRFLX_RESPONSE_BYTES];
-    let payload = prflx.unwrap_or(PrflxProbePayload {
-        punch_token: 0,
-        role: 0,
-        flags: 1,
-        wave_seq: 0,
-    });
-    let req_len = encode_vsp_zero_amp_stun_request_stack(&tx_id, payload, &mut req_buf);
-
-    let t0 = Instant::now();
-    sock.send_to(&req_buf[..req_len], target)
-        .await
-        .map_err(|e| format!("async STUN send_to failed: {}", e))?;
-
-    let expected_ip = VspSyntheticFirewallPolicy::canonicalize_embedded_ip(target.ip());
-    let deadline =
-        tokio::time::Instant::from_std(t0 + VspTraversalPolicy::clamp_stun_probe_timeout(timeout));
-    let mut rbuf = [0u8; 256];
-    loop {
-        let (n, from) = tokio::time::timeout_at(deadline, sock.recv_from(&mut rbuf))
-            .await
-            .map_err(|_| "async STUN probe timed out".to_string())?
-            .map_err(|e| format!("async STUN recv_from failed: {}", e))?;
-        if from.port() != target.port()
-            || VspSyntheticFirewallPolicy::canonicalize_embedded_ip(from.ip()) != expected_ip
-        {
-            continue;
-        }
-        if let Some((mapped_addr, prflx_echo, host_ed25519)) =
-            parse_stun_binding_response_full(&rbuf[..n], &tx_id)
-        {
-            return Ok(StunProbeOutcome {
-                mapped_addr,
-                rtt_us: (t0.elapsed().as_micros() as u64).max(1),
-                prflx_echo,
-                host_ed25519,
-            });
-        }
-    }
 }

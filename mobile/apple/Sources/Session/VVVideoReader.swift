@@ -6,6 +6,7 @@ final class VVVideoReader {
     private let client: UInt64
     private let sink: VVMediaSink
     private let player: VVMediaPlayer?
+    private let uploads: VVDesktopUploads?
     private let gate = NSLock()
     private var plan: UInt64
     private var codec: VVCodec
@@ -21,7 +22,10 @@ final class VVVideoReader {
         self.codec = codec
         self.plan = vv_performance_plan(client)
         self.fpsX100 = fpsX100
-        self.player = !hdr && VVMediaPlayer.canComposite(sink) ? sink as? VVMediaPlayer : nil
+        let candidate = sink as? VVMediaPlayer
+        let uploads = hdr ? nil : candidate?.desktopUploads
+        self.uploads = uploads
+        self.player = uploads == nil ? nil : candidate
     }
 
     var options: UInt32 { player == nil ? 7 : VVStreamSettings.clientExperiments }
@@ -66,7 +70,8 @@ final class VVVideoReader {
 
     /// Positive means progress on either channel. Never call the blocking wait with gate held.
     func read(_ scratch: UnsafeMutablePointer<UInt8>, capacity: Int) -> Int {
-        gate.withLock {
+        var delivery: (packet: VVDesktopPacket, ticket: UInt64, receipt: VVDesktopBase.Receipt?)?
+        let result: Int = gate.withLock {
             var unit = VVVideoUnit()
             let started = DispatchTime.now().uptimeNanoseconds
             let bytes = vv_pop_video(client, scratch, capacity, &unit)
@@ -76,7 +81,15 @@ final class VVVideoReader {
                     waitingForKeySince = started
                     repair?()
                 }
-                return readPatch(scratch, capacity: capacity, started: started)
+                guard let player, let uploads, let frame = base.frame else { return 0 }
+                let layout = VVDesktopLayout(plan: plan, fpsX100: fpsX100, started: started)
+                let packet = uploads.receive(base: frame, layout: layout) { pointer, size, serial in
+                    vv_pop_desktop_patch(client, frame, pointer, size, &serial)
+                }
+                guard let packet else { return 0 }
+                let receipt = base.expect(serial: packet.serial)
+                if let ticket = player.patchTicket { delivery = (packet, ticket, receipt) }
+                return packet.count
             }
             guard unit.track == 0 else { return bytes }
             base.replace()
@@ -104,25 +117,13 @@ final class VVVideoReader {
             }
             return bytes
         }
-    }
-
-    private func readPatch(_ scratch: UnsafeMutablePointer<UInt8>, capacity: Int, started: UInt64) -> Int {
-        guard let player, let frame = base.frame, capacity >= VVDesktopPatch.capacity else { return 0 }
-        var serial: UInt32 = 0
-        let count = vv_pop_desktop_patch(client, frame, scratch, VVDesktopPatch.capacity, &serial)
-        guard count > 0 else { return 0 }
-        let receipt = base.expect(serial: serial)
-        let layout = VVDesktopLayout(plan: plan, fpsX100: fpsX100, started: started)
-        guard count <= VVDesktopPatch.capacity, let patch = VVDesktopPatch(
-            UnsafeRawBufferPointer(start: scratch, count: count), base: frame, serial: serial,
-            layout: layout, started: started
-        ) else {
-            repair?()
-            return count
+        // Ticket and receipt were captured in the same media epoch. Neither
+        // the reader gate nor the decoder lock crosses into presentation.
+        if let (packet, ticket, receipt) = delivery {
+            player?.desktopPatch(packet, ticket: ticket) { [weak self] in
+                if let receipt { self?.onReceipt?(receipt) }
+            }
         }
-        player.desktopPatch(patch) { [weak self] in
-            if let receipt { self?.onReceipt?(receipt) }
-        }
-        return count
+        return result
     }
 }

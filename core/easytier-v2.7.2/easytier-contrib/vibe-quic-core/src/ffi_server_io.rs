@@ -159,37 +159,12 @@ pub unsafe extern "C" fn vibe_server_send_video_shard(
     payload_ptr: *const u8,
     payload_len: usize,
 ) -> c_int {
-    ffi_catch!(-1, || {
-        if data_shards != 1 || shard_idx != 0 || payload_len > isize::MAX as usize {
-            return VIBE_ERR_EINVAL;
-        }
-        if payload_ptr.is_null() && payload_len > 0 {
-            return -1;
-        }
-        let Some(srv) = get_server(server_handle) else {
-            return -1;
-        };
-        let slice = if payload_len == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(payload_ptr, payload_len) }
-        };
-        match srv.send_video_frame_packetized_with_fec(
-            0,
-            frame_id,
-            flags,
-            mark_as_ltr != 0,
-            None,
-            Some(0),
-            0,
-            None,
-            &[],
-            &[slice],
-        ) {
-            Ok((slot, _)) => slot as c_int,
-            Err(_) => -1,
-        }
-    })
+    unsafe {
+        send_single_video_shard(
+            server_handle, frame_id, shard_idx, data_shards, flags, mark_as_ltr,
+            None, payload_ptr, payload_len,
+        )
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -208,6 +183,33 @@ pub unsafe extern "C" fn vibe_server_send_video_shard_timed(
     payload_ptr: *const u8,
     payload_len: usize,
 ) -> c_int {
+    let timing = VideoE2eTimingExt {
+        host_capture_dur_us: capture_dur_us,
+        host_encode_queue_us: encode_queue_us,
+        host_encode_dur_us: encode_dur_us,
+        host_pacer_hold_us: pacer_hold_us,
+    };
+    unsafe {
+        send_single_video_shard(
+            server_handle, frame_id, shard_idx, data_shards, flags, mark_as_ltr,
+            Some(timing), payload_ptr, payload_len,
+        )
+    }
+}
+
+// An untimed shard omits the extension, even when all measured durations would be zero.
+#[allow(clippy::too_many_arguments)]
+unsafe fn send_single_video_shard(
+    server_handle: u64,
+    frame_id: u32,
+    shard_idx: u16,
+    data_shards: u16,
+    flags: u8,
+    mark_as_ltr: u8,
+    timing: Option<VideoE2eTimingExt>,
+    payload_ptr: *const u8,
+    payload_len: usize,
+) -> c_int {
     ffi_catch!(-1, || {
         if data_shards != 1 || shard_idx != 0 || payload_len > isize::MAX as usize {
             return VIBE_ERR_EINVAL;
@@ -223,12 +225,6 @@ pub unsafe extern "C" fn vibe_server_send_video_shard_timed(
         } else {
             unsafe { std::slice::from_raw_parts(payload_ptr, payload_len) }
         };
-        let timing = VideoE2eTimingExt {
-            host_capture_dur_us: capture_dur_us,
-            host_encode_queue_us: encode_queue_us,
-            host_encode_dur_us: encode_dur_us,
-            host_pacer_hold_us: pacer_hold_us,
-        };
         match srv.send_video_frame_packetized_with_fec(
             0,
             frame_id,
@@ -237,7 +233,7 @@ pub unsafe extern "C" fn vibe_server_send_video_shard_timed(
             None,
             Some(0),
             0,
-            Some(timing),
+            timing,
             &[],
             &[slice],
         ) {

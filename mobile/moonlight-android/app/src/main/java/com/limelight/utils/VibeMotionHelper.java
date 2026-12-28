@@ -13,6 +13,8 @@ import android.view.animation.OvershootInterpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.ImageView;
 
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -86,6 +88,15 @@ public final class VibeMotionHelper {
     @SuppressWarnings("deprecation")
     public static void applyTabFinishTransition(@NonNull Activity activity) {
         activity.overridePendingTransition(R.anim.vibe_tab_fade_in, R.anim.vibe_tab_fade_out);
+    }
+
+    public static void bindTabBack(@NonNull ComponentActivity activity) {
+        activity.getOnBackPressedDispatcher().addCallback(activity, new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() {
+                activity.finish();
+                applyTabFinishTransition(activity);
+            }
+        });
     }
 
     public static void animateTabArrival(

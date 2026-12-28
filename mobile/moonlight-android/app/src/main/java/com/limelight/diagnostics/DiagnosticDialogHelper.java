@@ -52,7 +52,7 @@ public final class DiagnosticDialogHelper {
         if (activity == null || activity.isFinishing()) {
             return true;
         }
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed();
+        return activity.isDestroyed();
     }
 
     public static void showUnifiedReportDialogAsync(

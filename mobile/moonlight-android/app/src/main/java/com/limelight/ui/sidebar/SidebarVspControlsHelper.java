@@ -1,10 +1,8 @@
 package com.limelight.ui.sidebar;
 
 import android.content.Context;
-import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.os.Build;
-import android.view.DisplayCutout;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -15,6 +13,8 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.limelight.Game;
 import com.limelight.R;
@@ -112,39 +112,16 @@ final class SidebarVspControlsHelper {
 
     @NonNull
     static int[] extractSafeSystemAndCutoutInsets(@NonNull WindowInsets wi) {
-        int leftSafe;
-        int rightSafe;
-        int topSafe;
-        int bottomSafe;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Insets cut = wi.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout());
-            Insets bars = wi.getInsets(WindowInsets.Type.systemBars());
-            leftSafe = Math.max(cut.left, bars.left);
-            rightSafe = Math.max(cut.right, bars.right);
-            topSafe = Math.max(cut.top, bars.top);
-            bottomSafe = Math.max(cut.bottom, bars.bottom);
-        } else {
-            leftSafe = wi.getSystemWindowInsetLeft();
-            rightSafe = wi.getSystemWindowInsetRight();
-            topSafe = wi.getSystemWindowInsetTop();
-            bottomSafe = wi.getSystemWindowInsetBottom();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                DisplayCutout cutout = wi.getDisplayCutout();
-                if (cutout != null) {
-                    leftSafe = Math.max(leftSafe, cutout.getSafeInsetLeft());
-                    rightSafe = Math.max(rightSafe, cutout.getSafeInsetRight());
-                    topSafe = Math.max(topSafe, cutout.getSafeInsetTop());
-                    bottomSafe = Math.max(bottomSafe, cutout.getSafeInsetBottom());
-                }
-            }
-        }
+        WindowInsetsCompat insets = WindowInsetsCompat.toWindowInsetsCompat(wi);
+        int types = WindowInsetsCompat.Type.systemBars();
+        // Older releases reported the keyboard as part of the system window.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) types |= WindowInsetsCompat.Type.ime();
+        Insets safe = Insets.max(insets.getInsets(types),
+                insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout()));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            Insets nav = UiHelper.navigationSpace(wi);
-            leftSafe = Math.max(leftSafe, nav.left);
-            rightSafe = Math.max(rightSafe, nav.right);
-            bottomSafe = Math.max(bottomSafe, nav.bottom);
+            safe = Insets.max(safe, UiHelper.navigationSpace(insets));
         }
-        return new int[]{leftSafe, topSafe, rightSafe, bottomSafe};
+        return new int[]{safe.left, safe.top, safe.right, safe.bottom};
     }
 
     void bindActions(

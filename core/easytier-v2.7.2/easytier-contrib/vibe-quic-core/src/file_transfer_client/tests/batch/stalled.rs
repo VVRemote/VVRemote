@@ -226,3 +226,69 @@ async fn stalled_resume_disposes_only_obsolete_partials_before_metadata_arrives(
     check_stalled_download(ERR_CODE_DISK_IO, true).await;
     check_stalled_download(ERR_CODE_SOURCE_DELETED, true).await;
 }
+
+#[tokio::test]
+async fn a_single_silent_upload_cancels_without_closing_the_file_session() {
+    use crate::file_transfer::{TRANSFER_CANCELLED, upload_with_cancellation};
+    let (_server, peer, session, _) = timeout(Duration::from_secs(10), connect()).await.unwrap();
+    let file = std::env::temp_dir().join(format!(
+        "vsp_stalled_upload_{}_{}_{}",
+        std::process::id(),
+        now_unix_ms(),
+        next_client_transfer_id()
+    ));
+    fs::write(&file, b"test payload").unwrap();
+    let (tx, mut rx) = tokio::sync::watch::channel(false);
+    let upload = upload_with_cancellation(
+        &session.connection,
+        session.pacing.clone(),
+        &file,
+        "",
+        &|_, _| 0,
+        async move {
+            rx.changed().await.unwrap();
+        },
+    );
+    tokio::pin!(upload);
+    // Hold both stream halves open after receiving OPEN. There is no sibling,
+    // transport failure or progress callback to wake the pending reply.
+    let (_silent_tx, _silent_rx) = tokio::select! {
+        result = &mut upload => panic!("upload ended before OPEN: {result:?}"),
+        streams = timeout(Duration::from_secs(5), async {
+            let (tx, mut rx) = peer.accept_bi().await.unwrap();
+            assert_eq!(read_channel_open_header(&mut rx).await.unwrap().0, CHANNEL_FILE);
+            let open = recv_file_msg(&mut rx).await.unwrap();
+            assert_eq!(open.action, ACTION_UPLOAD_OPEN);
+            (tx, rx)
+        }) => streams.expect("host must receive OPEN"),
+    };
+    tx.send(true).unwrap();
+    let result = timeout(Duration::from_secs(1), &mut upload).await;
+    fs::remove_file(&file).unwrap();
+    assert_eq!(
+        result.expect("cancel wakes a silent stream").unwrap_err(),
+        TRANSFER_CANCELLED
+    );
+    assert!(session.connection.close_reason().is_none());
+
+    let (list, ()) = timeout(Duration::from_secs(2), async {
+        tokio::join!(client_list_dir_json(&session.connection, ""), async {
+            let (mut tx, _) = request(&peer, ACTION_LIST_DIR_REQ).await;
+            send_file_msg(
+                &mut tx,
+                &FileTransferMessage {
+                    action: ACTION_LIST_DIR_RESP,
+                    chunk_bytes: b"{}".to_vec(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            tx.finish().unwrap();
+        })
+    })
+    .await
+    .expect("a subsequent request must reuse the same session");
+    assert_eq!(list.unwrap(), "{}");
+    session.close();
+}

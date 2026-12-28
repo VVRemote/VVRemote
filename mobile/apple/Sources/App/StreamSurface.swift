@@ -19,9 +19,12 @@ struct StreamSurface: UIViewRepresentable {
     var commitViewport: (VVViewport) -> Void = { _ in }
     var localCursor: Bool = true
     var virtualMouse: Bool = false
+    var onControllerFocus: ((Bool) -> Void)?
 
     func makeUIView(context: Context) -> InputView {
-        InputView(session: session, video: player.view)
+        let view = InputView(session: session, video: player.view)
+        view.onControllerFocus = onControllerFocus
+        return view
     }
 
     func updateUIView(_ view: InputView, context: Context) {
@@ -34,11 +37,14 @@ struct StreamSurface: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: InputView, coordinator: ()) {
+        view.onControllerFocus?(false)
+        view.onControllerFocus = nil
         view.configure(frame: .zero, active: false)
     }
 }
 
 final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput, UIGestureRecognizerDelegate {
+    var onControllerFocus: ((Bool) -> Void)?
     private let session: VVSession
     private let video: UIView
     private let cursorOverlay = VVCursorOverlayView(frame: .zero)
@@ -227,6 +233,7 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput, UIGestu
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        onControllerFocus?(window?.isKeyWindow == true)
         let center = NotificationCenter.default
         for name in [UIWindow.didBecomeKeyNotification, UIWindow.didResignKeyNotification] {
             center.removeObserver(self, name: name, object: nil)
@@ -247,6 +254,7 @@ final class InputView: UIView, UIPointerInteractionDelegate, UIKeyInput, UIGestu
     }
 
     @objc private func windowFocusChanged(_ notification: Notification) {
+        onControllerFocus?(notification.name == UIWindow.didBecomeKeyNotification)
         if notification.name == UIWindow.didResignKeyNotification {
             contacts.showMouse(false, in: self, viewport: viewport)
         } else {

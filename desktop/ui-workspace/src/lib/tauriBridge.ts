@@ -102,7 +102,7 @@ export interface PickedFileEntry {
 
 export interface FileTransferDispatchResult {
   ok: boolean;
-  transfer_id?: string | number;
+  transfer_id?: string; cancelled?: boolean;
   file_name: string;
   bytes_sent?: number;
   size_label?: string;
@@ -389,5 +389,3 @@ export async function invokeDesktopCommand<T = unknown>(
   const { invokeMockDesktopCommand } = await import('@/lib/tauriMockHandlers');
   return invokeMockDesktopCommand<T>(cmd, args);
 }
-
-export { encodeRelayBundle, decodeRelayBundle, type RelayBundlePayload, type RelayServerPin } from './relayBundle';

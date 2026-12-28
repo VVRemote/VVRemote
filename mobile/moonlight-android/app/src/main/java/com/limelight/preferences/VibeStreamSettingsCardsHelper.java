@@ -3,8 +3,6 @@ package com.limelight.preferences;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.os.Build;
-import android.view.Display;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -14,6 +12,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.preference.ListPreference;
 import androidx.preference.PreferenceManager;
 
@@ -179,19 +178,7 @@ public final class VibeStreamSettingsCardsHelper {
         if (hdrRow == null) {
             return;
         }
-        boolean foundHdr10 = false;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.getWindowManager() != null) {
-            Display display = activity.getWindowManager().getDefaultDisplay();
-            Display.HdrCapabilities hdrCaps = display != null ? display.getHdrCapabilities() : null;
-            if (hdrCaps != null && hdrCaps.getSupportedHdrTypes() != null) {
-                for (int hdrType : hdrCaps.getSupportedHdrTypes()) {
-                    if (hdrType == Display.HdrCapabilities.HDR_TYPE_HDR10) {
-                        foundHdr10 = true;
-                        break;
-                    }
-                }
-            }
-        }
+        boolean foundHdr10 = LocalDisplayOptions.supportsHdr10(ContextCompat.getDisplayOrDefault(activity));
         hdrRow.setVisibility(foundHdr10 ? View.VISIBLE : View.GONE);
     }
 

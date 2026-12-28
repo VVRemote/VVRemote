@@ -243,6 +243,24 @@ VSP/1 在同一 UDP 端口上传送控制消息、音视频、输入和桌面更
 | **帧尾四段耗时探针 `ObservabilityProbe`**（`32 B`，`0x08`） | `[0] = 0x08`, `[1] = track_id`, `[2..4] = flags: u16_le`, `[4..8] = frame_id: u32_le`, `[8..16] = server_eof_send_ts_us: u64_le`, `[16..20] = host_capture_dur_us: u32_le`, `[20..24] = host_encode_queue_us: u32_le`, `[24..28] = host_encode_dur_us: u32_le`, `[28..32] = host_pacer_hold_us: u32_le`（默认关闭 `0 B` 开销，开启时仅于采样帧 `EOF` 发出，不占 `tw_seq`） |
 | **路径迁移探针 `MigrationProbe`**（`0x09`） | `[0] = 0x09`，`[1] = wire_epoch`（1–253）。其余字节补零。弱网或按量计费路径为 376 B，其他路径遵循 `max_datagram_size()`，上限 1,140 B。376 B 的长度推导仅适用于弱网档。 |
 
+#### 手柄体感与震动
+
+手柄槽位沿用 `0..15`。普通 `0x03` 快照仍为 48 字节。调用 `vibe_client_set_gamepad_capabilities` 后，同槽快照保留原 48 字节并追加 16 字节，依次为 `u8 version=1`、`u8 flags`、`u16 zero`、`u64 session_id`、`u32 generation`。本节所有多字节数值均为小端。扩展快照的键盘边沿计数、鼠标位移和指针模式均为零。能力位为震动 1、加速度 2、角速度 4，允许组合。0 表示普通手柄。8 单独表示拔出，此时按键、扳机和摇杆都须归零。宿主通过 `VibeCServerGamepadEvent.reserved` 读取 flags。
+
+宿主只接受已配对、拥有启动与输入权限的当前媒体会话。收到同槽快照且虚拟设备就绪后，宿主用 `vibe_server_set_gamepad_capabilities` 确认所请求能力的子集。授权变化通过可靠的 `SessionControlNotice.kind=11` 下行。控制端读取 `vibe_client_gamepad_allowed_capabilities`，只对获准且用户已启用的传感器采样。未获确认时仍能使用普通按键。换设备或切换能力时控制端更新代次，宿主每次改变许可时递增授权版本，均按 u32 回绕并跳过零。断连、撤权或拔出清空相应队列。撤权通知触发停震，控制端在本地解除手柄时还须停止传感器和马达。
+
+许可通知的 `extra_payload`、体感和震动数据报共用 20 字节头。依次为 `u8 tag`、`u8 controller_id`、`u8 kind`、`u8 zero`、`u64 session_id`、`u32 generation`、`u32 revision`。会话、代次和授权版本都必须非零。上下行数据报只用于当前授权，独立于媒体序号，直接复用 QUIC 接收循环。
+
+| 消息 | 总长度 | tag 与 kind | 头后字段 |
+| --- | --- | --- | --- |
+| 许可通知 | 20 B | tag 为版本 1，kind 为已允许的能力位 | 无 |
+| 上行体感 | 40 B | tag 为 `0x0B`，kind 1 为含重力的加速度（m/s²），2 为角速度（rad/s） | `u64 timestamp_us`，随后为 `f32 x, y, z` |
+| 下行震动 | 30 B | tag 为 `0x0C`，kind 为 0 | `u32 seq`、`u16 low`、`u16 high`、`u16 duration_ms` |
+
+体感采用右手坐标系，X 向右、Y 向上、Z 朝向玩家。每轴须为有限数，加速度绝对值不超过 200，角速度不超过 70。同一槽位的两类传感器各自使用单调微秒时间戳，非零且相邻样本至少间隔 8,000 µs，每类上限 125 Hz。接收端各保留最新样本，排队达到 100 ms 即丢弃。
+
+震动强度按低频、高频两台马达分别取 0 至 65,535。非零指令持续 1 至 500 ms，每槽最高 100 Hz。两台马达均为零时立即停止，持续时间为零，停震不受限速。序号非零且按 u32 回绕判新。每槽只保留最新指令，取出时扣除排队毫秒数，过期按停震处理。播放端使用有时限的震动，避免停震报文丢失后持续运行。
+
 #### 视频突发与关键帧替换
 
 Windows 的物理 UDP 接收队列需要覆盖一组视频分片和并发到达的关键帧数据。接受视频会话后，控制端按套接字请求至少 256 KiB，启用移动复用时请求 512 KiB。保留已有的较大容量，切网时将选择应用到新套接字。只读查询和代理不启用这项调节。该容量与解码队列、FEC 份额及帧处理期限相互独立。
@@ -287,7 +305,13 @@ Windows 的物理 UDP 接收队列需要覆盖一组视频分片和并发到达�
 
 `GetHostBootstrapResponse` 字段 12 和 `StartSessionResponse` 字段 15 都是可选的 `experimentCapabilities`。它们只描述该主机支持的 7 项实验和编码协商能力。缺失表示待检测，明确返回 0 表示全部不支持。单设备页和当前会话把不支持的项置灰并标注“不支持”，全局模板不受限。短时拥塞、代理或互斥引起的限制与硬件不支持分开标注。
 
-`StartSessionResponse.performance_flags` 字段 13 仅返回当前连接协商结果，字段 14 保留。控制端拒绝未声明、未选择或主机不支持的能力，以及同时使用固定中心和局部叠加的应答。C 与 JNI 的 64 位计划中，0–7 位为当前协商结果，8–15 位为编码 ID，16–31 位为逻辑宽度，32–47 位为逻辑高度，48–55 位为主机能力，位 56 表示能力已知，57–63 位留零。主机引导查询没有其他控制端的实验状态。触控、桌面模式、显示倍率和比例均以逻辑尺寸为准。AVC 和 HEVC 使用 Annex B，AV1 使用带长度的 OBU。关键帧必须可独立解码。
+`StartSessionResponse.performance_flags` 字段 13 仅返回当前连接协商结果，字段 14 保留。控制端拒绝未声明、未选择或主机不支持的能力，以及同时使用固定中心和局部叠加的应答。C 与 JNI 的 64 位计划中，0–7 位为当前协商结果，8–15 位为编码 ID，16–31 位为逻辑宽度，32–47 位为逻辑高度，48–55 位为主机能力，位 56 表示能力已知，位 57 表示本次桌面串流已协商 H.264 8 位 SDR 4:4:4，58–63 位留零。主机引导查询没有其他控制端的实验状态。触控、桌面模式、显示倍率和比例均以逻辑尺寸为准。AVC 和 HEVC 使用 Annex B，AV1 使用带长度的 OBU。关键帧必须可独立解码。
+
+**桌面 4:4:4 色度采样**默认关闭。控制端在启动目录 JSON 中明确设置布尔值 `requestYuv444` 为 `true` 时，才在 `StartSessionRequest.client_media_catalog`（字段 13）中附加一次非关键扩展 `vsp.desktop-yuv444.v1`，版本 1、空负载。显式请求 HDR 时不附加。控制端按实际解码能力在 `videoProfiles` 中另列 `codec = 1`、`bitDepth = 8`、`chromaSubsampling = 3` 的 BT.709 SDR 档位，保留原有 4:2:0 档位。单独声明档位不会开启 4:4:4。
+
+被控端通过 `vibe_server_set_desktop_media_capabilities` 的 `options` 位 24 或 `software_codecs` 位 8，分别声明已验证的硬件或软件 H.264 4:4:4 编码能力，同时须有 H.264 4:2:0 后备。引导目录把 4:4:4 作为独立的 `VideoFormatProfile`，复用 H.264 编码 ID，不占用实验位。只有启动视频、用户选择自动或 H.264、未请求 HDR 且双端档位都满足分辨率和帧率时才选择 4:4:4。扩展缺失、重复、格式不符或能力不足时，沿用原有 4:2:0 编码协商。没有共同格式时拒绝启动。
+
+`StartSessionResponse.negotiated_video.chroma_subsampling` 取 1 或 3，分别表示桌面 4:2:0 或 4:4:4。主机和控制端根据应答填入计划位 57。4:4:4 会话关闭 VDP1 和计划低 8 位的优化，保留主机能力掩码和控制端偏好。分辨率重配、实验切换和原地重连保持原色度，失去相应能力时拒绝本次变更。下一次新建串流时重新协商。
 
 **会话内切换**使用独立双向控制流。客户端序列化启动、分辨率重配和实验修改。所有消息包含会话标识及单调递增的请求序号。
 
@@ -306,7 +330,7 @@ Windows 的物理 UDP 接收队列需要覆盖一组视频分片和并发到达�
 
 ### 5.2 C ABI 结构体布局
 
-所有 13 个结构体在 Rust `ffi_types.rs` 与 C++23 `vibe_quic_ffi.h` 中均由编译期 `static_assert(sizeof(...) == N)` 严格锁定：
+下列结构体的字节数在 Rust 和 C++23 的 `vibe_quic_ffi.h` 中均有编译期断言。
 
 | 序号 | 结构体 | 字节数 | 字段顺序和类型 |
 | :---: | :--- | :---: | :--- |
@@ -323,6 +347,8 @@ Windows 的物理 UDP 接收队列需要覆盖一组视频分片和并发到达�
 | 11 | `VibeCIdleGateDecision` | **`16 B`** | `u8 phase (0..=3)`, `u8 should_encode_frame`, `u8 wakeup_from_deep_sleep`, `u8 force_ltr_repair_pto`, `u8 has_pto_ref_ltr_slot`, `u8 pto_ref_ltr_slot`, `u8 force_intra_fallback`, `u8 min_parity_shards`, `u32 anchor_still_frame_id`, `u32 latest_emitted_frame_id` |
 | 12 | `VibeCRoiDirtyRect` | **`16 B`** | `u32 x`, `u32 y`, `u32 width`, `u32 height` |
 | 13 | `VibeCSpsVuiLowLatencyParams` | **`8 B`** | `u8 bitstream_restriction_flag`, `u8 motion_vectors_over_pic_boundaries_flag`, `u8 max_bytes_per_pic_denom`, `u8 max_bits_per_mb_denom`, `u8 log2_max_mv_length_horizontal`, `u8 log2_max_mv_length_vertical`, `u8 num_reorder_frames (== 0)`, `u8 max_dec_frame_buffering` |
+| 14 | `VibeCGamepadMotion` | **`24 B`** | `u64 timestamp_us`, `f32 x`, `f32 y`, `f32 z`, `u8 controller_id`, `u8 kind`, `u16 reserved` |
+| 15 | `VibeCGamepadRumble` | **`8 B`** | `u16 low`, `u16 high`, `u16 duration_ms`, `u8 controller_id`, `u8 reserved` |
 
 ### 5.3 跨语言常量
 

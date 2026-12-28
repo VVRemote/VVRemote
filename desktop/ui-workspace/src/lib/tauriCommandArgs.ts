@@ -1,6 +1,15 @@
 import type { NetworkPreferences } from '@/lib/networkPreferences';
 import type { RelayBundlePayload } from '@/lib/relayBundle';
-import type { HostAppEntry, StageLaunchRequest } from '@/lib/tauriBridge';
+import type { HostAppEntry, RemoteAppTile, StageLaunchRequest } from '@/lib/tauriBridge';
+import type { Channel } from '@tauri-apps/api/core';
+
+export interface PeerReady {
+  device_id: string;
+  ed25519_pubkey_hex: string;
+  endpoint: string;
+  rtt_ms: number;
+  catalog: { name: string; apps: RemoteAppTile[]; running_app_id: number };
+}
 
 type EmptyArgs = Record<string, never>;
 
@@ -70,17 +79,16 @@ export interface DesktopCommandArgs {
   pick_transfer_directory: { currentDir: string };
   pick_transfer_files: EmptyArgs;
   pick_transfer_folder: EmptyArgs;
-  prewarm_controller_peers: EmptyArgs;
+  prewarm_controller_peers: { onPeer?: Channel<PeerReady> };
   probe_mesh_nodes: { deviceId?: string | null };
   pull_remote_clipboard: { endpoint: string; pinnedEd25519Hex?: string | null };
   push_remote_clipboard: { endpoint: string; text: string; pinnedEd25519Hex?: string | null };
   queue_remote_file_transfer: {
-    endpoint: string;
+    deviceId: string;
+    transferId: string;
     fileName: string;
-    sizeLabel: string;
-    targetDir: string;
-    sourcePath?: string | null;
-    pinnedEd25519Hex?: string | null;
+    sourcePath: string;
+    pinnedEd25519Hex: string;
   };
   refresh_controller_fleet: EmptyArgs;
   refresh_device_apps: { deviceId: string };
@@ -107,6 +115,8 @@ export interface DesktopCommandArgs {
   set_desktop_language: { language: 'system' | 'zh-CN' | 'en' };
   set_desktop_theme: { theme: 'system' | 'light' | 'dark' };
   set_keep_workbench_open: { enabled: boolean };
+  upload_queue_page: EmptyArgs;
+  set_upload_queue_active: { active: boolean; page: number };
   start_app_update_download: {
     assetName: string;
     version: string;

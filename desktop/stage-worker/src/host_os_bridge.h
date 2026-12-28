@@ -49,10 +49,14 @@ namespace vibe::host_daemon {
       return pointer_update_.exchange(false, std::memory_order_relaxed);
     }
     void configure_input(bool gamepad, bool native_touch, bool smooth_scroll);
-    void bind_gamepad_session(uint64_t id) {
-      std::lock_guard guard(touch_mutex_);
-      preferences_.reset_scroll();
-      gamepads_.bind(id);
+    void pump_gamepads(uint64_t server, uint64_t session, bool input_authorized, bool session_changed) {
+      bool enabled;
+      {
+        std::lock_guard guard(touch_mutex_);
+        if (session_changed) preferences_.reset_scroll();
+        enabled = input_authorized && preferences_.gamepad && !is_input_paused();
+      }
+      gamepads_.pump({server, session}, enabled);
     }
     void set_stream_viewport(const StreamViewport &viewport) noexcept;
     StreamViewport stream_viewport() {

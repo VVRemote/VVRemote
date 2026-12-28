@@ -12,11 +12,14 @@ import android.graphics.Color;
 import android.graphics.ImageFormat;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.ColorDrawable;
+import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.SessionConfiguration;
 import android.hardware.display.DisplayManager;
 import android.media.Image;
 import android.media.ImageReader;
@@ -38,10 +41,14 @@ import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResult;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 
 import com.limelight.R;
 import com.limelight.computers.ComputerManagerService;
@@ -62,7 +69,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class VibeQrScannerActivity extends AppCompatActivity {
 
     private static final int REQ_CAMERA_PERM = 4801;
-    private static final int REQ_PICK_IMAGE = 4802;
+    private final ActivityResultLauncher<Intent> imagePicker = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), this::onImagePicked);
 
     private final Object cameraLock = new Object();
     private TextureView previewTexture;
@@ -256,16 +264,15 @@ public class VibeQrScannerActivity extends AppCompatActivity {
         pick.setType("image/*");
         pick.addCategory(Intent.CATEGORY_OPENABLE);
         try {
-            startActivityForResult(Intent.createChooser(pick, getString(R.string.vibe_qr_pick_image)), REQ_PICK_IMAGE);
+            imagePicker.launch(Intent.createChooser(pick, getString(R.string.vibe_qr_pick_image)));
         } catch (Exception e) {
             Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show();
         }
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_PICK_IMAGE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+    private void onImagePicked(ActivityResult result) {
+        Intent data = result.getData();
+        if (result.getResultCode() == RESULT_OK && data != null && data.getData() != null) {
             final Uri imageUri = data.getData();
             new Thread(() -> {
                 String decoded = VibeQrDecoder.decodeUri(VibeQrScannerActivity.this, imageUri);
@@ -436,9 +443,8 @@ public class VibeQrScannerActivity extends AppCompatActivity {
     private int getCurrentDisplayRotation() {
         // Use the view's own display, including when restored on a secondary screen.
         Display display = previewTexture != null ? previewTexture.getDisplay() : null;
-        if (display != null) return display.getRotation();
-        Display legacy = getWindowManager().getDefaultDisplay();
-        return legacy != null ? legacy.getRotation() : Surface.ROTATION_0;
+        if (display == null) display = ContextCompat.getDisplayOrDefault(this);
+        return display != null ? display.getRotation() : Surface.ROTATION_0;
     }
 
     private void configureTextureTransform(int viewWidth, int viewHeight) {
@@ -607,7 +613,7 @@ public class VibeQrScannerActivity extends AppCompatActivity {
                 afContinuous = supportsContinuousAf;
                 handler = cameraHandler;
             }
-            if (texture == null || reader == null) {
+            if (texture == null || reader == null || handler == null) {
                 return;
             }
             texture.setDefaultBufferSize(bufW, bufH);
@@ -626,7 +632,7 @@ public class VibeQrScannerActivity extends AppCompatActivity {
                 reqBuilder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
             }
 
-            camera.createCaptureSession(Arrays.asList(pSurface, analysisSurface),
+            openCaptureSession(camera, pSurface, analysisSurface,
                     new CameraCaptureSession.StateCallback() {
                         @Override
                         public void onConfigured(@NonNull CameraCaptureSession session) {
@@ -650,6 +656,18 @@ public class VibeQrScannerActivity extends AppCompatActivity {
                         }
                     }, handler);
         } catch (Exception ignored) {
+        }
+    }
+
+    private static void openCaptureSession(CameraDevice camera, Surface preview, Surface analysis,
+            CameraCaptureSession.StateCallback callback, Handler handler) throws CameraAccessException {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            camera.createCaptureSession(new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
+                    Arrays.asList(new OutputConfiguration(preview), new OutputConfiguration(analysis)),
+                    handler::post, callback));
+        } else {
+            // SessionConfiguration was added in API 28.
+            camera.createCaptureSession(Arrays.asList(preview, analysis), callback, handler);
         }
     }
 

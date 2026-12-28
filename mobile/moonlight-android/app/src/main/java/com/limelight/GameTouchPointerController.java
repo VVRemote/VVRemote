@@ -2,8 +2,6 @@ package com.limelight;
 
 import android.content.Context;
 import android.os.Build;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
@@ -15,6 +13,7 @@ import com.limelight.binding.input.touch.TrackpadContext;
 import com.limelight.binding.input.virtual_controller.VirtualController;
 import com.limelight.nvstream.input.MouseButtonPacket;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.utils.VibratorCompat;
 import com.limelight.vibe.VibeMouseButtons;
 
 /**
@@ -54,14 +53,7 @@ final class GameTouchPointerController {
                 pendingDrag = false;
                 isDragging = true;
                 if (game.prefConfig != null && game.prefConfig.trackpadDragDropVibration) {
-                    Vibrator vibrator = (Vibrator) game.getSystemService(Context.VIBRATOR_SERVICE);
-                    if (vibrator != null) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            vibrator.vibrate(VibrationEffect.createOneShot(20, 127));
-                        } else {
-                            vibrator.vibrate(20);
-                        }
-                    }
+                    VibratorCompat.pulse(VibratorCompat.systemVibrator(game), 20, 127);
                 }
                 game.keyboardInputController.notifyCursorBreak();
                 game.inputDrainCoordinator.recordVirtualMouseButton(MouseButtonPacket.BUTTON_LEFT, true);
@@ -334,7 +326,6 @@ final class GameTouchPointerController {
         }
     }
 
-    @SuppressWarnings("deprecation")
     private boolean handleDesktopFingerEmulatedPointer(View view, MotionEvent event, int eventSource) {
         PreferenceConfiguration prefConfig = game.prefConfig;
         int eventAction = event.getActionMasked();
@@ -364,14 +355,7 @@ final class GameTouchPointerController {
                 pendingDrag = false;
                 isDragging = true;
                 if (prefConfig.trackpadDragDropVibration) {
-                    Vibrator vibrator = (Vibrator) game.getSystemService(Context.VIBRATOR_SERVICE);
-                    if (vibrator != null) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            vibrator.vibrate(VibrationEffect.createOneShot(20, 127));
-                        } else {
-                            vibrator.vibrate(20);
-                        }
-                    }
+                    VibratorCompat.pulse(VibratorCompat.systemVibrator(game), 20, 127);
                 }
                 game.keyboardInputController.notifyCursorBreak();
                 game.inputDrainCoordinator.recordVirtualMouseButton(MouseButtonPacket.BUTTON_LEFT, true);

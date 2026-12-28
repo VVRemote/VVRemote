@@ -86,11 +86,17 @@ char *vv_mac_pick_paths(bool folder, const char *title, const char *initial) {
                     panel.directoryURL = [NSURL fileURLWithPath:directory isDirectory:YES];
                 }
             }
-            if (panel.runModal != NSModalResponseOK) return;
+            NSModalResponse response = panel.runModal;
+            if (response == NSModalResponseCancel) {
+                result = strdup("[]");
+                return;
+            }
+            if (response != NSModalResponseOK) return;
             NSMutableArray<NSString *> *paths = [NSMutableArray array];
             for (NSURL *url in panel.URLs) {
                 if (url.isFileURL && url.path.length) [paths addObject:url.path];
             }
+            if (!paths.count) return;
             NSData *data = [NSJSONSerialization dataWithJSONObject:paths options:0 error:nil];
             if (data) result = strndup(data.bytes, data.length);
         });

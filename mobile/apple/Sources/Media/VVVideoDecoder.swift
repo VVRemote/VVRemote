@@ -101,10 +101,10 @@ final class VVVideoDecoder {
         return true
     }
 
-    func match(_ patch: VVDesktopPatch, confirm: @escaping () -> Void) {
+    var patchTicket: UInt64? {
         inputLock.withLock {
-            guard !stopped, session != nil, serial != 0 else { return }
-            presenter.offer(patch, ticket: serial, confirm: confirm)
+            guard !stopped, session != nil, serial != 0 else { return nil }
+            return serial
         }
     }
 
@@ -115,7 +115,7 @@ final class VVVideoDecoder {
             codec = nil
             parameters.removeAll()
             callbackLock.withLock { latestDecodeUs = 0 }
-            presenter.resetForReconnect(keepImage: keepImage)
+            presenter.resetForReconnect(through: serial, keepImage: keepImage)
         }
     }
 

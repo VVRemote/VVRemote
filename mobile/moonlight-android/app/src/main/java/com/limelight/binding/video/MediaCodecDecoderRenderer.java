@@ -231,7 +231,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     public void notifyDecoderConfiguredForTest(int formatMask) {
         this.videoFormat = formatMask;
         this.needIdrOnResume = true;
-        inputSubmitter.onDecoderConfigured(null);
+        inputSubmitter.onDecoderConfigured();
     }
 
     public void configureDetachTimeoutSimulationForTest(long timeoutMs, boolean simulateBlockedSwap) {
@@ -309,7 +309,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         try {
             long now = System.nanoTime();
             boolean immediate = preferLowerDelays && (frameTimeNanos <= now + 300_000L);
-            if (immediate || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+            if (immediate) {
                 decoder.releaseOutputBuffer(bufferIndex, true);
             } else {
                 decoder.releaseOutputBuffer(bufferIndex, frameTimeNanos);
@@ -486,13 +486,11 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             Arrays.fill(ringPtsUs, Long.MIN_VALUE);
             vspOutputs.clear();
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            inputFormat = videoDecoder.getInputFormat();
-            LimeLog.info("Input format: " + inputFormat);
-        }
+        inputFormat = videoDecoder.getInputFormat();
+        LimeLog.info("Input format: " + inputFormat);
         videoDecoder.setVideoScalingMode(MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT);
         videoDecoder.start();
-        inputSubmitter.onDecoderConfigured(videoDecoder);
+        inputSubmitter.onDecoderConfigured();
     }
 
     private boolean tryConfigureDecoder(

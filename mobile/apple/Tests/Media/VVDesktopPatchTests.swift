@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreVideo
 import Metal
 import XCTest
@@ -13,7 +14,19 @@ final class VVDesktopPatchTests: XCTestCase {
     }
 
     private func parse(_ bytes: [UInt8], flags: UInt64 = 0x68, serial: UInt32 = 1) -> VVDesktopPatch? {
-        bytes.withUnsafeBytes { VVDesktopPatch($0, base: 42, serial: serial, layout: layout(flags)) }
+        bytes.withUnsafeBytes { VVDesktopPatch($0, serial: serial, layout: layout(flags)) }
+    }
+
+    private func packet(_ bytes: [UInt8], in uploads: VVDesktopUploads,
+                        serial: UInt32 = 1) -> VVDesktopPacket? {
+        uploads.receive(base: 42, layout: layout(0x68)) { pointer, size, id in
+            guard bytes.count <= size else { return 0 }
+            id = serial
+            bytes.withUnsafeBufferPointer { data in
+                if let start = data.baseAddress { pointer.update(from: start, count: data.count) }
+            }
+            return bytes.count
+        }
     }
 
     private func swapBytes() -> [UInt8] {
@@ -45,7 +58,7 @@ final class VVDesktopPatchTests: XCTestCase {
         XCTAssertNil(parse(words([0, 0, 0, 0, 0, 0])))
     }
 
-    func testImmutableReceiveScratchAndMoveValidation() throws {
+    func testMoveValidation() throws {
         var data = swapBytes()
         let update = try XCTUnwrap(parse(data))
         XCTAssertEqual(update.moves.count, 2)
@@ -60,8 +73,85 @@ final class VVDesktopPatchTests: XCTestCase {
         let firstMove = Array(data[24..<40])
         data.replaceSubrange(40..<56, with: firstMove)
         XCTAssertNil(parse(data)) // Overlapping destinations.
-        data.removeAll()
-        XCTAssertEqual(Array(update.bytes.suffix(4)), [17, 39, 211, 255])
+    }
+
+    func testSharedUploadsNeverOverwriteLivePacketsAndRecycleAfterRelease() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
+        let uploads = try VVDesktopUploads(device: device)
+        var packets = [VVDesktopPacket]()
+        for id in UInt32(1)...4 {
+            var data = swapBytes()
+            data[data.count - 4] = UInt8(id)
+            packets.append(try XCTUnwrap(packet(data, in: uploads, serial: id)))
+        }
+        XCTAssertNil(uploads.receive(base: 42, layout: layout(0x68)) { _, _, _ in
+            XCTFail("Pool exhaustion must leave the latest patch in Rust")
+            return 0
+        })
+        for live in packets {
+            let offset = try XCTUnwrap(live.descriptors()?.regions.first?.offset)
+            XCTAssertEqual(live.buffer.contents().load(fromByteOffset: offset, as: UInt8.self), UInt8(live.serial))
+        }
+        let released = packets[0].buffer
+        packets.removeFirst()
+        XCTAssertNil(packet([], in: uploads))
+        let next = try XCTUnwrap(packet(swapBytes(), in: uploads, serial: 5))
+        XCTAssertTrue(next.buffer === released)
+        XCTAssertEqual(next.base, 42)
+        XCTAssertEqual(next.serial, 5)
+        XCTAssertNil(packet(swapBytes(), in: uploads))
+        withExtendedLifetime((packets, next)) {}
+    }
+
+    @MainActor func testCongestedPresenterCoalescesWithoutBlockingVTOrReader() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let queue = DispatchQueue(label: "VVRemote.tests.blocked-renderer")
+        let layer = AVSampleBufferDisplayLayer()
+        let presenter = VVVideoPresenter(renderer: layer.sampleBufferRenderer, queue: queue)
+        defer { presenter.stop() }
+        let uploads = try XCTUnwrap(presenter.prepareDesktop())
+        let image = try stripes(width: 64, height: 64)
+        presenter.setPaused(true)
+        queue.sync {}
+        let release = DispatchSemaphore(value: 0)
+        queue.async {
+            XCTAssertEqual(release.wait(timeout: .now() + 2), .success,
+                           "VT and the reader must not wait for the presenter")
+        }
+        var discarded = [UInt32]()
+        weak var latest: VVDesktopPacket?
+        do {
+            defer { release.signal() }
+            for id in UInt32(1)...64 {
+                guard let patch = packet(swapBytes(), in: uploads, serial: id) else {
+                    XCTFail("Queued updates retained every upload slot")
+                    return
+                }
+                latest = patch
+                // A cumulative patch can beat its matching VT output.
+                presenter.offer(patch, ticket: UInt64(id)) { XCTFail("No submission while paused") }
+                presenter.show(image, pts: .zero, frameID: 42, serial: UInt64(id), layout: layout(0x68)) {
+                    _, phase in
+                    if case .discarded = phase { discarded.append(id) }
+                }
+            }
+            if let stale = packet(swapBytes(), in: uploads, serial: 63) {
+                presenter.offer(stale, ticket: 64) { XCTFail("Older patch superseded the latest one") }
+            }
+        }
+        queue.sync {}
+        XCTAssertEqual(discarded, Array(UInt32(1)...63))
+        XCTAssertEqual(latest?.serial, 64)
+        presenter.resetForReconnect(through: 64)
+        XCTAssertEqual(discarded, Array(UInt32(1)...64))
+        XCTAssertNil(latest)
+        weak var retired: VVDesktopPacket?
+        if let late = packet(swapBytes(), in: uploads, serial: 65) {
+            retired = late
+            presenter.offer(late, ticket: 64) { XCTFail("Receipt crossed a reconnect") }
+        }
+        queue.sync {}
+        XCTAssertNil(retired)
     }
 
     func testCompressedEdgeStripHasItsOwnBound() throws {
@@ -151,8 +241,8 @@ final class VVDesktopPatchTests: XCTestCase {
         try XCTSkipUnless(MTLCreateSystemDefaultDevice() != nil, "No Metal device on this simulator")
         let metal = try VVMetalDesktop()
         let base = try stripes(width: 64, height: 64)
-        let update = try XCTUnwrap(parse(swapBytes()))
-        func render(_ source: CVPixelBuffer, _ canvas: VVDesktopLayout, _ patch: VVDesktopPatch?) throws -> CVPixelBuffer {
+        let update = try XCTUnwrap(packet(swapBytes(), in: metal.uploads))
+        func render(_ source: CVPixelBuffer, _ canvas: VVDesktopLayout, _ patch: VVDesktopPacket?) throws -> CVPixelBuffer {
             let completed = expectation(description: "Metal finished")
             var output: CVPixelBuffer?
             // Isolate correctness from the simulator's scheduling speed.
@@ -176,7 +266,7 @@ final class VVDesktopPatchTests: XCTestCase {
         XCTAssertEqual(try pixel(swapped, 10, 45), [255, 255, 255, 255])
         XCTAssertEqual(try pixel(swapped, 45, 45), [0, 0, 0, 255])
         let other = words([1, 1, 0, 0, 32768, 32768]) + [0, 1, 2, 255]
-        let replaced = try render(base, layout(0x68), XCTUnwrap(parse(other, serial: 2)))
+        let replaced = try render(base, layout(0x68), XCTUnwrap(packet(other, in: metal.uploads, serial: 2)))
         XCTAssertEqual(try pixel(replaced, 10, 45), [0, 0, 0, 255])
         XCTAssertEqual(try pixel(replaced, 45, 45), [255, 255, 255, 255])
 

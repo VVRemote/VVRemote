@@ -512,9 +512,12 @@ pub extern "C" fn vibe_client_send_gamepad_state(
         let Some(client) = get_client(client_handle) else {
             return -1;
         };
+        if controller_id >= 16 {
+            return -1;
+        }
         let pkt = InputSnapshotPacket {
             track_id: 0,
-            controller_id: controller_id.min(15),
+            controller_id,
             edge_count: 0,
             input_seq: seq,
             client_ts_us: client.now_mono_us(),

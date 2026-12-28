@@ -3,6 +3,8 @@
  * @brief Implementation of `StageFfmpegVideoDecoder` and `StageFfmpegAudioDecoder`.
  */
 #include "stage_ffmpeg_decoder.h"
+#include "stage_chroma.h"
+#include "stage_decode_recovery.h"
 #include "stage_videotoolbox.h"
 #include "d3d11_video.h"
 #include "fixed_center.h"
@@ -83,6 +85,8 @@ namespace vibe::stage {
     AVPacket *pkt = nullptr;
     SwsContext *sws_ctx = nullptr;
     bool using_hw = false;
+    bool yuv444 = false;
+    DecoderReferences references;
 #if defined(_WIN32)
     Microsoft::WRL::ComPtr<ID3D11Device> render_device;
 #elif defined(__APPLE__)
@@ -92,12 +96,7 @@ namespace vibe::stage {
     AVFrame *retained = nullptr;
 #endif
 
-    void close() noexcept {
-      inputs = {};
-      if (sws_ctx != nullptr) {
-        sws_freeContext(sws_ctx);
-        sws_ctx = nullptr;
-      }
+    void invalidate_surface() noexcept {
       fresh_frame = false;
       surface.format = DecodedSurfaceFormat::None;
 #if defined(_WIN32)
@@ -108,6 +107,15 @@ namespace vibe::stage {
 #if defined(_WIN32) || defined(__APPLE__)
       av_frame_free(&retained);
 #endif
+    }
+
+    void close() noexcept {
+      inputs = {};
+      if (sws_ctx != nullptr) {
+        sws_freeContext(sws_ctx);
+        sws_ctx = nullptr;
+      }
+      invalidate_surface();
       if (pkt != nullptr) av_packet_free(&pkt);
       if (sw_frame != nullptr) av_frame_free(&sw_frame);
       if (dec_frame != nullptr) av_frame_free(&dec_frame);
@@ -121,12 +129,13 @@ namespace vibe::stage {
       close();
     }
 
-    bool open_decoder(AVCodecID codec_id, bool allow_hw) {
+    bool open_decoder(AVCodecID codec_id, bool allow_hw, bool use_yuv444 = false) {
       close();
-      const AVCodec *codec = codec_id == AV_CODEC_ID_AV1
+      yuv444 = use_yuv444;
+      const AVCodec *codec = yuv444 ? avcodec_find_decoder_by_name("h264") : codec_id == AV_CODEC_ID_AV1
         ? avcodec_find_decoder_by_name(allow_hw ? "av1" : "libdav1d")
         : avcodec_find_decoder(codec_id);
-      if (!codec) codec = avcodec_find_decoder(codec_id);
+      if (!codec && !yuv444) codec = avcodec_find_decoder(codec_id);
 #if defined(__APPLE__)
       if (allow_hw && !videotoolbox_supported(codec)) return open_decoder(codec_id, false);
 #endif
@@ -209,16 +218,47 @@ namespace vibe::stage {
       return true;
     }
 
+    bool output_yuv444() {
+      const auto &f = *dec_frame;
+      if ((f.format != AV_PIX_FMT_YUV444P && f.format != AV_PIX_FMT_YUVJ444P) ||
+          f.width <= 0 || f.height <= 0 || f.width > 16384 || f.height > 16384 ||
+          f.width * f.height > 8192 * 8192 || !f.data[0] || !f.data[1] || !f.data[2] ||
+          surface.hdr_pq || surface.bt2020 || f.color_trc == AVCOL_TRC_ARIB_STD_B67) return false;
+
+      // RGB output must sample both chroma planes at every pixel. Without
+      // FULL_CHR_H_INT some scaler paths share chroma between neighbors.
+      sws_ctx = sws_getCachedContext(sws_ctx, f.width, f.height, AV_PIX_FMT_YUV444P,
+        f.width, f.height, AV_PIX_FMT_BGRA, SWS_BILINEAR | SWS_FULL_CHR_H_INT | SWS_ACCURATE_RND,
+        nullptr, nullptr, nullptr);
+      const auto *matrix = sws_getCoefficients(surface.bt709 ? SWS_CS_ITU709 : SWS_CS_ITU601);
+      if (!sws_ctx || sws_setColorspaceDetails(sws_ctx, matrix, surface.full_range, matrix, 1,
+                                              0, 1 << 16, 1 << 16) < 0) return false;
+      const int stride = (f.width * 4 + 31) & ~31;
+      surface.y_plane.resize(size_t(stride) * f.height + AV_INPUT_BUFFER_PADDING_SIZE);
+      uint8_t *planes[4] = {surface.y_plane.data()};
+      const int strides[4] = {stride};
+      if (sws_scale(sws_ctx, f.data, f.linesize, 0, f.height, planes, strides) != f.height) return false;
+      surface.format = DecodedSurfaceFormat::Bgra444;
+      surface.width = f.width;
+      surface.height = f.height;
+      surface.y_stride = stride;
+      surface.u_stride = surface.v_stride = 0;
+      surface.u_plane.clear();
+      surface.v_plane.clear();
+      return true;
+    }
+
     bool output_frame() {
       // Save the color description before a hardware transfer can discard it.
       surface.bt709 = dec_frame->colorspace == AVCOL_SPC_BT709 ||
                       (dec_frame->colorspace == AVCOL_SPC_UNSPECIFIED && dec_frame->height >= 720);
       surface.full_range = dec_frame->color_range == AVCOL_RANGE_JPEG ||
-                           dec_frame->format == AV_PIX_FMT_YUVJ420P;
+                           dec_frame->format == AV_PIX_FMT_YUVJ420P || dec_frame->format == AV_PIX_FMT_YUVJ444P;
       surface.hdr_pq = dec_frame->color_trc == AVCOL_TRC_SMPTE2084;
       surface.bt2020 = dec_frame->colorspace == AVCOL_SPC_BT2020_NCL ||
         (dec_frame->colorspace == AVCOL_SPC_UNSPECIFIED &&
           (dec_frame->color_primaries == AVCOL_PRI_BT2020 || surface.hdr_pq));
+      if (yuv444) return output_yuv444();
 #if defined(_WIN32)
       if (render_device && dec_frame->format == AV_PIX_FMT_D3D11 && dec_frame->data[0]) {
         auto *texture = reinterpret_cast<ID3D11Texture2D *>(dec_frame->data[0]);
@@ -330,7 +370,9 @@ namespace vibe::stage {
         return true;
       }
 
-      // Convert P010 / YUV444P / other pixel formats to YUV420P via `sws_scale`
+      // A 4:4:4 stream requires a matching negotiated plan.
+      if (frm->format == AV_PIX_FMT_YUV444P || frm->format == AV_PIX_FMT_YUVJ444P) return false;
+      // Convert P010 and other 4:2:0 pixel formats for the SDL fallback.
       sws_ctx = sws_getCachedContext(
         sws_ctx,
         frm->width,
@@ -456,10 +498,15 @@ namespace vibe::stage {
     return impl_->label;
   }
 
+  bool StageFfmpegVideoDecoder::active_yuv444() const noexcept {
+    return impl_->surface.format == DecodedSurfaceFormat::Bgra444;
+  }
+
   const DecodedVideoSurface *StageFfmpegVideoDecoder::screenshot_surface(DecodedVideoSurface &scratch) {
     const auto &frame = impl_->surface;
     if (!frame.width || !frame.height || frame.hdr_pq || frame.bt2020) return nullptr;
-    if (frame.format == DecodedSurfaceFormat::Nv12 || frame.format == DecodedSurfaceFormat::Yuv420p)
+    if (frame.format == DecodedSurfaceFormat::Nv12 || frame.format == DecodedSurfaceFormat::Yuv420p ||
+        frame.format == DecodedSurfaceFormat::Bgra444)
       return &frame;
 #if defined(VIBE_HAS_FFMPEG) && (defined(_WIN32) || defined(__APPLE__))
     if ((frame.format != DecodedSurfaceFormat::D3d11 && frame.format != DecodedSurfaceFormat::VideoToolbox) ||
@@ -500,12 +547,20 @@ namespace vibe::stage {
 #if defined(VIBE_HAS_FFMPEG)
     const uint64_t t0 = now_steady_us();
     const auto agreed = (slice.performance_plan >> 8) & 255U;
+    const bool yuv444 = plan_uses_yuv444(slice.performance_plan);
+    if (yuv444 && agreed != 1) return VIBE_ERR_EINVAL;
     const AVCodecID target_codec = agreed == 3 ? AV_CODEC_ID_AV1 : agreed == 2 ? AV_CODEC_ID_HEVC :
       agreed == 1 ? AV_CODEC_ID_H264 : sniff_annex_b_codec(slice.data, slice.len, impl_->active_codec_id);
-    if (impl_->codec_ctx == nullptr || impl_->active_codec_id != target_codec) {
-      if (!impl_->open_decoder(target_codec, true)) {
+    const bool key = (slice.frame_flags & VSP_VIDEO_FLAG_KEYFRAME) != 0U;
+    auto &refs = impl_->references;
+    if (!refs.accepts(key)) return -1;
+    if (impl_->codec_ctx == nullptr || impl_->active_codec_id != target_codec ||
+        impl_->yuv444 != yuv444 || refs.use_software()) {
+      const bool fallback = impl_->active_codec_id == target_codec && refs.use_software();
+      if (!impl_->open_decoder(target_codec, !fallback && !yuv444, yuv444)) {
         return VIBE_ERR_EINVAL;
       }
+      refs = {};
     }
 
     auto submit = [&]() {
@@ -517,27 +572,21 @@ namespace vibe::stage {
       impl_->pkt->data = const_cast<uint8_t *>(slice.data);
       impl_->pkt->size = static_cast<int>(slice.len);
       impl_->pkt->pts = slice.frame_id;
-      if ((slice.frame_flags & VSP_VIDEO_FLAG_KEYFRAME) != 0U) impl_->pkt->flags |= AV_PKT_FLAG_KEY;
+      if (key) impl_->pkt->flags |= AV_PKT_FLAG_KEY;
       const int rc = avcodec_send_packet(impl_->codec_ctx, impl_->pkt);
       av_packet_unref(impl_->pkt);
       return rc;
     };
 
-    int send_rc = submit();
-    if (send_rc < 0 && impl_->using_hw && send_rc != AVERROR(EAGAIN) &&
-        impl_->open_decoder(target_codec, false)) send_rc = submit();
-    if (send_rc < 0) return -1;
-
-    impl_->inputs[slice.frame_id % impl_->inputs.size()] = {t0, slice.client_handle, slice.frame_id, slice.track_id};
     bool matching_output = false;
-    while (avcodec_receive_frame(impl_->codec_ctx, impl_->dec_frame) == 0) {
+    auto receive = [&]() -> int {
+      const int rc = avcodec_receive_frame(impl_->codec_ctx, impl_->dec_frame);
+      if (rc < 0) return rc;
       const auto pts = impl_->dec_frame->pts;
       // output_frame() can move the entire AVFrame into a retained GPU surface.
-      const bool intact = !(impl_->dec_frame->flags & AV_FRAME_FLAG_CORRUPT) && !impl_->dec_frame->decode_error_flags;
-      if (!impl_->output_frame()) {
-        av_frame_unref(impl_->dec_frame);
-        return -1;
-      }
+      if ((impl_->dec_frame->flags & AV_FRAME_FLAG_CORRUPT) || impl_->dec_frame->decode_error_flags)
+        return AVERROR_INVALIDDATA;
+      if (!impl_->output_frame()) return AVERROR_EXTERNAL;
       auto &surface = impl_->surface;
       surface.logical_width = surface.logical_height = 0;
       const bool center = (slice.performance_plan & video::experiment::fixed_center) != 0;
@@ -558,7 +607,7 @@ namespace vibe::stage {
         } else if (center) {
           // A delayed frame from before a resize has a different mapping.
           av_frame_unref(impl_->dec_frame);
-          continue;
+          return 0;
         }
       }
       impl_->surface.frame_id = pts >= 0 ? static_cast<uint32_t>(pts) : slice.frame_id;
@@ -566,28 +615,39 @@ namespace vibe::stage {
       impl_->surface.decode_us = 0;
       impl_->surface.queue_us = -1;
       if (pts >= 0 && stamp.start_us && stamp.id == pts && stamp.client == slice.client_handle) {
-        if (intact) {
-          impl_->surface.track_id = stamp.track;
-          impl_->surface.decode_us = static_cast<uint32_t>(std::clamp<uint64_t>(
-              now_steady_us() - stamp.start_us, 1, UINT32_MAX));
+        impl_->surface.track_id = stamp.track;
+        impl_->surface.decode_us = static_cast<uint32_t>(std::clamp<uint64_t>(
+            now_steady_us() - stamp.start_us, 1, UINT32_MAX));
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
-          // Report every decoded reference, even if a newer output from
-          // this receive loop replaces it before the next presentation.
-          if (stamp.client) impl_->surface.queue_us = vibe_client_video_stage(
-              stamp.client, stamp.track, stamp.id, 1, impl_->surface.decode_us);
+        // Report every decoded reference, even if a newer output from
+        // this receive loop replaces it before the next presentation.
+        if (stamp.client) impl_->surface.queue_us = vibe_client_video_stage(
+            stamp.client, stamp.track, stamp.id, 1, impl_->surface.decode_us);
 #endif
-        }
         stamp = {};
       }
+      refs.decoded();
       impl_->last_dur_us = impl_->surface.decode_us;
       matching_output |= pts == slice.frame_id;
       impl_->fresh_frame = true;
       ++impl_->decoded_count;
       av_frame_unref(impl_->dec_frame);
+      return 0;
+    };
+    const int rc = submit_video_packet(submit, receive, [&] {
+      refs.accepted();
+      impl_->inputs[slice.frame_id % impl_->inputs.size()] = {t0, slice.client_handle, slice.frame_id, slice.track_id};
+    });
+    if (rc < 0) {
+      refs.reject(impl_->using_hw, rc);
+      impl_->inputs = {};
+      impl_->invalidate_surface();
+      av_frame_unref(impl_->dec_frame);
+      av_frame_unref(impl_->sw_frame);
+      avcodec_flush_buffers(impl_->codec_ctx);
+      return -1;
     }
-    if (packet_tap_) {
-      packet_tap_(slice.data, slice.len, t0, (slice.frame_flags & VSP_VIDEO_FLAG_KEYFRAME) != 0U);
-    }
+    if (packet_tap_) packet_tap_(slice.data, slice.len, t0, key);
     return matching_output ? 0 : 1;
 #else
     return VIBE_ERR_EINVAL;

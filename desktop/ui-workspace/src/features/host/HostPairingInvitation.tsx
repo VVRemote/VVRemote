@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, RefreshCw } from 'lucide-react';
-import { Badge, Button } from '@/components/ui/Primitives';
+import { Badge, Button, Input, Switch } from '@/components/ui/Primitives';
 import { tr } from '@/i18n';
 import { buildEncryptedMeshInvite, type MeshInvite } from '@/lib/meshInvitation';
 import { buildPairingQrCells } from '@/lib/qrMatrixSvg';
@@ -8,6 +8,39 @@ import type { ArmedPairingTicket } from '@/lib/tauriBridge';
 
 function secondsLeft(deadline: number) {
   return Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+}
+
+export function HostMeshShareControls({
+  shareMesh,
+  onToggleShareMesh,
+  sharePassphrase,
+  onChangePassphrase,
+}: {
+  shareMesh: boolean;
+  onToggleShareMesh: (checked: boolean) => void;
+  sharePassphrase: string;
+  onChangePassphrase: (value: string) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-vd-fg">{tr('host.includeRoom')}</span>
+        <Switch checked={shareMesh} ariaLabel={tr('host.includeRoom')} onCheckedChange={onToggleShareMesh}
+          aria-describedby={shareMesh ? 'share-room-warning' : undefined} />
+      </div>
+      {shareMesh && (
+        <>
+          <label className="flex flex-col gap-1 text-xs text-vd-muted">
+            <span>{tr('host.sharePassphrase')}</span>
+            <Input value={sharePassphrase} maxLength={128} autoComplete="off" spellCheck={false}
+              onChange={(e) => onChangePassphrase(e.target.value)}
+              placeholder={tr('host.passphrasePlaceholder')} className="font-mono text-xs" />
+          </label>
+          <p role="alert" id="share-room-warning" className="text-xs text-vd-muted">{tr('host.shareRoomWarning')}</p>
+        </>
+      )}
+    </div>
+  );
 }
 
 export function HostPairingInvitation({ ticket, mesh, passphrase = '', onRegeneratePassphrase, active }: {

@@ -304,23 +304,22 @@ export function invokeMockDesktopCommand<T>(
         ...(ok ? {} : { message: tr('errors.imeEmptyText'), error: { code: 'ime.emptyText' } }),
       } as T;
     }
-    case 'queue_remote_file_transfer': {
-      const fileName = String(args.fileName ?? 'transfer.bin');
-      const targetDir = String(args.targetDir ?? '');
-      return {
-        ok: true,
-        transfer_id: `tx-${Date.now()}`,
-        file_name: fileName,
-        target_dir: targetDir,
-        throughput_mb_s: 96.4,
-      } as T;
-    }
+    case 'upload_queue_page':
+      return 1 as T;
+    case 'set_upload_queue_active':
+      return undefined as T;
+    case 'cancel_remote_file_transfer':
+      return false as T;
+    case 'queue_remote_file_transfer':
+      return { ok: true, file_name: args.fileName, transfer_id: args.transferId, throughput_mb_s: 96.4 } as T;
     case 'pick_transfer_files':
       return [] as T;
     case 'pick_transfer_folder':
       return null as T;
     case 'host_push_files_to_controller':
       return { ok: true, offer_id: 1 } as T;
+    case 'prewarm_controller_peers':
+      return { rtt_ms: {}, catalogs: {}, targets: {}, nat: null } as T;
     case 'probe_mesh_nodes': {
       const targetId = String(args.deviceId ?? '').trim();
       const nodes = mockMemory.fleet

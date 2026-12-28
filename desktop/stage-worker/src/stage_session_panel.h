@@ -63,10 +63,24 @@ namespace vibe::stage {
       return {w-width,0,width,h};
     }
 
+    enum class Chroma { Unknown, Yuv420, Yuv444 };
+
     struct Picture {
       uint32_t width = 0, height = 0, output_width = 0, output_height = 0;
       uint32_t decode_us = 0;
       bool compressed = false;
+      Chroma chroma = Chroma::Unknown;
+
+      const char *chroma_label() const {
+        if (chroma == Chroma::Unknown) return "—";
+        return chroma == Chroma::Yuv444 ? "4:4:4" : "4:2:0";
+      }
+
+      const char *chroma_hint(bool requested) const {
+        if (chroma == Chroma::Yuv444) return ::vv::ui::session_chroma_experiments();
+        if (chroma == Chroma::Yuv420 && requested) return ::vv::ui::session_chroma_fallback();
+        return nullptr;
+      }
     };
 
     inline void image_details(const Picture &image, const char *decoder) {
@@ -79,6 +93,7 @@ namespace vibe::stage {
         metric(ui::session_output(),value);
       }
       metric(ui::session_decode(),decoder);
+      metric(ui::session_chroma(),image.chroma_label());
       if (image.compressed) ImGui::TextWrapped("%s",ui::session_compressed());
       else if (image.width && image.height &&
           (image.output_width > image.width+1 || image.output_height > image.height+1))
@@ -173,6 +188,8 @@ namespace vibe::stage {
         stream_metrics(controls,picture,tm);
         ImGui::Separator();
         image_details(picture,decoder);
+        if (const auto *note = picture.chroma_hint(controls.preferences().wants_yuv444(tm.hdr10_active)))
+          hint(note);
       });
       card("##diagnostics",[&] {
         controls.network_options();
