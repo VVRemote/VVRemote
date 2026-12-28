@@ -1004,6 +1004,3 @@ fn mic_uplink_capability_gating_modern_and_legacy_clients() {
         crate::vibe_free_string(client_pin);
     }
 }
-
-
-
