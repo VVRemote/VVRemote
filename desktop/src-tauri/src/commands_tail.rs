@@ -30,13 +30,7 @@ pub async fn register_remote_custom_app(
     state
         .store
         .write(move |store| {
-            store.register_remote_custom_app(
-                &device_id,
-                &pinned_ed25519_hex,
-                app_id,
-                title,
-                cmd,
-            )
+            store.register_remote_custom_app(&device_id, &pinned_ed25519_hex, app_id, title, cmd)
         })
         .await??;
     Ok(json!({ "ok": true, "app_id": app_id }))

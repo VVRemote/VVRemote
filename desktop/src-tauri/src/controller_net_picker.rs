@@ -188,4 +188,3 @@ pub async fn pick_native_files_dialog() -> Vec<PickedFileEntry> {
     .await
     .unwrap_or_default()
 }
-
