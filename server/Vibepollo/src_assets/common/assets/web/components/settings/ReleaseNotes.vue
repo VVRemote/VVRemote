@@ -80,7 +80,7 @@ onMounted(() => void load());
   justify-content: space-between;
 }
 h2 {
-  font-size: 18px;
+  font-size: var(--vs-type-size-section);
   margin: 0;
 }
 details {

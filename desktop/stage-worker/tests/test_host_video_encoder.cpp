@@ -55,9 +55,12 @@ int main() {
   std::cout << encoder.active_encoder_name() << " produced " << keys
             << " independently decodable keyframes in " << packets << " packets\n";
   if (keys < 2) return 1;
+
   // Each independent sidebar change must take effect even if size is unchanged.
-  const auto check_change = [&](uint32_t w, uint32_t h, uint32_t fps, uint32_t kbps) {
-    if (!encoder.configure(w, h, fps, kbps, false)) return false;
+  const auto check_change = [&](uint32_t w, uint32_t h, uint32_t fps, uint32_t kbps,
+                                const HostEncoderSettings &settings = {}) {
+    if (!encoder.configure(w, h, fps, kbps, false, nullptr, 0, settings)) return false;
+    if (encoder.active_settings() != sanitize_encoder_settings(settings)) return false;
     for (int i = 0; i < 32; ++i) {
       if (encoder.encode_bgra_frame(frame, au)) {
         return au.is_keyframe && is_decodable_avc_idr(au.annex_b_bytes) &&
@@ -66,6 +69,32 @@ int main() {
     }
     return false;
   };
-  return check_change(1280, 720, 30, 10000) && check_change(1280, 720, 30, 5000) &&
-         check_change(1920, 1080, 30, 5000) ? 0 : 1;
+  if (!check_change(1280, 720, 30, 10000) || !check_change(1280, 720, 30, 5000) ||
+      !check_change(1920, 1080, 30, 5000)) {
+    return 1;
+  }
+
+  // Tuning changes must reopen the encoder cleanly and emit an IDR keyframe.
+  const HostEncoderSettings base_tuning {"auto", "3", "faster", "balanced", 24};
+  if (!check_change(1920, 1080, 30, 5000, base_tuning)) return 1;
+  // Equivalent aliases must not reset the stream. Use the same image and
+  // allow buffered CPU encoders to finish producing the next access unit.
+  if (!encoder.configure(1920, 1080, 30, 5000, false, nullptr, 0, {"auto", "P3", "faster", "balanced", 24})) {
+    return 1;
+  }
+  bool emitted = false;
+  for (int i = 0; i < 32 && !emitted; ++i) emitted = encoder.encode_bgra_frame(frame, au);
+  if (!emitted || au.is_keyframe) {
+    std::cerr << "Equivalent tuning triggered unexpected reopen\n";
+    return 1;
+  }
+  // Changing any tuning field must trigger a reopen and fresh decodable IDR.
+  if (!check_change(1920, 1080, 30, 5000, {"auto", "p3", "faster", "balanced", 18}) ||
+      !check_change(1920, 1080, 30, 5000, {"auto", "p7", "faster", "balanced", 18}) ||
+      !check_change(1920, 1080, 30, 5000, {"auto", "p7", "medium", "balanced", 18}) ||
+      !check_change(1920, 1080, 30, 5000, {"auto", "p7", "medium", "quality", 18})) {
+    std::cerr << "Tuning change did not reopen with fresh IDR\n";
+    return 1;
+  }
+  return 0;
 }

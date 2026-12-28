@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive, toRaw, watch } from 'vue';
+import { computed, reactive, ref, toRaw, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useScrollPaddingOverlay } from '@/composables/useScrollPaddingOverlay';
 
 import ClientCommands from '@/components/devices/ClientCommands.vue';
 import SettingsOverrideEditor from '@/components/settings/SettingsOverrideEditor.vue';
@@ -87,6 +88,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const editorFooter = ref<HTMLElement | null>(null);
+useScrollPaddingOverlay(editorFooter, { edge: 'bottom' });
 
 function cloneDraft(value: ClientDeviceDraft): ClientDeviceDraft {
   return {
@@ -861,7 +864,7 @@ function applyDisplaySelection(selection: ClientDisplaySelection): void {
       :control-id-prefix="`${controlIdPrefix}-commands`"
     />
 
-    <div class="client-settings-editor__footer">
+    <div ref="editorFooter" class="client-settings-editor__footer">
       <p>{{ t('ui.devices.editor.blocking_help') }}</p>
       <div class="client-settings-editor__actions">
         <AppButton

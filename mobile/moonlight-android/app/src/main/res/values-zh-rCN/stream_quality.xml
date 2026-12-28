@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="vibe_app_unavailable">被控端无法启动该应用。请检查应用配置，或选择进入桌面。</string>
+    <string name="vibe_display_unavailable">被控端无法切换到所选分辨率。请选择其他分辨率，或保持实体屏不变。</string>
     <string name="vibe_privacy_unsupported">此被控端不支持</string>
     <string name="vibe_privacy_unavailable">此被控端不支持隐私模式，已停止连接。如允许本地显示画面，请关闭隐私屏和隐私幕布后重试。</string>
     <string name="vibe_host_update_title">被控端正在更新</string>

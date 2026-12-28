@@ -226,7 +226,7 @@ function isState(value: WindowsDisplayDriverState): boolean {
   display: block;
   margin-top: var(--vs-space-8);
   color: var(--vs-color-text-muted);
-  font-size: 12px;
+  font-size: var(--vs-type-size-helper);
 }
 
 .windows-display-status__mismatch,

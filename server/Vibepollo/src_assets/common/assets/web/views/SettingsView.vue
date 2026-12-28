@@ -28,6 +28,7 @@ import {
   type SettingsField,
 } from '@/configs/settingsSchema';
 import { useSettingsHardwareGpu } from '@/composables/useSettingsHardwareGpu';
+import { useScrollPaddingOverlay } from '@/composables/useScrollPaddingOverlay';
 import {
   isSettingTruthy,
   useSettingsFieldCatalog,
@@ -46,6 +47,7 @@ const confirmation = ref<'restart' | 'reset' | null>(null);
 const displayMaintenanceAvailable = ref<boolean | null>(null);
 const resetting = ref(false);
 const form = ref<HTMLFormElement | null>(null);
+const saveBar = ref<HTMLElement | null>(null);
 
 interface ConfigResponse extends Record<string, unknown> {
   status?: boolean;
@@ -162,6 +164,7 @@ const legacyFecZero = computed(
 );
 
 const isDirty = computed(() => dirtyKeys.value.length > 0);
+useScrollPaddingOverlay(saveBar, { edge: 'bottom', active: isDirty });
 const saveAllowed = computed(
   () =>
     configLoaded.value &&
@@ -796,6 +799,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
 
     <div
       v-if="isDirty"
+      ref="saveBar"
       class="save-bar"
       role="region"
       :aria-label="t('ui.settings.unsaved_region')"

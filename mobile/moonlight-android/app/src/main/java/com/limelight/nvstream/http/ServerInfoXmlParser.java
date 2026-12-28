@@ -228,7 +228,7 @@ public final class ServerInfoXmlParser {
             String statusMsg = xpp.getAttributeValue(XmlPullParser.NO_NAMESPACE, "status_message");
             if (statusCode == -1 && "Invalid".equals(statusMsg)) {
                 statusCode = 418;
-                statusMsg = "Missing audio capture device. Reinstall GeForce Experience.";
+                statusMsg = "Missing audio capture device. Check the audio settings in VV Remote Host.";
             }
             throw new HostHttpResponseException(statusCode, statusMsg);
         }

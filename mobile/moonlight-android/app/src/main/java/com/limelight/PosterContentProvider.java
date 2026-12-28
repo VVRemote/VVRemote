@@ -3,105 +3,81 @@ package com.limelight;
 import android.content.ContentProvider;
 import android.content.ContentResolver;
 import android.content.ContentValues;
-import android.content.UriMatcher;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 
-import com.limelight.grid.assets.DiskAssetLoader;
+import com.limelight.grid.assets.BoxArtCache;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.util.List;
 
-public class PosterContentProvider extends ContentProvider {
-
-
+/** Private provider for individual read grants to Android TV Home. */
+public final class PosterContentProvider extends ContentProvider {
     public static final String AUTHORITY = "poster." + BuildConfig.APPLICATION_ID;
-    public static final String PNG_MIME_TYPE = "image/png";
-    public static final int APP_ID_PATH_INDEX = 2;
-    public static final int COMPUTER_UUID_PATH_INDEX = 1;
-    private DiskAssetLoader mDiskAssetLoader;
-
-    private static final UriMatcher sUriMatcher;
     private static final String BOXART_PATH = "boxart";
-    private static final int BOXART_URI_ID = 1;
 
-    static {
-        sUriMatcher = new UriMatcher(UriMatcher.NO_MATCH);
-        sUriMatcher.addURI(AUTHORITY, BOXART_PATH, BOXART_URI_ID);
+    public static Uri hostPosters(String uuid) {
+        if (!BoxArtCache.validHost(uuid)) return null;
+        return new Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT).authority(AUTHORITY)
+                .appendPath(BOXART_PATH).appendPath(uuid).build();
+    }
+
+    public static Uri createBoxArtUri(String uuid, String appId) {
+        Uri host = hostPosters(uuid);
+        if (host == null || !BoxArtCache.validId(appId)) return null;
+        return host.buildUpon().appendPath(appId).build();
+    }
+
+    private static boolean valid(Uri uri) {
+        if (uri == null || !uri.isHierarchical() || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())
+                || !AUTHORITY.equals(uri.getEncodedAuthority()) || uri.getEncodedQuery() != null
+                || uri.getEncodedFragment() != null || uri.getEncodedPath() == null
+                || uri.getEncodedPath().length() > 56) return false;
+        List<String> parts = uri.getPathSegments();
+        // Require exactly the representation granted, including separators.
+        return parts.size() == 3 && BOXART_PATH.equals(parts.get(0))
+                && uri.equals(createBoxArtUri(parts.get(1), parts.get(2)));
     }
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        int match = sUriMatcher.match(uri);
-        if (match == BOXART_URI_ID) {
-            return openBoxArtFile(uri, mode);
+        if (!"r".equals(mode) || !valid(uri) || getContext() == null) {
+            throw new FileNotFoundException("Invalid poster request");
         }
-        return openBoxArtFile(uri, mode);
-
-    }
-
-    public ParcelFileDescriptor openBoxArtFile(Uri uri, String mode) throws FileNotFoundException {
-        if (!"r".equals(mode)) {
-            throw new UnsupportedOperationException("This provider is only for read mode");
+        List<String> parts = uri.getPathSegments();
+        try {
+            File file = BoxArtCache.file(getContext().getCacheDir(), parts.get(1), Integer.parseInt(parts.get(2)));
+            if (file.isFile()) return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+        } catch (IOException | SecurityException unavailable) {
+            // Keep internal paths out of errors returned to the launcher.
         }
-
-        List<String> segments = uri.getPathSegments();
-        if (segments.size() != 3) {
-            throw new FileNotFoundException();
-        }
-        String appId = segments.get(APP_ID_PATH_INDEX);
-        String uuid = segments.get(COMPUTER_UUID_PATH_INDEX);
-        File file = mDiskAssetLoader.getFile(uuid, Integer.parseInt(appId));
-        if (file.exists()) {
-            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
-        }
-        throw new FileNotFoundException();
+        throw new FileNotFoundException("Poster unavailable");
     }
 
-    @Override
-    public int delete(Uri uri, String selection, String[] selectionArgs) {
-        throw new UnsupportedOperationException("This provider is only for read mode");
+    @Override public String getType(Uri uri) {
+        return valid(uri) ? "image/png" : null;
     }
 
-    @Override
-    public String getType(Uri uri) {
-        return PNG_MIME_TYPE;
-    }
-
-    @Override
-    public Uri insert(Uri uri, ContentValues values) {
-        throw new UnsupportedOperationException("This provider is only for read mode");
-    }
-
-    @Override
-    public boolean onCreate() {
-        mDiskAssetLoader = new DiskAssetLoader(getContext());
+    @Override public boolean onCreate() {
         return true;
     }
 
-    @Override
-    public Cursor query(Uri uri, String[] projection, String selection,
-                        String[] selectionArgs, String sortOrder) {
-        throw new UnsupportedOperationException("This provider doesn't support query");
+    @Override public int delete(Uri uri, String selection, String[] args) {
+        throw new UnsupportedOperationException("Read only");
     }
 
-    @Override
-    public int update(Uri uri, ContentValues values, String selection,
-                      String[] selectionArgs) {
-        throw new UnsupportedOperationException("This provider is support read only");
+    @Override public Uri insert(Uri uri, ContentValues values) {
+        throw new UnsupportedOperationException("Read only");
     }
 
-
-    public static Uri createBoxArtUri(String uuid, String appId) {
-        return new Uri.Builder()
-                .scheme(ContentResolver.SCHEME_CONTENT)
-                .authority(AUTHORITY)
-                .appendPath(BOXART_PATH)
-                .appendPath(uuid)
-                .appendPath(appId)
-                .build();
+    @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
+        throw new UnsupportedOperationException("No query support");
     }
 
+    @Override public int update(Uri uri, ContentValues values, String selection, String[] args) {
+        throw new UnsupportedOperationException("Read only");
+    }
 }

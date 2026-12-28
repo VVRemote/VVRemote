@@ -6,22 +6,25 @@
 //! - Authenticated `VibeQuicClient` UTF-8 IME, Bidirectional Clipboard, and Chunked File Upload (`vsp.file.v1`);
 //! - Native OS Folder & Multi-File Picker Dialogs.
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(test))]
+use std::path::PathBuf;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use network_interface::{NetworkInterface, NetworkInterfaceConfig};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::Digest;
 use vibe_quic_core::channels::{
     ImeTextMessage, VSP_IME_ACTION_COMMIT_UTF8,
 };
-use vibe_quic_core::controller_route::ControllerRoute;
 use vibe_quic_core::crypto_pair::{VibeIdentity, hex_decode_32, hex_encode};
 use vibe_quic_core::endpoint::VibeQuicClient;
-use vibe_quic_core::file_transfer::{StandaloneFileSession, upload_local_path_resumable};
+use vibe_quic_core::file_transfer::upload_local_path_resumable;
 use vibe_quic_core::lan_discovery::DiscoveredLanHost;
 use vibe_quic_core::nat_classify::{NatMappingBehavior, NatStunSample, classify_nat_samples};
 use vibe_quic_core::net_policy::VspTraversalPolicy;
@@ -54,13 +57,46 @@ pub fn format_byte_size_label(bytes: u64) -> String {
     }
 }
 
+fn local_machine_ips() -> Option<HashSet<IpAddr>> {
+    NetworkInterface::show().ok().map(|ifaces| {
+        ifaces
+            .into_iter()
+            .flat_map(|iface| iface.addr.into_iter().map(|addr| addr.ip()))
+            .collect()
+    })
+}
+
+fn is_ip_owned_by_local_machine_with_ips(ip: IpAddr, local_ips: Option<&HashSet<IpAddr>>) -> bool {
+    if ip.is_loopback() || ip.is_unspecified() {
+        return true;
+    }
+    match local_ips {
+        Some(ips) => ips.contains(&ip),
+        None => UdpSocket::bind((ip, 0)).is_ok(),
+    }
+}
+
+fn is_socket_addr_owned_by_local_machine(
+    addr: SocketAddr,
+    local_quic_port: u16,
+    local_ips: Option<&HashSet<IpAddr>>,
+) -> bool {
+    let port_matches = if local_quic_port != 0 {
+        addr.port() == local_quic_port || addr.port() == 47999
+    } else {
+        addr.port() == 47999
+    };
+    port_matches && is_ip_owned_by_local_machine_with_ips(addr.ip(), local_ips)
+}
+
 /// Atomically verifies via the OS kernel whether `ip` belongs to ANY local interface on this machine
 /// (including loopback, Wi-Fi, Ethernet, WSL/Hyper-V, EasyTier, or Clash/Mihomo `198.18.0.1` TUN).
 pub fn is_ip_owned_by_local_machine(ip: IpAddr) -> bool {
     if ip.is_loopback() || ip.is_unspecified() {
         return true;
     }
-    UdpSocket::bind((ip, 0)).is_ok()
+    let local_ips = local_machine_ips();
+    is_ip_owned_by_local_machine_with_ips(ip, local_ips.as_ref())
 }
 
 pub fn is_endpoint_owned_by_local_machine(endpoint: &str, local_quic_port: u16) -> bool {
@@ -79,7 +115,33 @@ pub fn is_endpoint_owned_by_local_machine(endpoint: &str, local_quic_port: u16) 
     port_matches && is_ip_owned_by_local_machine(addr.ip())
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static PERSISTED_HOST_KEY_FALLBACK_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_persisted_local_host_pubkey_fallback_calls() {
+    PERSISTED_HOST_KEY_FALLBACK_CALLS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn persisted_local_host_pubkey_fallback_calls() -> usize {
+    PERSISTED_HOST_KEY_FALLBACK_CALLS.with(|c| c.get())
+}
+
 pub(crate) fn read_persisted_local_host_pubkey_fallback() -> String {
+    #[cfg(test)]
+    {
+        PERSISTED_HOST_KEY_FALLBACK_CALLS.with(|c| c.set(c.get() + 1));
+        return String::new();
+    }
+    #[cfg(not(test))]
+    load_local_host_pubkey()
+}
+
+#[cfg(not(test))]
+fn load_local_host_pubkey() -> String {
     let candidates: Vec<PathBuf> = if cfg!(windows) {
         let mut v = Vec::new();
         if let Some(pd) = std::env::var_os("PROGRAMDATA") {
@@ -121,6 +183,15 @@ pub(crate) fn read_persisted_local_host_pubkey_fallback() -> String {
     String::new()
 }
 
+pub(crate) fn resolve_effective_local_host_fp(local_host_ed25519_hex: &str) -> String {
+    let trimmed = local_host_ed25519_hex.trim();
+    if trimmed.len() == 64 {
+        trimmed.to_ascii_lowercase()
+    } else {
+        read_persisted_local_host_pubkey_fallback()
+    }
+}
+
 pub fn assemble_fleet(
     local_host_ed25519_hex: &str,
     local_quic_port: u16,
@@ -128,18 +199,32 @@ pub fn assemble_fleet(
     controller_identity: &VibeIdentity,
     lan_found: Vec<DiscoveredLanHost>,
 ) -> Vec<FleetDeviceCard> {
-    let effective_local_fp = if local_host_ed25519_hex.trim().len() == 64 {
-        local_host_ed25519_hex.trim().to_ascii_lowercase()
-    } else {
-        read_persisted_local_host_pubkey_fallback()
-    };
+    let effective_local_fp = resolve_effective_local_host_fp(local_host_ed25519_hex);
+    assemble_fleet_with_resolved_local_fp(
+        &effective_local_fp,
+        local_quic_port,
+        saved_hosts,
+        controller_identity,
+        lan_found,
+    )
+}
+
+pub(crate) fn assemble_fleet_with_resolved_local_fp(
+    effective_local_fp: &str,
+    local_quic_port: u16,
+    saved_hosts: &[FleetDeviceCard],
+    controller_identity: &VibeIdentity,
+    lan_found: Vec<DiscoveredLanHost>,
+) -> Vec<FleetDeviceCard> {
     let ctrl_fp = hex_encode(&controller_identity.ed25519_pubkey);
+    let local_ips = local_machine_ips();
 
     let is_self_target = |fp: &str, endpoint: &str| -> bool {
-        (!effective_local_fp.is_empty() && fp.eq_ignore_ascii_case(&effective_local_fp))
+        (!effective_local_fp.is_empty() && fp.eq_ignore_ascii_case(effective_local_fp))
             || (!fp.is_empty() && fp.eq_ignore_ascii_case(&ctrl_fp))
-            || (endpoint.parse::<SocketAddr>().is_ok()
-                && is_endpoint_owned_by_local_machine(endpoint, local_quic_port))
+            || endpoint.parse::<SocketAddr>().is_ok_and(|addr| {
+                is_socket_addr_owned_by_local_machine(addr, local_quic_port, local_ips.as_ref())
+            })
     };
 
     let mut merged: Vec<FleetDeviceCard> = saved_hosts
@@ -148,15 +233,35 @@ pub fn assemble_fleet(
         .cloned()
         .collect();
 
+    let mut fp_index: HashMap<String, usize> = HashMap::with_capacity(merged.len() + lan_found.len());
+    let mut unkeyed_ep_index: HashMap<String, VecDeque<usize>> = HashMap::new();
+    for (idx, card) in merged.iter().enumerate() {
+        if card.ed25519_pubkey_hex.is_empty() {
+            unkeyed_ep_index
+                .entry(card.endpoint.clone())
+                .or_default()
+                .push_back(idx);
+        } else {
+            fp_index
+                .entry(card.ed25519_pubkey_hex.to_ascii_lowercase())
+                .or_insert(idx);
+        }
+    }
+
     for hit in lan_found {
         let fp = hit.announcement.ed25519_pubkey_hex.to_ascii_lowercase();
         // Never list this local machine itself inside the Remote Control device fleet.
         if fp.len() != 64 || !fp.bytes().all(|c| c.is_ascii_hexdigit()) || is_self_target(&fp, &hit.endpoint) {
             continue;
         }
-        let existing_idx = merged.iter()
-            .position(|c| c.ed25519_pubkey_hex.eq_ignore_ascii_case(&fp))
-            .or_else(|| merged.iter().position(|c| c.ed25519_pubkey_hex.is_empty() && c.endpoint == hit.endpoint));
+        let existing_idx = fp_index.get(&fp).copied().or_else(|| {
+            let queue = unkeyed_ep_index.get_mut(&hit.endpoint)?;
+            let idx = queue.pop_front()?;
+            if queue.is_empty() {
+                unkeyed_ep_index.remove(&hit.endpoint);
+            }
+            Some(idx)
+        });
         if let Some(idx) = existing_idx {
             merged[idx].endpoint = hit.endpoint;
             merged[idx].rtt_ms = hit.rtt_ms;
@@ -167,10 +272,15 @@ pub fn assemble_fleet(
             merged[idx].max_fps = hit.announcement.max_fps;
             merged[idx].hdr10_capable = hit.announcement.hdr10_capable;
             if merged[idx].ed25519_pubkey_hex.is_empty() {
+                fp_index.entry(fp.clone()).or_insert(idx);
                 merged[idx].ed25519_pubkey_hex = fp;
+                merged[idx].paired = false;
+                merged[idx].connectable = false;
             }
             merged[idx].route_badge = FleetRouteBadge::LanDirect;
         } else {
+            let new_idx = merged.len();
+            fp_index.entry(fp.clone()).or_insert(new_idx);
             merged.push(FleetDeviceCard {
                 device_id: format!("lan-{}", &fp[..12]),
                 display_name: hit.announcement.host_name,
@@ -191,13 +301,14 @@ pub fn assemble_fleet(
                     title: crate::ui_language::full_desktop().into(),
                     category: "desktop".into(),
                     supports_hdr10: hit.announcement.hdr10_capable,
+                    cmd: None,
                 }],
             });
         }
     }
 
-    let mut folded = fold_self_host_in_fleet(merged, &effective_local_fp);
-    folded.retain(|c| !c.is_self_host && !is_self_target(&c.ed25519_pubkey_hex, &c.endpoint));
+    let mut folded = fold_self_host_in_fleet(merged, effective_local_fp);
+    folded.retain(|c| !c.is_self_host);
     use vibe_quic_core::controller_route::ControllerRoute;
     if let Ok(proxy @ ControllerRoute::Socks5 { .. }) = ControllerRoute::current() {
         for card in &mut folded {
@@ -302,45 +413,6 @@ pub async fn probe_live_nat_diagnostics(mapped_wan_endpoint: &str) -> NatDiagnos
         }
 
         let behavior = classify_nat_samples(&samples);
-        let (tier_code, tier_label, stride, strategy) = match behavior {
-            NatMappingBehavior::OpenInternet => (
-                1,
-                crate::ui_language::open_nat().to_string(),
-                0i16,
-                crate::ui_language::open_direct().to_string(),
-            ),
-            NatMappingBehavior::EndpointIndependentCone => (
-                2,
-                crate::ui_language::cone_nat().to_string(),
-                0i16,
-                crate::ui_language::cone_direct().to_string(),
-            ),
-            NatMappingBehavior::SymmetricLinearInc { stride } => (
-                3,
-                crate::ui_language::increment_nat(&stride),
-                stride as i16,
-                crate::ui_language::increment_hint(&stride),
-            ),
-            NatMappingBehavior::SymmetricLinearDec { stride } => (
-                4,
-                crate::ui_language::decrement_nat(&stride),
-                -(stride as i16),
-                crate::ui_language::decrement_hint(&stride),
-            ),
-            NatMappingBehavior::SymmetricRandom => (
-                5,
-                crate::ui_language::random_nat().to_string(),
-                0i16,
-                crate::ui_language::random_hint().to_string(),
-            ),
-            NatMappingBehavior::UdpBlocked => (
-                6,
-                crate::ui_language::stun_timeout().to_string(),
-                0i16,
-                crate::ui_language::lan_available().to_string(),
-            ),
-        };
-
         let upnp_pcp_status = if !wan_copy.is_empty() {
             crate::ui_language::gateway_endpoint(&wan_copy)
         } else if !observed_wan.is_empty() {
@@ -349,14 +421,7 @@ pub async fn probe_live_nat_diagnostics(mapped_wan_endpoint: &str) -> NatDiagnos
             crate::ui_language::no_mapping().to_string()
         };
 
-        NatDiagnosticsReport {
-            nat_tier_code: tier_code,
-            nat_tier_label: tier_label,
-            detected_port_stride: stride,
-            punch_strategy: strategy,
-            upnp_pcp_status,
-            ipv6_global_available: ipv6_ok,
-        }
+        nat_diagnostics_from_behavior(behavior, upnp_pcp_status, ipv6_ok)
     })
     .await
     .unwrap_or_else(|_| NatDiagnosticsReport {
@@ -366,7 +431,78 @@ pub async fn probe_live_nat_diagnostics(mapped_wan_endpoint: &str) -> NatDiagnos
         punch_strategy: crate::ui_language::lan().into(),
         upnp_pcp_status: crate::ui_language::unknown().into(),
         ipv6_global_available: false,
+        fallback_recommended: false,
+        recommended_transport_mode: None,
     })
+}
+
+pub fn nat_diagnostics_from_behavior(
+    behavior: NatMappingBehavior,
+    upnp_pcp_status: String,
+    ipv6_global_available: bool,
+) -> NatDiagnosticsReport {
+    let (tier_code, tier_label, stride, strategy, fallback_recommended, recommended_transport_mode) =
+        match behavior {
+            NatMappingBehavior::OpenInternet => (
+                1,
+                crate::ui_language::open_nat().to_string(),
+                0i16,
+                crate::ui_language::open_direct().to_string(),
+                false,
+                None,
+            ),
+            NatMappingBehavior::EndpointIndependentCone => (
+                2,
+                crate::ui_language::cone_nat().to_string(),
+                0i16,
+                crate::ui_language::cone_direct().to_string(),
+                false,
+                None,
+            ),
+            NatMappingBehavior::SymmetricLinearInc { stride } => (
+                3,
+                crate::ui_language::increment_nat(&stride),
+                stride as i16,
+                crate::ui_language::increment_hint(&stride),
+                false,
+                None,
+            ),
+            NatMappingBehavior::SymmetricLinearDec { stride } => (
+                4,
+                crate::ui_language::decrement_nat(&stride),
+                -(stride as i16),
+                crate::ui_language::decrement_hint(&stride),
+                false,
+                None,
+            ),
+            NatMappingBehavior::SymmetricRandom => (
+                5,
+                crate::ui_language::random_nat().to_string(),
+                0i16,
+                crate::ui_language::random_hint().to_string(),
+                false,
+                None,
+            ),
+            NatMappingBehavior::UdpBlocked => (
+                6,
+                crate::ui_language::stun_timeout().to_string(),
+                0i16,
+                crate::ui_language::lan_available().to_string(),
+                true,
+                Some("tcp_ws_only".to_string()),
+            ),
+        };
+
+    NatDiagnosticsReport {
+        nat_tier_code: tier_code,
+        nat_tier_label: tier_label,
+        detected_port_stride: stride,
+        punch_strategy: strategy,
+        upnp_pcp_status,
+        ipv6_global_available,
+        fallback_recommended,
+        recommended_transport_mode,
+    }
 }
 
 pub use crate::controller_probe::probe_fleet_nodes_live;
@@ -392,7 +528,9 @@ pub async fn pair_with_remote_vsp_host(
     controller_identity: &VibeIdentity,
     device_uuid: &str,
     device_name: &str,
-) -> Result<FleetDeviceCard, String> {
+) -> Result<FleetDeviceCard, crate::ui_error::UiErrorPayload> {
+    use crate::ui_error::{UiErrorPayload, map_pair_error};
+
     let ep_trim = endpoint_or_uri.trim();
     let pin_trim = pin_or_uri.trim();
 
@@ -402,38 +540,33 @@ pub async fn pair_with_remote_vsp_host(
         } else {
             ep_trim
         };
-        let parsed = vibe_quic_core::pake_pair::EnrollmentUri::parse(uri)?;
+        let parsed = vibe_quic_core::pake_pair::EnrollmentUri::parse(uri)
+            .map_err(map_pair_error)?;
         // Resolve once outside the async worker. Keep the original host name
         // on the card and carry the authenticated path into bootstrap.
-        let addr = resolve_endpoint(&parsed.host_addr).await?;
-        let mut numeric = url::Url::parse("vsp://pair").map_err(|e| e.to_string())?;
+        // The invitation and any nested host value may contain secrets.
+        let addr = resolve_endpoint(&parsed.host_addr).await
+            .map_err(|_| UiErrorPayload::new("pair.invalidAddress"))?;
+        let mut numeric = url::Url::parse("vsp://pair")
+            .map_err(|e| map_pair_error(e.to_string()))?;
         numeric.query_pairs_mut()
             .append_pair("host", &addr.to_string())
             .append_pair("fp", &hex_encode(&parsed.pinned_server_ed25519))
             .append_pair("token", &parsed.secret_token);
         let (pk, connected) = VibeQuicClient::pair_with_enrollment_uri_resolved(
             numeric.as_str(), controller_identity, device_uuid, device_name,
-        ).await?;
+        ).await.map_err(map_pair_error)?;
         (pk, parsed.host_addr, connected)
     } else {
         let digits: String = pin_trim.chars().filter(|c| c.is_ascii_digit()).collect();
         if digits.len() != 6 {
-            return Err(crate::ui_language::pin_or_key().into());
+            return Err(UiErrorPayload::new("pair.invalidPinOrKey"));
         }
-        let addr = resolve_endpoint(ep_trim).await
-            .map_err(|e| crate::ui_language::bad_address(&e))?;
+        let addr = resolve_endpoint(ep_trim).await.map_err(|_| UiErrorPayload::new("pair.invalidAddress"))?;
         let allow_overlay = vibe_quic_core::phys_net::allow_overlay_adapters();
-        let overlay_subnets = if allow_overlay {
-            vibe_quic_core::lan_discovery::enumerate_local_overlay_ipv4_subnets()
-        } else {
-            Vec::new()
-        };
-        if !vibe_quic_core::pake_pair::is_allowed_short_pin_source(
-            addr,
-            allow_overlay,
-            &overlay_subnets,
-        ) {
-            return Err(crate::ui_language::remote_requires_key().into());
+        let overlay_subnets = if allow_overlay { vibe_quic_core::lan_discovery::enumerate_local_overlay_ipv4_subnets() } else { Vec::new() };
+        if !vibe_quic_core::pake_pair::is_allowed_short_pin_source(addr, allow_overlay, &overlay_subnets) {
+            return Err(UiErrorPayload::new("pair.remoteRequiresKey"));
         }
         let wait_pin = format!("wait:{digits}");
         let pk = VibeQuicClient::pair_with_server(
@@ -443,15 +576,18 @@ pub async fn pair_with_remote_vsp_host(
             device_name,
             &wait_pin,
         )
-        .await?;
+        .await
+        .map_err(map_pair_error)?;
         (pk, ep_trim.to_string(), addr)
     };
 
     let server_fp = hex_encode(&server_pk);
     let started = Instant::now();
-    let client = VibeQuicClient::connect_pinned(addr, controller_identity, server_pk).await?;
+    let client = VibeQuicClient::connect_pinned(addr, controller_identity, server_pk)
+        .await
+        .map_err(map_pair_error)?;
     let rtt_ms = (started.elapsed().as_millis() as u32).max(1);
-    let boot = client.fetch_bootstrap("").await?;
+    let boot = client.fetch_bootstrap("").await.map_err(map_pair_error)?;
     let _ = client.send_graceful_teardown().await;
 
     let apps: Vec<RemoteAppTile> = if boot.apps.is_empty() {
@@ -460,6 +596,7 @@ pub async fn pair_with_remote_vsp_host(
             title: crate::ui_language::full_desktop().into(),
             category: "desktop".into(),
             supports_hdr10: false,
+            cmd: None,
         }]
     } else {
         boot.apps
@@ -473,6 +610,7 @@ pub async fn pair_with_remote_vsp_host(
                     "app".into()
                 },
                 supports_hdr10: a.hdr_supported,
+                cmd: None,
             })
             .collect()
     };
@@ -506,17 +644,25 @@ async fn connect_authenticated_helper(
     endpoint: &str,
     pinned_ed25519_hex: &str,
     controller_identity: &VibeIdentity,
-) -> Result<VibeQuicClient, String> {
+) -> Result<VibeQuicClient, crate::ui_error::UiErrorPayload> {
+    use crate::ui_error::{UiErrorPayload, map_ime_error};
+
     let pk = hex_decode_32(pinned_ed25519_hex)
-        .map_err(|_| crate::ui_language::untrusted().to_string())?;
-    let addr = resolve_endpoint(endpoint).await
-        .map_err(|e| crate::ui_language::resolve_failure(&endpoint, &e))?;
+        .map_err(|_| UiErrorPayload::new("ime.untrusted"))?;
+    let addr = resolve_endpoint(endpoint).await.map_err(|e| {
+        UiErrorPayload::with_params_and_detail(
+            "ime.resolveFailed",
+            vec![endpoint.to_string()],
+            e,
+        )
+    })?;
     tokio::time::timeout(
         Duration::from_millis(2500),
         VibeQuicClient::connect_pinned(addr, controller_identity, pk),
     )
     .await
-    .map_err(|_| crate::ui_language::host_timeout(&endpoint))?
+    .map_err(|_| UiErrorPayload::with_params("ime.timeout", vec![endpoint.to_string()]))?
+    .map_err(map_ime_error)
 }
 
 pub async fn send_ime_to_remote_host(
@@ -524,9 +670,11 @@ pub async fn send_ime_to_remote_host(
     pinned_ed25519_hex: &str,
     text: &str,
     controller_identity: &VibeIdentity,
-) -> Result<usize, String> {
+) -> Result<usize, crate::ui_error::UiErrorPayload> {
+    use crate::ui_error::{UiErrorPayload, map_ime_error};
+
     if text.is_empty() {
-        return Err(crate::ui_language::empty_text().into());
+        return Err(UiErrorPayload::new("ime.emptyText"));
     }
     let client = connect_authenticated_helper(endpoint, pinned_ed25519_hex, controller_identity).await?;
     let msg = ImeTextMessage {
@@ -536,7 +684,7 @@ pub async fn send_ime_to_remote_host(
         delete_before_chars: 0,
         track_id: 0,
     };
-    client.send_ime_utf8(&msg).await?;
+    client.send_ime_utf8(&msg).await.map_err(map_ime_error)?;
     tokio::time::sleep(Duration::from_millis(40)).await;
     let _ = client.send_graceful_teardown().await;
     Ok(text.len())
@@ -544,27 +692,32 @@ pub async fn send_ime_to_remote_host(
 
 async fn transfer_clipboard(
     endpoint: &str, pinned: &str, identity: &VibeIdentity, text: Option<&str>,
-) -> Result<Option<String>, String> {
-    let peer = hex_decode_32(pinned).map_err(|_| crate::ui_language::pair_host())?;
-    let route = vibe_quic_core::controller_route::ControllerRoute::current()?;
-    let addr = resolve_endpoint(endpoint).await?;
+) -> Result<Option<String>, crate::ui_error::UiErrorPayload> {
+    use crate::ui_error::{UiErrorPayload, map_clipboard_error};
+
+    let peer = hex_decode_32(pinned)
+        .map_err(|_| UiErrorPayload::new("clipboard.pairFirst"))?;
+    let route = vibe_quic_core::controller_route::ControllerRoute::current()
+        .map_err(map_clipboard_error)?;
+    let addr = resolve_endpoint(endpoint).await
+        .map_err(map_clipboard_error)?;
     tokio::time::timeout(Duration::from_secs(7),
         VibeQuicClient::transfer_clipboard_once(addr, identity, peer, route, text))
-        .await.map_err(|_| crate::ui_language::clipboard_timeout())?
-        .map_err(|_| crate::ui_language::clipboard_invalid().to_string())
+        .await.map_err(|_| UiErrorPayload::new("clipboard.timeout"))?
+        .map_err(|e| UiErrorPayload::with_detail("clipboard.invalid", e))
 }
 
 pub async fn push_clipboard_to_remote_host(
     endpoint: &str, pinned_ed25519_hex: &str, text: &str, controller_identity: &VibeIdentity,
-) -> Result<(), String> {
+) -> Result<(), crate::ui_error::UiErrorPayload> {
     transfer_clipboard(endpoint, pinned_ed25519_hex, controller_identity, Some(text)).await.map(drop)
 }
 
 pub async fn pull_clipboard_from_remote_host(
     endpoint: &str, pinned_ed25519_hex: &str, controller_identity: &VibeIdentity,
-) -> Result<String, String> {
+) -> Result<String, crate::ui_error::UiErrorPayload> {
     transfer_clipboard(endpoint, pinned_ed25519_hex, controller_identity, None).await?
-        .ok_or_else(|| crate::ui_language::clipboard_empty().into())
+        .ok_or_else(|| crate::ui_error::UiErrorPayload::new("clipboard.empty"))
 }
 
 pub async fn upload_file_to_remote_host(
@@ -572,17 +725,29 @@ pub async fn upload_file_to_remote_host(
     pinned_ed25519_hex: &str,
     source_path: &str,
     controller_identity: &VibeIdentity,
-) -> Result<Value, String> {
-    let _ = sha2::Sha256::digest([]);
+    pool: &crate::file_session_pool::FileSessionPool,
+) -> Result<Value, crate::ui_error::UiErrorPayload> {
+    use crate::file_session_pool::FileSessionError;
+    use crate::ui_error::{UiErrorPayload, map_transfer_error};
+
     let path = Path::new(source_path);
     let meta = tokio::fs::symlink_metadata(path)
         .await
-        .map_err(|e| crate::ui_language::source_error(&source_path, &e))?;
+        .map_err(|e| {
+            UiErrorPayload::with_params_and_detail(
+                "transfer.sourceUnreadable",
+                vec![source_path.to_string()],
+                e.to_string(),
+            )
+        })?;
     if meta.file_type().is_symlink() {
-        return Err(crate::ui_language::symlink().into());
+        return Err(UiErrorPayload::new("transfer.symlinkUnsupported"));
     }
     if !meta.is_file() && !meta.is_dir() {
-        return Err(crate::ui_language::not_file(&source_path));
+        return Err(UiErrorPayload::with_params(
+            "transfer.notRegularFile",
+            vec![source_path.to_string()],
+        ));
     }
     let file_name = path
         .file_name()
@@ -591,27 +756,39 @@ pub async fn upload_file_to_remote_host(
         .to_string();
 
     let pk = hex_decode_32(pinned_ed25519_hex)
-        .map_err(|_| crate::ui_language::pair_first().to_string())?;
-    let addr = resolve_endpoint(endpoint).await
-        .map_err(|e| crate::ui_language::resolve_failure(&endpoint, &e))?;
-    let route = ControllerRoute::current()?;
-    let session = tokio::time::timeout(
-        Duration::from_millis(3500),
-        StandaloneFileSession::connect(addr, controller_identity, pk, route),
-    )
-    .await
-    .map_err(|_| crate::ui_language::host_timeout(&endpoint))??;
+        .map_err(|_| UiErrorPayload::new("transfer.pairFirst"))?;
+    let pooled = pool
+        .acquire_session(
+            endpoint, pinned_ed25519_hex, pk, controller_identity, Duration::from_millis(3500),
+        )
+        .await
+        .map_err(|err| match err {
+            FileSessionError::Pairing => UiErrorPayload::new("transfer.pairFirst"),
+            FileSessionError::Resolve(detail) => UiErrorPayload::with_params_and_detail(
+                "transfer.resolveFailed", vec![endpoint.to_string()], detail,
+            ),
+            FileSessionError::Timeout => UiErrorPayload::with_params(
+                "transfer.timeout", vec![endpoint.to_string()],
+            ),
+            FileSessionError::Transport(detail) => map_transfer_error(detail),
+        })?;
 
     let started = Instant::now();
-    let res = upload_local_path_resumable(
-        &session.connection,
-        session.pacing.clone(),
+    // Losing the commit acknowledgement does not tell us whether the host
+    // already saved the file. Evict a closed session without replaying writes.
+    let (total_bytes, file_count, _) = upload_local_path_resumable(
+        &pooled.session.connection,
+        pooled.session.pacing.clone(),
         path,
         "",
     )
-    .await;
-    session.close();
-    let (total_bytes, file_count, _) = res?;
+    .await
+    .map_err(|err| {
+        if pooled.session.connection.close_reason().is_some() {
+            pool.evict_if_same(&pooled.key, &pooled.session);
+        }
+        map_transfer_error(err)
+    })?;
 
     let elapsed_sec = started.elapsed().as_secs_f64().max(0.001);
     let mbps = ((total_bytes as f64) / (1024.0 * 1024.0)) / elapsed_sec;
@@ -810,3 +987,7 @@ pub async fn pick_native_files_dialog() -> Vec<PickedFileEntry> {
     .await
     .unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "controller_net_tests.rs"]
+mod tests;

@@ -1,4 +1,10 @@
 import { tr } from '@/i18n';
+export type EasyTierTransportPolicy = 'auto' | 'strict_p2p' | 'force_relay';
+export type EasyTierRelayTransportMode = 'auto' | 'tcp_ws_only';
+
+export function isTcpOrWsPeerUri(uri: string): boolean {
+  return /^(?:tcp|ws|wss):\/\//i.test(uri.trim());
+}
 export type StreamRoute =
   | { mode: 'system' }
   | { mode: 'direct'; interface_index: number }

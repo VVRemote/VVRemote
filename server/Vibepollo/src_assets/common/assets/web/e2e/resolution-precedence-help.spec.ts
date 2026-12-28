@@ -77,7 +77,7 @@ for (const locale of ['en', 'en_US', 'en_GB']) {
     page,
   }, testInfo) => {
     const writes = await host(page, locale);
-    await page.goto('/applications');
+    await page.goto('/classic/applications');
     await page.getByRole('button', { name: /Resolution help app/ }).click();
     await expect(page.locator('#configure_display_resolution input')).toHaveValue('1920x1080');
     await expect(page.locator('#configure_display_refresh_rate input')).toHaveValue('90');
@@ -101,7 +101,7 @@ for (const locale of ['en', 'en_US', 'en_GB']) {
     page,
   }, testInfo) => {
     const writes = await host(page, locale);
-    await page.goto('/settings?sec=av&jump=dd_manual_refresh_rate');
+    await page.goto('/classic/settings?sec=av&jump=dd_manual_refresh_rate');
     await expect(page.locator('#dd_manual_resolution input')).toHaveValue('1280x720');
     await expect(page.locator('#dd_manual_refresh_rate input')).toHaveValue('75');
     await page.locator('#dd_manual_refresh_rate input').scrollIntoViewIfNeeded();
@@ -131,7 +131,7 @@ for (const locale of ['en', 'en_US', 'en_GB']) {
     page,
   }, testInfo) => {
     const writes = await host(page, locale);
-    await page.goto('/v2/settings?category=display');
+    await page.goto('/settings?category=display');
     await expect(page.locator('#setting-dd_manual_resolution')).toHaveValue('1280x720');
     await expect(page.locator('#setting-dd_manual_refresh_rate')).toHaveValue('75');
     await page

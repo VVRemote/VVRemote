@@ -124,4 +124,41 @@ describe('Controller network routes', () => {
     expect(useWorkbenchStore.getState().fleet[0].display_name).toBe('Refreshed');
     expect(useWorkbenchStore.getState().runningAppIds).toEqual({ lab: 5 });
   });
+  it('renders an actionable UdpBlocked fallback control in ControllerNetworkCard and activates TCP/WSS Force-Relay', async () => {
+    const commit = vi.fn(async (_patch: Record<string, unknown>) => {});
+    const prev = useWorkbenchStore.getState();
+    const tcpRelay = 'tcp://relay.example:11010';
+    useWorkbenchStore.setState({
+      natDiagnostics: {
+        nat_tier_code: 6,
+        nat_tier_label: 'Tier 6',
+        detected_port_stride: 0,
+        punch_strategy: 'TCP/WSS relay',
+        upnp_pcp_status: 'none',
+        ipv6_global_available: false,
+        fallback_recommended: true,
+        recommended_transport_mode: 'tcp_ws_only',
+      },
+      hostConfig: {
+        easytier_peers: tcpRelay,
+        easytier_server_relay_rules: { [tcpRelay]: true },
+      },
+      commitScopedConfigPatch: commit,
+    });
+    render(<ControllerNetworkCard />);
+    expect(await screen.findByText(/可能阻断了 UDP/)).toBeInTheDocument();
+    const fallbackBtn = screen.getByRole('button', { name: '一键启用 TCP / WSS 强制中转' });
+    fireEvent.click(fallbackBtn);
+    await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+    expect(commit.mock.calls[0][0]).toMatchObject({
+      easytier_transport_policy: 'force_relay',
+      easytier_relay_transport_mode: 'tcp_ws_only',
+      easytier_need_p2p: false,
+      easytier_sym_hole_punching: false,
+      easytier_p2p_only: false,
+      easytier_enable_relay: true,
+    });
+    cleanup();
+    useWorkbenchStore.setState(prev, true);
+  });
 });

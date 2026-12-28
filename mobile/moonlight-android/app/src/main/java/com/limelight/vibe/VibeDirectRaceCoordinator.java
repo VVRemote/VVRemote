@@ -8,8 +8,6 @@ import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import java.net.DatagramSocket;
-import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -154,28 +152,7 @@ public final class VibeDirectRaceCoordinator {
     public PhysicalNicSnapshot discoverActivePhysicalNonVpnNetwork() {
         if (appContext == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null;
         ConnectivityManager cm = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
-        return cm != null ? discoverActivePhysicalNonVpnNetwork(cm) : null;
-    }
-
-    @Nullable
-    public static PhysicalNicSnapshot discoverActivePhysicalNonVpnNetwork(@NonNull ConnectivityManager cm) { return VibePhysicalNicStunProber.discoverActivePhysicalNonVpnNetwork(cm); }
-
-    public static boolean bindPhysicalNonVpnSocket(@Nullable Network notVpnNetwork, @NonNull DatagramSocket socket) { return VibePhysicalNicStunProber.bindPhysicalNonVpnSocket(notVpnNetwork, socket); }
-
-    @NonNull
-    public static byte[] buildStunBindingRequest20B(@NonNull byte[] txId12) {
-        return VibePhysicalNicStunProber.buildStunBindingRequest20B(txId12);
-    }
-
-    public static boolean isValidStunBindingSuccessResponse(
-            @NonNull byte[] pkt, int len, @NonNull byte[] expectedTxId12) {
-        return VibePhysicalNicStunProber.isValidStunBindingSuccessResponse(pkt, len, expectedTxId12);
-    }
-
-    @Nullable
-    public static InetSocketAddress decodeStunMappedEndpoint(
-            @NonNull byte[] pkt, int len, @NonNull byte[] expectedTxId12) {
-        return VibePhysicalNicStunProber.decodeStunMappedEndpoint(pkt, len, expectedTxId12);
+        return cm != null ? VibePhysicalNicStunProber.discoverActivePhysicalNonVpnNetwork(cm) : null;
     }
 
     /** Builds deduplicated Tier 0 / Tier 1 / Tier 2 direct candidates with {@code 0 ms / 25 ms} stagger. */
