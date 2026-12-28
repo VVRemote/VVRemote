@@ -685,6 +685,9 @@ endif()
 
 sunshine_register_component(NAME test_component_stream_protocol TEST_SOURCE unit/test_stream.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_protocol.cpp")
+sunshine_add_test_target(NAME test_component_vsp_video_adapter CATEGORY component
+    TEST_SOURCES "${CMAKE_CURRENT_LIST_DIR}/unit/test_vsp_video_adapter.cpp"
+    PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_protocol.cpp")
 sunshine_register_component(NAME test_component_video_pacing TEST_SOURCE unit/test_video_pacing.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/stream_protocol.cpp")
 if(SUNSHINE_TEST_ENABLE_COMPONENT)
@@ -2086,6 +2089,10 @@ endif()
 # Compile extracted production AMF submission and delivery without a GPU.
 find_program(SUNSHINE_TEST_AMF_CXX NAMES g++)
 if(Python3_Interpreter_FOUND AND SUNSHINE_TEST_AMF_CXX)
+    add_test(NAME regression_config_http_io
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_config_http_io.py"
+            --compiler "${SUNSHINE_TEST_AMF_CXX}")
+    set_tests_properties(regression_config_http_io PROPERTIES LABELS "component" TIMEOUT 60)
     add_test(NAME regression_video_rfi_retry
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/unit/test_video_rfi_retry.py"
             --compiler "${SUNSHINE_TEST_AMF_CXX}")

@@ -1,6 +1,5 @@
 package com.limelight.binding.video;
 
-import android.annotation.TargetApi;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
 import android.os.Build;
@@ -31,7 +30,6 @@ final class MediaCodecDecoderSelector {
         return decoder;
     }
 
-    @TargetApi(Build.VERSION_CODES.LOLLIPOP)
     static boolean decoderCanMeetPerformancePoint(
             MediaCodecInfo.VideoCapabilities caps,
             int initialWidth,
@@ -77,8 +75,7 @@ final class MediaCodecDecoderSelector {
             int initialHeight,
             PreferenceConfiguration prefs
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP
-                || candidateInfo == null || fallbackInfo == null) {
+        if (candidateInfo == null || fallbackInfo == null) {
             return false;
         }
         MediaCodecInfo.VideoCapabilities fallbackCaps =

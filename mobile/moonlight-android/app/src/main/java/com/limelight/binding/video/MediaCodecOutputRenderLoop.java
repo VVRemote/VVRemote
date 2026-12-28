@@ -3,7 +3,6 @@ package com.limelight.binding.video;
 import android.media.MediaCodec;
 import android.media.MediaCodec.BufferInfo;
 import android.media.MediaFormat;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -178,19 +177,15 @@ public final class MediaCodecOutputRenderLoop {
                 if (nextOutputBuffer != null && decoder != null && !r.stopping) {
                     long frame = VspOutputTracker.detach(r, nextOutputBuffer);
                     try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                            if (r.isPreferLowerDelays()) {
-                                decoder.releaseOutputBuffer(nextOutputBuffer, true);
-                            } else if (pacer != null) {
-                                long baseNowNs = Math.max(System.nanoTime(), frameTimeNanos);
-                                long presentNs = pacer.computeReleaseTimestampNs(baseNowNs, r.isForceTightThresholds());
-                                decoder.releaseOutputBuffer(nextOutputBuffer, presentNs);
-                            } else {
-                                long targetPresentNs = Math.max(System.nanoTime(), frameTimeNanos + vsyncNs - 1_000_000L);
-                                decoder.releaseOutputBuffer(nextOutputBuffer, targetPresentNs);
-                            }
-                        } else {
+                        if (r.isPreferLowerDelays()) {
                             decoder.releaseOutputBuffer(nextOutputBuffer, true);
+                        } else if (pacer != null) {
+                            long baseNowNs = Math.max(System.nanoTime(), frameTimeNanos);
+                            long presentNs = pacer.computeReleaseTimestampNs(baseNowNs, r.isForceTightThresholds());
+                            decoder.releaseOutputBuffer(nextOutputBuffer, presentNs);
+                        } else {
+                            long targetPresentNs = Math.max(System.nanoTime(), frameTimeNanos + vsyncNs - 1_000_000L);
+                            decoder.releaseOutputBuffer(nextOutputBuffer, targetPresentNs);
                         }
 
                         if (lastRenderedFrameTimeNanos == 0L || elapsedNs > streamFrameIntervalNs * 2L) {

@@ -5,6 +5,7 @@
 #include "confighttp.h"
 #include "file_handler.h"
 #include "platform/common.h"
+#include "process_catalog.h"
 #include "steam_artwork.h"
 #include "steam_integration.h"
 #include "steam_sync_policy.h"
@@ -13,6 +14,7 @@
 #include <cctype>
 #include <cstdint>
 #include <nlohmann/json.hpp>
+#include <shared_mutex>
 #include <Simple-Web-Server/server_https.hpp>
 #include <sstream>
 
@@ -23,9 +25,26 @@ namespace confighttp {
   bool check_content_type(resp_https_t response, req_https_t request, const std::string_view &contentType);
   void send_response(resp_https_t response, const nlohmann::json &output_tree);
   void bad_request(resp_https_t response, req_https_t request, const std::string &error_message = "Bad Request");
+  void service_unavailable(resp_https_t response, const std::string &error_message);
+  void gateway_timeout(resp_https_t response, const std::string &error_message);
 
   namespace {
-    nlohmann::json game_json(const platf::steam::game_t &game) {
+    // Hot apply can replace both the exclusions vector and the application
+    // catalog path. Never hold the gate during discovery or artwork downloads.
+    auto steam_snapshot() {
+      auto gate = config::acquire_apply_read_gate();
+      return std::pair {config::steam, config::stream.file_apps};
+    }
+
+    bool same_sync_settings(const config::steam_t &a, const config::steam_t &b) {
+      return a.enabled == b.enabled && a.sync_all_installed == b.sync_all_installed &&
+             a.recent_games == b.recent_games && a.recent_max_age_days == b.recent_max_age_days &&
+             a.autosync_remove_uninstalled == b.autosync_remove_uninstalled && a.include_tools == b.include_tools &&
+             std::equal(a.exclude_games_meta.begin(), a.exclude_games_meta.end(), b.exclude_games_meta.begin(),
+                        b.exclude_games_meta.end(), [](const auto &x, const auto &y) { return x.id == y.id && x.name == y.name; });
+    }
+
+    nlohmann::json game_json(const platf::steam::game_t &game, bool include_tools) {
       nlohmann::json out;
       out["appid"] = game.app_id;
       out["steam_id"] = std::to_string(game.app_id);
@@ -45,7 +64,7 @@ namespace confighttp {
       out["installed"] = game.installed;
       out["last_played"] = game.last_played;
       out["playtime_minutes"] = game.playtime_minutes;
-      out["importable"] = platf::steam::sync::policy::is_importable(game, config::steam.include_tools);
+      out["importable"] = platf::steam::sync::policy::is_importable(game, include_tools);
       out["launch_uri"] = platf::steam::launch_uri(game.app_id);
       return out;
     }
@@ -56,25 +75,26 @@ namespace confighttp {
       return;
     }
     try {
+      const auto settings = steam_snapshot().first;
       const auto provider_available = platf::steam::available();
       auto found = platf::steam::discover();
-      const auto all_importable = platf::steam::sync::policy::filter_games(found, {}, config::steam.include_tools);
+      const auto all_importable = platf::steam::sync::policy::filter_games(found, {}, settings.include_tools);
       const auto selected = platf::steam::sync::policy::select_games(
         found,
-        config::steam.sync_all_installed,
-        config::steam.recent_games,
-        config::steam.recent_max_age_days,
-        config::steam.exclude_games_meta,
-        config::steam.include_tools
+        settings.sync_all_installed,
+        settings.recent_games,
+        settings.recent_max_age_days,
+        settings.exclude_games_meta,
+        settings.include_tools
       );
-      const auto selected_importable = platf::steam::sync::policy::filter_games(selected, {}, config::steam.include_tools);
-      const auto filtered = platf::steam::sync::policy::filter_games(selected, config::steam.exclude_games_meta, config::steam.include_tools);
-      const auto all_filtered = platf::steam::sync::policy::filter_games(found, config::steam.exclude_games_meta, config::steam.include_tools);
+      const auto selected_importable = platf::steam::sync::policy::filter_games(selected, {}, settings.include_tools);
+      const auto filtered = platf::steam::sync::policy::filter_games(selected, settings.exclude_games_meta, settings.include_tools);
+      const auto all_filtered = platf::steam::sync::policy::filter_games(found, settings.exclude_games_meta, settings.include_tools);
       nlohmann::json exclusions = nlohmann::json::array();
-      for (const auto &entry : config::steam.exclude_games_meta) {
+      for (const auto &entry : settings.exclude_games_meta) {
         exclusions.push_back({{"id", entry.id}, {"name", entry.name}});
       }
-      nlohmann::json out {{"status", true}, {"provider", "steam"}, {"enabled", config::steam.enabled}, {"forced", false}, {"available", provider_available}, {"game_count", found.size()}, {"importable_game_count", filtered.size()}, {"tool_game_count", found.size() - all_importable.size()}, {"excluded_game_count", all_importable.size() - all_filtered.size()}, {"selected_game_count", selected_importable.size()}, {"exclude_games", std::move(exclusions)}, {"auto_sync", config::steam.auto_sync}, {"sync_all_installed", config::steam.sync_all_installed}, {"recent_games", config::steam.recent_games}, {"recent_max_age_days", config::steam.recent_max_age_days}, {"autosync_remove_uninstalled", config::steam.autosync_remove_uninstalled}, {"include_tools", config::steam.include_tools}};
+      nlohmann::json out {{"status", true}, {"provider", "steam"}, {"enabled", settings.enabled}, {"forced", false}, {"available", provider_available}, {"game_count", found.size()}, {"importable_game_count", filtered.size()}, {"tool_game_count", found.size() - all_importable.size()}, {"excluded_game_count", all_importable.size() - all_filtered.size()}, {"selected_game_count", selected_importable.size()}, {"exclude_games", std::move(exclusions)}, {"auto_sync", settings.auto_sync}, {"sync_all_installed", settings.sync_all_installed}, {"recent_games", settings.recent_games}, {"recent_max_age_days", settings.recent_max_age_days}, {"autosync_remove_uninstalled", settings.autosync_remove_uninstalled}, {"include_tools", settings.include_tools}};
 #if defined(__linux__)
       out["forced"] = true;
       out["playnite_available"] = false;
@@ -92,7 +112,8 @@ namespace confighttp {
       return;
     }
     try {
-      nlohmann::json out {{"status", true}, {"enabled", config::steam.enabled}, {"games", nlohmann::json::array()}};
+      const auto settings = steam_snapshot().first;
+      nlohmann::json out {{"status", true}, {"enabled", settings.enabled}, {"games", nlohmann::json::array()}};
       auto games = platf::steam::discover_catalog();
       // Prepare only the selected game's cover. Browsing a large library
       // must not download or convert artwork for every search result.
@@ -104,12 +125,12 @@ namespace confighttp {
         platf::steam::artwork::prepare(games, platf::appdata());
       }
       for (const auto &game : games) {
-        auto item = game_json(game);
-        item["excluded"] = std::find_if(config::steam.exclude_games_meta.begin(), config::steam.exclude_games_meta.end(), [&game](const auto &entry) {
+        auto item = game_json(game, settings.include_tools);
+        item["excluded"] = std::find_if(settings.exclude_games_meta.begin(), settings.exclude_games_meta.end(), [&game](const auto &entry) {
                              return (!entry.id.empty() && entry.id == std::to_string(game.app_id)) ||
                                     (entry.id.empty() && !entry.name.empty() && entry.name == game.name);
-                           }) != config::steam.exclude_games_meta.end();
-        item["filtered"] = !platf::steam::sync::policy::is_importable(game, config::steam.include_tools);
+                           }) != settings.exclude_games_meta.end();
+        item["filtered"] = !platf::steam::sync::policy::is_importable(game, settings.include_tools);
         out["games"].push_back(std::move(item));
       }
       send_response(response, out);
@@ -118,14 +139,15 @@ namespace confighttp {
     }
   }
 
-  void postSteamForceSync(resp_https_t response, req_https_t request) {
+  void postSteamForceSync(resp_https_t response, req_https_t request, const std::function<bool()> &cancelled) {
     if (!check_content_type(response, request, "application/json")) {
       return;
     }
     if (!authenticate(response, request)) {
       return;
     }
-    if (!config::steam.enabled) {
+    const auto [settings, apps_path] = steam_snapshot();
+    if (!settings.enabled) {
       bad_request(response, request, "Steam integration is disabled");
       return;
     }
@@ -137,35 +159,50 @@ namespace confighttp {
       auto catalog = platf::steam::discover_catalog();
       auto found = platf::steam::sync::policy::select_games(
         catalog,
-        config::steam.sync_all_installed,
-        config::steam.recent_games,
-        config::steam.recent_max_age_days,
-        config::steam.exclude_games_meta,
-        config::steam.include_tools
+        settings.sync_all_installed,
+        settings.recent_games,
+        settings.recent_max_age_days,
+        settings.exclude_games_meta,
+        settings.include_tools
       );
-      platf::steam::artwork::prepare(found, platf::appdata());
-      std::lock_guard apps_lock {apps_file_mutex()};
-      auto root = nlohmann::json::parse(file_handler::read_file(config::stream.file_apps.c_str()));
-      const bool changed = platf::steam::sync::policy::reconcile(root, found, !config::steam.sync_all_installed || config::steam.autosync_remove_uninstalled, config::steam.exclude_games_meta, config::steam.include_tools, config::steam.sync_all_installed ? "installed" : "recent");
-      if (changed && !refresh_client_apps_cache(root)) {
-        bad_request(response, request, "Unable to save applications");
-        return;
+      platf::steam::artwork::prepare(found, platf::appdata(), {}, cancelled);
+      if (cancelled()) return gateway_timeout(response, "Steam sync timed out");
+      if (!authenticate(response, request)) return;
+      bool changed = false;
+      {
+        std::shared_lock gate {config::apply_gate_mutex(), std::try_to_lock};
+        if (!gate || apps_path != config::stream.file_apps || !same_sync_settings(settings, config::steam)) {
+          return service_unavailable(response, "Steam settings changed. Retry the sync.");
+        }
+        std::unique_lock apps_lock {apps_file_mutex(), std::try_to_lock};
+        if (!apps_lock) return service_unavailable(response, "Applications are being updated");
+        auto root = nlohmann::json::parse(file_handler::read_file(apps_path.c_str()));
+        changed = platf::steam::sync::policy::reconcile(
+          root, found, !settings.sync_all_installed || settings.autosync_remove_uninstalled,
+          settings.exclude_games_meta, settings.include_tools, settings.sync_all_installed ? "installed" : "recent");
+        if (cancelled()) return gateway_timeout(response, "Steam sync timed out");
+        // Catalog refresh must defer instead of recursively taking our shared gate.
+        proc::catalog::config_apply_scope defer_refresh;
+        if (changed && !refresh_client_apps_cache(root)) {
+          bad_request(response, request, "Unable to save applications");
+          return;
+        }
       }
-      const auto filtered = platf::steam::sync::policy::filter_games(found, config::steam.exclude_games_meta, config::steam.include_tools);
+      const auto filtered = platf::steam::sync::policy::filter_games(found, settings.exclude_games_meta, settings.include_tools);
       send_response(response, nlohmann::json {{"status", true}, {"changed", changed}, {"game_count", found.size()}, {"importable_game_count", filtered.size()}});
     } catch (const std::exception &error) {
       bad_request(response, request, error.what());
     }
   }
 
-  void postSteamLaunch(resp_https_t response, req_https_t request) {
+  void postSteamLaunch(resp_https_t response, req_https_t request, const std::function<bool()> &cancelled) {
     if (!check_content_type(response, request, "application/json")) {
       return;
     }
     if (!authenticate(response, request)) {
       return;
     }
-    if (!config::steam.enabled) {
+    if (!steam_snapshot().first.enabled) {
       bad_request(response, request, "Steam integration is disabled");
       return;
     }
@@ -192,14 +229,19 @@ namespace confighttp {
         return;
       }
       const auto requested_id = static_cast<std::uint32_t>(app_id);
+      auto games = platf::steam::discover();
+      const auto settings = steam_snapshot().first;
+      if (!settings.enabled) return bad_request(response, request, "Steam integration is disabled");
       const auto launchable = platf::steam::sync::policy::filter_games(
-        platf::steam::discover(),
-        config::steam.exclude_games_meta,
-        config::steam.include_tools
+        games,
+        settings.exclude_games_meta,
+        settings.include_tools
       );
       const auto installed = std::find_if(launchable.begin(), launchable.end(), [requested_id](const auto &game) {
         return game.app_id == requested_id;
       });
+      if (!authenticate(response, request)) return;
+      if (cancelled()) return gateway_timeout(response, "Steam launch timed out");
       if (installed == launchable.end() || !platf::steam::launch(requested_id)) {
         bad_request(response, request, "Steam app ID is not installed, is excluded, or Steam launch failed");
         return;

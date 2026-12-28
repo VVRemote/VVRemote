@@ -12,6 +12,7 @@ final class VVDeviceOptions: ObservableObject {
         case privacyScreen = "video.privacyScreen", privacyCurtain = "video.privacyCurtain"
         case cursor = "video.localCursor", audio = "audio.mode", mic = "audio.mic"
         case virtualMouse = "input.virtualMouse"
+        case gamepad = "input.gamepad", gamepadVibration = "input.gamepadVibration"
         case trackpad = "input.trackpad", relative = "input.relativeMouse", gain = "input.sensitivity"
         case accelerate = "input.accelerate", caps = "input.capsEsc", clipboard = "clipboard.sync"
         case sendClipboard = "clipboard.autoSend"
@@ -38,6 +39,8 @@ final class VVDeviceOptions: ObservableObject {
             case .audio: "settings.audioRoute"
             case .mic: "settings.micUplink"
             case .virtualMouse: "mouse.virtual"
+            case .gamepad: "gamepad.enabled"
+            case .gamepadVibration: "gamepad.vibration"
             case .trackpad: "stream.trackpad"
             case .relative: "stream.relativeMouse"
             case .gain: "settings.trackpadSensitivity"
@@ -145,6 +148,11 @@ final class VVDeviceOptions: ObservableObject {
         defaults.removeObject(forKey: "video.virtual")
         defaults.removeObject(forKey: "audio.enabled")
         revision &+= 1
+    }
+
+    var experimentMask: UInt32 {
+        get { UInt32(truncatingIfNeeded: value(.experiments, 0)) & VVStreamSettings.clientExperiments }
+        set { set(.experiments, Int(newValue & VVStreamSettings.clientExperiments)) }
     }
 
     func savePrivacy(screen: Bool, curtain: Bool? = nil) {

@@ -5,9 +5,11 @@ import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvHTTP;
@@ -41,6 +43,9 @@ public class ComputerDatabaseManager {
     private static final String MAC_ADDRESS_COLUMN_NAME = "MacAddress";
     private static final String SERVER_CERT_COLUMN_NAME = "ServerCert";
 
+    // The pairing scanner can open a second manager while the service is polling.
+    // Serialize the read/merge/write and the profile transition across both handles.
+    static final Object WRITE_LOCK = new Object();
     private SQLiteDatabase computerDb;
     private final Context app;
 
@@ -80,8 +85,10 @@ public class ComputerDatabaseManager {
     }
 
     public void deleteComputer(ComputerDetails details) {
-        computerDb.delete(COMPUTER_TABLE_NAME, COMPUTER_UUID_COLUMN_NAME+"=?", new String[]{details.uuid});
-        com.limelight.profiles.DeviceStreamSettings.forget(app, details.uuid);
+        synchronized (WRITE_LOCK) {
+            computerDb.delete(COMPUTER_TABLE_NAME, COMPUTER_UUID_COLUMN_NAME+"=?", new String[]{details.uuid});
+            com.limelight.profiles.DeviceStreamSettings.forget(app, details.uuid);
+        }
     }
 
     public static JSONObject tupleToJson(ComputerDetails.AddressTuple tuple) throws JSONException {
@@ -114,6 +121,29 @@ public class ComputerDatabaseManager {
     }
 
     public boolean updateComputer(ComputerDetails details) {
+        return saveComputer(details.uuid, details, null);
+    }
+
+    interface Edit {
+        void apply(ComputerDetails stored);
+    }
+
+    // A null initial record means the edit must not recreate a deleted computer.
+    boolean saveComputer(String uuid, ComputerDetails initial, Edit edit) {
+        synchronized (WRITE_LOCK) {
+            try (Cursor current = queryByUuid(uuid)) {
+                boolean exists = current.moveToFirst();
+                ComputerDetails target = initial;
+                if (exists && edit != null) {
+                    target = getComputerFromCursor(current);
+                    edit.apply(target);
+                }
+                return target != null && saveIfChanged(target, exists ? current : null);
+            }
+        }
+    }
+
+    private boolean saveIfChanged(ComputerDetails details, Cursor current) {
         ContentValues values = new ContentValues();
         values.put(COMPUTER_UUID_COLUMN_NAME, details.uuid);
         values.put(COMPUTER_NAME_COLUMN_NAME, details.name);
@@ -142,7 +172,17 @@ public class ComputerDatabaseManager {
             values.put(SERVER_CERT_COLUMN_NAME, (byte[])null);
             e.printStackTrace();
         }
-        boolean saved = -1 != computerDb.insertWithOnConflict(COMPUTER_TABLE_NAME, null, values, SQLiteDatabase.CONFLICT_REPLACE);
+        // Compare the exact SQLite values after merging and sanitizing. AddressTuple
+        // is mutable and a shallow copy of ComputerDetails can share its port.
+        boolean unchanged = current != null
+                && Objects.equals(current.getString(0), values.getAsString(COMPUTER_UUID_COLUMN_NAME))
+                && Objects.equals(current.getString(1), values.getAsString(COMPUTER_NAME_COLUMN_NAME))
+                && Objects.equals(current.getString(2), values.getAsString(ADDRESSES_COLUMN_NAME))
+                && Objects.equals(current.getString(3), values.getAsString(MAC_ADDRESS_COLUMN_NAME))
+                && Arrays.equals(current.getBlob(4), values.getAsByteArray(SERVER_CERT_COLUMN_NAME));
+        boolean saved = unchanged || -1 != computerDb.insertWithOnConflict(
+                COMPUTER_TABLE_NAME, null, values, SQLiteDatabase.CONFLICT_REPLACE);
+        // Pair state isn't a database column. A new pairing may reuse the same row.
         if (saved && (details.pairState == com.limelight.nvstream.http.PairingManager.PairState.PAIRED
                 || details.serverCert != null)) {
             com.limelight.profiles.DeviceStreamSettings.onPaired(app, details.uuid);
@@ -214,11 +254,13 @@ public class ComputerDatabaseManager {
         }
     }
 
+    private Cursor queryByUuid(String uuid) {
+        return computerDb.query(COMPUTER_TABLE_NAME, null, COMPUTER_UUID_COLUMN_NAME+"=?",
+                new String[]{ uuid }, null, null, null);
+    }
+
     public ComputerDetails getComputerByUUID(String uuid) {
-        try (final Cursor c = computerDb.query(
-                COMPUTER_TABLE_NAME, null, COMPUTER_UUID_COLUMN_NAME+"=?",
-                new String[]{ uuid }, null, null, null)
-        ) {
+        try (final Cursor c = queryByUuid(uuid)) {
             if (!c.moveToFirst()) {
                 return null;
             }

@@ -65,7 +65,6 @@ static TEST_STUN_SERVERS: LazyLock<Mutex<Option<Vec<SocketAddr>>>> =
     LazyLock::new(|| Mutex::new(None));
 
 #[cfg(test)]
-#[allow(dead_code)]
 pub(crate) fn set_test_stun_servers(servers: Option<Vec<SocketAddr>>) {
     if let Ok(mut g) = TEST_STUN_SERVERS.lock() {
         *g = servers;

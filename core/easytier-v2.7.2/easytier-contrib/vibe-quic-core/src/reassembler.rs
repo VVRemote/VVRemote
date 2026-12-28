@@ -268,10 +268,9 @@ impl VideoFrameReassembler {
     }
 
     pub fn push_wire_datagram(&mut self, raw_dgram: Bytes) -> Option<ReassembledVideoFrame> {
-        for f in self.push_wire_datagram_ordered_at(raw_dgram, Instant::now()) {
-            self.ready_outbox.push_back(f);
-        }
-        self.ready_outbox.pop_front()
+        let ready = self.push_wire_datagram_ordered(raw_dgram);
+        self.ready_outbox.extend(ready);
+        self.pop_ready_frame()
     }
 
     pub fn push_wire_datagram_ordered(&mut self, raw_dgram: Bytes) -> Vec<ReassembledVideoFrame> {
@@ -299,14 +298,9 @@ impl VideoFrameReassembler {
         hdr: VideoShardHeader,
         stripe: &[u8],
     ) -> Option<ReassembledVideoFrame> {
-        for f in self.push_decoded_shard_bytes_ordered_at(
-            hdr,
-            Bytes::copy_from_slice(stripe),
-            Instant::now(),
-        ) {
-            self.ready_outbox.push_back(f);
-        }
-        self.ready_outbox.pop_front()
+        let ready = self.push_decoded_shard_ordered_at(hdr, stripe, Instant::now());
+        self.ready_outbox.extend(ready);
+        self.pop_ready_frame()
     }
 
     pub fn push_decoded_shard_ordered_at(

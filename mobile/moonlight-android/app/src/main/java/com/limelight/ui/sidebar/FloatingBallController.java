@@ -6,7 +6,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Rect;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.MotionEvent;
@@ -55,10 +54,7 @@ public final class FloatingBallController {
     private static final float INWARD_PULL_VELOCITY_DP = 320f;
 
     private static final Interpolator DECEL_INTERPOLATOR = new DecelerateInterpolator();
-    private static final Interpolator SNAP_INTERPOLATOR =
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
-                    ? new PathInterpolator(0.22f, 1f, 0.36f, 1f)
-                    : new DecelerateInterpolator();
+    private static final Interpolator SNAP_INTERPOLATOR = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
 
     private final ImageButton ballView;
     private final Runnable onTapCallback;
@@ -216,17 +212,15 @@ public final class FloatingBallController {
         if (parent != null) {
             parent.addOnLayoutChangeListener(parentLayoutListener);
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
-            ballView.setOnApplyWindowInsetsListener((v, insets) -> {
-                if (!destroyed) {
-                    View p = getParentView();
-                    if (p != null && p.getWidth() > 0 && p.getHeight() > 0 && !dragging) {
-                        applyNormalizedPosition(p.getWidth(), p.getHeight());
-                    }
+        ballView.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (!destroyed) {
+                View p = getParentView();
+                if (p != null && p.getWidth() > 0 && p.getHeight() > 0 && !dragging) {
+                    applyNormalizedPosition(p.getWidth(), p.getHeight());
                 }
-                return insets;
-            });
-        }
+            }
+            return insets;
+        });
         ballView.setOnTouchListener(this::handleBallTouch);
     }
 
@@ -692,9 +686,7 @@ public final class FloatingBallController {
         recycleVelocityTracker();
         ballView.animate().cancel();
         ballView.setOnTouchListener(null);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
-            ballView.setOnApplyWindowInsetsListener(null);
-        }
+        ballView.setOnApplyWindowInsetsListener(null);
         View parent = getParentView();
         if (parent != null) {
             parent.removeOnLayoutChangeListener(parentLayoutListener);

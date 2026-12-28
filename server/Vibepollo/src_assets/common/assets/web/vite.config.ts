@@ -26,7 +26,8 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     proxy: {
-      '^/api(?:/|$)': {
+      // The Vite module for the API client lives under the same prefix as host requests.
+      '^/api(?!/client\\.ts(?:\\?|$))(?:/|$)': {
         target: 'https://127.0.0.1:47990',
         changeOrigin: true,
         secure: false,

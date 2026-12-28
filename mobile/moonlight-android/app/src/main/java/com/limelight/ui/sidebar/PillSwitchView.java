@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.os.Build;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.View;
@@ -14,6 +15,7 @@ import android.view.animation.DecelerateInterpolator;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 
 import com.limelight.R;
 
@@ -175,7 +177,11 @@ public class PillSwitchView extends View {
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
         info.setCheckable(true);
-        info.setChecked(checked);
+        if (Build.VERSION.SDK_INT >= 36) {
+            info.setChecked(checked ? AccessibilityNodeInfo.CHECKED_STATE_TRUE : AccessibilityNodeInfo.CHECKED_STATE_FALSE);
+        } else {
+            AccessibilityNodeInfoCompat.wrap(info).setChecked(checked);
+        }
         info.setClassName("android.widget.Switch");
     }
 

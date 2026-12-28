@@ -42,6 +42,53 @@ async fn drain(w: &Writer) {
     .unwrap();
 }
 
+#[tokio::test]
+async fn only_admitted_frames_replace_ltr_and_clear_the_track_repair() {
+    let (server, _client, _, _) = connect().await;
+    let state = &server.state;
+    // A single writable slot makes a premature overwrite observable.
+    state.gcc.lock().unwrap().ltr_tracker.set_active_slots(1);
+    let too_large = vec![0; crate::dgram_video::MAX_STREAM_VIDEO_FRAME_BYTES as usize + 1];
+    for track in [0, 1] {
+        let send = |id, flags, data: &[u8]| {
+            server.send_video_frame_packetized(
+                track, id, flags, true, None, 0, None, &[], &[data],
+            )
+        };
+        let emitted = || {
+            let tracker = if track == 0 {
+                state.gcc.lock().unwrap().ltr_tracker.clone()
+            } else {
+                state.track_states.get(&track).unwrap().lock().unwrap().ltr_tracker.clone()
+            };
+            tracker.emitted_frame_for_slot(0)
+        };
+        // No await until all assertions. The queued IDR still protects its
+        // reference set when the reliable repair tries to enter the queue.
+        assert!(send(10, VIDEO_FLAG_KEYFRAME, &[1]).unwrap().1.total_wire_bytes > 0);
+        assert_eq!(emitted(), Some(10));
+        state.mark_local_uni_non_idr_drop_recovery(track);
+        let pending = server.poll_track_recovery_action(track);
+        assert_ne!(pending, LossRecoveryAction::None);
+        let (_, rejected) = send(11, VIDEO_FLAG_LTR_REPAIR, &too_large[..96 * 1024]).unwrap();
+        assert!(rejected.used_uni_stream && rejected.total_wire_bytes == 0);
+        assert_eq!(emitted(), Some(10));
+        assert_eq!(server.poll_track_recovery_action(track), pending);
+        assert!(send(12, VIDEO_FLAG_KEYFRAME, &too_large).is_err());
+        assert_eq!(emitted(), Some(10));
+        assert_eq!(server.poll_track_recovery_action(track), pending);
+        if track != 0 {
+            assert!(state.track_states.get(&track).unwrap().lock().unwrap().pending_repair_requested);
+        }
+        assert!(send(13, VIDEO_FLAG_KEYFRAME, &[2]).unwrap().1.total_wire_bytes > 0);
+        assert_eq!(server.poll_track_recovery_action(track), LossRecoveryAction::None);
+        assert_eq!(emitted(), Some(13));
+        let (_, datagram) = send(14, 0, &[3]).unwrap();
+        assert!(!datagram.used_uni_stream && datagram.total_wire_bytes > 0);
+        assert_eq!(emitted(), Some(14));
+    }
+}
+
 // The current-thread executor cannot run the worker until the first await.
 #[tokio::test]
 async fn expired_idr_discards_dependents_and_rearms_recovery_without_a_new_capture() {

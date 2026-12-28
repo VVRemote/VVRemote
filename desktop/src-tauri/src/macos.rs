@@ -66,19 +66,19 @@ pub(super) fn install_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-pub(super) fn pick_paths(folder: bool, initial: &str) -> Vec<String> {
+pub(super) fn pick_paths(folder: bool, initial: &str) -> Result<Vec<String>, String> {
     let title = if folder { crate::ui_language::download_dialog() } else { crate::ui_language::upload_dialog() };
     let (Ok(title), Ok(initial)) = (CString::new(title), CString::new(initial)) else {
-        return Vec::new();
+        return Err(crate::ui_language::invalid_picker_result().to_string());
     };
     // SAFETY: both NUL-terminated inputs live through the synchronous call.
     let ptr = unsafe { vv_mac_pick_paths(folder, title.as_ptr(), initial.as_ptr()) };
-    if ptr.is_null() { return Vec::new(); }
-    // SAFETY: the bridge returns a private strndup allocation. Deserialize owned
+    if ptr.is_null() { return Err(crate::ui_language::invalid_picker_result().to_string()); }
+    // SAFETY: the bridge returns a private strdup or strndup allocation. Deserialize owned
     // strings before freeing it, including when decoding fails.
     let paths = serde_json::from_slice(unsafe { CStr::from_ptr(ptr) }.to_bytes());
     unsafe { libc::free(ptr.cast()) };
-    paths.unwrap_or_default()
+    paths.map_err(|error| error.to_string())
 }
 
 #[cfg(feature = "desktop-shell")]

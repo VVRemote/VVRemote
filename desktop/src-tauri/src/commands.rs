@@ -13,10 +13,9 @@ pub mod tauri_commands {
     };
     use crate::controller_net::{
         PickedFileEntry, is_endpoint_owned_by_local_machine,
-        pair_with_remote_vsp_host, pick_native_directory_dialog, pick_native_files_dialog,
+        pair_with_remote_vsp_host, pick_directory_checked, pick_native_files_dialog,
         pick_native_folder_for_transfer,
         pull_clipboard_from_remote_host, push_clipboard_to_remote_host, send_ime_to_remote_host,
-        upload_file_to_remote_host,
     };
     use crate::fleet_discovery::{
         EasyTierUriValidationReport, FleetDeviceCard, FleetRouteBadge, NatDiagnosticsReport,
@@ -540,25 +539,6 @@ pub mod tauri_commands {
         app: AppHandle,
         state: State<'_, AppDaemonState>,
     ) -> Result<StageSupervisorStatus, String> {
-        let slot = match state.stage_sup.reserve_launch() {
-            Ok(slot) => slot,
-            Err(active) => {
-                use zeroize::Zeroize;
-                request.client_pkcs8_hex.zeroize();
-                request.easytier_pipe_json.zeroize();
-                return Ok(active);
-            }
-        };
-        let (local_fp, host_cfg) = tokio::join!(
-            state.local_host_key(),
-            async {
-                if request.easytier_pipe_json.is_empty() {
-                    Some(state.host_ipc.call_or_shadow("host.get_config", json!({})).await)
-                } else {
-                    None
-                }
-            },
-        );
         let rec = state.store.controller_record();
         if request.client_ed25519_pubkey_hex.is_empty() {
             request.client_ed25519_pubkey_hex = rec.ed25519_pubkey_hex.clone();
@@ -570,36 +550,106 @@ pub mod tauri_commands {
             request.pinned_server_ed25519_hex =
                 resolve_pinned_pubkey(&state, &request.target_endpoint, None);
         }
+        let mut slot = match state.stage_sup.reserve_launch(&mut request) {
+            Ok(slot) => slot,
+            Err(status) => return Ok(status),
+        };
+        crate::ui_events::emit_sync(&app, "bootstrap");
+        let (local_fp, host_cfg) = tokio::select! {
+            biased;
+            _ = slot.cancelled() => return Ok(state.stage_sup.status()),
+            info = async {
+                tokio::join!(
+                    state.local_host_key(),
+                    async {
+                        if request.easytier_pipe_json.is_empty() {
+                            Some(state.host_ipc.call_or_shadow("host.get_config", json!({})).await)
+                        } else {
+                            None
+                        }
+                    },
+                )
+            } => info,
+        };
         if let Some(host_cfg) = host_cfg {
             request.easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
         }
 
-        let target_endpoint = request.target_endpoint.clone();
-        let pinned_key = request.pinned_server_ed25519_hex.clone();
-        let app_for_close = app.clone();
+        let app_for_ready = app.clone();
+        let app_for_exit = app.clone();
         let outcome = state
             .stage_sup
-            .launch_reserved(slot, request, &local_fp, false, move || {
-                destroy_lobby_webview_to_zero_ram(&app_for_close);
-            })
+            .start_reserved(
+                slot,
+                request,
+                &local_fp,
+                false,
+                move |keep_workbench_open| {
+                    if !keep_workbench_open {
+                        destroy_lobby_webview_to_zero_ram(&app_for_ready);
+                    } else {
+                        crate::ui_events::emit_sync(&app_for_ready, "bootstrap");
+                    }
+                },
+                move |is_last_session, _exit_code| {
+                    use tauri::Manager;
+                    let current = app_for_exit.state::<AppDaemonState>().stage_sup.status();
+                    if is_last_session && current.should_reopen_lobby_webview() {
+                        let _ = open_or_focus_lobby_webview(&app_for_exit);
+                    }
+                    crate::ui_events::emit_sync(&app_for_exit, "bootstrap");
+                },
+            )
             .await;
-        if outcome.last_exit_code == crate::ssot_constants::VSP_CONNECT_ERR_SECURITY_PIN_REJECTED {
-            state.file_sessions.evict_peer(&pinned_key);
-            state.file_sessions.evict_endpoint(&target_endpoint);
-        }
 
-        if outcome.should_reopen_lobby_webview() {
-            let _ = open_or_focus_lobby_webview(&app);
-            crate::ui_events::emit_sync(&app, "bootstrap");
-        }
+        crate::ui_events::emit_sync(&app, "bootstrap");
         Ok(outcome)
     }
 
     #[tauri::command]
-    pub fn cancel_stage_launch(
+    pub async fn set_keep_workbench_open(
+        enabled: bool,
+        app: AppHandle,
+        state: State<'_, AppDaemonState>,
+    ) -> Result<StageSupervisorStatus, String> {
+        state
+            .store
+            .write(move |s| s.save_keep_workbench_open(enabled))
+            .await??;
+        let status = state.stage_sup.set_keep_workbench_open(enabled);
+        crate::ui_events::emit_sync(&app, "bootstrap");
+        Ok(status)
+    }
+
+    #[tauri::command]
+    pub fn focus_stage_session(
+        session_id: String,
         state: State<'_, AppDaemonState>,
     ) -> StageSupervisorStatus {
-        state.stage_sup.cancel_stage_launch()
+        let _ = state.stage_sup.focus_session(&session_id);
+        state.stage_sup.status()
+    }
+
+    #[tauri::command]
+    pub fn disconnect_stage_session(
+        session_id: String,
+        app: AppHandle,
+        state: State<'_, AppDaemonState>,
+    ) -> StageSupervisorStatus {
+        let status = state.stage_sup.disconnect_session(&session_id);
+        crate::ui_events::emit_sync(&app, "bootstrap");
+        status
+    }
+
+    #[tauri::command]
+    pub fn cancel_stage_launch(
+        session_id: Option<String>,
+        app: AppHandle,
+        state: State<'_, AppDaemonState>,
+    ) -> StageSupervisorStatus {
+        let status = state.stage_sup.cancel_pending(session_id.as_deref());
+        crate::ui_events::emit_sync(&app, "bootstrap");
+        status
     }
 
     #[tauri::command]
@@ -767,47 +817,6 @@ pub mod tauri_commands {
     }
 
     #[tauri::command]
-    pub async fn queue_remote_file_transfer(
-        endpoint: String,
-        file_name: String,
-        size_label: String,
-        target_dir: String,
-        source_path: Option<String>,
-        pinned_ed25519_hex: Option<String>,
-        state: State<'_, AppDaemonState>,
-    ) -> Result<Value, String> {
-        let _ = (size_label, target_dir);
-        let raw_path = source_path.unwrap_or_default();
-        if raw_path.trim().is_empty() {
-            let err = crate::ui_error::UiErrorPayload::new("transfer.selectLocalFile");
-            return Ok(json!({
-                "ok": false,
-                "file_name": file_name,
-                "message": err.localized_message(),
-                "error": err,
-            }));
-        }
-        let pinned = resolve_pinned_pubkey(&state, &endpoint, pinned_ed25519_hex);
-        match upload_file_to_remote_host(
-            &endpoint,
-            &pinned,
-            &raw_path,
-            state.store.controller_identity(),
-            &state.file_sessions,
-        )
-        .await
-        {
-            Ok(res) => Ok(res),
-            Err(err) => Ok(json!({
-                "ok": false,
-                "file_name": file_name,
-                "message": err.localized_message(),
-                "error": err,
-            })),
-        }
-    }
-
-    #[tauri::command]
     pub async fn push_remote_clipboard(
         endpoint: String,
         text: String,
@@ -886,7 +895,7 @@ pub mod tauri_commands {
         } else {
             current_dir
         };
-        if let Some(chosen) = pick_native_directory_dialog(init).await {
+        if let Some(chosen) = pick_directory_checked(init).await? {
             // Selection only. Manual edits and native picks use the same
             // checked save_controller_settings + host_save_config path.
             Ok(json!({

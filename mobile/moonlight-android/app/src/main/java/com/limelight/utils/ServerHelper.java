@@ -24,8 +24,10 @@ import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.HostHttpResponseException;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
+import com.limelight.nvstream.http.PairingManager;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.vibe.VibeEd25519IdentityManager;
 import com.limelight.vibe.VibeNetworkPolicy;
 
 import org.xmlpull.v1.XmlPullParserException;
@@ -350,55 +352,58 @@ public class ServerHelper {
                 Toast.LENGTH_SHORT).show());
         new Thread(() -> {
             String message;
-            boolean failed = false;
+            boolean success = false;
             try {
-                if (httpConn.quitApp()) {
-                    message = parent.getResources().getString(R.string.applist_quit_success) + " " + appName;
-                } else {
-                    message = parent.getResources().getString(R.string.applist_quit_fail) + " " + appName;
-                }
+                success = httpConn.quitApp();
+                message = parent.getString(success ? R.string.applist_quit_success : R.string.applist_quit_fail)
+                        + " " + appName;
             } catch (HostHttpResponseException e) {
-                failed = true;
                 if (e.getErrorCode() == 599) {
-                    message = "This session wasn't started by this device,"
-                            + " so it cannot be quit. End streaming on the original "
-                            + "device or the PC itself. (Error code: " + e.getErrorCode() + ")";
+                    message = parent.getString(R.string.vv_apps_quit_other_device, e.getErrorCode());
                 } else {
                     message = e.getMessage();
                 }
             } catch (UnknownHostException e) {
-                failed = true;
                 message = parent.getResources().getString(R.string.error_unknown_host);
             } catch (FileNotFoundException e) {
-                failed = true;
                 message = parent.getResources().getString(R.string.error_404);
-            } catch (IOException | XmlPullParserException e) {
-                failed = true;
+            } catch (IOException | XmlPullParserException | RuntimeException e) {
                 message = e.getMessage();
-            } finally {
-                if (failed) {
-                    if (onFail != null) {
-                        onFail.run();
-                    }
-                } else {
-                    if (onComplete != null) {
-                        onComplete.run();
-                    }
-                }
             }
+            finishQuit(parent, success ? onComplete : onFail, message);
+        }, "AppQuit").start();
+    }
 
-            final String toastMessage = message;
-            parent.runOnUiThread(() -> Toast.makeText(parent, toastMessage, Toast.LENGTH_LONG).show());
-        }).start();
+    private static void finishQuit(Activity parent, @Nullable Runnable callback, @Nullable String message) {
+        parent.runOnUiThread(() -> {
+            if (callback != null) callback.run();
+            if (!parent.isFinishing() && !parent.isDestroyed()) {
+                String text = message == null || message.isEmpty() ? parent.getString(R.string.applist_quit_fail) : message;
+                Toast.makeText(parent, text, Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     public static void doQuit(
             final Activity parent,
             final ComputerDetails computer,
             final NvApp app,
-            final ComputerManagerService.ComputerManagerBinder managerBinder,
-            final Runnable onComplete
+            @Nullable final ComputerManagerService.ComputerManagerBinder managerBinder,
+            @Nullable final Runnable onSettled
     ) {
+        if (managerBinder == null) {
+            finishQuit(parent, onSettled, parent.getString(R.string.error_manager_not_running));
+            return;
+        }
+        if (computer == null || computer.state != ComputerDetails.State.ONLINE || computer.activeAddress == null) {
+            finishQuit(parent, onSettled, parent.getString(R.string.pair_pc_offline));
+            return;
+        }
+        if (computer.pairState != PairingManager.PairState.PAIRED
+                || VibeEd25519IdentityManager.requiresPairing(parent, computer.uuid)) {
+            finishQuit(parent, onSettled, parent.getString(R.string.vv_pair_again));
+            return;
+        }
         try {
             NvHTTP httpConn = new NvHTTP(
                     ServerHelper.getCurrentAddressFromComputer(computer),
@@ -407,10 +412,9 @@ public class ServerHelper {
                     computer.serverCert,
                     PlatformBinding.getCryptoProvider(parent)
             );
-            doQuit(parent, httpConn, app.getAppName(), onComplete, null);
-        } catch (Exception e) {
-            final String toastMessage = e.getMessage();
-            parent.runOnUiThread(() -> Toast.makeText(parent, toastMessage, Toast.LENGTH_LONG).show());
+            doQuit(parent, httpConn, app.getAppName(), onSettled, onSettled);
+        } catch (IOException | RuntimeException e) {
+            finishQuit(parent, onSettled, e.getMessage());
         }
     }
 }

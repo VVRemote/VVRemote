@@ -2,6 +2,9 @@
 
 #include <string>
 #include "performance_features.h"
+#include "stage_chroma.h"
+#include "stage_display_pixels.h"
+#include "stage_preferences.h"
 #include "stage_videotoolbox.h"
 #if defined(__APPLE__) && defined(VIBE_HAS_SDL2) && defined(VIBE_HAS_FFMPEG)
 #include "stage_metal_presenter.h"
@@ -28,7 +31,8 @@ namespace vibe::stage {
 #endif
   // Session setup only. Codec profiles must be available on the same
   // hardware adapter and pixel format used by the live presenter.
-  inline std::string desktop_media_catalog(uint32_t width, uint32_t height, bool hdr = false) {
+  inline std::string desktop_media_catalog(uint32_t width, uint32_t height, bool hdr = false,
+                                           bool request_yuv444 = false) {
     uint32_t offer =
         video::experiment::multi_rect | video::experiment::move_rect | video::experiment::detail_refine;
     std::string profiles = R"({"codec":1,"bitDepth":8})";
@@ -80,7 +84,20 @@ namespace vibe::stage {
     (void)height;
     (void)hdr;
 #endif
+    if (request_yuv444 && !hdr && desktop_yuv444_supported()) {
+      profiles += R"(,{"codec":1,"bitDepth":8,"chromaSubsampling":3,"hardwareAccelerated":false})";
+    }
     return R"({"supportsDesktopPatches":true,"desktopOptions":)" + std::to_string(offer) +
            R"(,"maxWidth":8192,"maxHeight":8192,"maxFps":240,"videoProfiles":[)" + profiles + "]}";
+  }
+
+  // Initial connections and retries must advertise the same decoder capabilities
+  // for the same preferences. Rebuild the offer when the monitor or HDR changes.
+  inline nlohmann::json desktop_session_catalog(const StagePreferences &prefs, uint32_t width, uint32_t height,
+                                                bool hdr, bool mic, DisplayPixels monitor) {
+    auto catalog = nlohmann::json::parse(desktop_media_catalog(width, height, hdr, prefs.wants_yuv444(hdr)));
+    if (!monitor.valid()) monitor = {width, height};
+    prefs.apply(catalog, hdr, mic, monitor.width, monitor.height);
+    return catalog;
   }
 } // namespace vibe::stage

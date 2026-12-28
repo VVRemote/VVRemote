@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat;
 
 import com.limelight.PcView;
 import com.limelight.R;
+import com.limelight.StreamResume;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.ComputerDetails.MeshStage;
 import com.limelight.nvstream.http.PairingManager;
@@ -26,6 +27,7 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
 
     public interface CardActionCallbacks {
         void onEnterDesktop(PcView.ComputerObject computer);
+        void onResumeStream(PcView.ComputerObject computer);
         void onOpenApps(PcView.ComputerObject computer);
         void onOpenFiles(PcView.ComputerObject computer);
         void onPair(PcView.ComputerObject computer);
@@ -171,13 +173,19 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
             final PcView.ComputerObject obj
     ) {
         final ComputerDetails details = obj.details;
+        final boolean resume = StreamResume.available(context, details);
         final boolean isOnline = (details.state == ComputerDetails.State.ONLINE);
         final boolean stalled = !isOnline && details.meshStage == MeshStage.ROUTE_TIMEOUT;
-        final boolean isUnknown = !stalled && (details.state == ComputerDetails.State.UNKNOWN
+        final boolean isUnknown = !resume && !stalled && (details.state == ComputerDetails.State.UNKNOWN
                 || (!isOnline && details.meshStage != MeshStage.NONE));
         final boolean isPaired = details.pairState == PairingManager.PairState.PAIRED
                 && !com.limelight.vibe.VibeEd25519IdentityManager.requiresPairing(context, details.uuid);
         final int[] routeSpec = resolveRouteDisplaySpec(details);
+        if (resume && (!isOnline || routeSpec[0] == R.string.vibe_route_probing)) {
+            routeSpec[0] = R.string.vibe_pc_active_stream;
+            routeSpec[1] = R.color.vibe_secondary;
+            routeSpec[2] = R.drawable.vibe_bg_icon_well_secondary;
+        }
 
         parentView.setBackgroundResource(isUnknown ? R.drawable.vibe_bg_card_primary : R.drawable.vibe_bg_card);
         View iconWell = parentView.findViewById(R.id.grid_image_layout);
@@ -218,7 +226,7 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
             else if (noReply)
                 statusStrId = details.meshRouteCost == 1 ? R.string.vibe_pc_status_p2p_no_reply
                         : R.string.mesh_relay_no_reply;
-            String statusText = context.getString(statusStrId);
+            String statusText = context.getString(resume ? R.string.vibe_pc_status_online_paired : statusStrId);
             String hostAddr = resolvePrimaryHostAddress(details);
             String subtitleText = isUnknown || noReply || stalled
                     ? statusText
@@ -230,7 +238,7 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
                     isUnknown ? R.color.vibe_primary : R.color.vibe_on_surface_variant));
         }
 
-        if (isOnline && !isPaired) {
+        if (!resume && isOnline && !isPaired) {
             overlayView.setImageResource(R.drawable.ic_lock);
             overlayView.setColorFilter(ContextCompat.getColor(context, R.color.vibe_tertiary));
             overlayView.setVisibility(View.VISIBLE);
@@ -238,7 +246,7 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
             overlayView.setVisibility(View.GONE);
         }
 
-        bindActionButtons(parentView, obj, isOnline, isUnknown, isPaired);
+        bindActionButtons(parentView, obj, isOnline, isUnknown, isPaired, resume);
     }
 
     private void bindActionButtons(
@@ -246,7 +254,8 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
             final PcView.ComputerObject obj,
             boolean isOnline,
             boolean isUnknown,
-            boolean isPaired
+            boolean isPaired,
+            boolean resume
     ) {
         View primaryBtn = parentView.findViewById(R.id.vibe_pc_primary_btn);
         ImageView primaryIcon = parentView.findViewById(R.id.vibe_pc_primary_icon);
@@ -272,19 +281,21 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
             }
         });
 
-        if (isOnline && isPaired) {
+        if (resume || (isOnline && isPaired)) {
             primaryBtn.setEnabled(true);
             primaryBtn.setBackgroundResource(R.drawable.vibe_bg_primary_btn);
             primaryIcon.setVisibility(View.VISIBLE);
             primaryIcon.setImageResource(R.drawable.ic_vibe_play);
             primaryIcon.setColorFilter(ContextCompat.getColor(context, R.color.vibe_on_primary));
-            primaryLabel.setText(R.string.vibe_pc_btn_enter_desktop);
+            primaryLabel.setText(resume ? R.string.applist_menu_resume : R.string.vibe_pc_btn_enter_desktop);
             primaryLabel.setTextColor(ContextCompat.getColor(context, R.color.vibe_on_primary));
             primaryBtn.setOnClickListener(v -> {
-                if (actionCallbacks != null) actionCallbacks.onEnterDesktop(obj);
+                if (actionCallbacks == null) return;
+                if (resume) actionCallbacks.onResumeStream(obj);
+                else actionCallbacks.onEnterDesktop(obj);
             });
 
-            secondaryBtn.setVisibility(View.VISIBLE);
+            secondaryBtn.setVisibility(isOnline && isPaired ? View.VISIBLE : View.GONE);
             secondaryIcon.setVisibility(View.VISIBLE);
             secondaryIcon.setImageResource(R.drawable.ic_vibe_apps);
             secondaryIcon.setColorFilter(ContextCompat.getColor(context, R.color.vibe_on_surface));

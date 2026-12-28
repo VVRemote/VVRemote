@@ -159,16 +159,27 @@ impl LtrSlotTracker {
         cand
     }
 
-    pub fn record_server_ltr_emitted(&mut self, frame_id: u32) -> u8 {
-        if self.active_slots == 0 {
-            return 0;
-        }
+    pub(crate) fn planned_slot(&self, frame_id: u32) -> u8 {
         if let Some((prev_fid, prev_slot)) = self.last_allocated_frame
             && prev_fid == frame_id
         {
             return prev_slot;
         }
-        let slot = self.choose_next_writable_slot();
+        self.choose_next_writable_slot()
+    }
+
+    pub fn record_server_ltr_emitted(&mut self, frame_id: u32) -> u8 {
+        let slot = self.planned_slot(frame_id);
+        self.record_admitted_slot(frame_id, slot);
+        slot
+    }
+
+    // Feedback may change the preferred slot while packetization is in
+    // progress. Commit exactly the slot in the admitted header.
+    pub(crate) fn record_admitted_slot(&mut self, frame_id: u32, slot: u8) {
+        if slot >= self.active_slots || self.last_allocated_frame == Some((frame_id, slot)) {
+            return;
+        }
         if self.confirmed_slot_frame[slot as usize].is_some_and(|fid| fid != frame_id) {
             self.confirmed_slot_frame[slot as usize] = None;
         }
@@ -184,7 +195,6 @@ impl LtrSlotTracker {
             next = (next + 1) % self.active_slots;
         }
         self.next_emit_slot = next;
-        slot
     }
 
     /// The mask may retain or revoke an existing confirmation. Only the

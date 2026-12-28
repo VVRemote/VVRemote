@@ -6,6 +6,7 @@
 //! - Closing the window to tray or receiving `STAGE_READY` from `vv-stage-worker` calls
 //!   `lobby_window.close()`, causing WebView2 / WebKit renderer subprocesses to exit completely
 //!   (`0 MB` resident browser RAM during idle tray standby or 4K 240Hz fullscreen streaming!).
+//!   During an upload batch the workbench is hidden until the queue drains.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -36,9 +37,17 @@ pub fn compute_dpi_safe_window_geometry(
 }
 
 #[derive(Default)]
+struct UploadQueue {
+    page: u32,
+    active: bool,
+    hidden: bool,
+}
+
+#[derive(Default)]
 pub struct WinGateTracker {
     explicit_quit_requested: AtomicBool,
     webview_currently_alive: AtomicBool,
+    upload_queue: std::sync::Mutex<UploadQueue>,
     window_closing_until_ms: AtomicU64,
 }
 
@@ -71,6 +80,7 @@ impl WinGateTracker {
         Self {
             explicit_quit_requested: AtomicBool::new(false),
             webview_currently_alive: AtomicBool::new(false),
+            upload_queue: std::sync::Mutex::new(UploadQueue { page: 0, active: false, hidden: false }),
             window_closing_until_ms: AtomicU64::new(0),
         }
     }
@@ -99,11 +109,42 @@ impl WinGateTracker {
         self.explicit_quit_requested.load(Ordering::Acquire)
     }
 
+    // The same native window can outlive many JavaScript contexts. A
+    // document reload invalidates its queue even when pagehide never ran.
+    fn begin_document(&self) -> bool {
+        let mut queue = self.upload_queue.lock().unwrap();
+        queue.page = queue.page.wrapping_add(1);
+        queue.active = false;
+        std::mem::take(&mut queue.hidden)
+    }
+
+    fn upload_page(&self) -> u32 {
+        self.upload_queue.lock().unwrap().page
+    }
+
+    fn set_upload_queue_active(&self, page: u32, active: bool) -> Option<bool> {
+        let mut queue = self.upload_queue.lock().unwrap();
+        if page != queue.page { return None; }
+        queue.active = active;
+        Some(!active && std::mem::take(&mut queue.hidden))
+    }
+
+    fn defer_close_for_upload(&self) -> bool {
+        let mut queue = self.upload_queue.lock().unwrap();
+        if !queue.active || self.is_explicit_quit_requested() {
+            return false;
+        }
+        queue.hidden = true;
+        true
+    }
+
     pub fn mark_webview_opened(&self) {
+        self.upload_queue.lock().unwrap().hidden = false;
         self.webview_currently_alive.store(true, Ordering::Release);
     }
 
     pub fn mark_webview_destroyed_zero_ram(&self) {
+        self.begin_document();
         self.webview_currently_alive.store(false, Ordering::Release);
     }
 
@@ -185,6 +226,14 @@ pub mod tauri_shell {
         )
         .icon(crate::interface_icon().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
         .title(crate::ui_language::app_name())
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+                && window.state::<AppDaemonState>().win_gate.begin_document()
+                && matches!(window.is_visible(), Ok(false))
+            {
+                let _ = window.close();
+            }
+        })
         .initialization_script(format!(
             "window.__VV_LANGUAGE__='{}';window.__VV_SYSTEM_LANGUAGE__='{}';",
             state.store.language().tag(), crate::ui_language::system_language().tag(),
@@ -231,8 +280,17 @@ pub mod tauri_shell {
                     _ => {}
                 }
             }
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                app_for_ev.state::<AppDaemonState>().win_gate.note_window_closing_to_tray();
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let st = app_for_ev.state::<AppDaemonState>();
+                if st.win_gate.defer_close_for_upload()
+                    && let Some(window) = app_for_ev.get_webview_window(LOBBY_WINDOW_LABEL)
+                {
+                    api.prevent_close();
+                    st.exit_requests.clear();
+                    let _ = window.hide();
+                    return;
+                }
+                st.win_gate.note_window_closing_to_tray();
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let st = app_for_ev.state::<AppDaemonState>();
@@ -244,14 +302,35 @@ pub mod tauri_shell {
         Ok(())
     }
 
+    #[tauri::command]
+    pub fn upload_queue_page(state: tauri::State<'_, AppDaemonState>) -> u32 {
+        state.win_gate.upload_page()
+    }
+
+    #[tauri::command]
+    pub fn set_upload_queue_active(page: u32, active: bool, app: AppHandle) -> Result<(), String> {
+        let state = app.state::<AppDaemonState>();
+        let close = state.win_gate.set_upload_queue_active(page, active)
+            .ok_or_else(|| crate::ui_language::invalid_transfer_id().to_owned())?;
+        if close
+            && let Some(window) = app.get_webview_window(LOBBY_WINDOW_LABEL)
+            && matches!(window.is_visible(), Ok(false))
+        {
+            let _ = window.close();
+        }
+        Ok(())
+    }
+
     /// Destroys the WebView window (`close()`) so browser subprocess RAM drops to `0 MB`.
     pub fn destroy_lobby_webview_to_zero_ram(app: &AppHandle) {
         let state = app.state::<AppDaemonState>();
         state.win_gate.note_window_closing_to_tray();
         if let Some(existing) = app.get_webview_window(LOBBY_WINDOW_LABEL) {
+            // CloseRequested may hide a busy window. Only Destroyed releases it.
             let _ = existing.close();
+        } else {
+            state.win_gate.mark_webview_destroyed_zero_ram();
         }
-        state.win_gate.mark_webview_destroyed_zero_ram();
     }
 
     pub struct SessionInstanceGuard {
@@ -260,7 +339,7 @@ pub mod tauri_shell {
         #[cfg(windows)]
         show_event_handle: isize,
         #[cfg(target_os = "macos")]
-        _owner: std::fs::File,
+        _owner: crate::macos_instance::OwnerLock,
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         listener: std::os::unix::net::UnixListener,
     }
@@ -436,6 +515,45 @@ mod tests {
         let (w4k, h4k, _, _) = compute_dpi_safe_window_geometry(3840, 2160, 2.0);
         assert_eq!(w4k, 1340.0);
         assert_eq!(h4k, 860.0);
+    }
+
+    #[test]
+    fn uploading_holds_the_hidden_window_until_queue_drain_unless_reopened() {
+        let gate = WinGateTracker::new();
+        let page = gate.upload_page();
+        gate.mark_webview_opened();
+        assert!(!gate.defer_close_for_upload());
+        assert!(!gate.set_upload_queue_active(page, true).unwrap());
+        assert!(gate.defer_close_for_upload());
+        assert!(gate.is_webview_alive());
+        gate.mark_webview_opened();
+        assert!(!gate.set_upload_queue_active(page, false).unwrap());
+        gate.set_upload_queue_active(page, true).unwrap();
+        assert!(gate.defer_close_for_upload());
+        assert!(gate.set_upload_queue_active(page, false).unwrap());
+        assert!(!gate.set_upload_queue_active(page, false).unwrap());
+        assert!(!gate.defer_close_for_upload());
+        gate.set_upload_queue_active(page, true).unwrap();
+        gate.request_explicit_quit();
+        assert!(!gate.defer_close_for_upload());
+    }
+
+    #[test]
+    fn reloading_discards_the_old_hold_and_rejects_late_messages() {
+        let gate = WinGateTracker::new();
+        let old = gate.upload_page();
+        assert_eq!(gate.set_upload_queue_active(old, true), Some(false));
+        assert!(gate.defer_close_for_upload());
+        assert!(gate.begin_document());
+        assert!(!gate.defer_close_for_upload());
+        let current = gate.upload_page();
+        assert_ne!(old, current);
+        assert_eq!(gate.set_upload_queue_active(old, true), None);
+        assert!(!gate.defer_close_for_upload());
+        assert_eq!(gate.set_upload_queue_active(current, true), Some(false));
+        assert_eq!(gate.set_upload_queue_active(old, false), None);
+        assert!(gate.defer_close_for_upload());
+        assert_eq!(gate.set_upload_queue_active(current, false), Some(true));
     }
 
     #[test]

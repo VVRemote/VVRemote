@@ -77,7 +77,7 @@ impl HostActions {
             let policy =
                 opt::requested_policy(host, opt::requested(req.client_media_catalog.as_ref()));
             if host & desktop_media::DESKTOP != 0
-                && desktop_media::choose(&b.capabilities, policy, req).is_none()
+                && desktop_media::launch_format(&b.capabilities, policy, req).is_none()
             {
                 return Err("no shared desktop video format");
             }

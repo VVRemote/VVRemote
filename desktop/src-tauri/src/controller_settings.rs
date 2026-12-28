@@ -19,6 +19,7 @@ pub struct ControllerSettings {
     pub relay_bitrate_kbps: u32,
     pub codec: String,
     pub enable_hdr10: bool,
+    pub request_yuv444: bool,
     pub enable_duplex_mic: bool,
     pub auto_sync_clipboard: bool,
     pub drag_drop_transfer: bool,
@@ -46,7 +47,7 @@ impl Default for ControllerSettings {
             resolution: "native".into(), fps: 240, bitrate_kbps: 80000,
             p2p_resolution: "lan".into(), p2p_fps: -1, p2p_bitrate_kbps: 0,
             relay_resolution: "lan".into(), relay_fps: -1, relay_bitrate_kbps: 0,
-            codec: "auto".into(), enable_hdr10: false, enable_duplex_mic: false,
+            codec: "auto".into(), enable_hdr10: false, request_yuv444: false, enable_duplex_mic: false,
             auto_sync_clipboard: true, drag_drop_transfer: true,
             render_cursor: true, show_stats: false, display_mode: "virtual".into(),
             direct_touch: true, gamepad_input: true, stream_warnings: true,
@@ -183,6 +184,8 @@ pub struct ControllerProfiles {
     // Workbench and native player share a single appearance, across hosts.
     pub theme: ThemeChoice,
     pub language: crate::ui_language::Language,
+    #[serde(default)]
+    pub keep_workbench_open: bool,
     pub defaults: ControllerSettings,
     // Keep resolved values for both the player and webview. An empty set means
     // follow all defaults. Only legacy snapshots have no entry for a device.
@@ -199,6 +202,8 @@ pub struct ControllerProfiles {
 struct StoredProfiles {
     theme: ThemeChoice,
     language: crate::ui_language::Language,
+    #[serde(default)]
+    keep_workbench_open: bool,
     defaults: ControllerSettings,
     devices: HashMap<String, Value>,
     overrides: HashMap<String, BTreeSet<String>>,
@@ -227,7 +232,8 @@ impl From<StoredProfiles> for ControllerProfiles {
             }
         }
         Self {
-            theme: stored.theme, language: stored.language, defaults, devices,
+            theme: stored.theme, language: stored.language,
+            keep_workbench_open: stored.keep_workbench_open, defaults, devices,
             overrides: stored.overrides, capabilities: stored.capabilities,
         }
     }
@@ -398,6 +404,29 @@ mod tests {
         profiles.set(Some(&a), &json!({"viewportMode":null,"viewportZoomPercent":null})).unwrap();
         assert_eq!(profiles.get(&a), profiles.get(&b));
         assert_eq!(profiles.get(&b).unwrap().viewport_mode, "actual");
+    }
+
+    #[test]
+    fn yuv444_is_opt_in_and_device_overrides_survive_reloads() {
+        let id = "ef".repeat(32);
+        let hosts = [device(&id, true)];
+        let mut profiles: ControllerProfiles = serde_json::from_value(json!({
+            "defaults": {"codec":"auto"}, "devices": { (id.clone()): {"fps":60} }
+        })).unwrap();
+        profiles.reconcile(&hosts);
+        assert!(!profiles.defaults.request_yuv444);
+        assert!(!profiles.get(&id).unwrap().request_yuv444);
+        profiles.set(None, &json!({"requestYuv444":true})).unwrap();
+        assert_eq!(profiles.get(&id).unwrap().fields()["requestYuv444"], true);
+        profiles.set(Some(&id), &json!({"requestYuv444":false})).unwrap();
+        let mut profiles: ControllerProfiles = serde_json::from_value(serde_json::to_value(profiles).unwrap()).unwrap();
+        profiles.reconcile(&hosts);
+        assert!(profiles.defaults.request_yuv444);
+        assert!(!profiles.get(&id).unwrap().request_yuv444);
+        assert!(profiles.set(Some(&id), &json!({"requestYuv444":1})).is_err());
+        profiles.set(Some(&id), &json!({"requestYuv444":null})).unwrap();
+        assert!(profiles.get(&id).unwrap().request_yuv444);
+        assert_eq!(profiles.get(&id).unwrap().fps, 60);
     }
 
     #[test]

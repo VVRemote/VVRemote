@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use quinn::{Connection, Endpoint, RecvStream, SendStream, VarInt};
 use serde_json::json;
 
-use crate::channels::{CHANNEL_FILE, FileTransferMessage, write_channel_open_header};
+use crate::channels::{
+    CHANNEL_FILE, FileTransferMessage, SCAVENGER_FILE_STREAM_PRIORITY, write_channel_open_header,
+};
 use crate::client::VibeQuicClient;
 use crate::congestion::{KeepAliveTier, SharedGccPacingHandle};
 use crate::controller_route::ControllerRoute;
@@ -81,9 +83,15 @@ impl StandaloneFileSession {
     }
 }
 
-pub async fn client_list_dir_json(conn: &Connection, path: &str) -> Result<String, String> {
-    let (mut tx, mut rx) = conn.open_bi().await.map_err(|e| e.to_string())?;
+async fn open_file_stream(conn: &Connection) -> Result<(SendStream, RecvStream), String> {
+    let (mut tx, rx) = conn.open_bi().await.map_err(|e| e.to_string())?;
+    tx.set_priority(SCAVENGER_FILE_STREAM_PRIORITY).map_err(|e| e.to_string())?;
     write_channel_open_header(&mut tx, CHANNEL_FILE, 0).await?;
+    Ok((tx, rx))
+}
+
+pub async fn client_list_dir_json(conn: &Connection, path: &str) -> Result<String, String> {
+    let (mut tx, mut rx) = open_file_stream(conn).await?;
     send_file_msg(
         &mut tx,
         &FileTransferMessage {
@@ -103,8 +111,7 @@ pub async fn client_list_dir_json(conn: &Connection, path: &str) -> Result<Strin
 }
 
 pub async fn client_walk_dir_json(conn: &Connection, spec: &str) -> Result<String, String> {
-    let (mut tx, mut rx) = conn.open_bi().await.map_err(|e| e.to_string())?;
-    write_channel_open_header(&mut tx, CHANNEL_FILE, 0).await?;
+    let (mut tx, mut rx) = open_file_stream(conn).await?;
     send_file_msg(
         &mut tx,
         &FileTransferMessage {
@@ -128,8 +135,7 @@ pub async fn client_mkdir_remote(
     base_dir: &str,
     rel_dir: &str,
 ) -> Result<(), String> {
-    let (mut tx, mut rx) = conn.open_bi().await.map_err(|e| e.to_string())?;
-    write_channel_open_header(&mut tx, CHANNEL_FILE, 0).await?;
+    let (mut tx, mut rx) = open_file_stream(conn).await?;
     send_file_msg(
         &mut tx,
         &FileTransferMessage {
@@ -177,8 +183,7 @@ pub async fn client_open_upload_stream(
     spec_json: &str,
     expected_bytes: i64,
 ) -> Result<ActiveClientFileStream, String> {
-    let (mut tx, mut rx) = conn.open_bi().await.map_err(|e| e.to_string())?;
-    write_channel_open_header(&mut tx, CHANNEL_FILE, 0).await?;
+    let (mut tx, mut rx) = open_file_stream(conn).await?;
     let tid = next_client_transfer_id();
     send_file_msg(
         &mut tx,
@@ -220,19 +225,19 @@ pub(crate) async fn close_uncommitted_upload(
     transfer_id: u64,
     discard: bool,
 ) -> Result<(), String> {
-    if discard {
-        send_file_msg(
-            tx,
-            &FileTransferMessage {
-                transfer_id,
-                action: ACTION_UPLOAD_ABORT,
-                ..Default::default()
-            },
-        )
-        .await?;
-    }
-    tx.finish().map_err(|e| e.to_string())?;
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        if discard {
+            send_file_msg(
+                tx,
+                &FileTransferMessage {
+                    transfer_id,
+                    action: ACTION_UPLOAD_ABORT,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        }
+        tx.finish().map_err(|e| e.to_string())?;
         if discard {
             let ack = recv_file_msg(rx).await?;
             if ack.action != ACTION_OK {
@@ -253,8 +258,7 @@ pub async fn client_open_download_stream(
     expected_size: u64,
     expected_fp: &[u8],
 ) -> Result<ActiveClientFileStream, String> {
-    let (mut tx, mut rx) = conn.open_bi().await.map_err(|e| e.to_string())?;
-    write_channel_open_header(&mut tx, CHANNEL_FILE, 0).await?;
+    let (mut tx, mut rx) = open_file_stream(conn).await?;
     send_file_msg(
         &mut tx,
         &FileTransferMessage {
@@ -433,6 +437,7 @@ mod tests {
         } = up1
         {
             assert_eq!(accepted_offset, 0);
+            assert_eq!(tx.priority().unwrap(), SCAVENGER_FILE_STREAM_PRIORITY);
             send_file_msg(
                 tx,
                 &FileTransferMessage {

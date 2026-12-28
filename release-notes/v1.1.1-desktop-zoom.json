@@ -2,5 +2,13 @@
   [
     "电脑端串流可按原始像素显示，或在 50% 到 200% 之间缩放。画面超出窗口时，拖动小地图查看其他区域，右键点击小地图可把它移到另一侧。每台设备可以单独记住缩放设置。",
     "The desktop player can display the original pixels or zoom from 50% to 200%. Drag the map to pan a larger image, or right-click it to move it to the other side. Each device can remember its own zoom settings."
+  ],
+  [
+    "电脑端可以同时连接不同的电脑，分别取消连接或切换串流窗口。重复打开同一台电脑时，会切回已有窗口。",
+    "Connect to several computers from the desktop app and manage each session separately. Opening the same computer again brings its existing window to the front."
+  ],
+  [
+    "在电脑端串流时，可以将远端画面截图或录制到本机。录屏会保留收到的声音，即使本机已静音。",
+    "Save screenshots and recordings of a remote session on your computer. Recordings include incoming audio even when playback is muted locally."
   ]
 ]

@@ -6,7 +6,8 @@ import { useRoute, useRouter } from 'vue-router';
 
 import { useSystemStore } from '@/stores/system';
 import { useScrollPaddingOverlay } from '@/composables/useScrollPaddingOverlay';
-import { ApiError, apiGet, apiPatch, apiPost } from '@/api/client';
+import { apiGet, apiPatch, apiPost } from '@/api/client';
+import { requestFailure } from '@/services/requestFailure';
 import {
   AppButton,
   ConfirmDialog,
@@ -50,13 +51,21 @@ useScrollPaddingOverlay(libraryToolbar, { edge: 'top' });
 const apps = ref<AppRecord[]>([]);
 const restorableSystemApps = ref<{ id: string; name: string }[]>([]);
 const restoringSystemApp = ref('');
+const restoreError = ref('');
 async function restoreSystemApp(id: string): Promise<void> {
+  restoreError.value = '';
   restoringSystemApp.value = id;
   try {
-    await apiPost(`/api/apps/system/${encodeURIComponent(id)}/restore`, {});
+    const response = await apiPost<{ status?: boolean }>(
+      `/api/apps/system/${encodeURIComponent(id)}/restore`,
+    );
+    if (response?.status !== true) {
+      restoreError.value = t('ui.library.errors.restore');
+      return;
+    }
     await load();
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Could not restore the system app.';
+    restoreError.value = requestFailure(cause, t('ui.library.errors.restore'));
   } finally {
     restoringSystemApp.value = '';
   }
@@ -206,8 +215,7 @@ function serviceError(cause: unknown, fallbackKey: string): string {
   if (cause instanceof AppServiceError && cause.code === 'missing-app-uuid') {
     return t('ui.library.errors.missingUuidGeneric');
   }
-  if (cause instanceof ApiError) return t(fallbackKey);
-  return cause instanceof Error ? cause.message : t(fallbackKey);
+  return requestFailure(cause, t(fallbackKey));
 }
 
 const filteredApps = computed(() => {
@@ -625,11 +633,14 @@ function libraryRequest(
       </template>
     </PageHeader>
 
-    <section v-if="restorableSystemApps.length" aria-label="Restore system apps" class="system-app-restore">
-      <span>Restore system apps:</span>
+    <section v-if="restorableSystemApps.length" aria-labelledby="restore-title" class="system-app-restore">
+      <span id="restore-title">{{ t('ui.library.actions.restoreSystem') }}</span>
       <AppButton v-for="app in restorableSystemApps" :key="app.id" size="compact"
-        :label="`Restore ${app.name}`" :disabled="Boolean(restoringSystemApp)"
+        :label="t('ui.library.actions.restore', { name: app.name })" :disabled="Boolean(restoringSystemApp)"
         @click="restoreSystemApp(app.id)" />
+      <InlineAlert v-if="restoreError" tone="danger" announce="assertive">
+        {{ restoreError }}
+      </InlineAlert>
     </section>
 
     <InlineAlert

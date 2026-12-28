@@ -5,6 +5,7 @@ import Metal
 /// Only the optional desktop paths use a second surface. The unmodified base is
 /// sampled for every move, then all BGRA regions are drawn in descriptor order.
 final class VVMetalDesktop {
+    let uploads: VVDesktopUploads
     private static let compiled = Result { try VVDesktopPipelines() }
     private let pipelines: VVDesktopPipelines
     private let commands: MTLCommandQueue
@@ -27,6 +28,7 @@ final class VVMetalDesktop {
         self.cache = cache
         self.commands = commands
         self.pipelines = pipelines
+        self.uploads = try VVDesktopUploads(device: pipelines.device)
     }
 
     private func output(_ size: SIMD2<Int>) -> CVPixelBuffer? {
@@ -79,13 +81,18 @@ final class VVMetalDesktop {
 
     /// Returns false before submitting if the input is incompatible or the budget is spent.
     /// A submitted command owns both surfaces and every CVMetalTexture through completion.
-    func render(_ source: CVPixelBuffer, layout: VVDesktopLayout, patch: VVDesktopPatch?,
+    func render(_ source: CVPixelBuffer, layout: VVDesktopLayout, patch: VVDesktopPacket?,
                 deadline: VVDesktopDeadline, completion: @escaping (CVPixelBuffer?) -> Void) -> Bool {
         let format = CVPixelBufferGetPixelFormatType(source)
         let full = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         let size = SIMD2(layout.width, layout.height)
-        guard layout.valid, layout.centered == (patch == nil), deadline.admits(),
-              full || format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        guard layout.valid, layout.centered == (patch == nil), deadline.admits() else { return false }
+        let descriptors = patch?.descriptors()
+        if let patch {
+            guard descriptors != nil, patch.layout.width == layout.width, patch.layout.height == layout.height,
+                  patch.layout.flags == layout.flags else { return false }
+        }
+        guard full || format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
               CVPixelBufferGetPlaneCount(source) == 2, !VVVideoPresenter.carriesPQ(source),
               let y = texture(source, 0, .r8Unorm), let uv = texture(source, 1, .rg8Unorm),
               let luma = CVMetalTextureGetTexture(y), let chroma = CVMetalTextureGetTexture(uv),
@@ -95,14 +102,6 @@ final class VVMetalDesktop {
               let target = CVMetalTextureGetTexture(rgb), let command = commands.makeCommandBuffer()
         else { return false }
 
-        var pixels: MTLBuffer?
-        if let patch, !patch.regions.isEmpty {
-            pixels = patch.bytes.withUnsafeBytes { raw in
-                guard let ptr = raw.baseAddress else { return nil }
-                return pipelines.device.makeBuffer(bytes: ptr, length: raw.count, options: .storageModeShared)
-            }
-            guard pixels != nil else { return false }
-        }
         let table = layout.centered ? lookupTable(size) : nil
         if layout.centered && table == nil { return false }
 
@@ -143,12 +142,12 @@ final class VVMetalDesktop {
             encoder.setFragmentBytes(&unused, length: 4, index: 2)
         }
         draw(all, all)
-        if let patch {
-            for move in patch.moves { draw(move.destination, move.source) }
-            if let pixels {
+        if let descriptors, let patch {
+            for move in descriptors.moves { draw(move.destination, move.source) }
+            if !descriptors.regions.isEmpty {
                 encoder.setRenderPipelineState(pipelines.pixels)
-                encoder.setFragmentBuffer(pixels, offset: 0, index: 0)
-                for region in patch.regions {
+                encoder.setFragmentBuffer(patch.buffer, offset: 0, index: 0)
+                for region in descriptors.regions {
                     var info = SIMD4<UInt32>(UInt32(region.width), UInt32(region.height),
                                              UInt32(region.offset / 4), 0)
                     encoder.setFragmentBytes(&info, length: 16, index: 1)
@@ -159,7 +158,7 @@ final class VVMetalDesktop {
         encoder.endEncoding()
         guard deadline.admits() else { return false }
         command.addCompletedHandler { buffer in
-            withExtendedLifetime((source, y, uv, rgb)) {
+            withExtendedLifetime((source, y, uv, rgb, patch)) {
                 completion(buffer.status == .completed ? result : nil)
             }
         }

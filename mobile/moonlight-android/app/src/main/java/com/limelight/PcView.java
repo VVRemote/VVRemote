@@ -113,7 +113,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     private final static int PAIR_ID = 2, UNPAIR_ID = 3, WOL_ID = 4, DELETE_ID = 5, RESUME_ID = 6;
     private final static int QUIT_ID = 7, VIEW_DETAILS_ID = 8, FULL_APP_LIST_ID = 9, TEST_NETWORK_ID = 10;
     private final static int OPEN_MANAGEMENT_PAGE_ID = 20, PAIR_ID_OTP = 21;
-    private static final int DEVICE_SETTINGS_ID = 22;
+    private static final int DEVICE_SETTINGS_ID = 22, RETURN_TO_STREAM_ID = 23;
 
     private void initializeViews() {
         setContentView(R.layout.activity_pc_view);
@@ -140,6 +140,11 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                         managerBinder,
                         () -> doAppList(computer.details, false, false)
                 );
+            }
+
+            @Override
+            public void onResumeStream(ComputerObject computer) {
+                if (!StreamResume.open(PcView.this, computer.details)) pcGridAdapter.notifyDataSetChanged();
             }
 
             @Override
@@ -390,16 +395,18 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
 
     private void populateDeviceActions(Menu menu, ComputerObject computer) {
         PairingRecovery.enforce(this, computer.details);
+        boolean resume = StreamResume.available(this, computer.details);
+        if (resume) menu.add(Menu.NONE, RETURN_TO_STREAM_ID, 1, R.string.applist_menu_resume);
         if (computer.details.state == ComputerDetails.State.OFFLINE ||
             computer.details.state == ComputerDetails.State.UNKNOWN) {
-            menu.add(Menu.NONE, WOL_ID, 1, getResources().getString(R.string.pcview_menu_send_wol));
+            if (!resume) menu.add(Menu.NONE, WOL_ID, 1, R.string.pcview_menu_send_wol);
         } else if (computer.details.pairState != PairState.PAIRED) {
             if (!computer.details.nvidiaServer) {
                 menu.add(Menu.NONE, OPEN_MANAGEMENT_PAGE_ID, 1, getResources().getString(R.string.pcview_menu_open_management_page));
             }
         } else {
             if (computer.details.runningGameId != 0) {
-                menu.add(Menu.NONE, RESUME_ID, 1, getResources().getString(R.string.applist_menu_resume));
+                if (!resume) menu.add(Menu.NONE, RESUME_ID, 1, R.string.applist_menu_resume);
                 menu.add(Menu.NONE, QUIT_ID, 2, getResources().getString(R.string.applist_menu_quit));
             }
             if (!computer.details.nvidiaServer) {
@@ -422,6 +429,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         for (int i = 0; i < menu.size(); i++) {
             MenuItem item = menu.getItem(i);
             switch (item.getItemId()) {
+                case RETURN_TO_STREAM_ID:
                 case RESUME_ID: item.setIcon(R.drawable.ic_vibe_play); break;
                 case WOL_ID:
                 case QUIT_ID: item.setIcon(R.drawable.ic_vibe_power); break;
@@ -534,6 +542,9 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
             case FULL_APP_LIST_ID:
                 doAppList(computer.details, false, true);
                 return true;
+            case RETURN_TO_STREAM_ID:
+                if (!StreamResume.open(this, computer.details)) pcGridAdapter.notifyDataSetChanged();
+                return true;
             case RESUME_ID:
                 if (managerBinder == null) {
                     Toast.makeText(PcView.this, getResources().getString(R.string.error_manager_not_running), Toast.LENGTH_LONG).show();
@@ -637,6 +648,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
             @Override
             public void onItemClick(AdapterView<?> arg0, View arg1, int pos, long id) {
                 ComputerObject computer = (ComputerObject) pcGridAdapter.getItem(pos);
+                if (StreamResume.open(PcView.this, computer.details)) return;
                 if (computer.details.state == ComputerDetails.State.UNKNOWN ||
                     computer.details.state == ComputerDetails.State.OFFLINE) {
                     openContextMenu(arg1);

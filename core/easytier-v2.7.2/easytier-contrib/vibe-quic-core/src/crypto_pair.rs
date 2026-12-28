@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock};
 use curve25519_dalek::edwards::CompressedEdwardsY;
 use curve25519_dalek::scalar::Scalar;
 use dashmap::DashMap;
-use rcgen::{Certificate, CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_ED25519};
+use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_ED25519};
 use ring::{digest, hmac};
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest as Sha2Digest, Sha512};
@@ -37,17 +37,27 @@ pub struct VibeIdentity {
 impl VibeIdentity {
     /// Generates a native RFC 8410 Ed25519 keypair + minimal TLS 1.3 carrier certificate.
     pub fn generate(common_name: &str) -> Result<Self, String> {
-        let mut params = CertificateParams::new(vec!["vibe.local".to_string()]);
-        params.alg = &PKCS_ED25519;
+        let pair = KeyPair::generate_for(&PKCS_ED25519)
+            .map_err(|e| format!("Ed25519 keygen failed: {e}"))?;
+        Self::from_key_pair(common_name, pair)
+    }
+
+    pub fn from_pkcs8_hex(common_name: &str, pkcs8_hex: &str) -> Result<Self, String> {
+        let der = PrivatePkcs8KeyDer::from(hex_decode_vec(pkcs8_hex)?);
+        let pair = KeyPair::from_pkcs8_der_and_sign_algo(&der, &PKCS_ED25519)
+            .map_err(|e| format!("Ed25519 PKCS#8 load failed: {e}"))?;
+        Self::from_key_pair(common_name, pair)
+    }
+
+    fn from_key_pair(common_name: &str, pair: KeyPair) -> Result<Self, String> {
+        let mut params = CertificateParams::new(vec!["vibe.local".to_string()])
+            .map_err(|e| format!("Ed25519 certificate parameters failed: {e}"))?;
         let mut dn = DistinguishedName::new();
         dn.push(DnType::CommonName, common_name);
         params.distinguished_name = dn;
-        let cert = Certificate::from_params(params)
-            .map_err(|e| format!("Ed25519 keygen failed: {}", e))?;
-        let cert_der = cert
-            .serialize_der()
-            .map_err(|e| format!("Ed25519 cert serialize_der failed: {}", e))?;
-        let key_pkcs8_der = cert.serialize_private_key_der();
+        let cert = params.self_signed(&pair)
+            .map_err(|e| format!("Ed25519 certificate generation failed: {e}"))?;
+        let cert_der = cert.der().to_vec();
         let ed25519_pubkey = extract_ed25519_pubkey_from_cert_der(&cert_der)
             .ok_or_else(|| "failed to extract raw 32-byte Ed25519 SPKI public key".to_string())?;
         let fingerprint_sha256 = sha256_array(&cert_der);
@@ -55,7 +65,7 @@ impl VibeIdentity {
             common_name: common_name.to_string(),
             ed25519_pubkey,
             cert_der,
-            key_pkcs8_der,
+            key_pkcs8_der: pair.serialize_der(),
             fingerprint_sha256,
         })
     }
@@ -67,33 +77,6 @@ impl VibeIdentity {
             hex_encode(&self.ed25519_pubkey),
             self.common_name
         )
-    }
-
-    pub fn from_pkcs8_hex(common_name: &str, pkcs8_hex: &str) -> Result<Self, String> {
-        let pkcs8_der = hex_decode_vec(pkcs8_hex)?;
-        let kp = KeyPair::from_der(&pkcs8_der)
-            .map_err(|e| format!("Ed25519 PKCS#8 load failed: {}", e))?;
-        let mut params = CertificateParams::new(vec!["vibe.local".to_string()]);
-        params.alg = &PKCS_ED25519;
-        let mut dn = DistinguishedName::new();
-        dn.push(DnType::CommonName, common_name);
-        params.distinguished_name = dn;
-        params.key_pair = Some(kp);
-        let cert = Certificate::from_params(params)
-            .map_err(|e| format!("Ed25519 cert from PKCS#8 failed: {}", e))?;
-        let cert_der = cert
-            .serialize_der()
-            .map_err(|e| format!("Ed25519 cert serialize_der failed: {}", e))?;
-        let ed25519_pubkey = extract_ed25519_pubkey_from_cert_der(&cert_der)
-            .ok_or_else(|| "failed to extract raw 32-byte Ed25519 SPKI public key".to_string())?;
-        let fingerprint_sha256 = sha256_array(&cert_der);
-        Ok(Self {
-            common_name: common_name.to_string(),
-            ed25519_pubkey,
-            cert_der,
-            key_pkcs8_der: pkcs8_der,
-            fingerprint_sha256,
-        })
     }
 
     pub fn pkcs8_der_hex(&self) -> String {
@@ -183,10 +166,20 @@ mod certificate_tests {
     #[test]
     fn identity_key_matches_the_certificate_subject_key() {
         let identity = VibeIdentity::generate("loopback").unwrap();
-        let pair = KeyPair::from_der(&identity.key_pkcs8_der).unwrap();
+        let pair = KeyPair::try_from(identity.key_pkcs8_der.as_slice()).unwrap();
         let expected: [u8; 32] = pair.public_key_raw().try_into().unwrap();
         assert_eq!(extract_ed25519_pubkey_from_cert_der(&identity.cert_der), Some(expected));
         assert_eq!(identity.ed25519_pubkey, expected);
+    }
+
+    #[test]
+    fn reloading_ed25519_pkcs8_preserves_identity_and_certificate() {
+        let original = VibeIdentity::generate("loopback").unwrap();
+        let restored = VibeIdentity::from_pkcs8_hex("loopback", &original.pkcs8_der_hex()).unwrap();
+        assert!(restored.key_pkcs8_der == original.key_pkcs8_der);
+        assert_eq!(restored.ed25519_pubkey, original.ed25519_pubkey);
+        assert_eq!(restored.cert_der, original.cert_der);
+        assert_eq!(restored.fingerprint_sha256, original.fingerprint_sha256);
     }
 
     #[test]
@@ -194,8 +187,10 @@ mod certificate_tests {
         let mut der = VibeIdentity::generate("test").unwrap().cert_der;
         der.pop();
         assert!(extract_ed25519_pubkey_from_cert_der(&der).is_none());
-        let other = Certificate::from_params(CertificateParams::default()).unwrap();
-        assert!(extract_ed25519_pubkey_from_cert_der(&other.serialize_der().unwrap()).is_none());
+        let other_key = KeyPair::generate().unwrap();
+        let other = CertificateParams::default().self_signed(&other_key).unwrap();
+        assert!(extract_ed25519_pubkey_from_cert_der(other.der()).is_none());
+        assert!(VibeIdentity::from_pkcs8_hex("test", &hex_encode(other_key.serialized_der())).is_err());
         assert!(extract_ed25519_pubkey_from_cert_der(&[]).is_none());
     }
 }
