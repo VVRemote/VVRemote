@@ -170,3 +170,31 @@ test("ordinary token generation still writes exact LF output deterministically",
   assert.equal(check.status, 0, check.stderr);
   assert.deepEqual(await snapshot(directory), before);
 });
+
+test("token check rejects fixed px fontSize tokens without writing", async (context) => {
+  const { directory } = await fixture(context);
+  const tokensPath = join(directory, "design/tokens.json");
+  const tokens = JSON.parse(await readFile(tokensPath, "utf8"));
+  tokens.primitive.fontSize.body.$value = "15px";
+  await writeFile(tokensPath, JSON.stringify(tokens, null, 2), "utf8");
+
+  const before = await snapshot(directory);
+  const result = run(directory, "--check");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /primitive\.fontSize\.body.*positive rem value/i);
+  assert.deepEqual(await snapshot(directory), before);
+});
+
+test("token check rejects unit-bearing lineHeight tokens without writing", async (context) => {
+  const { directory } = await fixture(context);
+  const tokensPath = join(directory, "design/tokens.json");
+  const tokens = JSON.parse(await readFile(tokensPath, "utf8"));
+  tokens.primitive.lineHeight.control.$value = "20px";
+  await writeFile(tokensPath, JSON.stringify(tokens, null, 2), "utf8");
+
+  const before = await snapshot(directory);
+  const result = run(directory, "--check");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /primitive\.lineHeight\.control.*unitless number/i);
+  assert.deepEqual(await snapshot(directory), before);
+});

@@ -19,7 +19,7 @@ use crate::protocol::{
 use crate::server_input::{TrackInputAccumulator, VibeCServerInputEvent};
 use crate::{
     CLIENTS, SERVERS, VIBE_ERR_ENOSPC, VibeCImeEvent, VibeCUplinkMicInfo, vibe_client_close,
-    vibe_client_connect_and_launch, vibe_client_notify_path_handover_ex,
+    vibe_client_connect_and_launch_with_catalog, vibe_client_notify_path_handover_ex,
     vibe_client_send_ime_commit,
     vibe_client_send_pointer_key_and_wheel, vibe_client_send_uplink_mic, vibe_free_string,
     vibe_identity_destroy, vibe_identity_generate, vibe_server_authorize_ed25519,
@@ -271,7 +271,7 @@ fn test_c_abi_round1_contracts_annexb_shard_ime_strict_utf8_handover_touch_and_e
     let srv_pub_c = CString::new(srv_pub_hex).unwrap();
     let mut init_kbps: u32 = 0;
     let cli_h = unsafe {
-        vibe_client_connect_and_launch(
+        vibe_client_connect_and_launch_with_catalog(
             srv_addr_c.as_ptr(),
             cli_id_h,
             srv_pub_c.as_ptr(),
@@ -280,6 +280,7 @@ fn test_c_abi_round1_contracts_annexb_shard_ime_strict_utf8_handover_touch_and_e
             1080,
             6_000,
             30_000,
+            cr#"{"requestMicUplink":true,"supportsDuplexMicVm":true,"videoProfiles":[{"codec":1}]}"#.as_ptr(),
             &mut init_kbps,
         )
     };

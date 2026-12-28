@@ -189,6 +189,23 @@ impl VibeServerState {
         self.latest_abr.write().unwrap().recovery_action = LossRecoveryAction::None;
     }
 
+    pub(crate) fn primary_anchor_failed(
+        &self,
+        client: &ServerClient,
+        session_id: u64,
+        frame_id: u32,
+        repair: LossRecoveryAction,
+    ) {
+        let mut anchor = client.primary_anchor.lock().unwrap();
+        if client.media_session_id.load(Acquire) != session_id
+            || anchor.is_some_and(|(s, f, _)| s != session_id || f != frame_id)
+        {
+            return;
+        }
+        *anchor = None;
+        self.latest_abr.write().unwrap().recovery_action = repair;
+    }
+
     pub(crate) fn publish_peer_feedback(
         &self,
         sender: usize,

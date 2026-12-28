@@ -159,10 +159,23 @@ impl ServerClient {
         overlay: bool,
         msg: CursorShapeMessage,
     ) -> i32 {
+        if !self.wants_cursor(session, overlay) {
+            return -1;
+        }
         let lane = &self.cursor_writes;
         let tx = lane.sender.get_or_init(|| {
             let (tx, rx) = mpsc::channel(1);
-            crate::vibe_runtime().spawn(write_cursor(Arc::downgrade(self), rx));
+            let owner = Arc::downgrade(self);
+            let conn = self.conn.clone();
+            // Cancel the whole worker, including an idle receive or a stream
+            // reset waiting for the mutex after a timed-out send.
+            crate::vibe_runtime().spawn(async move {
+                tokio::select! {
+                    biased;
+                    _ = conn.closed() => {}
+                    _ = write_cursor(owner, rx) => {}
+                }
+            });
             tx
         });
         let mut queue = lane.pending.lock().unwrap();
@@ -195,6 +208,9 @@ async fn write_cursor(client: Weak<ServerClient>, mut rx: mpsc::Receiver<()>) {
         let Some(c) = client.upgrade() else { break };
         let mut failed = None;
         loop {
+            if c.conn.close_reason().is_some() {
+                return;
+            }
             let next = c.cursor_writes.pending.lock().unwrap().take();
             let mut update = match (next, failed.take()) {
                 (Some(mut latest), Some(old)) => {
@@ -382,6 +398,114 @@ mod tests {
         crate::CLIENTS.remove(&cid);
         crate::SERVERS.remove(&sid);
         client.close();
+        server.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stalled_push_cursor_shape_coalesces_deduplicates_and_stops_on_close() {
+        let host = VibeIdentity::generate("cursor-push-host").unwrap();
+        let viewer = VibeIdentity::generate("cursor-push-viewer").unwrap();
+        let server = Arc::new(
+            VibeQuicServer::bind(
+                "127.0.0.1:0".parse().unwrap(),
+                host.clone(),
+                crate::tests::build_test_bootstrap(),
+            )
+            .unwrap(),
+        );
+        server.authorize_ed25519_pubkey(viewer.ed25519_pubkey, PERM_ALL_DEFAULT);
+        let client = Arc::new(
+            VibeQuicClient::connect_pinned(server.local_addr(), &viewer, host.ed25519_pubkey)
+                .await
+                .unwrap(),
+        );
+        let req = StartSessionRequest {
+            app_id: 1,
+            width: 1280,
+            height: 720,
+            fps_x100: 6000,
+            codec: crate::media_caps::CODEC_H264,
+            target_max_bitrate_kbps: 20000,
+            min_floor_bitrate_kbps: 1500,
+            prefer_local_cursor_channel: true,
+            client_media_catalog: Some(
+                crate::media_caps::MediaCapabilityCatalog::default_desktop_host_catalog(),
+            ),
+            ..Default::default()
+        };
+        let started = client.start_session(&req).await.unwrap();
+        assert!(started.accepted);
+        let owner = server.state.streaming_client().unwrap();
+        let sid = crate::NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
+        crate::SERVERS.insert(sid, server.clone());
+
+        let session_id = owner.media_session_id.load(Ordering::Acquire);
+        let push_owner = owner.clone();
+        let push = move |hash: u64, hotspot: i32, pixels: &[u8]| {
+            push_owner.enqueue_cursor(
+                session_id,
+                false,
+                CursorShapeMessage {
+                    track_id: 0,
+                    shape_hash: hash,
+                    standard_kind: CURSOR_KIND_CUSTOM_RGBA,
+                    visible: true,
+                    width: 2,
+                    height: 2,
+                    hotspot_x: hotspot,
+                    hotspot_y: 1,
+                    pixels_rgba: pixels.to_vec(),
+                    position: None,
+                },
+            )
+        };
+        // Stall the channel. A hash-only follow-up must keep the latest unsent bitmap.
+        let cursor_lock = owner.cursor.stream.lock().await;
+        let push_bg = push.clone();
+        let writes = tokio::task::spawn_blocking(move || {
+            assert_eq!(push_bg(0x1111, 0, &[0xaa; 16]), 0);
+            assert_eq!(push_bg(0x2222, 1, &[0xbb; 16]), 0);
+            assert_eq!(push_bg(0x2222, 1, &[]), 0);
+        });
+        tokio::time::timeout(Duration::from_millis(200), writes)
+            .await
+            .expect("cursor FFI blocked on a stalled stream")
+            .unwrap();
+        drop(cursor_lock);
+
+        let receiver = &client;
+        let next = |hotspot| async move {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while let Some(m) = receiver.next_cursor().await {
+                    if m.shape_hash == 0x2222 && m.hotspot_x == hotspot {
+                        return m;
+                    }
+                }
+                panic!("connection closed before the cursor update arrived");
+            })
+            .await
+            .expect("cursor update was not delivered")
+        };
+        let delivered = next(1).await;
+        assert_eq!(delivered.pixels_rgba, vec![0xbb; 16]);
+        assert_eq!(delivered.hotspot_y, 1);
+        // Use a distinct hotspot so an earlier hash-only move cannot satisfy this assertion.
+        assert_eq!(push(0x2222, 0, &[0xbb; 16]), 0);
+        assert!(next(0).await.pixels_rgba.is_empty());
+
+        // Even an interrupted stream reset must stop on disconnect.
+        let cursor_lock = owner.cursor.stream.lock().await;
+        assert_eq!(push(0x3333, 1, &[0xcc; 16]), 0);
+        tokio::time::sleep(WRITE_BUDGET + Duration::from_millis(50)).await;
+        client.close();
+        let sender = owner.cursor_writes.sender.get().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), sender.closed())
+            .await
+            .expect("cursor writer remained blocked after close");
+        assert_eq!(push(0x4444, 0, &[0xdd; 16]), -1);
+        drop(cursor_lock);
+
+        crate::SERVERS.remove(&sid);
         server.shutdown();
     }
 }

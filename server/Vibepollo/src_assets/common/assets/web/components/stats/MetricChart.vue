@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue';
+import { computed, onBeforeUnmount, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { AppButton } from '@/components/ui';
+import { useDialogFocus } from '@/composables/useDialogFocus';
 
 import type { ChartEvent } from './eventUtils';
 import {
@@ -47,10 +48,10 @@ const uid = useId().replace(/:/g, '');
 const { t, locale } = useI18n();
 const expanded = ref(false);
 const dialog = ref<HTMLDialogElement | null>(null);
+const panel = ref<HTMLElement | null>(null);
 const focusedIndex = ref<number | null>(null);
 const focusedEventId = ref<string | null>(null);
 const viewRange = ref<{ start: number; end: number } | null>(null);
-let restoreFocusTo: HTMLElement | null = null;
 const activePointers = new Map<number, { x: number; y: number }>();
 let panState:
   | {
@@ -422,32 +423,26 @@ function inspectOnClick(point: ChartValuePoint, index: number): void {
   inspect(point, index);
 }
 
-async function openExpanded(): Promise<void> {
-  if (document.activeElement instanceof HTMLElement) restoreFocusTo = document.activeElement;
+const { onNativeCancel, onDialogClick, onKeydown } = useDialogFocus({
+  dialogRef: dialog,
+  panelRef: panel,
+  open: expanded,
+  resolveInitialFocus: () => dialog.value?.querySelector<HTMLElement>('button') ?? panel.value,
+  onRequestClose: () => {
+    closeExpanded();
+  },
+});
+
+function openExpanded(): void {
   expanded.value = true;
-  await nextTick();
-  if (dialog.value && !dialog.value.open) {
-    dialog.value.showModal();
-    dialog.value.querySelector<HTMLElement>('button')?.focus();
-  }
 }
 
 function closeExpanded(): void {
-  if (dialog.value?.open) dialog.value.close();
   expanded.value = false;
   zoomReset();
-  const restore = restoreFocusTo;
-  restoreFocusTo = null;
-  nextTick(() => restore?.focus());
-}
-
-function onNativeCancel(event: Event): void {
-  event.preventDefault();
-  closeExpanded();
 }
 
 onBeforeUnmount(() => {
-  if (dialog.value?.open) dialog.value.close();
   activePointers.clear();
   panState = undefined;
   pinchState = undefined;
@@ -613,9 +608,12 @@ onBeforeUnmount(() => {
         ref="dialog"
         class="metric-chart__dialog"
         :style="{ '--metric-color': color }"
+        :aria-labelledby="`metric-chart-title-${uid}`"
         @cancel="onNativeCancel"
+        @click="onDialogClick"
+        @keydown="onKeydown"
       >
-        <section class="metric-chart__dialog-panel" :aria-labelledby="`metric-chart-title-${uid}`">
+        <section ref="panel" class="metric-chart__dialog-panel" tabindex="-1">
           <header class="metric-chart__dialog-header">
             <div>
               <h2 :id="`metric-chart-title-${uid}`">{{ title }}</h2>
@@ -910,7 +908,7 @@ onBeforeUnmount(() => {
 }
 .metric-chart__event-label {
   fill: var(--vs-color-text-secondary);
-  font-size: 9px;
+  font-size: 0.5625rem;
   pointer-events: none;
 }
 .metric-chart__event-labels .metric-chart__event-label {
@@ -935,7 +933,7 @@ onBeforeUnmount(() => {
 }
 .metric-chart__axis {
   fill: var(--vs-color-text-muted);
-  font-size: 13px;
+  font-size: var(--vs-type-size-metadata);
 }
 .metric-chart__y-axis {
   position: absolute;

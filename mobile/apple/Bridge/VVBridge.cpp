@@ -61,6 +61,19 @@ ptrdiff_t vv_pop_video(uint64_t client, uint8_t *bytes, size_t capacity, VVVideo
     return size;
 }
 
+size_t vv_pop_desktop_patch(uint64_t client, uint32_t base, uint8_t *bytes, size_t capacity,
+                            uint32_t *serial) {
+    if (!serial) return 0;
+    *serial = 0;
+    // An undersized pop would consume and lose a valid move strip.
+    if (!bytes || capacity < 256 * 1024) return 0;
+    return vibe_client_pop_desktop_patch(client, base, bytes, capacity, serial);
+}
+
+int32_t vv_patch_presented(uint64_t client, uint32_t base, uint32_t serial) {
+    return serial ? vibe_client_patch_presented(client, base, serial) : 0;
+}
+
 ptrdiff_t vv_pop_audio(uint64_t client, uint8_t *bytes, size_t capacity, uint16_t *channels) {
     if (!channels) return VIBE_ERR_EINVAL;
     uint16_t mask = 0;
@@ -155,6 +168,10 @@ int32_t vv_set_cursor_mode(uint64_t client, int32_t local) {
     return vibe_client_set_cursor_mode(client, local);
 }
 
+int32_t vv_wait_cursor(uint64_t client, uint32_t timeout_ms) {
+    return vibe_client_wait_cursor(client, timeout_ms);
+}
+
 ptrdiff_t vv_take_cursor(uint64_t client, VVCursorPacket *meta, uint8_t *rgba, size_t capacity) {
     if (!meta) return VIBE_ERR_EINVAL;
     int32_t raw[11]{};
@@ -176,6 +193,10 @@ ptrdiff_t vv_take_cursor(uint64_t client, VVCursorPacket *meta, uint8_t *rgba, s
 
 int32_t vv_set_observability(uint64_t client, uint8_t enable, uint32_t interval_frames) {
     return vibe_client_set_observability(client, enable, interval_frames);
+}
+
+char *vv_network_debug_json(uint64_t client, uint8_t full) {
+    return vibe_client_network_debug_json(client, full);
 }
 
 int32_t vv_live_stats(uint64_t client, VVLiveStats *stats) {
@@ -223,11 +244,11 @@ int64_t vv_apply_experiments(uint64_t client, uint32_t requests) {
     return vibe_client_apply_experiments(client, requests);
 }
 
-int32_t vv_reconfigure(uint64_t client, uint32_t width, uint32_t height, uint32_t fps,
-                       uint32_t codec, uint8_t hdr10, uint32_t scale_pct, uint32_t max_kbps) {
+int32_t vv_reconfigure_x100(uint64_t client, uint32_t width, uint32_t height, uint32_t fps_x100,
+                           uint32_t codec, uint8_t hdr10, uint32_t scale_pct, uint32_t max_kbps) {
     uint32_t tier = 0;
     return vibe_client_reconfigure_session_ex(
-        client, 0, width, height, fps * 100, codec, hdr10, 1, scale_pct, max_kbps, 1, &tier);
+        client, 0, width, height, fps_x100, codec, hdr10, 1, scale_pct, max_kbps, 1, &tier);
 }
 
 uint64_t vv_host_display_mode(uint64_t client) { return vibe_client_host_display_mode(client); }
@@ -279,10 +300,26 @@ char *vv_poll_clipboard(uint64_t client) {
     return vibe_client_receive_clipboard(client, 1);
 }
 
+char *vv_read_clipboard(uint64_t client) { return vibe_client_receive_clipboard(client, 0); }
+
+int32_t vv_clipboard_once(uint64_t identity, const char *address, const char *host_key,
+                          const char *text_or_null, char **out_text) {
+    return vibe_clipboard_transfer_once(address, identity, host_key, text_or_null, out_text);
+}
+
 uint64_t vv_file_connect(uint64_t identity, const char *address, const char *host_key) {
     return vibe_file_session_connect(address, identity, host_key);
 }
 
+int32_t vv_prefer_stream_candidate(uint64_t identity, const char *addresses_json, const char *host_key) {
+    return vibe_prefer_stream_candidate(addresses_json, identity, host_key);
+}
+
+int64_t vv_file_connect_any(uint64_t identity, const char *addresses_json, const char *host_key) {
+    return vibe_file_session_connect_any(addresses_json, identity, host_key);
+}
+
+int32_t vv_file_state(uint64_t file_session) { return vibe_file_session_state(file_session); }
 void vv_file_close(uint64_t file_session) { vibe_file_session_close(file_session); }
 
 char *vv_file_list_json(uint64_t handle, int32_t is_stream_client, const char *utf8_path) {
@@ -293,12 +330,21 @@ int32_t vv_file_mkdir(uint64_t handle, int32_t is_stream_client, const char *bas
     return vibe_file_mkdir(handle, is_stream_client, base_dir, rel_dir);
 }
 
-char *vv_client_download_json(uint64_t client, const char *remote_path, int32_t is_folder, const char *save_dir) {
-    return vibe_client_download_item_json(client, remote_path, is_folder, save_dir);
+char *vv_file_walk_json(uint64_t handle, int32_t is_stream_client, const char *path) {
+    return vibe_file_walk_dir_json(handle, is_stream_client, path);
 }
 
-int32_t vv_client_upload_path(uint64_t client, const char *local_path) {
-    return vibe_client_enqueue_upload_path(client, local_path);
+int64_t vv_file_open(uint64_t handle, int32_t is_stream_client, int32_t upload, const char *spec,
+                     int64_t expected_bytes, const char *expected_fp, char **out_meta) {
+    return vibe_file_transfer_open(handle, is_stream_client, upload, spec, expected_bytes, expected_fp, out_meta);
+}
+
+int64_t vv_file_io(uint64_t stream, uint8_t *bytes, size_t size) {
+    return vibe_file_transfer_io(stream, bytes, size);
+}
+
+char *vv_file_end(uint64_t stream, int32_t commit, int32_t discard) {
+    return vibe_file_transfer_end(stream, commit, discard);
 }
 
 char *vv_client_pop_file_notice_json(uint64_t client) {
@@ -338,7 +384,3 @@ void vv_mesh_free_string(const char *value) {
 }
 
 int32_t vv_mesh_refresh_routes(void) { return refresh_network_routes(); }
-
-int32_t vv_mesh_min_route_cost(const char *status_json) {
-    return vibe_parse_easytier_min_route_cost(status_json);
-}

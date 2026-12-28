@@ -130,6 +130,8 @@ struct MockPushedCursorShape {
 };
 
 inline std::deque<MockMicQueueItem> g_mock_mic_q;
+inline uint64_t g_mock_mic_session = 0;
+inline bool g_mock_mic_switch_on_pop = false;
 inline std::deque<VibeCServerInputEvent> g_mock_input_q;
 inline std::deque<VibeCServerGamepadEvent> g_mock_gamepad_q;
 inline std::deque<VibeCReconfigureEvent> g_mock_reconf_q;
@@ -149,6 +151,10 @@ inline bool g_mock_privacy_screen_locked = false;
 inline uint16_t g_mock_gateway_mapped_port = 0;
 inline uint32_t g_mock_gateway_lease_secs = 0;
 inline uint32_t g_mock_gateway_start_calls = 0;
+inline uint32_t g_mock_gateway_stop_calls = 0;
+inline std::string g_mock_manual_wan_host;
+inline uint16_t g_mock_manual_wan_port = 0;
+inline uint16_t g_mock_manual_wan_fallback_port = 0;
 inline std::string g_mock_mapped_wan_endpoint;
 inline uint32_t g_clear_authorized_calls = 0;
 inline int32_t g_track_dx[8] {}, g_track_dy[8] {};
@@ -269,6 +275,20 @@ extern "C" {
     ++g_mock_gateway_start_calls;
     return 0;
   }
+  inline int vibe_server_stop_gateway_port_mapper() {
+    ++g_mock_gateway_stop_calls;
+    return 0;
+  }
+  inline int vibe_server_set_manual_wan_endpoint(
+    const char *host_str,
+    uint16_t external_port,
+    uint16_t fallback_internal_port
+  ) {
+    g_mock_manual_wan_host = host_str ? std::string(host_str) : std::string {};
+    g_mock_manual_wan_port = external_port;
+    g_mock_manual_wan_fallback_port = fallback_internal_port;
+    return 0;
+  }
   inline int vibe_probe_direct_stun_endpoint(const char *ep, int, uint32_t, char *out_buf, std::size_t cap) {
     if (!ep || !out_buf || cap < 8U) return -1;
     std::snprintf(out_buf, cap, "%s", "198.51.100.77:54321");
@@ -334,6 +354,10 @@ extern "C" {
   inline int vibe_server_send_video_shard(uint64_t, uint32_t, uint16_t, uint16_t, uint8_t, uint8_t, const uint8_t *, std::size_t) { return 0; }
   inline int vibe_server_send_video_shard_timed(uint64_t, uint32_t, uint16_t, uint16_t, uint8_t, uint8_t, uint32_t, uint32_t, uint32_t, uint32_t, const uint8_t *, std::size_t) { return 0; }
   inline int64_t vibe_server_send_audio_spatial(uint64_t, uint16_t, uint16_t, uint32_t, int16_t, int16_t, uint8_t, const uint8_t *, std::size_t) { return 1; }
+  inline uint64_t vibe_server_mic_uplink_session(uint64_t server) {
+    if (!server || g_mock_force_client_disconnected || !(g_mock_active_client_perms & VSP_PERM_MIC_UPLINK)) return 0;
+    return g_mock_mic_session;
+  }
   inline int vibe_server_pop_uplink_mic(uint64_t, VibeCUplinkMicInfo *out_info, uint8_t *out_buf, std::size_t cap) {
     if (g_mock_mic_q.empty()) return 0;
     const auto &front = g_mock_mic_q.front();
@@ -341,6 +365,10 @@ extern "C" {
     *out_info = front.info; out_info->opus_len = static_cast<uint32_t>(front.opus.size());
     if (!front.opus.empty()) std::memcpy(out_buf, front.opus.data(), front.opus.size());
     g_mock_mic_q.pop_front();
+    if (g_mock_mic_switch_on_pop) {
+      ++g_mock_mic_session;
+      g_mock_mic_switch_on_pop = false;
+    }
     return 1;
   }
   inline int vibe_server_pop_ime_event(uint64_t, VibeCImeEvent *out_meta, char **out_utf8) {

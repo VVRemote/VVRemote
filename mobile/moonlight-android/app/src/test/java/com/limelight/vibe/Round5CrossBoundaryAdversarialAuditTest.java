@@ -56,8 +56,8 @@ import static org.junit.Assert.assertTrue;
 /**
  * Round 5 cross-boundary adversarial audit test suite verifying:
  * <ul>
- *     <li>100% character-exact JNI method descriptors across {@link VibeQuicNativeBridge} (32/32)
- *         and {@link EasyTierJNI} (10/10) plus cross-repo Rust/C++ wire constants;</li>
+ *     <li>Exact JNI method descriptors across {@link VibeQuicNativeBridge}
+ *         and {@link EasyTierJNI} plus cross-repo Rust/C++ wire constants;</li>
  *     <li>{@code stun_mux.rs} byte-exact RFC 5389 {@code XOR-MAPPED-ADDRESS (0x0020)} IPv4/IPv6
  *         decoding, IEEE CRC-32 {@code FINGERPRINT (0x8028 ^ 0x5354554E)} validation, and
  *         unbracketed IPv6 explicit-port handling;</li>
@@ -116,7 +116,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
     @Test
     public void testAllNativeJniMethodDescriptorsAndWireConstantsMatchLiveRustAndCpp() {
         Map<String, String> vspNatives = collectNativeSignatures(VibeQuicNativeBridge.class);
-        assertEquals("VibeQuicNativeBridge must declare exactly 54 native exports", 54, vspNatives.size());
+        assertEquals("VibeQuicNativeBridge must declare exactly 55 native exports", 55, vspNatives.size());
 
         Map<String, String> expectedVsp = new HashMap<>();
         expectedVsp.put("nativeLoadOrGenerateEd25519Identity", "(String,String)->String");
@@ -124,6 +124,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         expectedVsp.put("nativePairWithServer", "(String,long,String,String,long)->String");
         expectedVsp.put("nativePairWithEnrollmentUri", "(String,long,String,long)->String");
         expectedVsp.put("nativeConnectAndLaunchWithCatalog", "(String,long,String,int,int,int,int,int,String)->long");
+        expectedVsp.put("nativeMicUplinkActive", "(long)->boolean");
         expectedVsp.put("nativePerformancePlan", "(long)->long");
         expectedVsp.put("nativePatchPresented", "(long,int,int)->int");
         expectedVsp.put("nativeHostDisplayMode", "(long)->long");
@@ -235,8 +236,8 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         v4Pkt.putShort((short) 4);
         v4Pkt.putInt(fp4);
 
-        assertTrue(VibeDirectRaceCoordinator.isValidStunBindingSuccessResponse(v4Bytes, 40, txId));
-        InetSocketAddress mappedV4 = VibeDirectRaceCoordinator.decodeStunMappedEndpoint(v4Bytes, 40, txId);
+        assertTrue(VibePhysicalNicStunProber.isValidStunBindingSuccessResponse(v4Bytes, 40, txId));
+        InetSocketAddress mappedV4 = VibePhysicalNicStunProber.decodeStunMappedEndpoint(v4Bytes, 40, txId);
         assertNotNull(mappedV4);
         assertEquals("192.168.31.88", mappedV4.getAddress().getHostAddress());
         assertEquals(47999, mappedV4.getPort());
@@ -244,8 +245,8 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         // Flip 1 bit in FINGERPRINT -> must reject!
         byte[] corruptedFp = Arrays.copyOf(v4Bytes, 40);
         corruptedFp[39] ^= 0x01;
-        assertFalse(VibeDirectRaceCoordinator.isValidStunBindingSuccessResponse(corruptedFp, 40, txId));
-        assertNull(VibeDirectRaceCoordinator.decodeStunMappedEndpoint(corruptedFp, 40, txId));
+        assertFalse(VibePhysicalNicStunProber.isValidStunBindingSuccessResponse(corruptedFp, 40, txId));
+        assertNull(VibePhysicalNicStunProber.decodeStunMappedEndpoint(corruptedFp, 40, txId));
 
         // 2. Build stun_mux.rs-exact IPv6 XOR-MAPPED-ADDRESS (24 B TLV) + FINGERPRINT (8 B TLV) -> msg_len = 32
         byte[] rawV6 = InetAddress.getByName("240e:3b0:1234::88").getAddress();
@@ -273,7 +274,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         v6Pkt.putShort((short) 4);
         v6Pkt.putInt(((int) crc6.getValue()) ^ VibeProtocolConstants.STUN_FINGERPRINT_XOR);
 
-        InetSocketAddress mappedV6 = VibeDirectRaceCoordinator.decodeStunMappedEndpoint(v6Bytes, 52, txId);
+        InetSocketAddress mappedV6 = VibePhysicalNicStunProber.decodeStunMappedEndpoint(v6Bytes, 52, txId);
         assertNotNull(mappedV6);
         assertEquals(InetAddress.getByName("240e:3b0:1234::88"), mappedV6.getAddress());
         assertEquals(47999, mappedV6.getPort());

@@ -40,8 +40,6 @@ import java.util.UUID;
  */
 public final class VibeEd25519IdentityManager {
 
-    public static final int MIN_ENROLLMENT_TOKEN_LENGTH = VibeProtocolConstants.MIN_ENROLLMENT_TOKEN_LENGTH;
-
     private static final String PREF_FILE = "vsp1_ed25519_trust_store";
     private static final String KEY_DEVICE_UUID = "device_uuid";
     private static final String KEY_CLIENT_PUBKEY_HEX = "client_ed25519_pubkey_hex";
@@ -180,7 +178,7 @@ public final class VibeEd25519IdentityManager {
         if (fpParam == null || !isValidHex64(fpParam.trim())) {
             throw new IllegalArgumentException("Enrollment URI missing valid 64-hex 'fp' Ed25519 fingerprint");
         }
-        if (tokenParam == null || tokenParam.trim().length() < MIN_ENROLLMENT_TOKEN_LENGTH) {
+        if (tokenParam == null || tokenParam.trim().length() < VibeProtocolConstants.MIN_ENROLLMENT_TOKEN_LENGTH) {
             throw new IllegalArgumentException("Enrollment URI 'token' must be at least 16 characters");
         }
         return new ParsedEnrollmentUri(

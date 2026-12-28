@@ -142,7 +142,7 @@ pub extern "C" fn vibe_client_active_route_cost(handle: u64) -> c_int {
 pub extern "C" fn vibe_client_mic_uplink_active(handle: u64) -> c_int {
     ffi_catch!(0, || {
         i32::from(get_client(handle).is_some_and(|client| {
-            client.mic_uplink_active.load(std::sync::atomic::Ordering::Acquire) && client.connection.close_reason().is_none()
+            client.microphone.active() && client.connection.close_reason().is_none()
         }))
     })
 }

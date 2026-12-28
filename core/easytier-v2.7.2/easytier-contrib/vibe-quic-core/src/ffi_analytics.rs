@@ -1,4 +1,4 @@
-//! Standalone `VibeGCC` & `E2eBottleneckAnalyzer` C-ABI Surface (`ARCH-R2-01`: `DashMap<u64, Arc<Mutex<T>>>`
+//! Standalone `VibeGCC` C-ABI Surface (`ARCH-R2-01`: `DashMap<u64, Arc<Mutex<T>>>`
 //! immediately releasing `DashMap` shard read guards before locking `Mutex<T>`).
 
 use std::ffi::c_int;

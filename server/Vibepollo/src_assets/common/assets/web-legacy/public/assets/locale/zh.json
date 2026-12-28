@@ -1094,6 +1094,10 @@
     "theme_sunshine": "阳光",
     "toggle_theme": "主题",
     "troubleshoot": "故障排除",
+    "use_v2_web_ui": "切换到新版网页界面",
+    "classic_deprecation_label": "经典界面提示",
+    "classic_deprecation_notice": "经典界面已停止更新。切换到默认界面即可使用改进的无障碍功能并获取后续更新。",
+    "switch_to_default_ui": "切换到默认界面",
     "logout": "退出登录",
     "api_tokens": "API 令牌",
     "stats": "统计",
@@ -1177,7 +1181,14 @@
     "app_fallback_name": "应用 {id}",
     "stats_fps_bitrate": "FPS：{fps} | 比特率：{bitrate}",
     "stats_latency_dropped": "延迟：{latency} | 丢帧：{dropped}",
-    "stats_codec_size": "编解码器：{codec} | 尺寸：{size}"
+    "stats_codec_size": "编解码器：{codec} | 尺寸：{size}",
+    "touch_input_hint": "单指轻点为左键点击，单指滑动为拖拽。其他触点会被忽略。",
+    "clear_selection": "清除已选游戏",
+    "clear_search": "清空搜索",
+    "minimize_preview": "最小化串流预览",
+    "restore_preview": "还原串流预览",
+    "exit_fullscreen": "退出全屏",
+    "keyboard_release_hint": "按 Ctrl+Alt+Shift+Esc 可释放串流画面的键盘焦点。"
   },
   "clients": {
     "nav": "客户端",

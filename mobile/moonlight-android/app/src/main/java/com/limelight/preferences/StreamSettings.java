@@ -41,6 +41,12 @@ public class StreamSettings extends AppCompatActivity {
         }
     }
 
+    void onPreferencesInitialized() {
+        if (cardsHelper != null) {
+            cardsHelper.syncDrawerLinks();
+        }
+    }
+
     void reloadSettings() {
         updatePreviousDisplayPixelCount();
         prefsFragment = new StreamSettingsFragment();

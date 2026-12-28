@@ -338,3 +338,212 @@ fn a_failed_probe_does_not_repeat_immediately_or_permanently_cap_the_path() {
         4_000.0
     );
 }
+
+fn overusing_feedback(
+    seq: u32,
+    base_send_us: u64,
+    base_recv_us: u64,
+    lost_packets_window: u16,
+    ltr_control_byte: u8,
+) -> TransportFeedbackPacket {
+    // 10 samples (8 completed bursts after first) spaced 3_000 us on send and 9_000 us on recv
+    // (+6 ms/burst delay gradient) to reliably trigger TrendlineDelayDetector -> Overusing.
+    // Small wire_bytes keeps delivery_bound = None so multiplicative brake factors are exact.
+    let samples = (0..10u64)
+        .map(|i| crate::protocol::PacketArrivalSample {
+            tw_seq: seq * 16 + i as u32,
+            send_ts_us: base_send_us + i * 3_000,
+            recv_ts_us: base_recv_us + i * 9_000,
+            wire_bytes: 200,
+        })
+        .collect();
+    TransportFeedbackPacket {
+        feedback_seq: seq,
+        received_packets_window: 100u16.saturating_sub(lost_packets_window),
+        lost_packets_window,
+        ltr_control_byte,
+        samples,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn three_overusing_feedback_packets_20ms_apart_at_80ms_rtt_cut_bitrate_only_once() {
+    let mut gcc = VibeGccController::new(100_000, 8_333, 14_400, 10);
+    gcc.current_bitrate_kbps = 100_000.0;
+    gcc.observe_quic_path_stats(50_000, 100, 0, 0, 900_000);
+
+    let fb1 = overusing_feedback(1, 1_000_000, 2_000_000, 0, 0);
+    let d1 = gcc.on_peer_feedback(&fb1, 80_000, 1_000_000);
+    assert_eq!(d1.state, BandwidthUsageState::Overusing);
+    assert_eq!(d1.recommended_encoder_bitrate_kbps, 85_000);
+    assert_eq!(d1.recommended_fec_pct, 0);
+    assert_eq!(d1.pacing_burst_slack_x100, 110);
+    assert_eq!(gcc.last_rate_update_us, Some(1_000_000));
+
+    let fb2 = overusing_feedback(2, 1_040_000, 2_120_000, 0, 0);
+    let d2 = gcc.on_peer_feedback(&fb2, 80_000, 1_020_000);
+    assert_eq!(d2.state, BandwidthUsageState::Overusing);
+    assert_eq!(d2.recommended_encoder_bitrate_kbps, 85_000);
+    assert_eq!(d2.recommended_fec_pct, 0);
+    assert_eq!(d2.pacing_burst_slack_x100, 110);
+    assert_eq!(gcc.last_rate_update_us, Some(1_000_000));
+
+    let fb3 = overusing_feedback(3, 1_080_000, 2_240_000, 0, 0);
+    let d3 = gcc.on_peer_feedback(&fb3, 80_000, 1_040_000);
+    assert_eq!(d3.state, BandwidthUsageState::Overusing);
+    assert_eq!(d3.recommended_encoder_bitrate_kbps, 85_000);
+    assert_eq!(d3.recommended_fec_pct, 0);
+    assert_eq!(d3.pacing_burst_slack_x100, 110);
+    assert_eq!(gcc.last_rate_update_us, Some(1_000_000));
+
+    // After the 80 ms RTT-scaled cooldown expires, a fresh Overusing packet may cut again.
+    let fb4 = overusing_feedback(4, 1_120_000, 2_360_000, 0, 0);
+    let d4 = gcc.on_peer_feedback(&fb4, 80_000, 1_080_000);
+    assert!(d4.recommended_encoder_bitrate_kbps < 85_000);
+}
+
+#[test]
+fn normal_probe_to_overusing_10ms_later_applies_initial_brake_immediately() {
+    let mut gcc = VibeGccController::new(100_000, 8_333, 14_400, 0);
+    gcc.current_bitrate_kbps = 60_000.0;
+    gcc.observe_quic_path_stats(50_000, 100, 0, 0, 900_000);
+
+    let normal_fb = TransportFeedbackPacket {
+        feedback_seq: 1,
+        received_packets_window: 100,
+        lost_packets_window: 0,
+        ..Default::default()
+    };
+    let probed = gcc.on_peer_feedback(&normal_fb, 50_000, 1_000_000);
+    assert_eq!(probed.state, BandwidthUsageState::Normal);
+    assert!(probed.recommended_encoder_bitrate_kbps > 60_000);
+    assert_eq!(gcc.last_rate_update_us, Some(1_000_000));
+
+    // Entering Overusing 10 ms after a Normal probe must brake immediately.
+    let overuse_fb = overusing_feedback(2, 1_010_000, 2_010_000, 0, 0);
+    let braked = gcc.on_peer_feedback(&overuse_fb, 80_000, 1_010_000);
+    assert_eq!(braked.state, BandwidthUsageState::Overusing);
+    assert!(braked.recommended_encoder_bitrate_kbps < probed.recommended_encoder_bitrate_kbps);
+    assert_eq!(gcc.last_rate_update_us, Some(1_010_000));
+}
+
+#[test]
+fn throttled_overusing_feedback_does_not_starve_normal_recovery_at_40ms() {
+    let mut gcc = VibeGccController::new(100_000, 8_333, 14_400, 0);
+    gcc.current_bitrate_kbps = 100_000.0;
+    gcc.observe_quic_path_stats(50_000, 100, 0, 0, 900_000);
+
+    let fb1 = overusing_feedback(1, 1_000_000, 2_000_000, 0, 0);
+    let d1 = gcc.on_peer_feedback(&fb1, 80_000, 1_000_000);
+    assert_eq!(d1.state, BandwidthUsageState::Overusing);
+    assert_eq!(d1.recommended_encoder_bitrate_kbps, 85_000);
+
+    // Interleave throttled Overusing feedback inside the cooldown window.
+    let fb2 = overusing_feedback(2, 1_040_000, 2_120_000, 0, 0);
+    let d2 = gcc.on_peer_feedback(&fb2, 80_000, 1_020_000);
+    assert_eq!(d2.recommended_encoder_bitrate_kbps, 85_000);
+    assert_eq!(gcc.last_rate_update_us, Some(1_000_000));
+
+    // Clean QUIC path sample at +30 ms (< 40 ms): still Overusing.
+    let clean_30 = gcc.observe_quic_path_stats(50_000, 150, 0, 0, 1_030_000);
+    assert_eq!(clean_30.state, BandwidthUsageState::Overusing);
+
+    // Another throttled Overusing feedback at +35 ms must not reset last_rate_update_us.
+    let fb3 = overusing_feedback(3, 1_080_000, 2_240_000, 0, 0);
+    let d3 = gcc.on_peer_feedback(&fb3, 80_000, 1_035_000);
+    assert_eq!(d3.recommended_encoder_bitrate_kbps, 85_000);
+    assert_eq!(gcc.last_rate_update_us, Some(1_000_000));
+
+    // Clean QUIC path sample at +40 ms after the single cut returns state to Normal.
+    let clean_40 = gcc.observe_quic_path_stats(50_000, 200, 0, 0, 1_040_000);
+    assert_eq!(clean_40.state, BandwidthUsageState::Normal);
+    assert_eq!(clean_40.recommended_encoder_bitrate_kbps, 85_000);
+}
+
+#[test]
+fn overusing_repair_feedback_inside_cooldown_returns_recovery_action_without_bitrate_cut() {
+    let mut gcc = VibeGccController::new(100_000, 8_333, 14_400, 10);
+    gcc.current_bitrate_kbps = 100_000.0;
+    gcc.observe_quic_path_stats(50_000, 100, 0, 0, 900_000);
+    gcc.ltr_tracker.record_client_ltr_ack(0, 42);
+
+    let fb1 = overusing_feedback(1, 1_000_000, 2_000_000, 0, 0);
+    let d1 = gcc.on_peer_feedback(&fb1, 80_000, 1_000_000);
+    assert_eq!(d1.state, BandwidthUsageState::Overusing);
+    assert_eq!(d1.recommended_encoder_bitrate_kbps, 85_000);
+
+    // Repair feedback inside the active cooldown window must still plan recovery
+    // while keeping bitrate unchanged, FEC at 0, and pacing slack tight at 110%.
+    let repair_fb = overusing_feedback(
+        2,
+        1_040_000,
+        2_120_000,
+        0,
+        TransportFeedbackPacket::LTR_CTRL_REQUEST_REPAIR,
+    );
+    let d2 = gcc.on_peer_feedback(&repair_fb, 80_000, 1_020_000);
+    assert_eq!(d2.state, BandwidthUsageState::Overusing);
+    assert_eq!(d2.recommended_encoder_bitrate_kbps, 85_000);
+    assert_eq!(d2.recommended_fec_pct, 0);
+    assert_eq!(d2.pacing_burst_slack_x100, 110);
+    assert_ne!(d2.recovery_action, LossRecoveryAction::None);
+}
+
+#[test]
+fn isolated_overuse_cut_escalates_once_to_70_percent_on_loss_without_compounding() {
+    let mut gcc = VibeGccController::new(100_000, 8_333, 14_400, 0);
+    gcc.current_bitrate_kbps = 100_000.0;
+    gcc.observe_quic_path_stats(50_000, 100, 0, 0, 900_000);
+
+    // First Overusing packet has no loss -> isolated 0.85x cut.
+    let fb1 = overusing_feedback(1, 1_000_000, 2_000_000, 0, 0);
+    let d1 = gcc.on_peer_feedback(&fb1, 80_000, 1_000_000);
+    assert_eq!(d1.recommended_encoder_bitrate_kbps, 85_000);
+    assert_eq!(gcc.last_rate_update_us, Some(1_000_000));
+
+    // Loss reported inside the same cooldown window escalates once to 0.70x of pre-overuse rate.
+    let fb2 = overusing_feedback(2, 1_040_000, 2_120_000, 5, 0);
+    let d2 = gcc.on_peer_feedback(&fb2, 80_000, 1_020_000);
+    assert_eq!(d2.recommended_encoder_bitrate_kbps, 70_000);
+    assert!(d2.should_drop_pending_non_ref);
+    assert_eq!(gcc.last_rate_update_us, Some(1_000_000));
+
+    // Subsequent loss packet in the same cooldown window must not compound below 0.70x.
+    let fb3 = overusing_feedback(3, 1_080_000, 2_240_000, 5, 0);
+    let d3 = gcc.on_peer_feedback(&fb3, 80_000, 1_040_000);
+    assert_eq!(d3.recommended_encoder_bitrate_kbps, 70_000);
+    assert_eq!(gcc.last_rate_update_us, Some(1_000_000));
+}
+
+#[test]
+fn missing_quic_rtt_falls_back_to_40ms_cooldown_and_path_change_resets_fields() {
+    let mut gcc = VibeGccController::new(100_000, 8_333, 14_400, 0);
+    gcc.current_bitrate_kbps = 100_000.0;
+    assert_eq!(gcc.last_quic_rtt_us, None);
+    assert_eq!(gcc.min_quic_rtt_us, None);
+
+    let fb1 = overusing_feedback(1, 1_000_000, 2_000_000, 0, 0);
+    let d1 = gcc.apply_feedback_at(&fb1, None, 1_000_000);
+    assert_eq!(d1.recommended_encoder_bitrate_kbps, 85_000);
+
+    // Inside 40 ms minimum fallback cooldown: throttled.
+    let fb2 = overusing_feedback(2, 1_040_000, 2_120_000, 0, 0);
+    let d2 = gcc.apply_feedback_at(&fb2, None, 1_039_999);
+    assert_eq!(d2.recommended_encoder_bitrate_kbps, 85_000);
+
+    // At 40 ms: cooldown expired, cut applies again.
+    let fb3 = overusing_feedback(3, 1_080_000, 2_240_000, 0, 0);
+    let d3 = gcc.apply_feedback_at(&fb3, None, 1_040_000);
+    assert!(d3.recommended_encoder_bitrate_kbps < 85_000);
+
+    // Path change resets RTT, cooldown timestamp, and escalation state.
+    gcc.observe_quic_path_stats(80_000, 100, 0, 0, 1_050_000);
+    assert_eq!(gcc.last_quic_rtt_us, Some(80_000));
+    gcc.on_path_changed(None);
+    assert_eq!(gcc.last_quic_rtt_us, None);
+    assert_eq!(gcc.min_quic_rtt_us, None);
+    assert_eq!(gcc.brake_until_us, 0);
+    assert_eq!(gcc.last_rate_update_us, None);
+    assert_eq!(gcc.isolated_overuse_base_kbps, None);
+}

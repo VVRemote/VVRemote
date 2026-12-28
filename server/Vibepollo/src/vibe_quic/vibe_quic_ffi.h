@@ -29,6 +29,16 @@ inline constexpr int VSP_CONNECT_ERR_SELF_LOOPBACK = -409;
 inline constexpr int VSP_ERR_HOST_DISCONNECTED = -410;
 inline constexpr int VSP_ERR_HOST_UPDATING = -411;
 inline constexpr int VSP_ERR_PRIVACY_UNAVAILABLE = -412;
+inline constexpr int VSP_ERR_APP_UNAVAILABLE = -413;
+inline constexpr int VSP_ERR_DISPLAY_UNAVAILABLE = -414;
+inline constexpr int VIBE_CONNECT_ERR_KIND_NONE = 0;
+inline constexpr int VIBE_CONNECT_ERR_KIND_SECURITY_REJECTED = 1;
+inline constexpr int VIBE_CONNECT_ERR_KIND_SELF_LOOPBACK = 2;
+inline constexpr int VIBE_CONNECT_ERR_KIND_DIRECT_ONLY_FAILED = 3;
+inline constexpr int VIBE_CONNECT_ERR_KIND_TIMEOUT = 4;
+inline constexpr int VIBE_CONNECT_ERR_KIND_REFUSED_OR_UNREACHABLE = 5;
+inline constexpr int VIBE_CONNECT_ERR_KIND_PRIVACY_UNAVAILABLE = 6;
+inline constexpr int VIBE_CONNECT_ERR_KIND_OTHER = 7;
 inline constexpr int32_t VSP_WAIT_LINK_STALLED = 2;
 inline constexpr int VSP_DISPLAY_MODE_STRETCH_BIT = 0x100;
 inline constexpr int VSP_DISPLAY_MODE_PRIVACY_SCREEN_BIT = 0x200;
@@ -107,6 +117,13 @@ inline constexpr uint32_t VSP_NOTICE_PATH_MIGRATED = 4U;
 inline constexpr uint32_t VSP_NOTICE_CLIENT_TEARDOWN = 5U;
 inline constexpr uint32_t VSP_NOTICE_PRIVILEGE_DESKTOP_BLOCKED = 6U;
 inline constexpr uint32_t VSP_NOTICE_SET_PRIVACY_CURTAIN = 7U;
+inline constexpr uint32_t VSP_NOTICE_HOST_PRIVACY_STATE = 9U;
+inline constexpr uint32_t VSP_NOTICE_HOST_MIC_STOPPED = 10U;
+inline constexpr uint64_t VSP_HOST_PRIVACY_LOCKED = 1ULL << 48;
+inline constexpr uint64_t VSP_HOST_PRIVACY_UNSUPPORTED = 1ULL << 49;
+inline constexpr uint64_t VSP_HOST_CURTAIN_REPORTED = 1ULL << 50;
+inline constexpr uint64_t VSP_HOST_CURTAIN_VISIBLE = 1ULL << 51;
+inline constexpr uint64_t VSP_HOST_CURTAIN_REQUESTED = 1ULL << 52;
 
 // Cursor shape wire taxonomy (`channels.rs` `CURSOR_KIND_*` parity).
 inline constexpr uint32_t VSP_CURSOR_KIND_ARROW = 1U;
@@ -331,10 +348,16 @@ extern "C" {
   int vibe_server_pop_reconfigure_event(uint64_t server_handle, VibeCReconfigureEvent *out_ev);
   int vibe_server_active_client_permissions(uint64_t server_handle, uint32_t *out_perms_mask);
   int vibe_server_pop_privacy_curtain_event(uint64_t server_handle, uint8_t *out_enabled);
+  int32_t vibe_server_report_privacy_curtain(uint64_t server_handle, uint64_t session_id,
+                                             bool requested, bool visible);
   int vibe_server_active_client_ed25519_hex(
     uint64_t server_handle, char *out_hex65, uint8_t *out_last_disconnect_was_graceful
   );
   int vibe_server_start_gateway_port_mapper(uint16_t udp_port, uint32_t lease_secs);
+  int vibe_server_stop_gateway_port_mapper();
+  int vibe_server_set_manual_wan_endpoint(
+    const char *host_str, uint16_t external_port, uint16_t fallback_internal_port
+  );
   int vibe_server_query_mapped_wan_endpoint(char *out_buf, std::size_t buf_cap);
   int vibe_probe_direct_stun_endpoint(
     const char *target_endpoint,
@@ -358,6 +381,7 @@ extern "C" {
   int vibe_server_cursor_event(uint64_t server, uint64_t session, const int32_t *metadata,
                                const uint8_t *rgba, size_t length);
   ptrdiff_t vibe_client_take_cursor(uint64_t client, int32_t *metadata, uint8_t *rgba, size_t capacity);
+  int32_t vibe_client_wait_cursor(uint64_t client_handle, uint32_t timeout_ms);
   int64_t vibe_client_network_timing(uint64_t client);
   // Release returned strings with vibe_free_string. Full exports are bounded JSONL.
   char *vibe_client_network_debug_json(uint64_t client, uint8_t full);
@@ -365,6 +389,7 @@ extern "C" {
   int32_t vibe_server_control_network_debug(uint64_t server, uint64_t session, uint8_t enabled);
   // 0 healthy/suppressed, 1 network, 2 frame gaps, 3 decoder backlog.
   int vibe_client_stream_quality(uint64_t client);
+  // Bits 48..52: lock, unsupported, overlay report known, visible, requested.
   uint64_t vibe_client_host_display_mode(uint64_t client);
   uint64_t vibe_client_display_scale(uint64_t client, int32_t percent, uint32_t output);
   int vibe_server_pop_key_sync(
@@ -404,6 +429,10 @@ extern "C" {
     int16_t azimuth_cdeg, int16_t elevation_cdeg, uint8_t has_spatial_obj,
     const uint8_t *opus_ptr, std::size_t opus_len
   );
+  // Only nonzero while the current media owner has a negotiated, live microphone grant.
+  int vibe_server_set_mic_probe(uint64_t server_handle, uint8_t (*probe)());
+  uint64_t vibe_server_mic_uplink_session(uint64_t server_handle);
+  int vibe_server_mic_device_lost(uint64_t server_handle, uint64_t session_id);
   int vibe_server_pop_uplink_mic(
     uint64_t server_handle, VibeCUplinkMicInfo *out_info, uint8_t *out_opus_buf, std::size_t opus_buf_cap
   );
@@ -442,9 +471,13 @@ extern "C" {
   int vibe_client_set_privacy_screen(uint64_t client_handle, bool enabled, bool restore_curtain);
   void vibe_client_drop_abrupt(uint64_t client_handle);
   int vibe_take_last_connect_security_rejected();
+  int vibe_take_last_connect_error_kind();
   int vibe_server_is_privacy_screen_locked(uint64_t server_handle);
   int vibe_server_clear_privacy_screen_lock(uint64_t server_handle);
   int vibe_server_restore_update_privacy(uint64_t server_handle);
+  // Desktop: a nonzero ticket means a confirmed OS route change left a tunnel
+  // without ACK progress. Pass (client, 0, ticket, nullptr) to _ex once.
+  uint32_t vibe_client_pending_network_handover(uint64_t client_handle);
   int vibe_client_notify_path_handover_ex(
     uint64_t client_handle, uint64_t network_generation_hint, uint32_t handover_epoch, const char *new_server_addr_str
   );
@@ -546,6 +579,12 @@ extern "C" {
   // Plan bits 0..7 negotiated features, 8..15 codec, 16..31 / 32..47 logical width / height,
   // 48..55 supported experiments, bit 56 set when the host probe is known.
   int vibe_server_set_performance_options(uint64_t handle, uint32_t options);
+  // Publish one complete native desktop media probe before authorizing peers.
+  // options bits 0..7 = performance features, 16..18 = hardware AVC/HEVC/AV1.
+  // software_codecs bits 0..2 use the same order. Zero disables the respective
+  // direction. Frame duration is measured at the opened 48 kHz stereo encoder.
+  int vibe_server_set_desktop_media_capabilities(uint64_t handle, uint32_t options,
+      uint32_t software_codecs, uint32_t downlink_frame_us, uint8_t uplink_mic);
   uint64_t vibe_server_performance_plan(uint64_t handle, uint64_t session);
   uint64_t vibe_client_performance_plan(uint64_t handle);
   // Low eight bits are the controller selection. 0x100 restarts video in place.
@@ -581,6 +620,13 @@ extern "C" {
   int32_t vibe_server_pump_display_scale(uint64_t server_handle, uint64_t session_id,
                                          void *context, VibeDisplayScaleFn apply);
   int vibe_server_kick_active_client(uint64_t server_handle);
+  // Command and working directory stay on the host. A zero app ID means
+  // resize only, zero dimensions mean no physical mode change. Return 1 on
+  // success, -1 if the requested display mode failed or 0 on launch failure.
+  using VibeHostActionFn = int32_t (*)(void *, uint32_t app_id, const char *app_uuid,
+                                       uint32_t width, uint32_t height, uint32_t fps_x100);
+  int32_t vibe_server_enable_host_actions(uint64_t server_handle);
+  int32_t vibe_server_pump_host_action(uint64_t server_handle, void *context, VibeHostActionFn apply);
   int vibe_server_notify_host_updating(uint64_t server_handle);
   int vibe_server_export_authorized_clients_json(uint64_t server_handle, char **out_json);
   int vibe_server_set_bootstrap_apps_json(
@@ -605,9 +651,17 @@ extern "C" {
   uint64_t vibe_file_session_connect(
     const char *server_addr_str, uint64_t client_identity_handle, const char *pinned_server_ed25519_hex
   );
+  // Ordered JSON endpoints for one pinned peer. Route selection never starts a stream.
+  int32_t vibe_prefer_stream_candidate(const char *addresses_json, uint64_t identity, const char *host_key);
+  int64_t vibe_file_session_connect_any(const char *addresses_json, uint64_t identity, const char *host_key);
+  int32_t vibe_file_session_state(uint64_t file_session_handle);
   void vibe_file_session_close(uint64_t file_session_handle);
   char *vibe_file_list_dir_json(uint64_t handle, int is_stream_client, const char *utf8_path);
   char *vibe_client_download_item_json(uint64_t client, const char *path, int folder, const char *save_dir);
+  // Borrowed callback until return. 0 continue, 1 cancel, 2 pause.
+  char *vibe_client_transfer_item_json(
+    uint64_t client, const char *local, const char *remote, int upload, int folder,
+    int32_t (*progress)(uintptr_t, uint64_t, uint64_t), uintptr_t context);
   char *vibe_file_walk_dir_json(uint64_t handle, int is_stream_client, const char *utf8_spec);
   int vibe_file_mkdir(
     uint64_t handle, int is_stream_client, const char *utf8_base_dir, const char *utf8_rel_dir
@@ -627,6 +681,12 @@ extern "C" {
   int32_t vibe_client_clipboard_subscribe(uint64_t client_handle, int32_t enable);
   // wait=0 is a one-time read. wait=1 blocks for an event until unsubscribed.
   char *vibe_client_receive_clipboard(uint64_t client_handle, int32_t wait);
+  // Standalone one-shot, no media takeover. nullptr text reads. Free *out_text
+  // using vibe_free_string. Only -1 (pre-request transport failure) may retry.
+  int32_t vibe_clipboard_transfer_once(
+    const char *address, uint64_t client_identity_handle, const char *pinned_server_ed25519_hex,
+    const char *text_or_null, char **out_text
+  );
   int vibe_client_send_gamepad_state(
     uint64_t client_handle, uint8_t controller_id, uint32_t seq, uint32_t button_flags,
     uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, int16_t rx, int16_t ry

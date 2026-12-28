@@ -21,6 +21,8 @@ const labels: Record<DeviceSetting, [Message, Message?]> = {
   privacyCurtain: ['stream.curtain'],
   asSecondary: ['stream.secondary'],
   stretchToFit: ['stream.stretch'],
+  viewportMode: ['stream.viewportMode'],
+  viewportZoomPercent: ['stream.viewportZoom'],
   renderCursor: ['stream.localCursor'],
   directTouch: ['stream.touch'],
   gamepadInput: ['stream.gamepad'],

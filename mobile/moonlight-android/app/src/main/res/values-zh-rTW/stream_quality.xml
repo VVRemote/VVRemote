@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="vibe_app_unavailable">被控端無法啟動此應用程式。請檢查應用程式設定，或選擇進入桌面。</string>
+    <string name="vibe_display_unavailable">被控端無法切換至所選解析度。請選擇其他解析度，或維持實體螢幕不變。</string>
     <string name="vibe_privacy_unsupported">此被控端不支援</string>
     <string name="vibe_privacy_unavailable">此被控端不支援隱私模式，已停止連線。如允許本機顯示畫面，請關閉隱私螢幕與隱私幕布後重試。</string>
     <string name="vibe_host_update_title">被控端正在更新</string>

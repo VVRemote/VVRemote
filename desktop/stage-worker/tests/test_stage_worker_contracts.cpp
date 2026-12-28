@@ -15,9 +15,10 @@
 #include <nlohmann/json.hpp>
 
 #include "imgui_stage_hud.h"
-#include "qt_free_compat.h"
+#include "secure_memory.h"
 #include "vsp_stream_transport.h"
 #include "stage_preferences.h"
+#include "stage_viewport.h"
 #include "stage_peripheral_input.h"
 #include "stage_microphone.h"
 
@@ -336,6 +337,106 @@ int main() {
       {"pinned_server_ed25519_hex", "bad_short_hex"},
     });
     VIBE_STAGE_CHECK(out_pin.find("\"code\":-403") != std::string::npos);
+  }
+
+  // 6. P2P Startup Diagnostics (`outcome == 5`, `strict_p2p_only`, UDP-blocked STUN, `STAGE_ABORT` JSON)
+  {
+    const std::string direct_only_status = R"({
+      "strict_p2p_only": true,
+      "last_rendezvous": {
+        "outcome": 5,
+        "race_us": 1450000,
+        "stun_us": 31000,
+        "mapped_rpc_us": 42000,
+        "mapping_source": 2,
+        "remote_candidates": 2,
+        "handshake_us": null
+      }
+    })";
+    const auto d_direct = parse_p2p_startup_diagnostic_from_pipe_status(direct_only_status, false);
+    VIBE_STAGE_CHECK(d_direct.has_rendezvous && d_direct.outcome == 5U && d_direct.strict_p2p_only);
+    VIBE_STAGE_CHECK(d_direct.stun_us == 31000U && d_direct.mapping_source == 2U && !d_direct.handshake_us.has_value());
+    const auto abort_direct = build_stage_abort_json(VIBE_ERR_EINVAL, d_direct, "connect_failed");
+    VIBE_STAGE_CHECK(abort_direct.at("reason") == "p2p_direct_only_failed");
+    VIBE_STAGE_CHECK(abort_direct.at("p2p_startup").at("outcome") == 5U);
+    VIBE_STAGE_CHECK(abort_direct.at("p2p_startup").at("strict_p2p_only") == true);
+
+    const std::string udp_blocked_status = R"({
+      "strict_p2p_only": true,
+      "last_rendezvous": {
+        "outcome": 5,
+        "race_us": 1451000,
+        "stun_us": 400000,
+        "mapping_source": 0,
+        "remote_candidates": 0
+      }
+    })";
+    const auto d_udp = parse_p2p_startup_diagnostic_from_pipe_status(udp_blocked_status, false);
+    const auto abort_udp = build_stage_abort_json(VSP_ERR_CONNECTION_TIMED_OUT, d_udp, "connection_timed_out");
+    VIBE_STAGE_CHECK(abort_udp.at("reason") == "p2p_udp_blocked");
+    VIBE_STAGE_CHECK(abort_udp.at("code") == VSP_ERR_CONNECTION_TIMED_OUT);
+    VIBE_STAGE_CHECK(abort_udp.at("p2p_startup").at("mapping_source") == 0U);
+
+    const std::string nat_failed_status = R"({
+      "strict_p2p_only": false,
+      "last_rendezvous": {
+        "outcome": 5,
+        "race_us": 1200000,
+        "stun_us": 25000,
+        "mapping_source": 2
+      }
+    })";
+    const auto d_nat = parse_p2p_startup_diagnostic_from_pipe_status(nat_failed_status, false);
+    VIBE_STAGE_CHECK(std::string_view(classify_p2p_abort_reason(VIBE_ERR_EINVAL, d_nat, "connect_failed")) == "p2p_nat_traversal_failed");
+
+    // Existing security/privacy/host exit codes must never be overridden by P2P telemetry.
+    VIBE_STAGE_CHECK(std::string_view(classify_p2p_abort_reason(VSP_CONNECT_ERR_SECURITY_PIN_REJECTED, d_direct, "connect_failed")) == "security_pin_rejected");
+    VIBE_STAGE_CHECK(std::string_view(classify_p2p_abort_reason(VSP_CONNECT_ERR_SELF_LOOPBACK, d_direct, "connect_failed")) == "self_loopback_blocked");
+    VIBE_STAGE_CHECK(std::string_view(classify_p2p_abort_reason(VSP_ERR_PRIVACY_UNAVAILABLE, d_direct, "connect_failed")) == "privacy_unavailable");
+    VIBE_STAGE_CHECK(std::string_view(classify_p2p_abort_reason(VSP_ERR_HOST_DISCONNECTED, d_direct, "connect_failed")) == "host_disconnected");
+
+    // Absent rendezvous falls back cleanly without p2p_startup payload.
+    const auto d_empty = parse_p2p_startup_diagnostic_from_pipe_status("", false, VIBE_CONNECT_ERR_KIND_NONE);
+    const auto abort_empty = build_stage_abort_json(VIBE_ERR_EINVAL, d_empty, "connect_failed");
+    VIBE_STAGE_CHECK(abort_empty.at("reason") == "connect_failed" && !abort_empty.contains("p2p_startup"));
+  }
+
+  // 6. Viewport Zoom (`Fit`, `1:1`, `Stretch`, `50%–200%`), Minimap Pan
+  {
+    const auto r_fit = compute_viewport_rect(1280, 720, 1920, 1080, {ViewportMode::Fit, 100, 0.5f, 0.5f});
+    VIBE_STAGE_CHECK(r_fit.x == 0 && r_fit.y == 0 && r_fit.w == 1280 && r_fit.h == 720);
+    VIBE_STAGE_CHECK(!needs_minimap(1280, 720, r_fit));
+
+    const auto r_1to1 = compute_viewport_rect(1280, 720, 1920, 1080, {ViewportMode::Actual1to1, 100, 0.5f, 0.5f});
+    VIBE_STAGE_CHECK(r_1to1.w == 1920 && r_1to1.h == 1080 && r_1to1.x == -320 && r_1to1.y == -180);
+    VIBE_STAGE_CHECK(needs_minimap(1280, 720, r_1to1));
+
+    const auto r_stretch = compute_viewport_rect(1280, 800, 1920, 1080, {ViewportMode::Stretch, 100, 0.5f, 0.5f});
+    VIBE_STAGE_CHECK(r_stretch.x == 0 && r_stretch.y == 0 && r_stretch.w == 1280 && r_stretch.h == 800);
+
+    const auto r_zoom150 = compute_viewport_rect(1280, 720, 1920, 1080, {ViewportMode::Custom, 150, 0.0f, 1.0f});
+    VIBE_STAGE_CHECK(r_zoom150.w == 2880 && r_zoom150.h == 1620 && r_zoom150.x == 0 && r_zoom150.y == -900);
+
+    // Pointer inverse-mapping at window center under centered 1:1 should map to ~32768, 32768
+    int32_t abs_x = 0, abs_y = 0;
+    map_window_to_remote_abs(640, 360, r_1to1, abs_x, abs_y);
+    VIBE_STAGE_CHECK(abs_x >= 32760 && abs_x <= 32775 && abs_y >= 32760 && abs_y <= 32775);
+
+    const auto retina = compute_viewport_rect(1280, 720, 1920, 1080, {ViewportMode::Actual1to1}, 2.f);
+    VIBE_STAGE_CHECK(retina.w == 960 && retina.h == 540 && retina.x == 160 && retina.y == 90);
+    const auto legacy = StagePreferences::parse({{"stretchToFit", true}});
+    VIBE_STAGE_CHECK(legacy.viewport.mode == ViewportMode::Stretch);
+    const auto prefs = StagePreferences::parse({{"stretchToFit", true}, {"viewportMode", "custom"}, {"viewportZoomPercent", 220}});
+    VIBE_STAGE_CHECK(prefs.stretch && prefs.viewport.mode == ViewportMode::Custom && prefs.viewport.zoom_percent == 200);
+
+    // Minimap layout & click-to-pan
+    const auto mm = compute_minimap_layout(1280, 720, r_1to1, 1.0f);
+    VIBE_STAGE_CHECK(mm.box_w > 40.0f && mm.view_w > 10.0f && mm.view_w < mm.box_w);
+    float pan_x = 0.5f, pan_y = 0.5f;
+    minimap_click_to_pan(mm.box_x, mm.box_y, mm, pan_x, pan_y);
+    VIBE_STAGE_CHECK(pan_x <= 0.01f && pan_y <= 0.01f);
+    minimap_click_to_pan(mm.box_x + mm.box_w, mm.box_y + mm.box_h, mm, pan_x, pan_y);
+    VIBE_STAGE_CHECK(pan_x >= 0.99f && pan_y >= 0.99f);
   }
 
   std::cout << "[PASS] test_stage_worker_contracts: all L3 Qt-free stage invariants verified.\n";

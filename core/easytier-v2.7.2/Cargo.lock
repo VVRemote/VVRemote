@@ -1747,7 +1747,6 @@ dependencies = [
  "easytier-ffi",
  "jni 0.21.1",
  "log",
- "once_cell",
  "serde",
  "serde_json",
  "vibe-quic-core",
@@ -1834,7 +1833,6 @@ dependencies = [
 name = "easytier-ffi"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "arc-swap",
  "async-trait",
  "bytes",
@@ -1844,7 +1842,6 @@ dependencies = [
  "easytier-core",
  "easytier-proto",
  "nix 0.31.3",
- "once_cell",
  "regex",
  "serde",
  "serde_json",
@@ -6468,14 +6465,12 @@ dependencies = [
  "dashmap",
  "libc",
  "miniz_oxide 0.8.9",
- "once_cell",
  "prost 0.13.5",
  "quinn",
  "quinn-proto",
  "rcgen 0.12.1",
  "ring",
  "rustls",
- "rustls-pki-types",
  "rustls-webpki",
  "serde",
  "serde_json",
