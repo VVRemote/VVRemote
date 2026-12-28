@@ -511,19 +511,25 @@ async fn window_capture_config_and_list_windows_shadow_defaults() {
     assert_eq!(cfg["capture_window_hwnd"], 0);
     assert_eq!(cfg["capture_window_title"], "");
 
-    let updated = ipc
-        .call_or_shadow(
-            "host.save_config",
-            json!({
-                "config": {
-                    "capture_target_mode": "window",
-                    "capture_window_hwnd": 4660,
-                    "capture_window_title": "Visual Studio Code",
-                }
-            }),
-        )
-        .await;
-    assert_eq!(updated["capture_target_mode"], "window");
-    assert_eq!(updated["capture_window_hwnd"], 4660);
-    assert_eq!(updated["capture_window_title"], "Visual Studio Code");
+    let params = json!({
+        "config": {
+            "capture_target_mode": "window",
+            "capture_window_hwnd": 4660,
+            "capture_window_title": "Visual Studio Code",
+        }
+    });
+    let err = ipc
+        .call_live_mutation("host.save_config", params.clone())
+        .await
+        .expect_err("offline host.save_config must fail when IPC socket is unreachable");
+    assert_eq!(err, crate::ui_language::start_host());
+
+    let fallback = ipc.call_or_shadow("host.save_config", params).await;
+    assert_eq!(fallback["ok"], false);
+    assert_eq!(fallback["ipc_connected"], false);
+
+    let after = ipc.call_or_shadow("host.get_config", json!({})).await;
+    assert_eq!(after["capture_target_mode"], "monitor");
+    assert_eq!(after["capture_window_hwnd"], 0);
+    assert_eq!(after["capture_window_title"], "");
 }
