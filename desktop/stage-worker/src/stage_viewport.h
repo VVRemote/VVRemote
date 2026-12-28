@@ -76,11 +76,11 @@ namespace vibe::stage {
   }
 
   inline ViewportRect compute_viewport_rect(
-    int win_w, int win_h, uint32_t vid_w, uint32_t vid_h, const ViewportState &raw_state
+    int win_w, int win_h, uint32_t vid_w, uint32_t vid_h, const ViewportState &raw_state, float pixels_per_unit = 1.f
   ) noexcept {
     const int safe_w = std::max(1, win_w);
     const int safe_h = std::max(1, win_h);
-    if (vid_w == 0U || vid_h == 0U) {
+    if (!vid_w || !vid_h || win_w < 1 || win_h < 1) {
       return ViewportRect {0, 0, safe_w, safe_h};
     }
 
@@ -104,9 +104,9 @@ namespace vibe::stage {
       return ViewportRect {0, (safe_h - draw_h) / 2, draw_w, draw_h};
     }
 
-    const double scale = state.mode == ViewportMode::Actual1to1
-      ? 1.0
-      : static_cast<double>(state.zoom_percent) / 100.0;
+    // SDL uses points on Retina displays. Zoom is measured in output pixels.
+    const double scale = (state.mode == ViewportMode::Actual1to1 ? 1. : state.zoom_percent / 100.) /
+                         std::max(1.f, pixels_per_unit);
     const int draw_w = std::max(1, static_cast<int>(std::lround(static_cast<double>(vid_w) * scale)));
     const int draw_h = std::max(1, static_cast<int>(std::lround(static_cast<double>(vid_h) * scale)));
 
@@ -125,14 +125,14 @@ namespace vibe::stage {
   }
 
   inline void map_window_to_remote_abs(
-    int win_x, int win_y, const ViewportRect &dst, uint16_t &out_x, uint16_t &out_y
+    int win_x, int win_y, const ViewportRect &dst, int32_t &out_x, int32_t &out_y
   ) noexcept {
     const double dw = static_cast<double>(std::max(1, dst.w));
     const double dh = static_cast<double>(std::max(1, dst.h));
-    const double nx = std::clamp(static_cast<double>(win_x - dst.x) / dw, 0.0, 1.0);
-    const double ny = std::clamp(static_cast<double>(win_y - dst.y) / dh, 0.0, 1.0);
-    out_x = static_cast<uint16_t>(std::lround(nx * 65535.0));
-    out_y = static_cast<uint16_t>(std::lround(ny * 65535.0));
+    const double nx = std::clamp((double(win_x) - dst.x) / dw, 0.0, 1.0);
+    const double ny = std::clamp((double(win_y) - dst.y) / dh, 0.0, 1.0);
+    out_x = static_cast<int32_t>(std::lround(nx * 65535.0));
+    out_y = static_cast<int32_t>(std::lround(ny * 65535.0));
   }
 
   inline bool clip_video_rects(
@@ -196,6 +196,8 @@ namespace vibe::stage {
     out.view_y = out.box_y + vis_y0 * out.box_h;
     out.view_w = std::max(4.0f, (vis_x1 - vis_x0) * out.box_w);
     out.view_h = std::max(4.0f, (vis_y1 - vis_y0) * out.box_h);
+    out.view_x = std::min(out.view_x, out.box_x + out.box_w - out.view_w);
+    out.view_y = std::min(out.view_y, out.box_y + out.box_h - out.view_h);
     return out;
   }
 

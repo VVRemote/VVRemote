@@ -1,5 +1,6 @@
 // Stable import surface for application pages.
 export { default as AppButton } from './AppButton.vue';
+export { default as BaseDialog } from './BaseDialog.vue';
 export { default as ConfirmDialog } from './ConfirmDialog.vue';
 export { default as EmptyState } from './EmptyState.vue';
 export { default as InlineAlert } from './InlineAlert.vue';

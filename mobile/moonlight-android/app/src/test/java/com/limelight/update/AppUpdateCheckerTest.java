@@ -366,51 +366,48 @@ public class AppUpdateCheckerTest {
 
     @Test
     public void etagConditionalGetReusesBodyOn304AndRefreshesImmediatelyOnNewRelease() throws Exception {
-        AppUpdateHttpCache.clearForTest();
-        try {
-            final String v1Json = "[" + release("v1.2.0", 10020, false, false) + "]";
-            final String v2Json = "[" + release("v1.2.1", 10025, false, false) + "]";
-            final java.util.concurrent.atomic.AtomicInteger callIdx =
-                    new java.util.concurrent.atomic.AtomicInteger(0);
-            final java.util.concurrent.atomic.AtomicReference<String> seenIfNoneMatch =
-                    new java.util.concurrent.atomic.AtomicReference<>();
+        // Foreground checks use the shared transport. Keep this sequence local.
+        final String v1Json = "[" + release("v1.2.0", 10020, false, false) + "]";
+        final String v2Json = "[" + release("v1.2.1", 10025, false, false) + "]";
+        final java.util.concurrent.atomic.AtomicInteger callIdx =
+                new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicReference<String> seenIfNoneMatch =
+                new java.util.concurrent.atomic.AtomicReference<>();
 
-            AppUpdateHttpCache.setConnectionFactoryForTest(url -> {
-                int step = callIdx.getAndIncrement();
-                StubHttpsConnection conn;
-                if (step == 0) {
-                    conn = new StubHttpsConnection(url, 200, "\"etag-v1\"", v1Json);
-                } else if (step == 1) {
-                    conn = new StubHttpsConnection(url, 304, "\"etag-v1\"", "") {
-                        @Override
-                        public void setRequestProperty(String key, String value) {
-                            super.setRequestProperty(key, value);
-                            if ("If-None-Match".equalsIgnoreCase(key)) {
-                                seenIfNoneMatch.set(value);
-                            }
+        AppUpdateHttpCache cache = new AppUpdateHttpCache(url -> {
+            int step = callIdx.getAndIncrement();
+            StubHttpsConnection conn;
+            if (step == 0) {
+                conn = new StubHttpsConnection(url, 200, "\"etag-v1\"", v1Json);
+            } else if (step == 1) {
+                conn = new StubHttpsConnection(url, 304, "\"etag-v1\"", "") {
+                    @Override
+                    public void setRequestProperty(String key, String value) {
+                        super.setRequestProperty(key, value);
+                        if ("If-None-Match".equalsIgnoreCase(key)) {
+                            seenIfNoneMatch.set(value);
                         }
-                    };
-                } else {
-                    conn = new StubHttpsConnection(url, 200, "\"etag-v2\"", v2Json);
-                }
-                return conn;
-            });
+                    }
+                };
+            } else {
+                conn = new StubHttpsConnection(url, 200, "\"etag-v2\"", v2Json);
+            }
+            return conn;
+        });
 
-            String first = AppUpdateHttpCache.fetchHttpsTextBlocking(
-                    AppUpdateChecker.OFFICIAL_RELEASE_LIST_API, true);
-            assertEquals(v1Json, first);
+        String first = cache.fetchHttpsTextBlocking(
+                AppUpdateChecker.OFFICIAL_RELEASE_LIST_API, true);
+        assertEquals(v1Json, first);
 
-            String second = AppUpdateHttpCache.fetchHttpsTextBlocking(
-                    AppUpdateChecker.OFFICIAL_RELEASE_LIST_API, true);
-            assertEquals("\"etag-v1\"", seenIfNoneMatch.get());
-            assertEquals(v1Json, second);
+        String second = cache.fetchHttpsTextBlocking(
+                AppUpdateChecker.OFFICIAL_RELEASE_LIST_API, true);
+        assertEquals("\"etag-v1\"", seenIfNoneMatch.get());
+        assertEquals(v1Json, second);
 
-            String third = AppUpdateHttpCache.fetchHttpsTextBlocking(
-                    AppUpdateChecker.OFFICIAL_RELEASE_LIST_API, true);
-            assertEquals(v2Json, third);
-        } finally {
-            AppUpdateHttpCache.clearForTest();
-        }
+        String third = cache.fetchHttpsTextBlocking(
+                AppUpdateChecker.OFFICIAL_RELEASE_LIST_API, true);
+        assertEquals(v2Json, third);
+        assertEquals(3, callIdx.get());
     }
 
     @Test

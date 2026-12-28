@@ -77,8 +77,101 @@ fn old_packets_and_unrelated_connections_cannot_validate_a_new_path() {
     // Quinn clones the controller on a port-only NAT rebind.
     let mut cloned = ctrl.clone();
     cloned.acknowledge(now, new, 1, MS);
+    assert!(handle.is_migration_path_validated());
+    assert!(handle.is_migration_clamp_active());
+    assert_eq!(handle.effective_encoder_bitrate_kbps(), 18_000);
+    assert!(handle.note_post_migration_feedback_confirmed());
     assert!(!handle.is_migration_clamp_active());
     assert_eq!(handle.effective_encoder_bitrate_kbps(), 100_000);
+}
+
+#[test]
+fn on_ack_rejects_pre_migration_packets_and_requires_gate_b_feedback() {
+    let handle = Arc::new(SharedGccPacingHandle::new(80_000));
+    let mut ctrl = VibePacedCeilingController::new(handle.clone(), 1_200);
+
+    let pre_sent = Instant::now();
+    ctrl.acknowledge(pre_sent + MS * 4, pre_sent, 1_200, MS * 4);
+    assert_eq!(ctrl.current_srtt_us(), 4_000);
+
+    // Enter post-migration clamp (18,000 kbps cap, 1.10x slack).
+    let pre_mig_sent = Instant::now();
+    std::thread::sleep(MS * 2);
+    handle.enter_migration_unvalidated_clamp(4_000);
+    let post_mig_sent = Instant::now() + MS * 2;
+    let ack_now = post_mig_sent + MS * 10;
+
+    // 1. Pre-migration ACKs (>= 2,400 B) must add zero credit, keep clamp active,
+    //    keep path unvalidated, and keep srtt_us floored at POST_HANDOVER_MIN_FLOOR_SRTT_US.
+    ctrl.acknowledge(ack_now, pre_mig_sent, 2_400, MS * 4);
+    assert!(handle.is_migration_clamp_active());
+    assert!(!handle.is_migration_path_validated());
+    assert_eq!(
+        handle.effective_encoder_bitrate_kbps(),
+        MIGRATION_UNVALIDATED_CAP_KBPS as u32
+    );
+    assert_eq!(
+        handle.pacing_burst_slack_x100(),
+        VspScreamPacingPolicy::TIGHT_OVERUSE_OR_CLAMP_SLACK_X100
+    );
+    assert_eq!(ctrl.current_srtt_us(), POST_HANDOVER_MIN_FLOOR_SRTT_US);
+
+    // 2. Post-migration ACKs (>= 2,400 B) satisfy Gate A (path validated) ONLY,
+    //    keeping the clamp active until Gate B (0x04 feedback) confirms.
+    ctrl.acknowledge(ack_now, post_mig_sent, 2_400, MS * 4);
+    assert!(handle.is_migration_path_validated());
+    assert!(handle.is_migration_clamp_active());
+    assert_eq!(
+        handle.effective_encoder_bitrate_kbps(),
+        MIGRATION_UNVALIDATED_CAP_KBPS as u32
+    );
+    assert_eq!(
+        handle.pacing_burst_slack_x100(),
+        VspScreamPacingPolicy::TIGHT_OVERUSE_OR_CLAMP_SLACK_X100
+    );
+    assert_eq!(ctrl.current_srtt_us(), POST_HANDOVER_MIN_FLOOR_SRTT_US);
+
+    // 3. Gate B confirmation releases the clamp and restores steady 1.35x slack.
+    assert!(handle.note_post_migration_feedback_confirmed());
+    assert!(!handle.is_migration_clamp_active());
+    assert!(handle.is_migration_path_validated());
+    assert_eq!(handle.effective_encoder_bitrate_kbps(), 80_000);
+    assert_eq!(
+        handle.pacing_burst_slack_x100(),
+        VspScreamPacingPolicy::STEADY_DIRECT_PACING_SLACK_X100
+    );
+}
+
+#[test]
+fn on_ack_releases_clamp_after_gate_b_feedback_already_confirmed() {
+    let handle = Arc::new(SharedGccPacingHandle::new(80_000));
+    let mut ctrl = VibePacedCeilingController::new(handle.clone(), 1_200);
+
+    let pre_mig_sent = Instant::now();
+    std::thread::sleep(MS * 2);
+    handle.enter_migration_unvalidated_clamp(4_000);
+    let post_mig_sent = Instant::now() + MS * 2;
+    let ack_now = post_mig_sent + MS * 15;
+
+    // Gate B arrives first (0x04 feedback), but Gate A is not yet satisfied.
+    assert!(!handle.note_post_migration_feedback_confirmed());
+    assert!(handle.is_migration_clamp_active());
+    assert!(!handle.is_migration_path_validated());
+
+    // Pre-migration ACK must still not satisfy Gate A.
+    ctrl.acknowledge(ack_now, pre_mig_sent, 2_400, MS * 15);
+    assert!(handle.is_migration_clamp_active());
+    assert!(!handle.is_migration_path_validated());
+
+    // Post-migration ACK satisfies Gate A and completes dual-gate unclamp.
+    ctrl.acknowledge(ack_now, post_mig_sent, 2_400, MS * 15);
+    assert!(handle.is_migration_path_validated());
+    assert!(!handle.is_migration_clamp_active());
+    assert_eq!(handle.effective_encoder_bitrate_kbps(), 80_000);
+    assert_eq!(
+        handle.pacing_burst_slack_x100(),
+        VspScreamPacingPolicy::STEADY_DIRECT_PACING_SLACK_X100
+    );
 }
 
 #[test]

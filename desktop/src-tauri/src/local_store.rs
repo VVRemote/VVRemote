@@ -340,8 +340,23 @@ impl LocalDesktopStore {
         }
     }
 
-    pub fn update_profile(&self, key: Option<&str>, settings: serde_json::Value) -> Result<(), String> {
-        self.change_profiles(|p| p.set(key, &settings))
+    pub fn update_profile(&self, key: Option<&str>, mut settings: serde_json::Value) -> Result<(), String> {
+        let dir = settings.as_object_mut().and_then(|map| map.remove("downloadDir"));
+        if dir.is_some() && key.is_some() {
+            return Err(crate::ui_language::unsupported_settings().into());
+        }
+        self.change_fleet_data(|next| {
+            if let Some(raw) = dir {
+                let dir = raw.as_str().map(str::trim).filter(|d| Path::new(d).is_absolute())
+                    .ok_or_else(|| crate::ui_language::invalid_settings().to_string())?;
+                fs::create_dir_all(dir).map_err(|e| crate::ui_language::save_failure(&e))?;
+                next.download_dir = dir.to_string();
+                if settings.as_object().is_some_and(|map| map.is_empty()) {
+                    return Ok(());
+                }
+            }
+            next.controller_profiles.set(key, &settings)
+        })
     }
 
     pub fn update_live(&self, key: &str, patch: &serde_json::Value) -> Result<(), String> {
@@ -349,8 +364,12 @@ impl LocalDesktopStore {
     }
 
     fn change_profiles(&self, apply: impl FnOnce(&mut ControllerProfiles) -> Result<(), String>) -> Result<(), String> {
+        self.change_fleet_data(|next| apply(&mut next.controller_profiles))
+    }
+
+    fn change_fleet_data(&self, apply: impl FnOnce(&mut PersistedFleetData) -> Result<(), String>) -> Result<(), String> {
         let mut next = self.fleet_data.lock().expect("fleet store mutex").clone();
-        apply(&mut next.controller_profiles)?;
+        apply(&mut next)?;
         let path = self.config_dir.join("saved_fleet.json");
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?)
@@ -449,14 +468,14 @@ impl LocalDesktopStore {
         self.persist_snapshot(data);
     }
 
-    pub fn remove_saved_host(&self, device_id: &str) {
-        let mut data = self.fleet_data.lock().expect("fleet store mutex");
-        data.hosts.retain(|c| c.device_id != device_id);
-        data.wol_macs.remove(device_id);
-        data.prune_pairing_state();
-        let PersistedFleetData { hosts, controller_profiles, .. } = &mut *data;
-        controller_profiles.reconcile(hosts);
-        self.persist_snapshot(data);
+    pub fn remove_saved_host(&self, device_id: &str) -> Result<(), String> {
+        self.change_fleet_data(|data| {
+            data.hosts.retain(|c| c.device_id != device_id);
+            data.wol_macs.remove(device_id);
+            data.prune_pairing_state();
+            data.controller_profiles.reconcile(&data.hosts);
+            Ok(())
+        })
     }
 
     pub fn wol_macs(&self) -> HashMap<String, String> {
@@ -486,14 +505,36 @@ impl LocalDesktopStore {
             .clone()
     }
 
-    pub fn set_download_dir(&self, dir: &str) {
-        if dir.trim().is_empty() {
-            return;
+    pub fn register_remote_custom_app(
+        &self,
+        device_id: &str,
+        pinned_key: &str,
+        app_id: u32,
+        title: String,
+        cmd: String,
+    ) -> Result<(), String> {
+        // Local metadata only. Never associate a command with a new device
+        // just because discovery reused the previous device's address.
+        let key = pinned_key.to_ascii_lowercase();
+        if !self.is_paired_pubkey(&key) {
+            return Err(crate::ui_language::choose_paired().into());
         }
-        let _ = fs::create_dir_all(dir.trim());
-        let mut data = self.fleet_data.lock().expect("fleet store mutex");
-        data.download_dir = dir.trim().to_string();
-        self.persist_snapshot(data);
+        self.change_fleet_data(|next| {
+            let card = next.hosts.iter_mut().find(|c| c.device_id == device_id
+                && c.ed25519_pubkey_hex.eq_ignore_ascii_case(&key) && c.paired && !c.is_self_host)
+                .ok_or_else(|| crate::ui_language::choose_paired().to_string())?;
+            if app_id <= 1 || title.trim().is_empty() || card.apps.iter().any(|a| a.app_id == app_id) {
+                return Err(crate::ui_language::invalid_settings().into());
+            }
+            card.apps.push(crate::fleet_discovery::RemoteAppTile {
+                app_id,
+                title,
+                category: "custom".into(),
+                supports_hdr10: false,
+                cmd: (!cmd.trim().is_empty()).then(|| cmd.trim().to_string()),
+            });
+            Ok(())
+        })
     }
 }
 
@@ -560,5 +601,76 @@ mod pairing_tests {
         assert!(reloaded.public_card(&reloaded.hosts[0]).paired);
         assert_eq!(reloaded.controller_profiles.get(&key).unwrap().fps, 120);
         assert!(reloaded.suspend(&key, 0).is_none(), "a delayed rejection must not undo a new pairing");
+    }
+
+    #[test]
+    fn custom_remote_app_cmd_and_download_dir_persist_across_reload() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("vvremote-store-test-{unique}"));
+        let dl_target = dir.join("custom-downloads");
+        let dl_str = dl_target.to_string_lossy().into_owned();
+        let key = "cd".repeat(32);
+
+        // Legacy saved_fleet.json without `cmd` on RemoteAppTile must deserialize cleanly.
+        let legacy_card: FleetDeviceCard = serde_json::from_value(json!({
+            "device_id": "remote-1",
+            "display_name": "Studio",
+            "os_family": "linux",
+            "endpoint": "192.0.2.5:47999",
+            "ed25519_pubkey_hex": key,
+            "route_badge": "lan_direct",
+            "rtt_ms": 2,
+            "gpu_encoder": "NVENC",
+            "max_resolution": "1920x1080",
+            "max_fps": 120,
+            "hdr10_capable": true,
+            "paired": true,
+            "is_self_host": false,
+            "connectable": true,
+            "apps": [{
+                "app_id": 1,
+                "title": "Desktop",
+                "category": "desktop",
+                "supports_hdr10": false
+            }]
+        }))
+        .unwrap();
+        assert_eq!(legacy_card.apps[0].cmd, None);
+
+        {
+            let store = LocalDesktopStore::open(dir.clone());
+            store.upsert_saved_host(legacy_card);
+            assert!(store.register_remote_custom_app(
+                "remote-1", &"ab".repeat(32), 101, "Not saved".into(), String::new()
+            ).is_err());
+            store.register_remote_custom_app(
+                "remote-1",
+                &key,
+                101,
+                "Blender 4.3".into(),
+                "/usr/bin/blender --background".into(),
+            ).expect("persist custom app");
+            assert!(store.update_profile(Some(&key), json!({ "downloadDir": dl_str })).is_err());
+            assert!(store.update_profile(None, json!({ "downloadDir": "" })).is_err());
+            store
+                .update_profile(None, json!({ "downloadDir": dl_str }))
+                .expect("downloadDir should persist via update_profile");
+        }
+
+        let reloaded = LocalDesktopStore::open(dir.clone());
+        assert_eq!(reloaded.download_dir(), dl_str);
+        let hosts = reloaded.saved_hosts();
+        let custom = hosts[0]
+            .apps
+            .iter()
+            .find(|a| a.app_id == 101)
+            .expect("custom app should persist across reload");
+        assert_eq!(custom.title, "Blender 4.3");
+        assert_eq!(custom.cmd.as_deref(), Some("/usr/bin/blender --background"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

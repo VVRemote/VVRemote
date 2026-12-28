@@ -4,26 +4,11 @@
 #include <cstdint>
 
 #if defined(VIBE_HAS_SDL2)
-#ifndef SDL_MAIN_HANDLED
-  #define SDL_MAIN_HANDLED
-#endif
-#include <SDL.h>
+#include "stage_viewport.h"
 
 namespace vibe::stage {
   inline SDL_Rect compute_letterbox_rect(int win_w, int win_h, uint32_t vid_w, uint32_t vid_h) noexcept {
-    if (vid_w == 0U || vid_h == 0U || win_w <= 0 || win_h <= 0) {
-      return SDL_Rect {0, 0, std::max(1, win_w), std::max(1, win_h)};
-    }
-    const double win_aspect = static_cast<double>(win_w) / static_cast<double>(win_h);
-    const double vid_aspect = static_cast<double>(vid_w) / static_cast<double>(vid_h);
-    if (win_aspect > vid_aspect) {
-      const int draw_h = win_h;
-      const int draw_w = std::max(1, static_cast<int>(draw_h * vid_aspect));
-      return SDL_Rect {(win_w - draw_w) / 2, 0, draw_w, draw_h};
-    }
-    const int draw_w = win_w;
-    const int draw_h = std::max(1, static_cast<int>(draw_w / vid_aspect));
-    return SDL_Rect {0, (win_h - draw_h) / 2, draw_w, draw_h};
+    return to_sdl_rect(compute_viewport_rect(win_w, win_h, vid_w, vid_h, {}));
   }
 }
 #endif
@@ -39,9 +24,6 @@ namespace vibe::stage {
     const float required = style.ItemSpacing.x + ImGui::CalcTextSize(text).x
                          + 2.0f * style.FramePadding.x + extra_width;
     if (ImGui::GetItemRectMax().x + required <= right) ImGui::SameLine();
-  }
-  inline void next_checkbox(const char *text) {
-    next_control(text, ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x);
   }
 }
 #endif

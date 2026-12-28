@@ -2,6 +2,11 @@ import {
   DEFAULT_EASYTIER_LISTENER_PORT,
   SUPPORTED_EASYTIER_PIPE_SCHEMES,
 } from '@/generated/vspConstants';
+import type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName } from '@/lib/tauriCommandArgs';
+import type { UiErrorPayload } from '@/lib/uiErrors';
+
+export type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName };
+export type { UiErrorPayload };
 
 export type FleetRouteBadge =
   | 'lan_direct'
@@ -16,6 +21,7 @@ export interface RemoteAppTile {
   title: string;
   category: string;
   supports_hdr10: boolean;
+  cmd?: string;
 }
 
 export interface FleetDeviceCard {
@@ -102,6 +108,28 @@ export interface FileTransferDispatchResult {
   size_label?: string;
   throughput_mb_s?: number;
   message?: string;
+  error?: UiErrorPayload;
+}
+
+export interface PairRemoteHostResult {
+  ok: boolean;
+  endpoint?: string;
+  message: string;
+  error?: UiErrorPayload;
+}
+
+export interface RemoteTextResult {
+  ok: boolean;
+  bytes_committed: number;
+  message?: string;
+  error?: UiErrorPayload;
+}
+
+export interface ClipboardSyncResult {
+  ok: boolean;
+  text: string;
+  message?: string;
+  error?: UiErrorPayload;
 }
 
 export interface MeshProbeResponse {
@@ -148,6 +176,8 @@ export interface HostStatusSnapshot {
   active_client_permissions: number;
   input_paused: boolean;
   privacy_curtain_active: boolean;
+  privacy_curtain_configured?: boolean;
+  privacy_screen_locked?: boolean;
   vdd_disconnect_grace_sec: number;
   vdd_phase: number;
   easytier_enabled: boolean;
@@ -194,6 +224,8 @@ export interface NatDiagnosticsReport {
   punch_strategy: string;
   upnp_pcp_status: string;
   ipv6_global_available: boolean;
+  fallback_recommended?: boolean;
+  recommended_transport_mode?: string | null;
 }
 
 export interface WakeOnLanDispatchResult {
@@ -209,15 +241,24 @@ export interface StageSessionEntry {
   app_id: number; pid: number | null; phase: StageSupervisorStatus['phase'];
 }
 
+export interface P2pStartupDiagnostic {
+  outcome: number; race_us: number; stun_us?: number | null; mapped_rpc_us?: number | null;
+  mapping_source?: number | null; remote_candidates?: number | null; handshake_us?: number | null;
+  strict_p2p_only?: boolean; connect_error_kind?: number;
+}
 export interface StageSupervisorStatus {
   phase: 'idle' | 'handshaking' | 'streaming_zero_webview' | 'exited_cleanly' | 'security_pin_rejected' | 'self_loopback_blocked' | 'failed';
   active_worker_pid: number | null;
   last_exit_code: number;
   security_alert_banner: string | null;
   pairing_target?: FleetDeviceCard | null;
+  retry_target?: [string, number] | null;
   webview_destroyed_for_zero_ram: boolean;
   active_sessions?: StageSessionEntry[];
   keep_workbench_open?: boolean;
+  progress?: { phase: string; elapsed_ms: number } | null;
+  abort_reason?: string | null;
+  p2p_startup?: P2pStartupDiagnostic | null;
 }
 
 export interface AutostartStatus {
@@ -239,44 +280,7 @@ export interface HostAudioDriverInstallResult {
   message: string;
 }
 
-export interface AppUpdateCheckReport {
-  current_build: number;
-  latest_build: number;
-  preview: boolean;
-  current_version: string;
-  latest_version: string;
-  has_update: boolean;
-  release_notes: string;
-  published_at: string;
-  release_url: string;
-  asset_name: string;
-  asset_url: string;
-  asset_size_bytes: number;
-  sha256_url: string;
-  expected_sha256: string;
-  can_in_app_install: boolean;
-}
-
-export interface AppUpdateInstallResult {
-  ok: boolean;
-  verified_sha256: string;
-  installer_path: string;
-  message: string;
-}
-
-export interface AppUpdateDownloadStatus {
-  revision: number;
-  active: boolean;
-  phase: string;
-  version: string;
-  build: number;
-  asset_name: string;
-  downloaded_bytes: number;
-  total_bytes: number;
-  percent: number;
-  message: string;
-  is_error: boolean;
-}
+export type { AppUpdateCheckReport, AppUpdateDownloadStatus } from '@/lib/updateTypes';
 
 export type SavedControllerProfile = Omit<import('@/store/workbenchTypes').StreamPresetState, 'downloadDir'>;
 
@@ -303,8 +307,9 @@ export interface WorkbenchBootstrapPayload {
   controller_ed25519_pubkey_hex?: string;
   nat_diagnostics: NatDiagnosticsReport;
   stage_status: StageSupervisorStatus;
-  autostart_status?: AutostartStatus;
+  autostart_status?: AutostartStatus | null;
   host_audio_driver?: HostAudioDriverStatus;
+  bootstrap_warnings?: string[];
 }
 
 export interface StageLaunchRequest {
@@ -378,8 +383,10 @@ export function validateEasyTierUrisLocal(rawInput: string): EasyTierUriValidati
   return { valid_uris, stripped_loopback_or_synthetic, rejected_entries };
 }
 
-export async function invokeDesktopCommand<T>(
-  cmd: string,
+export function invokeDesktopCommand<T = unknown>(...call: DesktopCommandCall): Promise<T>;
+export function invokeDesktopCommand<T = unknown>(cmd: DesktopCommandName, args: never): Promise<T>;
+export async function invokeDesktopCommand<T = unknown>(
+  cmd: DesktopCommandName,
   args: Record<string, unknown> = {},
 ): Promise<T> {
   if (hasTauriInternals()) {

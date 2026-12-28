@@ -9,6 +9,8 @@ if(NOT DEFINED FFMPEG_ROOT)
 endif()
 find_package(PkgConfig REQUIRED)
 find_library(VV_SYSTEM_VA NAMES va REQUIRED)
+include(CheckLibraryExists)
+check_library_exists("${VV_SYSTEM_VA}" vaMapBuffer2 "" VV_SYSTEM_VA_HAS_MAP_BUFFER2)
 find_library(VV_SYSTEM_NUMA NAMES numa REQUIRED)
 find_package(Threads REQUIRED)
 execute_process(
@@ -34,6 +36,13 @@ target_include_directories(vv_linux_media SYSTEM INTERFACE "${FFMPEG_ROOT}/inclu
 target_link_libraries(vv_linux_media INTERFACE
     "-Wl,--start-group" ${archives} "-Wl,--end-group"
     ${VV_SYSTEM_VA} ${VV_SYSTEM_NUMA} Threads::Threads ${CMAKE_DL_LIBS} m atomic rt)
+if(NOT VV_SYSTEM_VA_HAS_MAP_BUFFER2)
+    # Only the verified static SDK can reference a newer libva entry point
+    # than the one exported by the distribution's installed runtime.
+    add_library(vv_va_compat STATIC src/va_buffer_compat.cpp)
+    target_link_libraries(vv_va_compat PUBLIC "${VV_SYSTEM_VA}")
+    target_link_libraries(vv_linux_media INTERFACE vv_va_compat)
+endif()
 set(VIBE_FFMPEG_LIBS vv_linux_media)
 set(VIBE_FFMPEG_INCLUDE_DIRS "${FFMPEG_ROOT}/include")
 set(VIBE_FFMPEG_FOUND TRUE)

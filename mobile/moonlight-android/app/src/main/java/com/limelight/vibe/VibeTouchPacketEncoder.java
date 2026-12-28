@@ -12,7 +12,7 @@ import com.limelight.nvstream.jni.MoonBridge;
  * for {@code vsp.touch.v1} ({@link VibeQuicNativeBridge#nativeSendTouchFrame}), synchronized verbatim
  * across Android Java, Rust {@code easytier-android-jni} / {@code vibe-quic-core}, and C++23 {@code Vibepollo}.
  *
- * <p>Batch header ({@value #HEADER_BYTES} bytes, {@code % 8 == 0}):
+ * <p>Batch header ({@value VibeProtocolConstants#TOUCH_BATCH_HEADER_BYTES} bytes, {@code % 8 == 0}):
  * <ul>
  *     <li>{@code [0..8]}: {@code u64_le client_ts_us}</li>
  *     <li>{@code [8..12]}: {@code u32_le frame_seq}</li>
@@ -21,7 +21,7 @@ import com.limelight.nvstream.jni.MoonBridge;
  *     <li>{@code [14..16]}: {@code u16_le reserved (0)}</li>
  * </ul>
  *
- * <p>Contact record ({@value #CONTACT_BYTES} bytes, {@code % 8 == 0}, all fields 4-byte aligned):
+ * <p>Contact record ({@value VibeProtocolConstants#TOUCH_CONTACT_BYTES} bytes, {@code % 8 == 0}, all fields 4-byte aligned):
  * <ul>
  *     <li>{@code [+0..4]}: {@code u32_le pointer_id}</li>
  *     <li>{@code [+4..8]}: {@code u32_le tool_type} ({@code 1=FINGER, 2=PEN_STYLUS, 3=PEN_ERASER})</li>
@@ -39,44 +39,25 @@ import com.limelight.nvstream.jni.MoonBridge;
  */
 public final class VibeTouchPacketEncoder {
 
-    public static final int HEADER_BYTES = VibeProtocolConstants.TOUCH_BATCH_HEADER_BYTES; // 16
-    public static final int CONTACT_BYTES = VibeProtocolConstants.TOUCH_CONTACT_BYTES; // 48
-    public static final int MAX_CONTACTS_PER_FRAME = VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME; // 32
-
-    public static final int TOOL_FINGER = VibeProtocolConstants.TOUCH_TOOL_FINGER;
-    public static final int TOOL_PEN_STYLUS = VibeProtocolConstants.TOUCH_TOOL_PEN_STYLUS;
-    public static final int TOOL_PEN = TOOL_PEN_STYLUS;
-    public static final int TOOL_PEN_ERASER = VibeProtocolConstants.TOUCH_TOOL_PEN_ERASER;
-    public static final int TOOL_ERASER = TOOL_PEN_ERASER;
-
-    public static final int PHASE_DOWN = VibeProtocolConstants.TOUCH_PHASE_DOWN;
-    public static final int PHASE_MOVE = VibeProtocolConstants.TOUCH_PHASE_MOVE;
-    public static final int PHASE_UP = VibeProtocolConstants.TOUCH_PHASE_UP;
-    public static final int PHASE_HOVER = VibeProtocolConstants.TOUCH_PHASE_HOVER;
-    public static final int PHASE_CANCEL = VibeProtocolConstants.TOUCH_PHASE_CANCEL;
-    public static final int PHASE_BUTTON_ONLY = VibeProtocolConstants.TOUCH_PHASE_BUTTON_ONLY;
-    public static final int PHASE_HOVER_LEAVE = VibeProtocolConstants.TOUCH_PHASE_HOVER_LEAVE;
-    public static final int PHASE_CANCEL_ALL = VibeProtocolConstants.TOUCH_PHASE_CANCEL_ALL;
-
     /**
      * Per-thread exact-length batch buffer table: slot {@code k} ({@code 1 <= k <= 32}) holds a
      * reusable {@code byte[16 + 48 * k]} buffer ({@code % 8 == 0}) with zero per-event heap allocation.
      */
     private static final ThreadLocal<byte[][]> THREAD_BATCH_BUFFERS =
-            ThreadLocal.withInitial(() -> new byte[MAX_CONTACTS_PER_FRAME + 1][]);
+            ThreadLocal.withInitial(() -> new byte[VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME + 1][]);
 
     private VibeTouchPacketEncoder() {
     }
 
     public static int batchByteLength(int contactCount) {
-        if (contactCount <= 0 || contactCount > MAX_CONTACTS_PER_FRAME) {
+        if (contactCount <= 0 || contactCount > VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME) {
             throw new IllegalArgumentException("Invalid contactCount: " + contactCount);
         }
-        return HEADER_BYTES + contactCount * CONTACT_BYTES;
+        return VibeProtocolConstants.TOUCH_BATCH_HEADER_BYTES + contactCount * VibeProtocolConstants.TOUCH_CONTACT_BYTES;
     }
 
     public static int contactOffset(int contactIndex) {
-        return HEADER_BYTES + contactIndex * CONTACT_BYTES;
+        return VibeProtocolConstants.TOUCH_BATCH_HEADER_BYTES + contactIndex * VibeProtocolConstants.TOUCH_CONTACT_BYTES;
     }
 
     @NonNull
@@ -94,32 +75,32 @@ public final class VibeTouchPacketEncoder {
     public static int mapMotionToolType(int androidToolType) {
         switch (androidToolType) {
             case MotionEvent.TOOL_TYPE_STYLUS:
-                return TOOL_PEN_STYLUS;
+                return VibeProtocolConstants.TOUCH_TOOL_PEN_STYLUS;
             case MotionEvent.TOOL_TYPE_ERASER:
-                return TOOL_PEN_ERASER;
+                return VibeProtocolConstants.TOUCH_TOOL_PEN_ERASER;
             default:
-                return TOOL_FINGER;
+                return VibeProtocolConstants.TOUCH_TOOL_FINGER;
         }
     }
 
     public static int mapLiTouchEventToVspPhase(byte liEventType) {
         switch (liEventType) {
             case MoonBridge.LI_TOUCH_EVENT_DOWN:
-                return PHASE_DOWN;
+                return VibeProtocolConstants.TOUCH_PHASE_DOWN;
             case MoonBridge.LI_TOUCH_EVENT_MOVE:
-                return PHASE_MOVE;
+                return VibeProtocolConstants.TOUCH_PHASE_MOVE;
             case MoonBridge.LI_TOUCH_EVENT_UP:
-                return PHASE_UP;
+                return VibeProtocolConstants.TOUCH_PHASE_UP;
             case MoonBridge.LI_TOUCH_EVENT_HOVER:
-                return PHASE_HOVER;
+                return VibeProtocolConstants.TOUCH_PHASE_HOVER;
             case MoonBridge.LI_TOUCH_EVENT_CANCEL:
-                return PHASE_CANCEL;
+                return VibeProtocolConstants.TOUCH_PHASE_CANCEL;
             case MoonBridge.LI_TOUCH_EVENT_BUTTON_ONLY:
-                return PHASE_BUTTON_ONLY;
+                return VibeProtocolConstants.TOUCH_PHASE_BUTTON_ONLY;
             case MoonBridge.LI_TOUCH_EVENT_HOVER_LEAVE:
-                return PHASE_HOVER_LEAVE;
+                return VibeProtocolConstants.TOUCH_PHASE_HOVER_LEAVE;
             case MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL:
-                return PHASE_CANCEL_ALL;
+                return VibeProtocolConstants.TOUCH_PHASE_CANCEL_ALL;
             default:
                 return 0;
         }
@@ -227,10 +208,10 @@ public final class VibeTouchPacketEncoder {
             int trackId,
             int contactCount
     ) {
-        if (dst.length < HEADER_BYTES) {
+        if (dst.length < VibeProtocolConstants.TOUCH_BATCH_HEADER_BYTES) {
             throw new IllegalArgumentException("Batch buffer smaller than 16-byte header");
         }
-        if (contactCount <= 0 || contactCount > MAX_CONTACTS_PER_FRAME) {
+        if (contactCount <= 0 || contactCount > VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME) {
             throw new IllegalArgumentException("contactCount out of [1..32] range: " + contactCount);
         }
         putLongLe(dst, 0, Math.max(0L, clientTsUs));
@@ -257,8 +238,8 @@ public final class VibeTouchPacketEncoder {
             float contactMajorNorm,
             float contactMinorNorm
     ) {
-        int base = HEADER_BYTES + contactIndex * CONTACT_BYTES;
-        if (contactIndex < 0 || base + CONTACT_BYTES > dst.length) {
+        int base = VibeProtocolConstants.TOUCH_BATCH_HEADER_BYTES + contactIndex * VibeProtocolConstants.TOUCH_CONTACT_BYTES;
+        if (contactIndex < 0 || base + VibeProtocolConstants.TOUCH_CONTACT_BYTES > dst.length) {
             throw new IllegalArgumentException("Batch buffer too small for contact index " + contactIndex);
         }
         putIntLe(dst, base, pointerId);

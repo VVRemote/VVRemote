@@ -13,7 +13,7 @@ type MessageSchema = typeof en;
 
 export default async function (): Promise<any> {
   const r: LocaleResponse = await http
-    .get('./api/configLocale', { validateStatus: () => true })
+    .get('/api/configLocale', { validateStatus: () => true })
     .then((r) => (r.status === 200 ? r.data : {}))
     .catch(() => ({}));
   const locale = r.locale ?? 'en';
@@ -24,7 +24,9 @@ export default async function (): Promise<any> {
   try {
     if (locale !== 'en') {
       const r = await http
-        .get(`/assets/locale/${locale}.json`, { validateStatus: () => true })
+        .get(`${import.meta.env.BASE_URL}assets/locale/${encodeURIComponent(locale)}.json`, {
+          validateStatus: () => true,
+        })
         .then((r) => (r.status === 200 ? r.data : null));
       if (r) messages[locale] = r;
     }

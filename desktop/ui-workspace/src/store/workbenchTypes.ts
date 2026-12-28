@@ -1,31 +1,28 @@
 import { DEFAULT_TARGET_MAX_BITRATE_KBPS } from '@/generated/vspConstants';
+import type { MeshJoinProgress } from '@/lib/meshInvitation';
 import type { NetworkSnapshot } from '@/lib/networkPreferences';
+import type { DisplayError } from '@/lib/uiErrors';
 import {
-  type ArmedPairingTicket,
-  type AutostartStatus,
-  type EasyTierUriValidationReport,
-  type FileTransferDispatchResult,
-  type FleetDeviceCard,
   hasTauriInternals,
-  type HostAppEntry,
-  type HostAudioDriverInstallResult,
-  type HostAudioDriverStatus,
-  type HostDiagnosticsSnapshot,
-  type HostPinSubmitResult,
-  type HostStatusSnapshot,
-  type MeshNodeProbeMetric,
-  type MeshProbeResponse,
-  type NatDiagnosticsReport,
-  type PairedClientRecord,
-  type PickedFileEntry,
-  type RemoteAppTile,
-  type StageLaunchRequest,
-  type StageSupervisorStatus,
-  type WakeOnLanDispatchResult,
+  type ArmedPairingTicket, type AutostartStatus, type ClipboardSyncResult, type EasyTierUriValidationReport,
+  type FileTransferDispatchResult, type FleetDeviceCard, type HostAppEntry,
+  type HostAudioDriverInstallResult, type HostAudioDriverStatus, type HostDiagnosticsSnapshot,
+  type HostPinSubmitResult, type HostStatusSnapshot, type MeshNodeProbeMetric,
+  type MeshProbeResponse, type NatDiagnosticsReport, type PairRemoteHostResult, type PairedClientRecord,
+  type PickedFileEntry, type RemoteAppTile, type RemoteTextResult, type StageLaunchRequest,
+  type StageSupervisorStatus, type WakeOnLanDispatchResult,
 } from '@/lib/tauriBridge';
 
+export interface StageLaunchTarget {
+  cancelling?: boolean;
+  deviceId: string;
+  displayName: string;
+  pinnedEd25519Hex: string;
+  appId: number;
+}
+
 export type WorkbenchSection = 'controller' | 'host' | 'network' | 'settings';
-export type FleetViewMode = 'cards' | 'wall';
+export type FleetViewMode = 'cards' | 'compact';
 export type UiScalePreset = 'auto' | '0.9' | '1.0' | '1.1' | '1.25';
 
 export interface CustomRemoteAppEntry {
@@ -39,9 +36,9 @@ export interface DeviceSubViewState {
   deviceId: string | null;
 }
 
-export type TierResolutionChoice = 'lan' | '3840x2160' | '2560x1440' | '1920x1080' | '1280x720' | 'native' | 'host';
+export type TierResolutionChoice = 'lan' | StreamPresetState['resolution'];
 export type TierFpsChoice = -1 | 0 | 30 | 60 | 90 | 120 | 144 | 165 | 240;
-export type ViewportModeChoice = 'fit' | 'actual' | 'stretch' | 'custom';
+export type ViewportModeChoice = 'auto' | 'fit' | 'actual' | 'stretch' | 'custom';
 
 export interface StreamPresetState {
   resolution: '3840x2160' | '2560x1440' | '1920x1080' | '1280x720' | 'native' | 'host';
@@ -82,10 +79,14 @@ export interface StreamPresetState {
 export type DeviceSetting = Exclude<keyof StreamPresetState, 'downloadDir' | 'virtualScale' | 'physicalScale'>;
 
 export type ThemeChoice = 'system' | 'dark' | 'light';
+export type SettingsTab = 'general' | 'streaming' | 'advanced';
 
 export interface WorkbenchStore {
   ready: boolean;
   controllerReady: boolean;
+  bootstrapping: boolean;
+  bootstrapError: string | null;
+  bootstrapWarnings: string[];
   prewarmEnabled: boolean;
   controllerNetwork: NetworkSnapshot | null;
   refreshControllerNetwork: (prewarm?: boolean) => Promise<void>;
@@ -98,16 +99,19 @@ export interface WorkbenchStore {
   ) => void;
   refreshDynamicLocaleState: () => Promise<void>;
   activeSection: WorkbenchSection;
+  settingsTab: SettingsTab;
   fleetViewMode: FleetViewMode;
   deviceSubView: DeviceSubViewState;
   sidebarCollapsed: boolean;
   theme: ThemeChoice;
   uiScale: UiScalePreset;
-  ipcEndpoint: string;
   hostStatus: HostStatusSnapshot | null;
   hostDiagnostics: HostDiagnosticsSnapshot | null;
   hostConfig: Record<string, unknown>;
   dirtyConfigPatch: Record<string, unknown>;
+  hostMutationPending: Record<string, boolean>;
+  hostMutationError: string | null;
+  clearHostMutationError: () => void;
   pairedClients: PairedClientRecord[];
   hostApps: HostAppEntry[];
   telemetry: Record<string, number>;
@@ -120,24 +124,26 @@ export interface WorkbenchStore {
   natDiagnostics: NatDiagnosticsReport | null;
   stageStatus: StageSupervisorStatus | null;
   keepWorkbenchOpen: boolean;
+  launchingSession: StageLaunchTarget | null;
+  lastFailedLaunch: StageLaunchTarget | null;
   autostartStatus: AutostartStatus | null;
   hostAudioDriver: HostAudioDriverStatus | null;
   pairingTicket: ArmedPairingTicket | null;
   pairingDeviceName: string;
   issuingInvitation: boolean;
   invitationResult: 'paired' | 'expired' | 'error' | null;
-  uriReport: EasyTierUriValidationReport;
   streamPreset: StreamPresetState;
   devicePresets: Record<string, StreamPresetState>;
   deviceOverrides: Record<string, DeviceSetting[]>;
   deviceCapabilities: Record<string, number>;
   settingsTarget: string | null;
-  settingsError: string | null;
+  settingsError: DisplayError | null;
   editControllerSettings: (hostKey: string | null) => void;
   shortcutPreview: string | null;
   customAppsByHost: Record<string, CustomRemoteAppEntry[]>;
 
   setActiveSection: (section: WorkbenchSection) => void;
+  setSettingsTab: (tab: SettingsTab) => void;
   setFleetViewMode: (mode: FleetViewMode) => void;
   openDeviceSubView: (deviceId: string, mode: 'apps' | 'transfer') => void;
   closeDeviceSubView: () => void;
@@ -148,6 +154,8 @@ export interface WorkbenchStore {
   updateStreamPreset: (patch: Partial<Pick<StreamPresetState, DeviceSetting | 'downloadDir'>>) => void;
   resetStreamPresetDefaults: (fields?: DeviceSetting[]) => void;
   bootstrap: (reason?: 'changed') => Promise<void>;
+  dismissBootstrapWarnings: () => void;
+  clearBootstrapError: () => void;
   pollHostRuntimeState: (reason?: 'changed') => Promise<void>;
   ensureLocalHostDaemon: () => Promise<boolean>;
   toggleAutostart: (enabled: boolean) => Promise<void>;
@@ -170,51 +178,31 @@ export interface WorkbenchStore {
   deleteHostApp: (id: string) => Promise<void>;
   recoverVirtualDisplay: (mode?: string) => Promise<void>;
   validateBootstrapUris: (rawUris: string) => Promise<EasyTierUriValidationReport>;
-  registerRemoteHost: (
-    displayName: string,
-    endpoint: string,
-    ed25519PubkeyHex: string,
-  ) => Promise<FleetDeviceCard>;
+  registerRemoteHost: (displayName: string, endpoint: string, ed25519PubkeyHex: string) => Promise<FleetDeviceCard>;
   removeRemoteHost: (deviceId: string) => Promise<void>;
   pairRemoteDevice: (
-    deviceId: string,
-    endpoint: string,
-    pinCode: string,
-  ) => Promise<{ ok: boolean; message: string }>;
+    deviceId: string, endpoint: string, pinCode: string, onProgress?: (progress: MeshJoinProgress) => void,
+  ) => Promise<PairRemoteHostResult>;
   probeMeshNodes: (deviceId?: string) => Promise<MeshProbeResponse>;
-  pickTransferDirectory: (
-    currentDir: string,
-  ) => Promise<{ ok: boolean; cancelled: boolean; path: string }>;
+  pickTransferDirectory: (currentDir: string) => Promise<{ ok: boolean; cancelled: boolean; path: string }>;
   pickTransferFiles: () => Promise<PickedFileEntry[]>;
   saveDeviceWolMac: (deviceId: string, macAddress: string) => Promise<void>;
-  sendRemoteUtf8Text: (endpoint: string, text: string, pinnedHex?: string) => Promise<boolean>;
+  sendRemoteUtf8Text: (endpoint: string, text: string, pinnedHex?: string) => Promise<RemoteTextResult>;
   queueRemoteFileTransfer: (
-    endpoint: string,
-    fileName: string,
-    sizeLabel: string,
-    sourcePath?: string,
-    pinnedHex?: string,
+    endpoint: string, fileName: string, sizeLabel: string, sourcePath?: string, pinnedHex?: string,
   ) => Promise<FileTransferDispatchResult>;
-  pushRemoteClipboard: (
-    endpoint: string,
-    text: string,
-    pinnedHex?: string,
-  ) => Promise<{ ok: boolean; text: string; message?: string }>;
-  pullRemoteClipboard: (
-    endpoint: string,
-    pinnedHex?: string,
-  ) => Promise<{ ok: boolean; text: string; message?: string }>;
-  addCustomRemoteApp: (deviceId: string, endpoint: string, title: string, cmd: string) => Promise<void>;
+  pushRemoteClipboard: (endpoint: string, text: string, pinnedHex?: string) => Promise<ClipboardSyncResult>;
+  pullRemoteClipboard: (endpoint: string, pinnedHex?: string) => Promise<ClipboardSyncResult>;
+  addCustomRemoteApp: (deviceId: string, pinnedEd25519Hex: string, title: string, cmd: string) => Promise<void>;
   connectToRemoteDevice: (device: FleetDeviceCard, appId?: number) => Promise<void>;
-  connectManualEndpoint: (endpoint: string, pinnedEd25519Hex: string) => Promise<void>;
   setKeepWorkbenchOpen: (keep: boolean) => Promise<void>;
   focusStageSession: (sessionId: string) => Promise<void>;
   disconnectStageSession: (sessionId: string) => Promise<void>;
+  cancelStageLaunch: () => Promise<void>;
+  retryLastStageLaunch: () => Promise<void>;
   buildShortcutCommand: (device: FleetDeviceCard, appId?: number) => Promise<void>;
   sendWakeOnLan: (macAddress: string) => Promise<WakeOnLanDispatchResult>;
   dismissSecurityBanner: () => Promise<void>;
-  minimizeWorkbenchWindow: () => Promise<void>;
-  releaseWebviewToZeroRamTray: () => Promise<void>;
 }
 
 export const DEFAULT_STREAM_PRESET: StreamPresetState = {
@@ -232,7 +220,7 @@ export const DEFAULT_STREAM_PRESET: StreamPresetState = {
   audioOutputMode: 'controller',
   asSecondary: false,
   stretchToFit: false,
-  viewportMode: 'fit',
+  viewportMode: 'auto',
   viewportZoomPercent: 100,
   renderCursor: true,
   directTouch: true,

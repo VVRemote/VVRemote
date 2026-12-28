@@ -44,7 +44,7 @@ final class StreamLoopTests: XCTestCase {
         profile.codec = .h264
         profile.audio = false
         let lanLimit = profile.bitrateKbps
-        try await session.connect(computer, settings: profile, clipboardSync: true, sink: receiver,
+        try await session.connect(computer, settings: profile, sink: receiver,
                                   onHealth: { state in
             switch state {
             case .healthy: (restoring ? recovered : healthy).fulfill()

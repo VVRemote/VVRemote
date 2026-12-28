@@ -51,8 +51,8 @@ impl Default for ControllerSettings {
             render_cursor: true, show_stats: false, display_mode: "virtual".into(),
             direct_touch: true, gamepad_input: true, stream_warnings: true,
             audio_output_mode: "controller".into(),
-            as_secondary: false, stretch_to_fit: false, viewport_mode: "fit".into(),
-            viewport_zoom_percent: 100, privacy_curtain: false,
+            as_secondary: false, stretch_to_fit: false, privacy_curtain: false,
+            viewport_mode: "auto".into(), viewport_zoom_percent: 100,
             privacy_screen: false,
             virtual_scale: 0, physical_scale: 0, experiment_requests: 0,
         }
@@ -79,7 +79,7 @@ impl ControllerSettings {
             || !matches!(self.codec.as_str(), "auto"|"h264"|"hevc"|"av1")
             || !matches!(self.display_mode.as_str(), "virtual"|"physical"|"mirror")
             || !matches!(self.audio_output_mode.as_str(), "controller"|"host"|"both")
-            || !matches!(self.viewport_mode.as_str(), "fit"|"actual"|"stretch"|"custom")
+            || !matches!(self.viewport_mode.as_str(), "auto"|"fit"|"actual"|"stretch"|"custom")
             || !(50..=200).contains(&self.viewport_zoom_percent)
             || [self.physical_scale, self.virtual_scale].iter().any(|s| *s != 0 &&
                 !matches!(s, 100|125|150|175|200|225|250|300|350|400|450|500))
@@ -381,6 +381,28 @@ mod tests {
             "endpoint":"192.0.2.1:47999","ed25519_pubkey_hex":id,"route_badge":"lan_direct",
             "rtt_ms":1,"gpu_encoder":"","max_resolution":"1920x1080","max_fps":120,"hdr10_capable":true,
             "paired":paired,"is_self_host":false,"connectable":paired,"apps":[]})).unwrap()
+    }
+
+    #[test]
+    fn viewport_follows_defaults_without_changing_host_geometry_or_other_devices() {
+        let a = "ab".repeat(32);
+        let b = "cd".repeat(32);
+        let mut profiles = ControllerProfiles::default();
+        profiles.reconcile(&[device(&a, true), device(&b, true)]);
+        profiles.set(None, &json!({"stretchToFit":true})).unwrap();
+        assert_eq!(profiles.get(&a).unwrap().viewport_mode, "auto");
+        profiles.apply_live(&a, &json!({"viewportMode":"custom","viewportZoomPercent":150})).unwrap();
+        profiles.set(None, &json!({"viewportMode":"actual","viewportZoomPercent":75})).unwrap();
+        let before = profiles.clone();
+        assert!(profiles.apply_live(&a, &json!({"viewportMode":"unknown"})).is_err());
+        assert!(profiles.apply_live(&a, &json!({"viewportZoomPercent":201})).is_err());
+        assert_eq!(profiles, before);
+        let view = profiles.get(&a).unwrap();
+        assert_eq!((view.viewport_mode.as_str(), view.viewport_zoom_percent), ("custom", 150));
+        assert!(view.stretch_to_fit);
+        profiles.set(Some(&a), &json!({"viewportMode":null,"viewportZoomPercent":null})).unwrap();
+        assert_eq!(profiles.get(&a), profiles.get(&b));
+        assert_eq!(profiles.get(&b).unwrap().viewport_mode, "actual");
     }
 
     #[test]

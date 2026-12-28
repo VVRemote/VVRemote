@@ -1,0 +1,10 @@
+[
+  [
+    "iPad 连接已配对的电脑时会同时检查候选线路。浏览同一台电脑的文件夹时会短暂复用文件连接。可以一次选择多个文件或文件夹上传。",
+    "iPad checks available routes in parallel when connecting to a paired computer and briefly reuses the file connection as you browse its folders. You can select multiple files or folders to upload at once."
+  ],
+  [
+    "电脑端可以取消正在接收的文件。串流时也可以把文件或文件夹发送到当前打开的远程目录，查看进度或取消传输。",
+    "You can cancel downloads on desktop. While streaming, send files or folders to the open remote folder, track progress or cancel a transfer."
+  ]
+]

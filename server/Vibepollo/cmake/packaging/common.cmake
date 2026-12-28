@@ -40,10 +40,10 @@ endforeach()
 # silently ship an API-only configuration endpoint.
 install(CODE "
     if(NOT EXISTS \"${CMAKE_CURRENT_BINARY_DIR}/assets/web/index.html\")
-        message(FATAL_ERROR \"Vibepollo legacy Web UI is missing. Build the web_ui target before packaging.\")
+        message(FATAL_ERROR \"Vibepollo Web UI is missing. Build the web_ui target before packaging.\")
     endif()
-    if(NOT EXISTS \"${CMAKE_CURRENT_BINARY_DIR}/assets/web/v2/index.html\")
-        message(FATAL_ERROR \"Vibepollo v2 Web UI is missing. Build the web_ui target before packaging.\")
+    if(NOT EXISTS \"${CMAKE_CURRENT_BINARY_DIR}/assets/web/classic/index.html\")
+        message(FATAL_ERROR \"Vibepollo classic Web UI is missing. Build the web_ui target before packaging.\")
     endif()
 " COMPONENT assets)
 install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assets/web/"

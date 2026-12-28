@@ -140,6 +140,9 @@ impl VibeQuicClient {
         });
         self.video_limits.depth.store(queue.len(), std::sync::atomic::Ordering::Release);
         *self.video_limits.playback.lock().unwrap() = Default::default();
+        drop(queue);
+        drop(reasm);
+        self.rx_wakeup_notify.notify_one();
     }
 }
 
