@@ -8,6 +8,10 @@
     "On iPad and desktop, customize individual streaming settings for each computer. Other options follow your defaults."
   ],
   [
+    "iPad 可以在连接前设置性能实验选项，也可以在串流时调整。可为所有电脑设置默认值，或只为某台电脑单独设置。",
+    "On iPad, adjust experimental performance settings before or during a session. Set defaults for all computers or customize them for one computer."
+  ],
+  [
     "改进设备身份校验和 Windows 主机数据保护。安卓打开外部配对链接时会先显示目标电脑，确认后再配对。",
     "Improved device identity checks and protection of host data on Windows. Android now asks you to confirm the computer before pairing through an external link."
   ],
