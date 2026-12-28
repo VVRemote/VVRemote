@@ -465,8 +465,7 @@ public class EasyTierIntegrationTest {
                 "Java_com_easytier_jni_EasyTierJNI_initNativeDiagnostics",
                 "Java_com_easytier_jni_EasyTierJNI_getLastErrorJson",
                 "Java_com_easytier_jni_EasyTierJNI_collectDiagnosticEvents",
-                "Java_com_easytier_jni_EasyTierJNI_clearDiagnosticEvents",
-                "Java_com_limelight_vibe_VibeQuicNativeBridge_nativeConnectAndLaunchWithCatalog",
+                "Java_com_easytier_jni_EasyTierJNI_setSystemDnsServers",
                 "Java_com_limelight_vibe_VibeQuicNativeBridge_nativeConnectAndLaunchWithCatalog"
         );
 
@@ -497,6 +496,14 @@ public class EasyTierIntegrationTest {
                 arm64SoFile.length() > 5L * 1024L * 1024L);
 
         ElfSymbolInspection arm64Elf = inspectElf64SharedObject(arm64SoFile);
+        for (ElfSymbolInspection elf : Arrays.asList(hostElf, arm64Elf)) {
+            for (String name : elf.definedSymbols) {
+                if (name.startsWith("Java_com_easytier_jni_EasyTierJNI_")
+                        || name.startsWith("Java_com_limelight_vibe_VibeQuicNativeBridge_")) {
+                    assertTrue("Unexpected app JNI export: " + name, allReflectedJniSymbols.contains(name));
+                }
+            }
+        }
         assertTrue("ELF64 must contain PT_LOAD segments", arm64Elf.ptLoadCount >= 2);
         assertTrue("PT_LOAD segment must satisfy >=16KB alignment (minAlign=" + arm64Elf.minPtLoadAlign + ")",
                 arm64Elf.minPtLoadAlign >= 16384L && (arm64Elf.minPtLoadAlign % 16384L) == 0L);

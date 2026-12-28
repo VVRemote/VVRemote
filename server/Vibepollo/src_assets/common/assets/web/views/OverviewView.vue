@@ -613,8 +613,8 @@ onBeforeUnmount(() => {
 }
 .readiness-panel h2 {
   margin: var(--vs-space-4) 0 var(--vs-space-8);
-  font-size: 28px;
-  line-height: 36px;
+  font-size: 1.75rem;
+  line-height: 1.2857;
 }
 .readiness-panel p {
   max-width: 32rem;
@@ -653,8 +653,8 @@ onBeforeUnmount(() => {
   gap: var(--vs-space-12);
 }
 .overview-panel h2 {
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 1rem;
+  line-height: 1.5;
 }
 .overview-panel__heading p {
   margin-top: var(--vs-space-4);
@@ -668,7 +668,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: var(--vs-space-4);
-  font-size: 12px;
+  font-size: var(--vs-type-size-helper);
   text-decoration: none;
 }
 .metric-grid {
@@ -686,8 +686,8 @@ onBeforeUnmount(() => {
 }
 .metric-grid dd {
   margin: var(--vs-space-8) 0 var(--vs-space-16);
-  font-size: 28px;
-  line-height: 36px;
+  font-size: 1.75rem;
+  line-height: 1.2857;
   font-weight: var(--vs-type-weight-medium);
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
@@ -778,7 +778,7 @@ onBeforeUnmount(() => {
   display: block;
   margin-top: var(--vs-space-4);
   font-size: var(--vs-type-size-metadata);
-  line-height: 20px;
+  line-height: 1.5385;
 }
 .workspace-link:hover strong,
 .workspace-link:hover > svg,
@@ -837,8 +837,8 @@ onBeforeUnmount(() => {
     height: 44px;
   }
   .readiness-panel h2 {
-    font-size: 24px;
-    line-height: 32px;
+    font-size: 1.5rem;
+    line-height: 1.3333;
   }
   .overview-panel {
     padding: var(--vs-space-20);

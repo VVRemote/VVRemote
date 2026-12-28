@@ -124,6 +124,7 @@ namespace vibe::audio {
         samples_written_.store(0U, std::memory_order_relaxed);
         write_errors_.store(0U, std::memory_order_relaxed);
         wake_seq_.store(0U, std::memory_order_relaxed);
+        active_session_id_.store(0U, std::memory_order_release);
       }
       if (!ready_.load(std::memory_order_acquire)) {
         stop();
@@ -156,10 +157,11 @@ namespace vibe::audio {
       }
     }
 
-    void notify_samples_ready() noexcept {
+    void notify_samples_ready(uint64_t session_id = 0U) noexcept {
       if (!ready_.load(std::memory_order_acquire)) {
         return;
       }
+      active_session_id_.store(session_id, std::memory_order_release);
       {
         std::lock_guard<std::mutex> lk(wake_mutex_);
         wake_seq_.fetch_add(1U, std::memory_order_acq_rel);
@@ -168,6 +170,7 @@ namespace vibe::audio {
     }
 
     void on_client_disconnected() noexcept {
+      active_session_id_.store(0U, std::memory_order_release);
       std::shared_ptr<IVirtualMicBackend> b;
       {
         std::lock_guard<std::mutex> lk(state_mutex_);
@@ -220,7 +223,8 @@ namespace vibe::audio {
 
         bool drained_any = false;
         while (!stop_requested_.load(std::memory_order_acquire)) {
-          const std::size_t n = sink->pop_pcm_48khz(pcm_buf);
+          const uint64_t sid = active_session_id_.load(std::memory_order_acquire);
+          const std::size_t n = sink->pop_pcm_48khz(pcm_buf, sid);
           if (n == 0U) {
             break;
           }
@@ -258,6 +262,7 @@ namespace vibe::audio {
     std::mutex wake_mutex_;
     std::condition_variable wake_cv_;
     std::atomic<uint64_t> wake_seq_ {0U};
+    std::atomic<uint64_t> active_session_id_ {0U};
     std::atomic<bool> stop_requested_ {true};
     std::atomic<bool> ready_ {false};
     std::atomic<uint64_t> samples_written_ {0U};

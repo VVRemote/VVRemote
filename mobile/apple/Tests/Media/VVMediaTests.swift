@@ -1,5 +1,7 @@
 import AVFoundation
 import CoreMedia
+import QuartzCore
+import UIKit
 import VideoToolbox
 import XCTest
 @testable import VVRemote
@@ -61,6 +63,41 @@ final class VVMediaTests: XCTestCase {
         player.stop()
         XCTAssertTrue(delta.withUnsafeBytes { player.video($0, codec: .h264, frameID: 8, keyframe: false) })
         XCTAssertEqual(discards, [7])
+    }
+
+    @MainActor func testConfigureDisplayWithoutWindowUsesSceneFallbackAndSafeEDR() {
+        let player = VVMediaPlayer()
+        defer { player.stop() }
+        XCTAssertNil(player.view.window)
+
+        let screen = VVMediaPlayer.activeScreen
+        let expectedMax = VVMediaPlayer.clampedDisplayFPS(targetFPS: 120, maxFPS: screen?.maximumFramesPerSecond)
+        let expectedEDR = VVMediaPlayer.displaySupportsEDR(on: screen)
+
+        player.configureDisplay(targetFPS: 120, preferEDR: true, stretch: true)
+        XCTAssertEqual(player.displayLayer.videoGravity, .resize)
+        XCTAssertEqual(player.displayLayer.wantsExtendedDynamicRangeContent, expectedEDR)
+        XCTAssertEqual(player.displayLinkFrameRateRange?.minimum, 30)
+        XCTAssertEqual(player.displayLinkFrameRateRange?.maximum, expectedMax)
+        XCTAssertEqual(player.displayLinkFrameRateRange?.preferred, expectedMax)
+
+        player.configureDisplay(targetFPS: 60, preferEDR: false, stretch: false)
+        XCTAssertEqual(player.displayLayer.videoGravity, .resizeAspect)
+        XCTAssertFalse(player.displayLayer.wantsExtendedDynamicRangeContent)
+        XCTAssertNil(player.displayLinkFrameRateRange)
+
+        player.stop()
+        player.configureDisplay(targetFPS: 120, preferEDR: true, stretch: true)
+        XCTAssertNil(player.displayLinkFrameRateRange)
+    }
+
+    @MainActor func testDisplayFallbacksClampTo60FPSAndDisableEDRWhenScreenIsNil() {
+        XCTAssertEqual(VVMediaPlayer.clampedDisplayFPS(targetFPS: 120, maxFPS: nil), 60)
+        XCTAssertEqual(VVMediaPlayer.clampedDisplayFPS(targetFPS: 120, maxFPS: 30), 60)
+        XCTAssertEqual(VVMediaPlayer.clampedDisplayFPS(targetFPS: 90, maxFPS: 120), 90)
+        XCTAssertEqual(VVMediaPlayer.clampedDisplayFPS(targetFPS: 144, maxFPS: 120), 120)
+        XCTAssertEqual(VVMediaPlayer.clampedDisplayFPS(targetFPS: 30, maxFPS: 120), 60)
+        XCTAssertFalse(VVMediaPlayer.displaySupportsEDR(on: nil))
     }
 
     @MainActor func testActualHardwareDecodeWhenAvailable() async throws {

@@ -29,8 +29,8 @@ import {
 } from '../utils/v2Parity.ts';
 
 test('AMD speed default agrees across backend, settings UI and legacy fallbacks', () => {
+  assert.equal(settingsDefaults.amd_quality, 'speed');
   for (const path of [
-    '../configs/settingsSchema.ts',
     '../config.html',
     '../../web-legacy/config.html',
     '../../web-legacy/stores/config.ts',

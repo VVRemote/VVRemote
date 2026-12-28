@@ -40,6 +40,7 @@ HARNESS_CPP = r'''
 #include <iostream>
 #include <thread>
 #include <tuple>
+#include <type_traits>
 
 #include "input_context_types.h"
 #include "src/input_packet_buffer.h"
@@ -71,6 +72,8 @@ using FnClientSendTouch = decltype(&vibe_client_send_touch_frame);
 using FnClientPopVideo = decltype(&vibe_client_pop_video_frame);
 using FnClientConfirmLtr = decltype(&vibe_client_confirm_ltr_decoded);
 using FnClientHandoverEx = decltype(&vibe_client_notify_path_handover_ex);
+static_assert(std::is_same_v<decltype(&vibe_client_pending_network_handover), uint32_t (*)(uint64_t)>);
+static_assert(std::is_same_v<FnClientHandoverEx, int (*)(uint64_t, uint64_t, uint32_t, const char *)>);
 using FnServerClearKeys = decltype(&vibe_server_clear_authorized_ed25519);
 static_assert(sizeof(FnClientSendTouch) > 0 && sizeof(FnClientPopVideo) > 0 &&
               sizeof(FnClientConfirmLtr) > 0 && sizeof(FnClientHandoverEx) > 0 && sizeof(FnServerClearKeys) > 0);
@@ -235,6 +238,12 @@ int main() {
   vibe::quic::VspServerRuntime rt({});
   assert(rt.start());
 
+  // Do not consume audio before negotiation or hand a stale packet to a new session.
+  g_mock_mic_q.push_back({VibeCUplinkMicInfo {}, {1U}});
+  assert(!rt.pop_uplink_mic() && g_mock_mic_q.size() == 1U);
+  g_mock_mic_session = 17;
+  g_mock_mic_switch_on_pop = true;
+  assert(!rt.pop_uplink_mic() && g_mock_mic_q.empty() && g_mock_mic_session == 18);
   g_mock_mic_q.push_back({VibeCUplinkMicInfo {10, 1, 1, 500, 12000, 0, 0, 32000, 120}, std::vector<uint8_t>(120, 0x5AU)});
   g_mock_mic_q.push_back({VibeCUplinkMicInfo {11, 0, 0, 0, 0, 0, 0, 48000, 3200}, std::vector<uint8_t>(3200, 0xA5U)});
 
@@ -264,7 +273,10 @@ int main() {
     ++touch_frames_got;
   };
   sinks.on_cancel_all_pointers = [&]() { ++cancel_all_pointer_calls; };
-  sinks.on_uplink_mic = [&](const vibe::quic::UplinkMicPacket &pkt) { got_mic_sizes.push_back(pkt.opus_payload.size()); };
+  sinks.on_uplink_mic = [&](const vibe::quic::UplinkMicPacket &pkt) {
+    assert(pkt.session_id == g_mock_mic_session);
+    got_mic_sizes.push_back(pkt.opus_payload.size());
+  };
 
   {
     vibe::bridge::VspSessionBridge bridge(rt, sinks);
@@ -272,6 +284,7 @@ int main() {
     assert(stats.input_events_drained == 2 && stats.touch_frames_drained == 1 && stats.ime_events_drained == 1 && stats.uplink_mic_packets_drained == 2);
     assert(btn_events.size() == 2 && btn_events[0] == std::make_pair(3, false) && btn_events[1] == std::make_pair(2, false));
     assert(touch_frames_got == 1 && got_mic_sizes.size() == 2 && got_mic_sizes[1] == 3200 && g_enospc_triggers == 1);
+    g_mock_mic_session = 0;
 
     const std::array<uint8_t, 256> fake_nalu {};
     assert(bridge.send_packetized_video_frame(0, 99, true, true, 12, fake_nalu.data(), fake_nalu.size()) == 8);
@@ -509,6 +522,7 @@ int main() {
       vm_pkt[4U + i] = vibe::audio::linear16_to_mulaw(static_cast<int16_t>((static_cast<int>(i % 32U) - 16) * 900));
     }
     VibeCUplinkMicInfo m_info {42, 1, 1, 7, 4096, VSP_MIC_FLAG_CODEC_G711_VM, 0, 12000, 164};
+    g_mock_mic_session = 19;
     g_mock_mic_q.push_back({m_info, vm_pkt});
 
     coord.notify_desktop_idle_state(true);
@@ -521,6 +535,9 @@ int main() {
     }
     assert(standalone_mic->sample_count() == 480U);
     assert(coord.uplink_mic_sink().stats().ring_overflow_samples_dropped == 0U);
+    std::array<int16_t, 480> out_pcm {};
+    assert(coord.uplink_mic_sink().pop_pcm_48khz(out_pcm, 18) == 0U);
+    g_mock_mic_session = 0;
 
     const uint8_t dummy_nal[8] = {0, 0, 0, 1, 0x26, 1, 2, 3};
     assert(coord.on_encoded_video_access_unit(0, 30, true, false, dummy_nal, sizeof(dummy_nal)) > 0);
@@ -636,6 +653,43 @@ int main() {
     ));
     assert(g_pushed_cursors_mock.size() == 3 &&
            g_pushed_cursors_mock[2].standard_kind == VSP_CURSOR_KIND_HIDDEN && !g_pushed_cursors_mock[2].visible);
+
+    // 6D-2. DXGI pointer gate: mouse moves with PointerShapeBufferSize == 0 and unchanged visibility must NOT forward:
+    {
+      g_pushed_cursors_mock.clear();
+      std::optional<bool> last_vsp_visible;
+      auto maybe_forward = [&](uint32_t shape_buf_size, bool mouse_updated, bool visible) {
+        if (platf::dxgi::should_forward_dxgi_pointer_update(shape_buf_size, mouse_updated, visible, last_vsp_visible)) {
+          if (platf::dxgi::forward_dxgi_pointer_shape_to_vsp(
+                platf::dxgi::kDxgiPtrTypeColor, 2, 1, 8, 1, 0, dxgi_bgra.data(), dxgi_bgra.size(), visible
+              )) {
+            last_vsp_visible = visible;
+          }
+        }
+      };
+      // Initial shape arrival forwards and records visible=true.
+      maybe_forward(8U, true, true);
+      assert(g_pushed_cursors_mock.size() == 1);
+      // Repeated plain mouse moves with PointerShapeBufferSize == 0 and visible=true must not forward.
+      for (int i = 0; i < 64; ++i) {
+        maybe_forward(0U, true, true);
+      }
+      assert(g_pushed_cursors_mock.size() == 1);
+      // Visibility transition true -> false must forward hidden cursor.
+      maybe_forward(0U, true, false);
+      assert(g_pushed_cursors_mock.size() == 2 && !g_pushed_cursors_mock[1].visible);
+      // Repeated moves while hidden must not forward.
+      for (int i = 0; i < 16; ++i) {
+        maybe_forward(0U, true, false);
+      }
+      assert(g_pushed_cursors_mock.size() == 2);
+      // Visibility transition false -> true must forward shape again.
+      maybe_forward(0U, true, true);
+      assert(g_pushed_cursors_mock.size() == 3 && g_pushed_cursors_mock[2].visible);
+      // New shape buffer while already visible must forward.
+      maybe_forward(8U, false, true);
+      assert(g_pushed_cursors_mock.size() == 4);
+    }
 
     // 6E. Zero-Tax Dynamic FEC propagation & legacy RTP isolation across `VspHostCoordinator::step_once`:
     coord.configure_feature_flags(true, true, true);

@@ -90,7 +90,17 @@ function Status({uri,enabled}: {uri: string; enabled: boolean}) {
   const rtt = enabled && serverRtt(diag,uri,active.length === 1 && key(active[0]) === key(uri));
   const text = !enabled ? tr('join.off') : !diag?.easytier_running ? tr('join.inactive') :
     rtt ? tr('join.latency', rtt) : '—';
-  return <span className={rtt ? 'tabular-nums text-vd-secondary' : 'text-vd-muted'}>{text}</span>;
+  return (
+    <span
+      className={
+        rtt
+          ? 'inline-flex items-center rounded-full border border-vd-secondary/30 bg-vd-secondary/10 px-2 py-0.5 text-[11px] font-medium tabular-nums text-vd-secondary'
+          : 'inline-flex items-center rounded-full border border-vd-border bg-vd-high px-2 py-0.5 text-[11px] font-medium text-vd-muted'
+      }
+    >
+      {text}
+    </span>
+  );
 }
 
 // EasyTier peers include controllers and infrastructure. A peer name is
@@ -184,7 +194,7 @@ export function MeshServerEditor({initial, servers, done}: {
   };
   return <ModalDialog open title={tr(editing ? 'join.editServer' : 'join.add')} onClose={() => done()}
     footer={<>
-      {editing && <Button variant="outline" size="sm" className="mr-auto text-vd-error" onClick={() =>
+      {editing && <Button variant="outlineDanger" size="sm" className="mr-auto" onClick={() =>
         done(servers.filter(s => s.id !== initial.id))}><Trash2 className="h-3.5 w-3.5"/>{tr('join.remove')}</Button>}
       <Button variant="outline" size="sm" onClick={() => done()}>{tr('stream.cancel')}</Button>
       <Button variant="primary" size="sm" disabled={!!error} onClick={accept}>{tr('network.save')}</Button>
@@ -198,8 +208,14 @@ export function MeshServerEditor({initial, servers, done}: {
         onChange={e => set({...row,uri:e.target.value,allowRelay:normalized(e.target.value)===normalized(initial.uri) && row.allowRelay})}/></label>
     {showError && <span id={errorId} role="alert" className="text-xs text-vd-error">{error}</span>}
     {!error && <div className="flex items-center justify-between gap-3 text-xs">
-      <span>{tr('join.relay')}</span><Switch ariaLabel={tr('join.allowRelay')} checked={row.allowRelay}
-        onCheckedChange={allowRelay=>set({...row,allowRelay})}/>
+      <span id={`${errorId}-relay-label`}>{tr('join.relay')}</span>
+      <span id={`${errorId}-relay-hint`} className="sr-only">{tr('join.allowRelay')}</span>
+      <Switch
+        aria-labelledby={`${errorId}-relay-label`}
+        aria-describedby={`${errorId}-relay-hint`}
+        checked={row.allowRelay}
+        onCheckedChange={allowRelay=>set({...row,allowRelay})}
+      />
     </div>}
   </ModalDialog>;
 }

@@ -2,6 +2,7 @@
 import { providerSupported } from '@/utils/providerCapabilities';
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges';
+import { useScrollPaddingOverlay } from '@/composables/useScrollPaddingOverlay';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 
@@ -1397,6 +1398,8 @@ const isDirty = computed(
     (Boolean(initialSnapshot.value) && JSON.stringify(form) !== initialSnapshot.value),
 );
 const leavingAfterSave = ref(false);
+const editorSaveBar = ref<HTMLElement | null>(null);
+useScrollPaddingOverlay(editorSaveBar, { edge: 'bottom' });
 useUnsavedChanges(
   computed(
     () =>
@@ -4736,7 +4739,12 @@ onBeforeUnmount(() => {
         />
       </section>
 
-      <div class="editor-save-bar" role="region" :aria-label="t('ui.application.saveBar.region')">
+      <div
+        ref="editorSaveBar"
+        class="editor-save-bar"
+        role="region"
+        :aria-label="t('ui.application.saveBar.region')"
+      >
         <div>
           <strong>
             {{ t(isDirty ? 'ui.application.saveBar.unsaved' : 'ui.application.saveBar.current') }}
@@ -5671,6 +5679,7 @@ onBeforeUnmount(() => {
 .application-overrides__catalog-list {
   max-block-size: 42rem;
   overflow-y: auto;
+  scroll-padding-block-start: calc(2.5rem + var(--vs-space-8));
   border-block-start: var(--vs-border-width) solid var(--vs-color-border-subtle);
 }
 
@@ -5924,6 +5933,10 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 767px) {
+  .application-page {
+    padding-block-end: calc(var(--vs-scroll-pad-bottom, 184px) + var(--vs-space-16));
+  }
+
   .editor-grid,
   .prep-entry,
   .editor-execution-layout,

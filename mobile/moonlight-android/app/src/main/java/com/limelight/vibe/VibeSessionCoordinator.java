@@ -24,7 +24,6 @@ import java.util.function.Consumer;
 /** Owns a pinned VSP session. Only standalone sessions drive the decoder. */
 public final class VibeSessionCoordinator {
     public static final int REQ_RECORD_AUDIO_PERMISSION = 4799;
-    public static final int DEFAULT_RELAY_MAX_BITRATE_KBPS = VibeProtocolConstants.DEFAULT_RELAY_MAX_BITRATE_KBPS;
     public static final int SIDECAR_ATTACH_APP_ID = 0;
 
     public enum SessionAttachMode { NONE, VSP_PRIMARY_STANDALONE, NV_PRIMARY_SIDECAR_ENHANCEMENT }
@@ -77,7 +76,7 @@ public final class VibeSessionCoordinator {
     @Nullable private volatile Runnable securityAbortHookForTest;
     @Nullable private volatile Runnable onSecurityPinRejectedListener;
     @Nullable private volatile Runnable onSelfLoopbackRejectedListener;
-    @Nullable private volatile Runnable onPrivacyUnavailable;
+    @Nullable private volatile java.util.function.LongConsumer onHostActionUnavailable;
     private volatile boolean privacyAvailable = true;
     private volatile boolean securityPinMismatchAborted = false;
     @Nullable private volatile Runnable suspendSessionCredential;
@@ -169,7 +168,7 @@ public final class VibeSessionCoordinator {
     public void setSecurityAbortHookForTest(@Nullable Runnable hook) { this.securityAbortHookForTest = hook; }
     public void setOnSecurityPinRejectedListener(@Nullable Runnable l) { this.onSecurityPinRejectedListener = l; }
     public void setOnSelfLoopbackRejectedListener(@Nullable Runnable l) { this.onSelfLoopbackRejectedListener = l; }
-    public void setOnPrivacyUnavailable(@Nullable Runnable l) { onPrivacyUnavailable = l; }
+    public void setOnHostActionUnavailable(@Nullable java.util.function.LongConsumer l) { onHostActionUnavailable = l; }
     public void setOnTransportDisconnectedListener(@Nullable Runnable l) { reconnectController.setOnDisconnectedListener(l); }
     public void setOnHostDisconnectedListener(@Nullable Runnable l) { reconnectController.setHostDisconnectedListener(l); }
     public void setOnTransportRecoveredListener(@Nullable Runnable l) { reconnectController.setRecoveredListener(l); }
@@ -406,7 +405,8 @@ public final class VibeSessionCoordinator {
         synchronized (lifecycleLock) {
             if ((sessionClosed || destroyed) && normalizedHandle != 0L) return;
             if (audioRenderer != null) this.attachedAudioRenderer = audioRenderer;
-            if (activeVspClientHandle != normalizedHandle) inputBridge.clearButtonFlagsQuietly();
+            shouldStopMic = activeVspClientHandle != normalizedHandle;
+            if (shouldStopMic) inputBridge.clearButtonFlagsQuietly();
             this.activeVspClientHandle = normalizedHandle;
             this.duplexMicController.setSessionBindingQuietly(normalizedHandle, this.attachedAudioRenderer);
             this.observabilityController.attachSession(normalizedHandle);
@@ -429,8 +429,9 @@ public final class VibeSessionCoordinator {
             if (videoSinkToStart != null) videoReceiveLoop.start(normalizedHandle, videoSinkToStart);
             if (audioRendererToStart != null) audioReceiveLoop.start(normalizedHandle, audioRendererToStart, this::isLocalAudioPlaybackActive);
         }
-        if (shouldStartMic) duplexMicController.start();
-        else if (shouldStopMic) duplexMicController.stop();
+        if (shouldStopMic) duplexMicController.stop();
+        if (shouldStartMic && !duplexMicController.negotiated()) activity.runOnUiThread(this::micUnavailable);
+        else if (shouldStartMic) duplexMicController.start();
     }
 
     public int getBaseAudioOutputMode() { return hostAudioOutputMode; }
@@ -461,8 +462,8 @@ public final class VibeSessionCoordinator {
         syncHostPrivacyScreenFromPackedMode(hostMode, activeVspClientHandle);
     }
     private void syncHostPrivacyScreenFromPackedMode(long hostMode, long handle) {
-        privacyAvailable = (hostMode & (1L << 49)) == 0L;
-        this.hostPrivacyScreenEnabled = (hostMode & (1L << 48)) != 0L;
+        privacyAvailable = (hostMode & VibeProtocolConstants.HOST_PRIVACY_UNSUPPORTED) == 0L;
+        this.hostPrivacyScreenEnabled = (hostMode & VibeProtocolConstants.HOST_PRIVACY_LOCKED) != 0L;
         confirmedPrivacyLock = hostPrivacyScreenEnabled && privacyAvailable ? handle : 0;
     }
 
@@ -532,7 +533,10 @@ public final class VibeSessionCoordinator {
         long h = connectAndLaunchSession(endpoint, pinnedHex, appId, attachedAudioRenderer);
         if (h == VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED) handleSecurityPinRejectedAbort(endpoint);
         else if (h == VibeProtocolConstants.CONNECT_ERR_SELF_LOOPBACK) handleSelfLoopbackRejectedAbort(endpoint);
-        else if (h == VibeProtocolConstants.ERR_PRIVACY_UNAVAILABLE) dispatchTerminalAbortListener(onPrivacyUnavailable);
+        else if (VibeProtocolConstants.hostActionUnavailable(h)) {
+            java.util.function.LongConsumer listener = onHostActionUnavailable;
+            if (listener != null) dispatchTerminalAbortListener(() -> listener.accept(h));
+        }
         return h;
     }
 
@@ -600,7 +604,7 @@ public final class VibeSessionCoordinator {
     public int setSingleSessionRelayAllowed(boolean allowRelay, int maxRelayBitrateKbps, boolean anyDirectOrEasyTierP2pAlive) {
         boolean permitted = VibeNetworkPolicy.isRelayPathPermitted(anyDirectOrEasyTierP2pAlive,
                 allowRelay, VibeProtocolConstants.ROUTE_COST_RELAY_MIN) && VibeDirectPathBootstrapper.relayEligible(activity);
-        int cap = maxRelayBitrateKbps > 0 ? maxRelayBitrateKbps : DEFAULT_RELAY_MAX_BITRATE_KBPS;
+        int cap = maxRelayBitrateKbps > 0 ? maxRelayBitrateKbps : VibeProtocolConstants.DEFAULT_RELAY_MAX_BITRATE_KBPS;
         long handle = activeVspClientHandle;
         int accepted = (handle > 0L && VibeQuicNativeBridge.isNativeLoaded())
                 ? VibeQuicNativeBridge.nativeSetRelayPolicy(handle, permitted, cap) : (permitted ? cap : 0);
@@ -646,16 +650,11 @@ public final class VibeSessionCoordinator {
     }
 
     public boolean onRecordAudioPermissionResult(boolean granted, boolean persistScoped) {
-        if (!granted) {
-            duplexMicController.stop();
-            prefConfig.enableVspDuplexMic = false;
-            if (persistScoped) ProfilesManager.getInstance().writeScopedBoolean(activity, StreamPrefContract.KEY_VSP_DUPLEX_MIC, false);
-            return false;
-        }
-        if (isClosed() || !VibeQuicNativeBridge.isMicUplinkActive(activeVspClientHandle) || !duplexMicController.start()) return false;
-        prefConfig.enableVspDuplexMic = true;
-        if (persistScoped) ProfilesManager.getInstance().writeScopedBoolean(activity, StreamPrefContract.KEY_VSP_DUPLEX_MIC, true);
-        return true;
+        if (granted && (isClosed() || !VibeQuicNativeBridge.isMicUplinkActive(activeVspClientHandle) || !duplexMicController.start())) return false;
+        if (!granted) duplexMicController.stop();
+        prefConfig.enableVspDuplexMic = granted;
+        if (persistScoped) ProfilesManager.getInstance().writeScopedBoolean(activity, StreamPrefContract.KEY_VSP_DUPLEX_MIC, granted);
+        return granted;
     }
 
     public void applyWireCursorShape(int trackId, long shapeHash, boolean visible, int standardKind,
@@ -678,22 +677,19 @@ public final class VibeSessionCoordinator {
     }
     public boolean isDuplexMicActive() { return activeVspClientHandle > 0L && prefConfig.enableVspDuplexMic && duplexMicController.isRunning(); }
 
+    private void micUnavailable() {
+        if (!isClosed()) Toast.makeText(activity, R.string.vsp_mic_unavailable, Toast.LENGTH_LONG).show();
+    }
     public boolean toggleDuplexMic(boolean persistScoped) {
-        if (!prefConfig.enableVspDuplexMic || !duplexMicController.isRunning()) {
-            if (!VibeQuicNativeBridge.isMicUplinkActive(activeVspClientHandle)) return false;
-            if (!duplexMicController.hasRecordAudioPermission()) {
-                ActivityCompat.requestPermissions(activity, new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO_PERMISSION);
-                Toast.makeText(activity, R.string.vsp_mic_permission_required, Toast.LENGTH_LONG).show();
-                return false;
-            }
-            if (!duplexMicController.start()) return false;
-            prefConfig.enableVspDuplexMic = true;
-        } else {
-            duplexMicController.stop();
-            prefConfig.enableVspDuplexMic = false;
+        if (isDuplexMicActive()) return onRecordAudioPermissionResult(false, persistScoped);
+        if (isClosed() || activeVspClientHandle <= 0L) return false;
+        if (!duplexMicController.negotiated() || !VibeQuicNativeBridge.isMicUplinkActive(activeVspClientHandle)) { micUnavailable(); return false; }
+        if (!duplexMicController.hasRecordAudioPermission()) {
+            ActivityCompat.requestPermissions(activity, new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO_PERMISSION);
+            Toast.makeText(activity, R.string.vsp_mic_permission_required, Toast.LENGTH_LONG).show();
+            return false;
         }
-        if (persistScoped) ProfilesManager.getInstance().writeScopedBoolean(activity, StreamPrefContract.KEY_VSP_DUPLEX_MIC, prefConfig.enableVspDuplexMic);
-        return prefConfig.enableVspDuplexMic;
+        return onRecordAudioPermissionResult(true, persistScoped);
     }
     public boolean isWireObservabilityEnabled() { return observabilityController.isWireTimestampsEnabled(); }
     @Nullable public VibeObservabilityController.E2eDiagnosticReport sampleDiagnostics(int qUs, int dUs) {

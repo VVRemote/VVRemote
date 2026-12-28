@@ -13,8 +13,8 @@
  *    `mapped_wan_endpoint` in `status()` -> `/api/vsp/easytier/status`.
  *  - **Multi-Layer Self-Loopback Anti-Avalanche, 4-Switch Curtain & `300 s` `SudoVDA` Grace Hold**:
  *    Rejects self-loopback sessions (`client_ed25519 == host_ed25519`), auto-releases held inputs and
- *    dismisses the physical privacy curtain in `0 ms` on disconnect, and applies `0 ms` graceful vs
- *    `300 s` unexpected-drop `SudoVDA` virtual-display grace hold.
+ *    releases a working virtual desktop on graceful disconnect, or holds it for a bounded
+ *    reconnect period. An explicit privacy lock survives both until an authorized release.
  */
 #pragma once
 
@@ -94,6 +94,11 @@ namespace vibe::coordinator {
       uint32_t lease_secs = policy::kDefaultGatewayPortMapLeaseSec
     ) noexcept;
 
+    void configure_manual_wan_endpoint(
+      std::string host,
+      uint16_t external_port = policy::kDefaultVspExternalWanPort
+    ) noexcept;
+
     [[nodiscard]] bool is_gateway_port_mapper_active() const noexcept {
       return gateway_port_mapper_active_.load(std::memory_order_acquire);
     }
@@ -101,6 +106,12 @@ namespace vibe::coordinator {
     [[nodiscard]] std::string mapped_wan_endpoint() const noexcept;
 
     [[nodiscard]] VspCoordinatorStatusSnapshot status() const noexcept;
+
+    void set_fec_limit(int limit) noexcept { fec_limit_.store(limit, std::memory_order_relaxed); }
+    [[nodiscard]] uint8_t active_fec_pct() const noexcept {
+      const auto rt = current_runtime();
+      return rt ? fec_target(rt->latest_recommended_fec_pct()) : 0;
+    }
 
     void configure_feature_flags(
       bool zero_tax_dynamic_fec,
@@ -236,16 +247,26 @@ namespace vibe::coordinator {
     void sync_win32_secure_desktop_broker_gate() noexcept;
     void sync_gateway_port_mapper_for_port(uint16_t udp_port) noexcept;
     void sync_virtual_mic_backend_locked(const std::shared_ptr<vibe::quic::VspServerRuntime> &rt) noexcept;
+    void sync_manual_wan_endpoint_for_port(uint16_t udp_port) noexcept;
     void reconcile_client_identity_and_curtain_locked(uint32_t &inout_live_perms, uint64_t now_us) noexcept;
 
     mutable std::mutex lifecycle_mutex_;
     mutable std::mutex step_mutex_;
+    mutable std::mutex manual_wan_mutex_;
     std::atomic<bool> active_ {false};
     std::atomic<bool> worker_stop_ {false};
     std::atomic<bool> gateway_port_mapper_enabled_ {false};
     std::atomic<bool> gateway_port_mapper_active_ {false};
+    std::atomic<bool> manual_wan_override_configured_ {false};
     std::atomic<uint32_t> gateway_port_map_lease_sec_ {policy::kDefaultGatewayPortMapLeaseSec};
+    std::string manual_wan_host_;
+    uint16_t manual_wan_port_ = policy::kDefaultVspExternalWanPort;
     std::atomic<bool> dynamic_fec_enabled_ {policy::kDefaultVspZeroTaxDynamicFec};
+    std::atomic<int> fec_limit_ {policy::kMaxDynamicFecPct};
+    [[nodiscard]] uint8_t fec_target(uint8_t recommendation) const noexcept {
+      return policy::target_fec_pct(dynamic_fec_enabled_.load(std::memory_order_relaxed), recommendation,
+                                    fec_limit_.load(std::memory_order_relaxed));
+    }
     std::atomic<bool> duplex_mic_aec_enabled_ {policy::kDefaultVspDuplexMicAec};
     std::atomic<bool> spatial_audio_enabled_ {policy::kDefaultVspSpatialAudioObjects};
     std::atomic<bool> client_connected_ {false};

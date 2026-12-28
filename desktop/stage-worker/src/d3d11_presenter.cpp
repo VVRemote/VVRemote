@@ -99,10 +99,12 @@ namespace vibe::stage {
     return true;
   }
 
-  bool D3D11Presenter::apply_moves(std::span<const video::PatchMove> moves, RECT dst) {
-    if (!move_scratch_) {
-      D3D11_TEXTURE2D_DESC desc {};
-      back_->GetDesc(&desc);
+  bool D3D11Presenter::apply_moves(std::span<const video::PatchMove> moves, RECT dst, ID3D11Texture2D *image) {
+    D3D11_TEXTURE2D_DESC desc {}, existing {};
+    image->GetDesc(&desc);
+    if (move_scratch_) move_scratch_->GetDesc(&existing);
+    if (desc.Width != existing.Width || desc.Height != existing.Height || desc.Format != existing.Format) {
+      move_scratch_.Reset();
       desc.BindFlags = desc.CPUAccessFlags = desc.MiscFlags = 0;
       desc.Usage = D3D11_USAGE_DEFAULT;
       if (FAILED(device_->CreateTexture2D(&desc,nullptr,&move_scratch_))) return false;
@@ -120,11 +122,11 @@ namespace vibe::stage {
       const auto sx = std::min(x(m[0]), UINT(dst.right)-w);
       const auto sy = std::min(y(m[1]), UINT(dst.bottom)-h);
       boxes[i] = {sx,sy,0,sx+w,sy+h,1};
-      context_->CopySubresourceRegion(move_scratch_.Get(),0,sx,sy,0,back_.Get(),0,&boxes[i]);
+      context_->CopySubresourceRegion(move_scratch_.Get(),0,sx,sy,0,image,0,&boxes[i]);
     }
     for (size_t i=0; i<moves.size(); ++i) {
       const auto &m = moves[i];
-      if (boxes[i].back) context_->CopySubresourceRegion(back_.Get(),0,x(m[4]),y(m[5]),0,
+      if (boxes[i].back) context_->CopySubresourceRegion(image,0,x(m[4]),y(m[5]),0,
                                                         move_scratch_.Get(),0,&boxes[i]);
     }
     return true;
@@ -150,25 +152,27 @@ namespace vibe::stage {
       D3D11_TEXTURE2D_DESC desc {};
       surface->texture->GetDesc(&desc);
       const bool center = surface->logical_width && surface->logical_height;
-      if (spatial_ != center || src_w_ != surface->width || src_h_ != surface->height || src_format_ != desc.Format ||
+      const bool mapped = viewport && viewport->right > viewport->left && viewport->bottom > viewport->top;
+      const bool crop = mapped && (viewport->left < 0 || viewport->top < 0 ||
+                                   viewport->right > LONG(width_) || viewport->bottom > LONG(height_));
+      const bool intermediate = center || crop;
+      if (spatial_ != intermediate || src_w_ != surface->width || src_h_ != surface->height || src_format_ != desc.Format ||
           bt709_ != surface->bt709 || full_range_ != surface->full_range) {
         src_w_ = surface->width;
         src_h_ = surface->height;
         bt709_ = surface->bt709;
         full_range_ = surface->full_range;
         src_format_ = desc.Format;
-        spatial_ = center;
-        if (!processor_.open(device_.Get(), src_w_, src_h_, center ? src_w_ : width_,
-                             center ? src_h_ : height_, src_format_,
+        spatial_ = intermediate;
+        move_scratch_.Reset();
+        if (!processor_.open(device_.Get(), src_w_, src_h_, intermediate ? src_w_ : width_,
+                             intermediate ? src_h_ : height_, src_format_,
                              DXGI_FORMAT_B8G8R8A8_UNORM, bt709_, full_range_)) return Result::Failed;
       }
       const auto lw = center ? surface->logical_width : src_w_;
       const auto lh = center ? surface->logical_height : src_h_;
       // The video, pointer and patches must share the same viewport, including
       // stretch-to-fit. Independent aspect fitting here displaced overlays.
-      const bool mapped = viewport && viewport->left >= 0 && viewport->top >= 0 &&
-        viewport->right > viewport->left && viewport->bottom > viewport->top &&
-        viewport->right <= LONG(width_) && viewport->bottom <= LONG(height_);
       const LONG rw = mapped ? viewport->right - viewport->left :
         LONG(std::min<uint64_t>(width_, uint64_t(height_) * lw / lh));
       const LONG rh = mapped ? viewport->bottom - viewport->top :
@@ -177,14 +181,31 @@ namespace vibe::stage {
       const LONG y = mapped ? viewport->top : (static_cast<LONG>(height_) - rh) / 2;
       const RECT dst {x, y, x + rw, y + rh};
       context_->OMSetRenderTargets(0, nullptr, nullptr);
-      if (center) {
+      if (intermediate) {
         const RECT full {0,0,LONG(src_w_),LONG(src_h_)};
         if (!coded_.ensure(device_.Get(),src_w_,src_h_) ||
-            !processor_.blit(surface->texture,surface->slice_index,coded_.get(),full) ||
-            !inverse_.draw(coded_.get(),rtv_.Get(),{lw,width_,UINT(x),UINT(rw),true},
-                           {lh,height_,UINT(y),UINT(rh),true})) return Result::Failed;
+            !processor_.blit(surface->texture,surface->slice_index,coded_.get(),full)) return Result::Failed;
+        // Moves may copy a source outside the visible area into the window.
+        // Apply them to the complete image, never to a negative back-buffer rect.
+        auto *image = coded_.get();
+        bool linear = !center;
+        if (crop && !moves.empty()) {
+          if (center) {
+            if (!expanded_.ensure(device_.Get(),lw,lh) ||
+                !inverse_.draw(image,expanded_.target(),{lw,lw,0,lw,true},{lh,lh,0,lh,true})) return Result::Failed;
+            image = expanded_.get();
+            linear = true;
+          }
+          if (!apply_moves(moves,{0,0,LONG(lw),LONG(lh)},image)) return Result::Failed;
+        }
+        const auto axis = [linear](UINT logical, UINT extent, LONG origin, LONG length) {
+          return video::SpatialAxis{logical,extent,UINT(std::max(0L,origin)),UINT(length),
+                                    true,UINT(std::max(0L,-origin)),linear};
+        };
+        auto &filter = linear ? zoom_ : inverse_;
+        if (!filter.draw(image,rtv_.Get(),axis(lw,width_,x,rw),axis(lh,height_,y,rh))) return Result::Failed;
       } else if (!processor_.blit(surface->texture, surface->slice_index, back_.Get(), dst)) return Result::Failed;
-      if (!moves.empty() && !apply_moves(moves,dst)) return Result::Failed;
+      if (!crop && !moves.empty() && !apply_moves(moves,dst,back_.Get())) return Result::Failed;
     }
     context_->OMSetRenderTargets(1, rtv_.GetAddressOf(), nullptr);
     return Result::Ready;

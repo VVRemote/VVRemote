@@ -19,23 +19,24 @@ pub use easytier_ffi::{
     DIAG_LEVEL_INFO, KeyValuePair, clear_diagnostic_events, collect_diagnostic_events,
     collect_network_infos, easytier_pipe_bind_vsp_server, easytier_pipe_start_json,
     easytier_pipe_status_json, easytier_pipe_stop, easytier_pipe_validate_json, free_string,
-    get_error_msg, get_last_error_json, init_native_diagnostics, parse_config,
-    patch_port_forwards, refresh_network_routes, retain_network_instance, run_network_instance,
-    set_error_msg, set_system_dns_servers, set_tun_fd,
+    get_error_msg, get_last_error_json, init_native_diagnostics, refresh_network_routes,
+    retain_network_instance, set_error_msg, set_system_dns_servers,
 };
+#[cfg(feature = "kotlin-vpn")]
+pub use easytier_ffi::{parse_config, run_network_instance, set_tun_fd};
 pub use vibe_quic_core::ffi::*;
 use jni::JNIEnv;
 use jni::objects::{JClass, JObjectArray, JString};
 use jni::sys::{JNI_VERSION_1_6, JavaVM, jint, jlong, jstring};
-use once_cell::sync::Lazy;
 use std::ffi::{CStr, CString, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::sync::LazyLock;
 
 /// Default Android Logcat forwarding threshold (`Warn` + `Error` enabled; never `LevelFilter::Off`).
 pub const DEFAULT_ANDROID_LOG_FILTER: log::LevelFilter = log::LevelFilter::Warn;
 
-pub(crate) static LOGGER_INIT: Lazy<()> = Lazy::new(|| {
+pub(crate) static LOGGER_INIT: LazyLock<()> = LazyLock::new(|| {
     #[cfg(target_os = "android")]
     android_logger::init_once(
         android_logger::Config::default()
@@ -53,7 +54,7 @@ pub(crate) static LOGGER_INIT: Lazy<()> = Lazy::new(|| {
 #[unsafe(no_mangle)]
 pub extern "system" fn JNI_OnLoad(_vm: *mut JavaVM, _reserved: *mut c_void) -> jint {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        Lazy::force(&LOGGER_INIT);
+        LazyLock::force(&LOGGER_INIT);
     }));
     JNI_VERSION_1_6
 }
@@ -163,7 +164,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_initNativeDiagnostics(
     _class: JClass,
     min_level: jint,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| unsafe {
         init_native_diagnostics(min_level)
     })) {
@@ -185,7 +186,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_startPeerPipeJson(
     _class: JClass,
     pipe_config_json: JString,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let cfg_cstr = match jstring_to_cstring(&mut env, &pipe_config_json) {
             Ok(cstr) => cstr,
@@ -208,6 +209,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_startPeerPipeJson(
     }
 }
 
+#[cfg(feature = "kotlin-vpn")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_setTunFd(
     mut env: JNIEnv,
@@ -215,7 +217,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_setTunFd(
     inst_name: JString,
     fd: jint,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let inst_name_cstr = match jstring_to_cstring(&mut env, &inst_name) {
             Ok(cstr) => cstr,
@@ -234,13 +236,14 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_setTunFd(
     }
 }
 
+#[cfg(feature = "kotlin-vpn")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_parseConfig(
     mut env: JNIEnv,
     _class: JClass,
     config: JString,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let config_cstr = match jstring_to_cstring(&mut env, &config) {
             Ok(cstr) => cstr,
@@ -259,13 +262,14 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_parseConfig(
     }
 }
 
+#[cfg(feature = "kotlin-vpn")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_runNetworkInstance(
     mut env: JNIEnv,
     _class: JClass,
     config: JString,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let config_cstr = match jstring_to_cstring(&mut env, &config) {
             Ok(cstr) => cstr,
@@ -293,7 +297,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_retainNetworkInstance(
     _class: JClass,
     instance_names: JObjectArray,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let c_strings = match jstring_array_to_cstrings(&mut env, &instance_names) {
             Ok(v) => v,
@@ -320,48 +324,12 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_retainNetworkInstance(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_patchPortForwards(
-    mut env: JNIEnv,
-    _class: JClass,
-    inst_name: JString,
-    rules_json: JString,
-) -> jint {
-    Lazy::force(&LOGGER_INIT);
-    match catch_unwind(AssertUnwindSafe(|| {
-        let inst_c = match jstring_to_cstring(&mut env, &inst_name) {
-            Ok(c) => c,
-            Err(e) => {
-                record_jni_error(&format!("Invalid instance name: {}", e));
-                return -1;
-            }
-        };
-        let rules_c = match jstring_to_cstring(&mut env, &rules_json) {
-            Ok(c) => c,
-            Err(e) => {
-                record_jni_error(&format!("Invalid rules JSON: {}", e));
-                return -1;
-            }
-        };
-        unsafe { patch_port_forwards(inst_c.as_ptr(), rules_c.as_ptr()) }
-    })) {
-        Ok(code) => code,
-        Err(p) => {
-            record_jni_error(&format!(
-                "patchPortForwards panicked: {}",
-                panic_to_string(p)
-            ));
-            -1
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_setSystemDnsServers(
     mut env: JNIEnv,
     _class: JClass,
     dns_server_ips: JObjectArray,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         let c_strings = match jstring_array_to_cstrings(&mut env, &dns_server_ips) {
             Ok(v) => v,
@@ -392,7 +360,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_refreshNetworkRoutes(
     _env: JNIEnv,
     _class: JClass,
 ) -> jint {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| refresh_network_routes())) {
         Ok(code) => code,
         Err(p) => {
@@ -409,11 +377,17 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_refreshNetworkRoutes(
 pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_collectNetworkInfos(
     env: JNIEnv,
     _class: JClass,
+    #[cfg(feature = "kotlin-vpn")] max_length: jint,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| {
         const MAX_INFOS: usize = 32;
-        let mut infos: Vec<KeyValuePair> = (0..MAX_INFOS)
+        // The standalone Kotlin SDK accepts a limit. The app's Java API is ()String.
+        #[cfg(feature = "kotlin-vpn")]
+        let limit = max_length.clamp(1, MAX_INFOS as jint) as usize;
+        #[cfg(not(feature = "kotlin-vpn"))]
+        let limit = MAX_INFOS;
+        let mut infos: Vec<KeyValuePair> = (0..limit)
             .map(|_| KeyValuePair {
                 key: ptr::null(),
                 value: ptr::null(),
@@ -421,7 +395,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_collectNetworkInfos(
             .collect();
 
         let json_str = unsafe {
-            let count = collect_network_infos(infos.as_mut_ptr(), MAX_INFOS);
+            let count = collect_network_infos(infos.as_mut_ptr(), infos.len());
             if count < 0 {
                 return ptr::null_mut();
             }
@@ -470,7 +444,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_getLastError(
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| unsafe {
         let mut error_ptr: *const std::ffi::c_char = ptr::null();
         get_error_msg(&mut error_ptr);
@@ -486,7 +460,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_getLastErrorJson(
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| unsafe {
         let mut json_ptr: *const std::ffi::c_char = ptr::null();
         get_last_error_json(&mut json_ptr);
@@ -504,7 +478,7 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_collectDiagnosticEvents
     since_seq: jlong,
     max_events: jint,
 ) -> jstring {
-    Lazy::force(&LOGGER_INIT);
+    LazyLock::force(&LOGGER_INIT);
     match catch_unwind(AssertUnwindSafe(|| unsafe {
         let seq = if since_seq < 0 { 0 } else { since_seq as u64 };
         let limit = if max_events <= 0 {
@@ -531,13 +505,4 @@ pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_collectDiagnosticEvents
             ptr::null_mut()
         }
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_easytier_jni_EasyTierJNI_clearDiagnosticEvents(
-    _env: JNIEnv,
-    _class: JClass,
-) {
-    Lazy::force(&LOGGER_INIT);
-    let _ = catch_unwind(AssertUnwindSafe(|| clear_diagnostic_events()));
 }

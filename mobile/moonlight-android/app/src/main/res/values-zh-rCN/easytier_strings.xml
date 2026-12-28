@@ -31,7 +31,7 @@
 
     <string name="easytier_cat_status">连接与管道状态</string>
     <string name="easytier_enable_title">启用 EasyTier 裸帧直通管道</string>
-    <string name="easytier_enable_summary">进程内裸帧直通（零虚拟网卡 / 免二次加密 / RFC 8899 自适应 MTU）</string>
+    <string name="easytier_enable_summary">无需系统 VPN 或虚拟网卡的端到端直连组网传输</string>
     <string name="easytier_status_title">连接状态</string>
     <string name="easytier_status_need_network_name">填写下方组网房间名后自动连接</string>
     <string name="easytier_status_live_format">%1$s · 本机 %2$s · %3$d 台在线</string>
@@ -59,8 +59,8 @@
     <string name="easytier_enable_ipv6_summary">双端具备公网 IPv6 时直接建立端到端 UDP 通道</string>
     <string name="easytier_need_p2p_title">主动建立 P2P 直连</string>
     <string name="easytier_need_p2p_summary">立即发起点对点 UDP 打洞，缩短首次跨网收敛耗时</string>
-    <string name="easytier_sym_hole_punching_title">对称型 NAT 生日悖论打洞</string>
-    <string name="easytier_sym_hole_punching_summary">启用多端口并发探测算法穿透运营商对称型 NAT</string>
+    <string name="easytier_sym_hole_punching_title">严格 NAT 穿透</string>
+    <string name="easytier_sym_hole_punching_summary">通过多端口并发探测在严格 NAT 网络下尝试建立直连</string>
     <string name="easytier_latency_first_title">延迟优先</string>
     <string name="easytier_latency_first_summary">按实测最低 RTT 动态选路，专为高刷低延迟串流优化</string>
     <string name="easytier_strict_p2p_only_title">严格仅允许 P2P 直连</string>
@@ -68,7 +68,7 @@
 
     <string name="easytier_cat_diagnostics">状态诊断与维护</string>
     <string name="easytier_action_peers_summary">查看在线节点、NAT 类型、P2P/中转路径与延迟</string>
-    <string name="easytier_action_logs_summary">查看近期组网管道与 VSP/1 串流诊断日志</string>
+    <string name="easytier_action_logs_summary">查看近期组网与串流诊断日志</string>
     <string name="easytier_action_restart_summary">重置节点缓存并重新连接组网管道</string>
 
     <string name="easytier_menu_toggle_relay_once">切换单次中转 / P2P</string>
@@ -81,7 +81,7 @@
     <string name="easytier_diag_instance_state">运行状态</string>
     <string name="easytier_diag_current_mode">传输策略</string>
     <string name="easytier_diag_data_plane_label">数据平面</string>
-    <string name="easytier_diag_data_plane_value">进程内裸帧直通管道（零虚拟网卡 · RFC 8899 自适应 MTU）</string>
+    <string name="easytier_diag_data_plane_value">端到端直连组网传输</string>
     <string name="easytier_diag_local_vip">节点标识</string>
     <string name="easytier_diag_nat_type">NAT 类型</string>
     <string name="easytier_diag_circuit_breaker">启动熔断保护</string>
@@ -90,7 +90,7 @@
     <string name="easytier_diag_no_peers">暂无已连接节点</string>
     <string name="easytier_diag_summary_template">%1$s：%2$s\n%3$s：%4$s\n%5$s：%6$s%7$s%8$s\n\n%9$s：\n%10$s</string>
     <string name="easytier_diag_peer_line_template"> • %1$s [%2$s]  %3$s · %4$s</string>
-    <string name="easytier_diag_native_ok">已就绪 (EasyTier v2.7.2 Route A+ JNI)</string>
+    <string name="easytier_diag_native_ok">已就绪</string>
     <string name="easytier_diag_native_missing_format">不可用 (%1$s)</string>
     <string name="easytier_diag_error_label">最近错误</string>
     <string name="easytier_diag_path_p2p">P2P</string>

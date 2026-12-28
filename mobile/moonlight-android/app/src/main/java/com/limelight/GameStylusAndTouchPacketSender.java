@@ -8,6 +8,7 @@ import androidx.annotation.Nullable;
 
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.vibe.VibeProtocolConstants;
 import com.limelight.vibe.VibeSessionCoordinator;
 import com.limelight.vibe.VibeTouchPacketEncoder;
 
@@ -34,9 +35,9 @@ final class GameStylusAndTouchPacketSender {
     private final float[] scratchMinorCart = new float[2];
     private final float[] scratchVspAxes = new float[2];
     private final int[] scratchTiltXY = new int[2];
-    private final int[] scratchSamplePointerIndices = new int[VibeTouchPacketEncoder.MAX_CONTACTS_PER_FRAME];
-    private final float[] scratchSampleNormX = new float[VibeTouchPacketEncoder.MAX_CONTACTS_PER_FRAME];
-    private final float[] scratchSampleNormY = new float[VibeTouchPacketEncoder.MAX_CONTACTS_PER_FRAME];
+    private final int[] scratchSamplePointerIndices = new int[VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME];
+    private final float[] scratchSampleNormX = new float[VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME];
+    private final float[] scratchSampleNormY = new float[VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME];
     private final SensitivityBean[] sensitivityPool = new SensitivityBean[SENSITIVITY_POOL_CAPACITY];
     private final int[] sensitivityPointerIds = new int[SENSITIVITY_POOL_CAPACITY];
 
@@ -476,7 +477,7 @@ final class GameStylusAndTouchPacketSender {
             int startPtr, int endPtrExclusive, int historyIndex
     ) {
         int count = 0;
-        for (int i = startPtr; i < endPtrExclusive && count < VibeTouchPacketEncoder.MAX_CONTACTS_PER_FRAME; i++) {
+        for (int i = startPtr; i < endPtrExclusive && count < VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME; i++) {
             byte toolType = convertToolTypeToStylusToolType(event, i);
             if (toolType == MoonBridge.LI_TOOL_TYPE_UNKNOWN) {
                 continue;
@@ -536,7 +537,7 @@ final class GameStylusAndTouchPacketSender {
             int startPtr, int endPtrExclusive, int historyIndex
     ) {
         int count = 0;
-        for (int i = startPtr; i < endPtrExclusive && count < VibeTouchPacketEncoder.MAX_CONTACTS_PER_FRAME; i++) {
+        for (int i = startPtr; i < endPtrExclusive && count < VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME; i++) {
             populateStreamViewRelativeNormalizedXY(view, event, i, historyIndex, scratchNormXY);
             scratchSamplePointerIndices[count] = i;
             scratchSampleNormX[count] = scratchNormXY[0];
@@ -560,7 +561,7 @@ final class GameStylusAndTouchPacketSender {
                 VibeTouchPacketEncoder.packContactLe48(
                         packed, c,
                         event.getPointerId(pIdx),
-                        VibeTouchPacketEncoder.TOOL_FINGER,
+                        VibeProtocolConstants.TOUCH_TOOL_FINGER,
                         vspPhase,
                         scratchSampleNormX[c], scratchSampleNormY[c],
                         getPressureOrDistance(event, pIdx, historyIndex),
@@ -631,8 +632,8 @@ final class GameStylusAndTouchPacketSender {
             if (hasVsp) {
                 byte[] packed = VibeTouchPacketEncoder.acquireThreadLocalBatchBuffer(1);
                 VibeTouchPacketEncoder.packContactLe48(
-                        packed, 0, 0, VibeTouchPacketEncoder.TOOL_PEN_STYLUS,
-                        VibeTouchPacketEncoder.PHASE_CANCEL_ALL,
+                        packed, 0, 0, VibeProtocolConstants.TOUCH_TOOL_PEN_STYLUS,
+                        VibeProtocolConstants.TOUCH_PHASE_CANCEL_ALL,
                         0f, 0f, 0f, 0, 0, 0, 0, 0f, 0f);
                 if (vsp.dispatchTouchFrame(resolveSampleTimestampUs(event, CURRENT_SAMPLE_INDEX), 1, packed)) {
                     game.inputDrainCoordinator.recordNativePenEvent(MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL);
@@ -706,8 +707,8 @@ final class GameStylusAndTouchPacketSender {
             if (hasVsp) {
                 byte[] packed = VibeTouchPacketEncoder.acquireThreadLocalBatchBuffer(1);
                 VibeTouchPacketEncoder.packContactLe48(
-                        packed, 0, 0, VibeTouchPacketEncoder.TOOL_FINGER,
-                        VibeTouchPacketEncoder.PHASE_CANCEL_ALL,
+                        packed, 0, 0, VibeProtocolConstants.TOUCH_TOOL_FINGER,
+                        VibeProtocolConstants.TOUCH_PHASE_CANCEL_ALL,
                         0f, 0f, 0f, 0, 0, 0, 0, 0f, 0f);
                 if (vsp.dispatchTouchFrame(resolveSampleTimestampUs(event, CURRENT_SAMPLE_INDEX), 1, packed)) {
                     game.inputDrainCoordinator.recordNativeTouchEvent(MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, 0);

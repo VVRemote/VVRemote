@@ -228,6 +228,8 @@ pub struct NegotiatedAudioFormat {
 }
 
 impl MediaCapabilityCatalog {
+    /// Broad protocol fixture and compatibility offer for clients without
+    /// a decoder inventory. Native desktop encoders publish a probed catalog.
     pub fn default_desktop_host_catalog() -> Self {
         let mk_vp = |codec, bit_depth, chroma, transfers, primaries, max_w, max_h, rank| {
             VideoFormatProfile {
@@ -323,12 +325,6 @@ pub fn negotiate_media_capabilities(
 ) -> (NegotiatedVideoFormat, NegotiatedAudioFormat) {
     let host_ltr = host.max_ltr_slots.min(MAX_PROTOCOL_LTR_SLOTS);
     let Some(client) = client_opt else {
-        let host_mic_ready = host
-            .audio
-            .as_ref()
-            .and_then(|a| a.uplink_mic.as_ref())
-            .is_some();
-        let legacy_mic_active = request_mic_uplink && host_mic_ready;
         return (
             NegotiatedVideoFormat {
                 codec: fallback_codec.max(CODEC_H264),
@@ -349,10 +345,10 @@ pub fn negotiate_media_capabilities(
                 downlink_channel_layout: AUDIO_LAYOUT_STEREO_2_0,
                 spatial_objects_active: false,
                 max_spatial_objects: 0,
-                uplink_mic_active: legacy_mic_active,
-                uplink_sample_rate_hz: if legacy_mic_active { 48_000 } else { 0 },
+                uplink_mic_active: false,
+                uplink_sample_rate_hz: 0,
                 client_hw_aec_active: false,
-                host_software_aec_active: legacy_mic_active,
+                host_software_aec_active: false,
             },
         );
     };
@@ -487,12 +483,19 @@ pub fn negotiate_media_capabilities(
                 max_spatial_objs = cd.max_spatial_objects.min(hd.max_spatial_objects);
             }
         }
-        if request_mic_uplink && let (Some(cu), Some(hu)) = (&ca.uplink_mic, &ha.uplink_mic) {
+        if request_mic_uplink
+            && let (Some(cu), Some(hu)) = (&ca.uplink_mic, &ha.uplink_mic)
+            && cu.max_channels >= 1 && hu.max_channels >= 1
+            // The desktop VM decoder offers mono 16 kHz G.711 only. Do not
+            // mistake an Opus-only client's 16 kHz option for the VM envelope.
+            && (hu.supported_sample_rates_hz != [16_000] || hu.opus_inband_fec
+                || (cu.supported_sample_rates_hz == [16_000] && !cu.opus_inband_fec))
+            && let Some(rate) = [48_000u32, 24_000, 16_000].into_iter().find(|r| {
+                cu.supported_sample_rates_hz.contains(r) && hu.supported_sample_rates_hz.contains(r)
+            })
+        {
             mic_active = true;
-            mic_rate = [48_000u32, 24_000, 16_000]
-                .into_iter()
-                .find(|r| cu.supported_sample_rates_hz.contains(r) && hu.supported_sample_rates_hz.contains(r))
-                .unwrap_or(48_000);
+            mic_rate = rate;
             if cu.client_hw_aec_available && !cu.requires_host_software_aec_alignment {
                 client_hw_aec = true;
             } else {

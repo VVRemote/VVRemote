@@ -17,61 +17,14 @@ public final class VibeQuicNativeBridge {
 
     public static final String PROP_HOST_JNI_PATH = EasyTierJNI.PROP_HOST_JNI_PATH;
 
-    public static final int RECONFIGURE_REASON_ROTATION_RESIZE = VibeProtocolConstants.RECONFIGURE_REASON_ROTATION_RESIZE;
-    public static final int RECONFIGURE_REASON_REFRESH_RATE_SWITCH = VibeProtocolConstants.RECONFIGURE_REASON_REFRESH_RATE_SWITCH;
-    public static final int RECONFIGURE_REASON_USER_BITRATE = VibeProtocolConstants.RECONFIGURE_REASON_USER_BITRATE;
-    public static final int RECONFIGURE_REASON_HDR_TOGGLE = VibeProtocolConstants.RECONFIGURE_REASON_HDR_TOGGLE;
-    public static final int RECONFIGURE_REASON_CHROMA_CODING_MODE = VibeProtocolConstants.RECONFIGURE_REASON_CHROMA_CODING_MODE;
-
-    public static final int RECONFIG_TIER_PARAM_ONLY_PFRAME = VibeProtocolConstants.RECONFIG_TIER_PARAM_ONLY_PFRAME;
-    public static final int RECONFIG_TIER_ADAPTIVE_CSD_IDR = VibeProtocolConstants.RECONFIG_TIER_ADAPTIVE_CSD_IDR;
-    public static final int RECONFIG_TIER_SURFACE_CODEC_REINIT = VibeProtocolConstants.RECONFIG_TIER_SURFACE_CODEC_REINIT;
-
-    public static final int POINTER_MODE_CUMULATIVE_REL = VibeProtocolConstants.POINTER_MODE_CUMULATIVE_REL;
-    public static final int POINTER_MODE_ABSOLUTE = VibeProtocolConstants.POINTER_MODE_ABSOLUTE;
-    public static final int POINTER_MODE_ABSOLUTE_NORM = VibeProtocolConstants.POINTER_MODE_ABSOLUTE_NORM;
-    public static final int POINTER_HAS_WHEEL_RX_RY = VibeProtocolConstants.POINTER_HAS_WHEEL_RX_RY;
-
-    public static final int VIDEO_FLAG_KEYFRAME = VibeProtocolConstants.VIDEO_FLAG_KEYFRAME;
-    public static final int VIDEO_FLAG_END_OF_FRAME = VibeProtocolConstants.VIDEO_FLAG_END_OF_FRAME;
-    public static final int VIDEO_FLAG_PARITY_SHARD = VibeProtocolConstants.VIDEO_FLAG_PARITY_SHARD;
-    public static final int VIDEO_FLAG_LTR_MARK = VibeProtocolConstants.VIDEO_FLAG_LTR_MARK;
-    public static final int VIDEO_FLAG_LTR_REPAIR = VibeProtocolConstants.VIDEO_FLAG_LTR_REPAIR;
-    public static final int VIDEO_FLAG_INTRA_REFRESH = VibeProtocolConstants.VIDEO_FLAG_INTRA_REFRESH;
-    public static final int VIDEO_FLAG_HAS_SIDEBAND_EXT = VibeProtocolConstants.VIDEO_FLAG_HAS_SIDEBAND_EXT;
-    public static final int VIDEO_FLAG_DESKTOP_IDLE_WAKE = VibeProtocolConstants.VIDEO_FLAG_DESKTOP_IDLE_WAKE;
-
-    public static final int MIC_FLAG_CLIENT_HW_AEC_ACTIVE = VibeProtocolConstants.MIC_FLAG_CLIENT_HW_AEC_ACTIVE;
-    public static final int MIC_FLAG_VAD_SPEECH = VibeProtocolConstants.MIC_FLAG_VAD_SPEECH;
-    public static final int MIC_FLAG_OPUS_INBAND_FEC = VibeProtocolConstants.MIC_FLAG_OPUS_INBAND_FEC;
-    public static final int MIC_FLAG_STEREO = VibeProtocolConstants.MIC_FLAG_STEREO;
-    public static final int MIC_FLAG_CODEC_G711_VM = VibeProtocolConstants.MIC_FLAG_CODEC_G711_VM;
-
-    public static final int TOUCH_BATCH_HEADER_BYTES = VibeProtocolConstants.TOUCH_BATCH_HEADER_BYTES;
-    public static final int TOUCH_CONTACT_STRIDE_BYTES = VibeProtocolConstants.TOUCH_CONTACT_BYTES;
-    public static final int MAX_U16_DECODE_TIME_US = VibeProtocolConstants.MAX_U16_DECODE_TIME_US;
     public static final int VIDEO_PULL_META_LEN = 4;
     public static final int VIDEO_META_IDX_TRACK_ID = 0;
     public static final int VIDEO_META_IDX_FRAME_ID = 1;
     public static final int VIDEO_META_IDX_FLAGS = 2;
     public static final int VIDEO_META_IDX_LTR_SLOT = 3;
     public static final int VIDEO_META_IDX_REQUIRED_BYTES = 0;
-    public static final int VIBE_ERR_EINVAL = VibeProtocolConstants.VIBE_ERR_EINVAL;
-    public static final int VIBE_ERR_ENOSPC = VibeProtocolConstants.VIBE_ERR_ENOSPC;
     public static final int DEFAULT_ADAPTIVE_VIDEO_FRAME_BYTES = 256 * 1024;
     public static final int MAX_ADAPTIVE_VIDEO_FRAME_BYTES = 16 * 1024 * 1024;
-    public static final int ERR_SYMBOL_UNAVAILABLE = VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
-    public static final long CONNECT_ERR_SECURITY_PIN_REJECTED = VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED;
-    public static final long CONNECT_ERR_SELF_LOOPBACK = VibeProtocolConstants.CONNECT_ERR_SELF_LOOPBACK;
-    public static final long NETWORK_HINT_CELLULAR_OR_METERED = VibeProtocolConstants.NETWORK_HINT_CELLULAR_OR_METERED;
-    public static final int NOTICE_SET_PRIVACY_CURTAIN = VibeProtocolConstants.NOTICE_SET_PRIVACY_CURTAIN;
-    public static final int KEY_EDGE_VK_MASK = VibeProtocolConstants.KEY_EDGE_VK_MASK;
-    public static final int KEY_EDGE_EXTENDED_E0 = VibeProtocolConstants.KEY_EDGE_EXTENDED_E0;
-    public static final int KEY_EDGE_PAUSE_E1 = VibeProtocolConstants.KEY_EDGE_PAUSE_E1;
-    public static final int LEGACY_MOONLIGHT_KEY_PREFIX = VibeProtocolConstants.LEGACY_MOONLIGHT_KEY_PREFIX;
-    public static final int KEY_EDGE_CLEAN_HIGH_MASK = VibeProtocolConstants.KEY_EDGE_CLEAN_HIGH_MASK;
-    public static final int KEY_EDGE_PS2_EXTENDED_E0 = VibeProtocolConstants.KEY_EDGE_PS2_EXTENDED_E0;
-    public static final int KEY_EDGE_PS2_PAUSE_E1 = VibeProtocolConstants.KEY_EDGE_PS2_PAUSE_E1;
 
     public interface TouchFrameInterceptor {
         int onSendTouchFrame(long clientHandle, int trackId, int frameSeq,
@@ -164,13 +117,13 @@ public final class VibeQuicNativeBridge {
      */
     public static int packEdgeVkCode(int vkCode, boolean extendedE0) {
         boolean pauseE1 = com.limelight.utils.WindowsVkConstants.hasValidPauseE1HighBits(vkCode);
-        int baseVk = vkCode & KEY_EDGE_VK_MASK;
+        int baseVk = vkCode & VibeProtocolConstants.KEY_EDGE_VK_MASK;
         if (pauseE1 && baseVk == 0) baseVk = VibeProtocolConstants.VK_PAUSE;
         if (baseVk == 0) return 0;
-        if (pauseE1 || baseVk == VibeProtocolConstants.VK_PAUSE) return baseVk | KEY_EDGE_PAUSE_E1;
+        if (pauseE1 || baseVk == VibeProtocolConstants.VK_PAUSE) return baseVk | VibeProtocolConstants.KEY_EDGE_PAUSE_E1;
         if (com.limelight.utils.WindowsVkConstants.neverCarriesExtendedE0(baseVk)) return baseVk;
         boolean extE0 = extendedE0 || com.limelight.utils.WindowsVkConstants.hasValidExtendedE0HighBits(vkCode);
-        return extE0 ? (baseVk | KEY_EDGE_EXTENDED_E0) : baseVk;
+        return extE0 ? (baseVk | VibeProtocolConstants.KEY_EDGE_EXTENDED_E0) : baseVk;
     }
 
     public static void setForceNativeUnavailableForTest(boolean forceUnavailable) {
@@ -261,7 +214,7 @@ public final class VibeQuicNativeBridge {
         if (clientHandle <= 0L) return -1;
         HostPrivacyCurtainInterceptor interceptor = sHostPrivacyCurtainInterceptorForTest;
         if (interceptor != null) return interceptor.onSetHostPrivacyCurtain(clientHandle, enabled);
-        if (!isNativeLoaded()) return ERR_SYMBOL_UNAVAILABLE;
+        if (!isNativeLoaded()) return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         return nativeSetHostPrivacyCurtain(clientHandle, enabled);
     }
 
@@ -269,7 +222,7 @@ public final class VibeQuicNativeBridge {
         if (clientHandle <= 0L) return -1;
         HostPrivacyScreenInterceptor interceptor = sHostPrivacyScreenInterceptorForTest;
         if (interceptor != null) return interceptor.onSetHostPrivacyScreen(clientHandle, enabled, restoreCurtain);
-        if (!isNativeLoaded()) return ERR_SYMBOL_UNAVAILABLE;
+        if (!isNativeLoaded()) return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         return nativeSetHostPrivacyScreen(clientHandle, enabled, restoreCurtain);
     }
 
@@ -277,18 +230,18 @@ public final class VibeQuicNativeBridge {
         if (clientHandle <= 0L || mode < 0 || mode > 2) return -1;
         HostAudioOutputModeInterceptor interceptor = sHostAudioOutputModeInterceptorForTest;
         if (interceptor != null) return interceptor.onSetHostAudioOutputMode(clientHandle, mode);
-        if (!isNativeLoaded()) return ERR_SYMBOL_UNAVAILABLE;
+        if (!isNativeLoaded()) return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         return nativeSetHostAudioOutputMode(clientHandle, mode);
     }
 
     public static int waitAudio(long clientHandle, int timeoutMs) {
-        if (clientHandle <= 0L || !isNativeLoaded()) return ERR_SYMBOL_UNAVAILABLE;
+        if (clientHandle <= 0L || !isNativeLoaded()) return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         return nativeWaitAudio(clientHandle, timeoutMs);
     }
 
     public static int popAudioFrame(long clientHandle, @NonNull byte[] outOpusBuf, @NonNull int[] outMeta2) {
-        if (clientHandle <= 0L || outOpusBuf.length == 0 || outMeta2.length < 2) return VIBE_ERR_EINVAL;
-        if (!isNativeLoaded()) return ERR_SYMBOL_UNAVAILABLE;
+        if (clientHandle <= 0L || outOpusBuf.length == 0 || outMeta2.length < 2) return VibeProtocolConstants.VIBE_ERR_EINVAL;
+        if (!isNativeLoaded()) return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         return nativePopAudioFrame(clientHandle, outOpusBuf, outMeta2);
     }
 
@@ -321,7 +274,7 @@ public final class VibeQuicNativeBridge {
             return interceptor.onProbeDirectStunEndpoint(normalized, physicalIfIndex, clampedTimeout);
         }
         if (!isNativeLoaded()) {
-            return ERR_SYMBOL_UNAVAILABLE;
+            return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         }
         return nativeProbeDirectStunEndpoint(normalized, physicalIfIndex, clampedTimeout);
     }
@@ -361,7 +314,7 @@ public final class VibeQuicNativeBridge {
                     wheelV120, wheelH120, buttonFlags, hasEdge, edgeIsDown, edgeGen, edgeVkCode);
         }
         if (!isNativeLoaded()) {
-            return ERR_SYMBOL_UNAVAILABLE;
+            return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         }
         return nativeSendPointerKeyAndWheel(
                     clientHandle, trackId, seq, xOrDx, yOrDy, pointerModeFlags,
@@ -379,7 +332,7 @@ public final class VibeQuicNativeBridge {
                 : VibeNetworkPolicy.normalizeSocketEndpoint(
                         newServerAddr, VibeProtocolConstants.DEFAULT_VSP_QUIC_UDP_PORT);
         if (!isNativeLoaded()) {
-            return ERR_SYMBOL_UNAVAILABLE;
+            return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         }
         return nativeNotifyPathHandover(clientHandle, networkHandle, handoverEpoch, canonicalAddr);
     }
@@ -400,7 +353,7 @@ public final class VibeQuicNativeBridge {
         if (clientHandle <= 0L
                 || contactCount <= 0
                 || contactCount > VibeProtocolConstants.MAX_TOUCH_CONTACTS_PER_FRAME
-                || packedBatch16Plus48N.length < TOUCH_BATCH_HEADER_BYTES + contactCount * TOUCH_CONTACT_STRIDE_BYTES) {
+                || packedBatch16Plus48N.length < VibeProtocolConstants.TOUCH_BATCH_HEADER_BYTES + contactCount * VibeProtocolConstants.TOUCH_CONTACT_BYTES) {
             return -1;
         }
         TouchFrameInterceptor interceptor = sTouchFrameInterceptorForTest;
@@ -409,7 +362,7 @@ public final class VibeQuicNativeBridge {
                     clientHandle, trackId, frameSeq, clientTsUs, contactCount, packedBatch16Plus48N);
         }
         if (!isNativeLoaded()) {
-            return ERR_SYMBOL_UNAVAILABLE;
+            return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         }
         return nativeSendTouchFrame(
                 clientHandle, trackId, frameSeq, clientTsUs, contactCount, packedBatch16Plus48N);
@@ -436,7 +389,7 @@ public final class VibeQuicNativeBridge {
                     clientHandle, micSeq, micFlags, renderRefAudioSeq, acousticEchoDelayUs, payloadBytes);
         }
         if (!isNativeLoaded()) {
-            return ERR_SYMBOL_UNAVAILABLE;
+            return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         }
         return nativeSendUplinkMicWithFlags(
                     clientHandle, micSeq, micFlags, renderRefAudioSeq, acousticEchoDelayUs, payloadBytes);
@@ -451,7 +404,7 @@ public final class VibeQuicNativeBridge {
             return interceptor.onSendKeyAllUpSync(clientHandle, trackId, syncSeq);
         }
         if (!isNativeLoaded()) {
-            return ERR_SYMBOL_UNAVAILABLE;
+            return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         }
         return nativeSendKeyAllUpSync(clientHandle, trackId, syncSeq);
     }
@@ -487,7 +440,7 @@ public final class VibeQuicNativeBridge {
             return interceptor.onPopVideoFrame(clientHandle, outPayloadBuf, outMeta4);
         }
         if (!isNativeLoaded()) {
-            return ERR_SYMBOL_UNAVAILABLE;
+            return VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE;
         }
         return nativePopVideoFrame(clientHandle, outPayloadBuf, outMeta4);
     }
@@ -496,10 +449,10 @@ public final class VibeQuicNativeBridge {
             long clientHandle, @NonNull AdaptiveVideoFrameBuffer frameBuffer, @NonNull int[] outMeta4
     ) {
         int rc = popVideoFrame(clientHandle, frameBuffer.data(), outMeta4);
-        if (rc == VIBE_ERR_ENOSPC) {
+        if (rc == VibeProtocolConstants.VIBE_ERR_ENOSPC) {
             int requiredBytes = outMeta4[VIDEO_META_IDX_REQUIRED_BYTES];
             if (!frameBuffer.expandToFit(requiredBytes)) {
-                return VIBE_ERR_ENOSPC;
+                return VibeProtocolConstants.VIBE_ERR_ENOSPC;
             }
             rc = popVideoFrame(clientHandle, frameBuffer.data(), outMeta4);
         }
@@ -533,7 +486,8 @@ public final class VibeQuicNativeBridge {
     @Nullable public static native String nativeQueryApps(
             @NonNull String endpoint, long identityHandle, @NonNull String pinnedServerHex);
 
-    /** Physical width, height and FPS x 100 occupy bits 0–47. Bit 48 is the current privacy lock. */
+    /** Bits 0–47 contain FPS x 100, height and width. Bits 48–52 are lock, unsupported,
+     * curtain status known, visible and requested. See VibeProtocolConstants. */
     public static native long nativeHostDisplayMode(long clientHandle);
 
     /** High 32 bits are QUIC RTT in µs, low 32 bits are media jitter in µs.
@@ -555,6 +509,7 @@ public final class VibeQuicNativeBridge {
     public static native int nativeSetCursorMode(long clientHandle, boolean local);
     /** Session flags, codec and logical size. Bits 48..55 hold host capabilities
      *  only when bit 56 is set. Missing capability data is distinct from zero. */
+    public static native boolean nativeMicUplinkActive(long clientHandle);
     public static native long nativePerformancePlan(long clientHandle);
     public static native int nativePatchPresented(long clientHandle, int base, int serial);
     /** Read (0), restore (-1), or set Windows DPI on the identified active output. */

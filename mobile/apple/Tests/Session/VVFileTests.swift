@@ -47,6 +47,50 @@ final class VVFileTests: XCTestCase {
         }
     }
 
+    func testBrowserOnlyReusesScopedSessionsAndRetriesAStaleReadOnce() throws {
+        let sheet = UUID()
+        func scope(_ peer: String, _ epoch: UInt64 = 1) -> VVFileScope {
+            let route = VVFileRoute(sheet: sheet, network: epoch, mesh: 1, meshIPs: [], lanConfirmed: false)
+            return VVFileScope(route: route, peer: peer, controller: "local", addresses: ["host.local:47999"])
+        }
+        var statuses: [UInt64: Int32] = [:]
+        var opened: UInt64 = 0
+        var closed: [UInt64] = []
+        let browser = VVFileBrowser(state: { statuses[$0] ?? 1 }, release: { closed.append($0) })
+        func open() -> UInt64 { opened += 1; return opened }
+        let first = scope("a")
+        for _ in 0..<5 {
+            XCTAssertEqual(try browser.use(scope: first, listing: true, open: open) { $0 }, 1)
+        }
+        let read = try browser.use(scope: first, listing: true, open: open) { handle -> UInt64 in
+            if handle == 1 {
+                statuses[handle] = 0
+                throw VVSessionError.disconnected
+            }
+            return handle
+        }
+        XCTAssertEqual(read, 2)
+        XCTAssertEqual(try browser.use(scope: scope("a", 2), listing: true, open: open) { $0 }, 3)
+        XCTAssertEqual(try browser.use(scope: scope("b"), listing: true, open: open) { $0 }, 4)
+        browser.close(sheet: UUID())
+        XCTAssertEqual(closed, [1, 2, 3])
+        statuses[4] = -403
+        XCTAssertThrowsError(try browser.use(scope: scope("b"), listing: true, open: open) { $0 }) {
+            XCTAssertEqual($0 as? VVSessionError, .authorizationDenied)
+        }
+        XCTAssertEqual(opened, 4)
+        XCTAssertEqual(try browser.use(scope: first, listing: true, open: open) { $0 }, 5)
+        XCTAssertThrowsError(try browser.use(scope: first, listing: false, open: open) { handle -> Int in
+            statuses[handle] = 0
+            throw VVSessionError.disconnected
+        })
+        XCTAssertEqual(opened, 5)
+        XCTAssertEqual(try browser.use(scope: first, listing: true, open: open) { $0 }, 6)
+        browser.close(sheet: sheet)
+        browser.close()
+        XCTAssertEqual(closed, [1, 2, 3, 4, 5, 6])
+    }
+
     func testCreateOnlyOneNamedFolder() {
         XCTAssertTrue(VVSession.isFolderName("Team 项目"))
         for name in ["", " ", ".", "..", ".. ", "a/b", "a\\b", "bad\0name", "D:"] {

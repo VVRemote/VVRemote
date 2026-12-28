@@ -38,7 +38,7 @@ const emit = defineEmits<{
   (e: 'change-value', key: string, ev: Event, field: SettingsField): void;
   (e: 'set-direct', key: string, val: unknown): void;
   (e: 'validity-change', valid: boolean): void;
-  (e: 'maintenance-status', available: boolean): void;
+  (e: 'maintenance-status', available: boolean | null): void;
 }>();
 
 const { t } = useI18n();

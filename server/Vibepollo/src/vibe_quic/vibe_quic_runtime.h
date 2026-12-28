@@ -56,6 +56,7 @@ namespace vibe::quic {
   struct UplinkMicPacket {
     VibeCUplinkMicInfo info {};
     std::vector<uint8_t> opus_payload;
+    uint64_t session_id = 0;
   };
 
   struct ImeEventPacket {
@@ -101,6 +102,14 @@ namespace vibe::quic {
     static bool start_gateway_port_mapper(
       uint16_t udp_port,
       uint32_t lease_secs = policy::kDefaultGatewayPortMapLeaseSec
+    ) noexcept;
+
+    static bool stop_gateway_port_mapper() noexcept;
+
+    static bool set_manual_wan_endpoint(
+      const std::string &host,
+      uint16_t external_port,
+      uint16_t fallback_internal_port
     ) noexcept;
 
     [[nodiscard]] static std::string query_mapped_wan_endpoint() noexcept;
