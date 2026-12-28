@@ -23,7 +23,6 @@
 #include "stage_peripheral_input.h"
 #include "stage_microphone.h"
 #include "stage_local_capture.h"
-#include "stage_viewport.h"
 
 #define VIBE_STAGE_CHECK(cond)                                                                       \
   do {                                                                                               \
@@ -50,8 +49,11 @@ namespace {
     const int sys_rc = std::system(cmd.c_str());
     (void) sys_rc;
 
-    std::ifstream ifs(tmp_out, std::ios::binary);
-    std::string out((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    std::string out;
+    {
+      std::ifstream ifs(tmp_out, std::ios::binary);
+      out.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    }
     std::remove(tmp_in.c_str());
     std::remove(tmp_out.c_str());
     return out;
@@ -463,20 +465,25 @@ int main() {
     surf.u_plane.assign(32 * 18, 96u);
     surf.v_plane.assign(32 * 18, 160u);
 
-    StageLocalCapture cap;
-    VIBE_STAGE_CHECK(cap.enqueue_screenshot(surf, tmp_dir.string(), png_path));
-    VIBE_STAGE_CHECK(cap.start_recording(tmp_dir.string(), 64, 36, 60, CaptureVideoCodec::H264));
-    const std::vector<uint8_t> fake_idr = {0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21};
-    VIBE_STAGE_CHECK(cap.enqueue_video_packet(fake_idr.data(), fake_idr.size(), 1000, true));
-    cap.stop_recording();
-    cap.flush();
+    std::string rec_path;
+    {
+      StageLocalCapture cap;
+      VIBE_STAGE_CHECK(cap.enqueue_screenshot(surf, tmp_dir.string(), png_path));
+      VIBE_STAGE_CHECK(cap.start_recording(tmp_dir.string(), 64, 36, 60, CaptureVideoCodec::H264));
+      const std::vector<uint8_t> fake_idr = {0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21};
+      VIBE_STAGE_CHECK(cap.enqueue_video_packet(fake_idr.data(), fake_idr.size(), 1000, true));
+      cap.stop_recording();
+      cap.flush();
+      rec_path = cap.last_recording_path();
+    }
 
-    std::ifstream png_in(png_path, std::ios::binary);
-    VIBE_STAGE_CHECK(png_in.good());
-    std::vector<uint8_t> png_bytes((std::istreambuf_iterator<char>(png_in)), std::istreambuf_iterator<char>());
-    VIBE_STAGE_CHECK(png_bytes.size() > 64u);
-    VIBE_STAGE_CHECK(png_bytes[0] == 0x89u && png_bytes[1] == 'P' && png_bytes[2] == 'N' && png_bytes[3] == 'G');
-    const std::string rec_path = cap.last_recording_path();
+    {
+      std::ifstream png_in(png_path, std::ios::binary);
+      VIBE_STAGE_CHECK(png_in.good());
+      std::vector<uint8_t> png_bytes((std::istreambuf_iterator<char>(png_in)), std::istreambuf_iterator<char>());
+      VIBE_STAGE_CHECK(png_bytes.size() > 64u);
+      VIBE_STAGE_CHECK(png_bytes[0] == 0x89u && png_bytes[1] == 'P' && png_bytes[2] == 'N' && png_bytes[3] == 'G');
+    }
     VIBE_STAGE_CHECK(!rec_path.empty() && std::filesystem::exists(rec_path));
     std::filesystem::remove_all(tmp_dir);
   }
