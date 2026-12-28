@@ -6,35 +6,6 @@ on:
     tags: ["v*"]
   pull_request:
     branches: ["main"]
-    paths:
-      - "desktop/**"
-      - "server/Vibepollo/**"
-      - "core/easytier-v2.7.2/**"
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/desktop-platform.yml"
-      - ".github/ci/desktop*"
-      - ".github/ci/expand_verified_sdk.ps1"
-      - ".github/ci/test_windows_sdk.ps1"
-      - ".github/ci/easytier_cache.py"
-      - ".github/actions/*easytier/**"
-      - ".github/ci/build_version.py"
-      - ".github/actions/diff-base/**"
-      - ".github/workflows/notify-publish.yml"
-      - ".github/ci/release.py"
-      - ".github/ci/test_release.py"
-      - ".github/workflows/publish.yml"
-      - "release-notes/**"
-      - ".github/ci/verify_contracts.py"
-      - ".github/ci/prune.cjs"
-      - ".github/ci/preview_retention*.cjs"
-      - ".github/ci/*pin_actions.py"
-      - ".github/ci/quality*.py"
-      - ".github/ci/test_easytier_cache.py"
-      - ".github/ci/verify_localization.py"
-      - "LICENSE"
-      - "NOTICE"
-      - "TRADEMARKS.md"
-      - "THIRD_PARTY.md"
   workflow_dispatch:
     inputs:
       target_os:
@@ -66,7 +37,7 @@ jobs:
       cpp_tree: ${{ steps.detect.outputs.cpp_tree }}
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -79,99 +50,41 @@ jobs:
           python3 -B .github/ci/test_release.py
           python3 -B .github/ci/test_easytier_cache.py
           python3 -B .github/ci/test_apple_plan.py
+          python3 -B .github/ci/test_desktop_plan.py
+          node --test .github/ci/prune.test.cjs
           node --test .github/ci/preview_retention.test.cjs
           python3 -B desktop/stage-worker/tests/test_benchmark_report.py
       - name: Select platforms and fingerprint inputs
         id: detect
         env:
           TARGET_OS: ${{ inputs.target_os || 'all' }}
-          BEFORE_SHA: ${{ github.event.before || '' }}
+          BEFORE_SHA: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         run: |
-          case "$TARGET_OS" in
-            windows) list='["windows-latest"]' ;;
-            linux) list='["ubuntu-latest"]' ;;
-            all) list='["ubuntu-latest","windows-latest"]' ;;
-            *) exit 2 ;;
-          esac
-          should_build=true
-          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" != "tag" && -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            if git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- \
-                desktop/ server/Vibepollo/ core/easytier-v2.7.2/ .github/workflows/{ci,desktop-platform}.yml \
-                '.github/ci/desktop*' .github/ci/verify_contracts.py .github/actions/diff-base/ \
-                .github/ci/{expand_verified_sdk,test_windows_sdk}.ps1 \
-                '.github/actions/*easytier/**' .github/ci/{easytier_cache.py,prune.cjs,verify_localization.py,build_version.py} \
-                LICENSE NOTICE TRADEMARKS.md THIRD_PARTY.md; then
-              should_build=false
-            fi
-          fi
-          {
-            echo "should_build=$should_build"
-            echo "os_matrix=$list"
-            echo "core_tree=$(git rev-parse HEAD:core/easytier-v2.7.2)"
-            echo "cpp_tree=$(git rev-parse HEAD:desktop/stage-worker)-$(git rev-parse HEAD:server/Vibepollo)"
-          } >> "$GITHUB_OUTPUT"
-
-  web:
-    name: Web UI
-    needs: changes
-    if: needs.changes.outputs.should_build == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: desktop/ui-workspace/package-lock.json
-      - name: Install pinned dependencies
-        working-directory: desktop/ui-workspace
-        run: npm ci --prefer-offline --no-audit --no-fund
-      - name: Typecheck and build
-        working-directory: desktop/ui-workspace
-        # The build script already runs tsc --noEmit before Vite.
-        run: npm run build
-      - name: Test the workbench
-        working-directory: desktop/ui-workspace
-        run: npm test
-      - name: Publish the exact UI for both installers
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: vvremote-web-r${{ github.run_number }}
-          path: desktop/ui-workspace/dist
-          overwrite: true
-          retention-days: 30
-          if-no-files-found: error
+          python3 -B .github/ci/desktop_plan.py
 
   desktop:
-    name: Desktop (${{ matrix.os }})
-    needs: [changes, web]
+    name: Desktop
+    needs: changes
     if: needs.changes.outputs.should_build == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.os_matrix) }}
     uses: ./.github/workflows/desktop-platform.yml
     with:
-      platform: ${{ matrix.os }}
+      platforms: ${{ needs.changes.outputs.os_matrix }}
       core_tree: ${{ needs.changes.outputs.core_tree }}
       cpp_tree: ${{ needs.changes.outputs.cpp_tree }}
       web_artifact: vvremote-web-r${{ github.run_number }}
 
   cleanup:
     name: Retain three builds per artifact family
-    needs: [changes, web, desktop]
+    needs: [changes, desktop]
     if: needs.changes.outputs.should_build == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: write
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -180,17 +93,10 @@ jobs:
           PLATFORMS: ${{ needs.changes.outputs.os_matrix }}
         with:
           script: |
-            const prune = require('./.github/ci/prune.cjs');
-            process.env.ARTIFACT_PREFIXES = 'vvremote-web-,vvremote-web-dist,vvremote-l1-web-dist,vvremote-ui-dist';
-            await prune({github, context, core});
-            for (const os of JSON.parse(process.env.PLATFORMS)) {
-              process.env.ARTIFACT_PREFIXES = [
-                'vv-remote-' + os + '-', 'vv-remote-' + os,
-                'vv-stage-worker-' + os + '-', 'vvremote-l2-daemon-' + os,
-                'vvremote-l3-stage-worker-' + os
-              ].join(',');
-              await prune({github, context, core});
-            }
+            await require('./.github/ci/prune.cjs')({
+              github, context, core,
+              platforms: JSON.parse(process.env.PLATFORMS),
+            })
 
   notify-publish:
     needs: desktop

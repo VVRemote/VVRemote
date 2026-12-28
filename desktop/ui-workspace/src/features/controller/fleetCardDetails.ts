@@ -1,5 +1,6 @@
 import { tr } from '@/i18n';
-import type { FleetDeviceCard } from '@/lib/tauriBridge';
+import type { StageLaunchTarget } from '@/store/workbenchTypes';
+import type { FleetDeviceCard, StageSessionEntry } from '@/lib/tauriBridge';
 
 export function isPhysicalLanDevice(device: FleetDeviceCard): boolean {
   if (device.route_badge !== 'lan_direct') return false;
@@ -39,11 +40,13 @@ export function formatEncoderShort(raw: string): string {
 
 export interface FleetGridProps {
   fleet: FleetDeviceCard[];
-  isLaunching?: boolean;
-  launchingDeviceId?: string | null;
+  activeSessions?: StageSessionEntry[];
+  launches?: StageLaunchTarget[];
   onSettings: (device: FleetDeviceCard) => void;
   onOpenSubView: (deviceId: string, mode: 'apps' | 'transfer' | 'terminal') => void;
   onConnect: (device: FleetDeviceCard) => void;
+  onFocusSession?: (sessionId: string) => void;
+  onDisconnectSession?: (sessionId: string) => void;
   onBuildShortcut: (device: FleetDeviceCard) => void;
   onRefresh?: () => void;
   onRequestPinPair: (device: FleetDeviceCard) => void;

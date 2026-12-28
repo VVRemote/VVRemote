@@ -7,6 +7,7 @@
 #include "host_linux_encoder.h"
 #include "desktop_sdr.h"
 #include "encoder_bitrate.h"
+#include "amf_encoder.h"
 #include "performance_features.h"
 #include "d3d11_encoder_input.h"
 #include "d3d11_fused_color.h"
@@ -91,6 +92,7 @@ namespace vibe::host_daemon {
 #if defined(VIBE_HAS_FFMPEG)
 #if defined(_WIN32)
     std::unique_ptr<D3D11EncoderInput> gpu;
+    std::unique_ptr<AmfReplacement> replacement;
 #elif defined(__APPLE__)
     std::unique_ptr<AppleVideoEncoder> apple;
 #elif defined(__linux__)
@@ -106,6 +108,9 @@ namespace vibe::host_daemon {
     std::array<int,5> sws_layout {};
 
     void close() noexcept {
+#if defined(_WIN32)
+      replacement.reset();
+#endif
       if (sws_ctx != nullptr) {
         sws_freeContext(sws_ctx);
         sws_ctx = nullptr;
@@ -153,7 +158,8 @@ namespace vibe::host_daemon {
       uint32_t target_fps,
       uint32_t kbps,
       const CapturedDesktopFrame *source,
-      const HostEncoderSettings &options
+      const HostEncoderSettings &options,
+      [[maybe_unused]] bool prepare_rate = false
     ) {
       if (!options.accepts(name) || (hardware_only && !hardware_candidate(name))) return false;
       const AVCodec *codec = avcodec_find_encoder_by_name(name);
@@ -169,13 +175,13 @@ namespace vibe::host_daemon {
       }
       return false;
 #else
-      return open_codec(codec, name, w, h, target_fps, kbps, source, options);
+      return open_codec(codec, name, w, h, target_fps, kbps, source, options, {}, prepare_rate);
 #endif
     }
 
     bool open_codec(const AVCodec *codec, const char *name, uint32_t w, uint32_t h, uint32_t target_fps,
                     uint32_t kbps, const CapturedDesktopFrame *source, const HostEncoderSettings &options,
-                    [[maybe_unused]] const std::string &render_node = {}) {
+                    [[maybe_unused]] const std::string &render_node = {}, bool prepare_rate = false) {
 #if defined(_WIN32)
       const auto *device_input = source && source->gpu_bgra ? source : nullptr;
       const bool is_qsv = std::string_view(name).ends_with("_qsv");
@@ -231,7 +237,17 @@ namespace vibe::host_daemon {
       bool surface = false;
 #if defined(_WIN32)
       std::unique_ptr<D3D11EncoderInput> hw;
-      if (device_input) {
+      if (prepare_rate) {
+        // Same device, frame pool, format and geometry. Do not retain the
+        // borrowed capture texture or run shader probes on another thread.
+        ctx->pix_fmt = AV_PIX_FMT_D3D11;
+        ctx->hw_frames_ctx = av_buffer_ref(codec_ctx->hw_frames_ctx);
+        if (!ctx->hw_frames_ctx) {
+          avcodec_free_context(&ctx);
+          return false;
+        }
+        surface = true;
+      } else if (device_input) {
         hw = std::make_unique<D3D11EncoderInput>();
         const bool supports_hw = is_qsv ? supports_qsv : supports_d3d11;
         if (!supports_hw || !hw->open(*ctx, device_input->gpu_bgra,
@@ -259,7 +275,7 @@ namespace vibe::host_daemon {
       ctx->rc_max_rate = bps;
       // VBV is a bit reservoir, independent of the decoder frame queue.
       // One frame of VBV destroys fine text on IDRs at 144+ Hz.
-      // Allow 83–125 ms of redistribution but never over 16 Mbit.
+      // Allow 83â€“125 ms of redistribution but never over 16 Mbit.
       const bool constrained = rate.for_limit(kbps) < kbps / 2;
       ctx->rc_buffer_size = EncoderRateControl::reservoir(bps, safe_fps, constrained);
       ctx->gop_size = safe_fps * 120;
@@ -298,29 +314,7 @@ namespace vibe::host_daemon {
           if (options.qp && av_opt_set_int(ctx->priv_data, "qmin", *options.qp, 0) < 0)
             ctx->qmin = *options.qp;
         } else if (sv.find("amf") != std::string_view::npos) {
-          const bool av1 = codec->id == AV_CODEC_ID_AV1;
-          const bool detail = amf_desktop_detail(av1, w, h, safe_fps, bps);
-          if (!detail || av_opt_set(ctx->priv_data, "usage", "lowlatency", 0) < 0) {
-            (void) av_opt_set(ctx->priv_data, "usage", "ultralowlatency", 0);
-          }
-          (void) av_opt_set(ctx->priv_data, "latency", av1 ? "lowest_latency" : "1", 0);
-          (void) av_opt_set(ctx->priv_data, "quality", options.amd_quality.c_str(), 0);
-          // AMF maps qmin to the intra/inter minima under vbr_latency.
-          if (options.qp) ctx->qmin = *options.qp;
-          (void) av_opt_set(ctx->priv_data, "async_depth", "1", 0);
-          (void) av_opt_set(ctx->priv_data, "preanalysis", "0", 0);
-          (void) av_opt_set(ctx->priv_data, "bf", "0", 0);
-          (void) av_opt_set(ctx->priv_data, "rc", "vbr_latency", 0);
-          if (!av1) {
-            (void) av_opt_set_int(ctx->priv_data, "max_au_size",
-              std::min<int64_t>(bps * (constrained ? 8 : 16) / 100, 16'000'000), 0);
-          }
-          if (av1) {
-            (void) av_opt_set(ctx->priv_data, "align", "none", 0);
-            (void) av_opt_set(ctx->priv_data, "header_insertion_mode", "gop", 0);
-          } else if (codec->id == AV_CODEC_ID_HEVC) {
-            (void) av_opt_set(ctx->priv_data, "header_insertion_mode", "idr", 0);
-          }
+          configure_amf(ctx, options, w, h, safe_fps, bps, constrained);
         } else if (sv.find("qsv") != std::string_view::npos) {
           (void) av_opt_set(ctx->priv_data, "preset", options.qsv_preset.c_str(), 0);
           (void) av_opt_set(ctx->priv_data, "async_depth", "1", 0);
@@ -331,7 +325,18 @@ namespace vibe::host_daemon {
         }
       }
 
-      if (avcodec_open2(ctx, codec, nullptr) < 0) {
+#if defined(_WIN32)
+      if (prepare_rate) {
+        replacement->submit(ctx, rate.current());
+        return true;
+      }
+      const bool opened = std::string_view(name).ends_with("_amf") ? open_amf(ctx) :
+                          avcodec_open2(ctx, codec, nullptr) >= 0;
+#else
+      (void)prepare_rate;
+      const bool opened = avcodec_open2(ctx, codec, nullptr) >= 0;
+#endif
+      if (!opened) {
         avcodec_free_context(&ctx);
         return false;
       }
@@ -473,8 +478,14 @@ namespace vibe::host_daemon {
   bool HostVideoEncoder::refresh_due() const noexcept {
 #if defined(VIBE_HAS_FFMPEG)
     const auto *ctx = impl_->codec_ctx;
-    return impl_->reopen_pending || (ctx && ctx->gop_size > 0 && impl_->next_pts > 0 &&
-      impl_->next_pts % ctx->gop_size == 0);
+    if (ctx && ctx->gop_size > 0 && impl_->next_pts > 0 && impl_->next_pts % ctx->gop_size == 0)
+      return true;
+#if defined(_WIN32)
+    // ABR may have reversed between announcing a handoff and pacing it.
+    if (impl_->reopen_pending && impl_->replacement)
+      return impl_->replacement->ready_for(impl_->rate_control.applied(), impl_->rate.current());
+#endif
+    return impl_->reopen_pending;
 #else
     return false;
 #endif
@@ -564,6 +575,35 @@ namespace vibe::host_daemon {
       const auto now = now_steady_us();
       const auto target = impl_->rate.current();
       const auto change = impl_->rate_control.decide(impl_->encoder_name, target, bitrate_kbps, now);
+#if defined(_WIN32)
+      if (impl_->gpu && impl_->encoder_name.ends_with("_amf")) {
+        const bool needed = change == EncoderRateControl::Change::Reopen;
+        if (!needed && !impl_->replacement) return true;
+        if (!impl_->replacement) {
+          try {
+            impl_->replacement = std::make_unique<AmfReplacement>();
+          } catch (const std::system_error &) {
+            impl_->rate_control.failed(now);
+            return true;
+          }
+        }
+        uint32_t opened = 0;
+        const auto step = impl_->replacement->poll(impl_->codec_ctx, impl_->rate_control.applied(),
+          needed ? target : 0, impl_->reopen_pending, opened);
+        // Arm a recovery slot only once the new driver session is ready.
+        impl_->reopen_pending = step == AmfReplacement::Result::Announce;
+        if (step == AmfReplacement::Result::Switched) {
+          impl_->rate_control.opened(opened, now, true);
+          impl_->force_next_idr = true;
+          impl_->next_pts = 0;
+        } else if (step == AmfReplacement::Result::Failed ||
+                   (step == AmfReplacement::Result::Idle && needed && !impl_->try_open_named_encoder(
+                     impl_->encoder_name.c_str(), even_w, even_h, fps, bitrate_kbps, source, clean_settings, true))) {
+          impl_->rate_control.failed(now);
+        }
+        return true;
+      }
+#endif
       if (change != EncoderRateControl::Change::Reopen) impl_->reopen_pending = false;
       if (change == EncoderRateControl::Change::Update) {
         auto *ctx = impl_->codec_ctx;

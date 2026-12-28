@@ -5,6 +5,10 @@ import { DEFAULT_STREAM_PRESET, type DeviceSetting, type WorkbenchStore, type St
 
 let writes = Promise.resolve();
 export function pendingPreferences() { return writes; }
+export function queuePreference(save: () => Promise<void>) {
+  writes = writes.then(save);
+  return writes;
+}
 
 type Profiles = Pick<WorkbenchStore, 'streamPreset' | 'devicePresets' | 'deviceOverrides'>;
 type Changes = Partial<Pick<StreamPresetState, DeviceSetting>>;
@@ -91,7 +95,7 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
     pending.push(edit);
     set({ ...applyEdit(before, edit), ...(pending.length === 1 && { settingsError: null }) });
     const settings = { ...changes, ...Object.fromEntries(follow.map(field => [field, null])) };
-    writes = writes.then(async () => {
+    queuePreference(async () => {
       try {
         await invokeDesktopCommand('save_controller_settings', { hostKey, settings });
         confirmed = applyEdit(confirmed, edit);
@@ -130,7 +134,7 @@ export const createProfileActions: StateCreator<WorkbenchStore, [], [], ProfileA
           streamPreset: { ...s.streamPreset, downloadDir: trimmed },
           settingsError: null,
         }));
-        writes = writes.then(async () => {
+        queuePreference(async () => {
           try {
             await invokeDesktopCommand('save_controller_settings', {
               hostKey: null,

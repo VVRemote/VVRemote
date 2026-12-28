@@ -1,11 +1,14 @@
 import { tr } from '@/i18n';
+import { matchesDevice } from '@/store/stageSessions';
 import {
+  Eye,
   FolderSync,
   KeyRound,
   LayoutGrid,
   Link2,
   Loader2,
   Monitor,
+  Power,
   QrCode,
   RefreshCw,
   SlidersHorizontal,
@@ -13,7 +16,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Badge, Button, Card } from '@/components/ui/Primitives';
-import { type FleetDeviceCard, type FleetRouteBadge } from '@/lib/tauriBridge';
+import { type FleetDeviceCard, type FleetRouteBadge, type StageSessionEntry } from '@/lib/tauriBridge';
 import { cn } from '@/lib/utils';
 import {
   formatEncoderShort,
@@ -65,23 +68,27 @@ export function FleetEmptyState({ onRefresh }: { onRefresh?: () => void }) {
 export function PairedDeviceActions({
   device,
   compact = false,
+  activeSession,
   onSettings,
   onOpenSubView,
   onRemoveCustomHost,
   onBuildShortcut,
   onConnect,
+  onFocusSession,
+  onDisconnectSession,
   isLaunching,
-  launchingDeviceId,
 }: {
   device: FleetDeviceCard;
   compact?: boolean;
+  activeSession?: StageSessionEntry;
   onSettings: (device: FleetDeviceCard) => void;
   onOpenSubView: (deviceId: string, mode: 'apps' | 'transfer' | 'terminal') => void;
   onRemoveCustomHost?: (device: FleetDeviceCard) => void;
   onBuildShortcut: (device: FleetDeviceCard) => void;
   onConnect: (device: FleetDeviceCard) => void;
+  onFocusSession?: (sessionId: string) => void;
+  onDisconnectSession?: (sessionId: string) => void;
   isLaunching?: boolean;
-  launchingDeviceId?: string | null;
 }) {
   const canRemove =
     (device.device_id.startsWith('custom-') ||
@@ -93,7 +100,14 @@ export function PairedDeviceActions({
   const expandBtnCls =
     'group inline-flex h-8 items-center justify-center rounded-[6px] border border-vd-outline bg-vd-high px-2 text-xs font-medium text-vd-fg transition-colors duration-120 hover:bg-vd-highest cursor-pointer';
 
-  const connectButton = (
+  const connectButton = activeSession && onFocusSession && onDisconnectSession ? (
+    <>
+      <Button variant="secondary" size="sm" onClick={() => onFocusSession(activeSession.session_id)}>
+        <Eye className="h-3.5 w-3.5" />{tr('connection.focusSession')}</Button>
+      <Button variant="danger" size="sm" onClick={() => onDisconnectSession(activeSession.session_id)}>
+        <Power className="h-3.5 w-3.5" />{tr('connection.disconnectSession')}</Button>
+    </>
+  ) : (
     <Button
       variant="primary"
       size="sm"
@@ -101,7 +115,7 @@ export function PairedDeviceActions({
       disabled={!device.connectable || device.online === false || isLaunching}
       onClick={() => onConnect(device)}
     >
-      {launchingDeviceId === device.device_id ? (
+      {isLaunching ? (
         <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tr('connection.connecting')}</>
       ) : (
         <><Monitor className="h-3.5 w-3.5" />{tr('nav.openDesktop')}</>
@@ -263,8 +277,10 @@ export function FleetCompactGrid({
   onOpenSubView,
   onSettings,
   onConnect,
-  isLaunching,
-  launchingDeviceId,
+  launches = [],
+  activeSessions = [],
+  onFocusSession,
+  onDisconnectSession,
   onBuildShortcut,
   onRefresh,
   onRequestPinPair,
@@ -277,6 +293,7 @@ export function FleetCompactGrid({
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3 items-stretch">
       {remoteOnly.map((device) => {
+        const activeSession = activeSessions.find(s => matchesDevice(device, s.host_pubkey_hex));
         const latencyLabel = device.online === false
           ? tr('access.offline')
           : device.rtt_ms > 0
@@ -295,7 +312,7 @@ export function FleetCompactGrid({
             aria-label={device.display_name}
             className={cn(
               'h-full p-4 flex flex-col justify-between gap-3.5',
-              device.paired ? 'hover:border-vd-primary/50' : 'hover:border-vd-tertiary/50',
+              activeSession ? 'border-vd-primary/60' : device.paired ? 'hover:border-vd-primary/50' : 'hover:border-vd-tertiary/50',
             )}
           >
             <div className="flex flex-col gap-2">
@@ -304,6 +321,7 @@ export function FleetCompactGrid({
                   <h3 className="truncate font-display text-sm font-semibold text-vd-fg">
                     {device.display_name}
                   </h3>
+                  {activeSession && <Badge tone="emerald">{tr('connection.streaming')}</Badge>}
                   {renderRouteBadge(device.route_badge, device.paired)}
                 </div>
                 <span className="shrink-0 max-w-[45%] truncate font-mono text-xs text-vd-muted tabular-nums">
@@ -325,8 +343,10 @@ export function FleetCompactGrid({
                 onOpenSubView={onOpenSubView}
                 onRemoveCustomHost={onRemoveCustomHost}
                 onBuildShortcut={onBuildShortcut}
-                isLaunching={isLaunching}
-                launchingDeviceId={launchingDeviceId}
+                isLaunching={launches.some(l => matchesDevice(device, l.pinnedEd25519Hex))}
+                activeSession={activeSession}
+                onFocusSession={onFocusSession}
+                onDisconnectSession={onDisconnectSession}
                 onConnect={onConnect}
               />
             ) : (

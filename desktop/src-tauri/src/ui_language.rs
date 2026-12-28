@@ -232,6 +232,7 @@ text!(own_address, "无法连接本机自身：目标地址为当前正在使用
 text!(enter_pairing_code, "该设备尚未完成配对，请先输入配对码后再发起连接。", "Enter the pairing code before connecting to this device.");
 text!(missing_player, "未找到串流播放组件，请重新安装 VV远程。", "The streaming player component is missing. Reinstall VV Remote.");
 text!(review_network, "串流网络设置无效，请在网络设置中重新选择", "Check the streaming network settings before trying again.");
+text!(stage_in_use, "其他窗口正在连接这台设备，请先断开已有的连接。", "Another window is connecting to this device. Disconnect that session first.");
 text!(start_player, "无法启动串流播放组件，请重试或重新安装 VV远程。", "Could not start the streaming player. Try again or reinstall VV Remote.");
 text!(key_mismatch, "远端设备的身份验证信息已变更：为保护安全已阻止连接，请核对设备或重新配对。", "The host's security identity changed. Connection blocked for your safety. Verify the host or pair again.");
 text!(self_connection, "无法连接当前电脑自身。", "Cannot connect to this computer itself.");

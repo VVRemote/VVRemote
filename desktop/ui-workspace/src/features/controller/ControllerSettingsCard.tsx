@@ -304,7 +304,9 @@ export function ControllerSettingsCard() {
           <span className="text-xs text-vd-muted">{tr('stream.viewportModeHint')}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <SelectField ariaLabel={tr('stream.viewportMode')} value={current.viewportMode}
+          <SelectField
+            ariaLabel={tr('stream.viewportMode')}
+            value={current.viewportMode}
             onChange={(mode) => updateStreamPreset({ viewportMode: mode as StreamPresetState['viewportMode'] })}
             options={[
               { value: 'auto', label: tr('stream.viewportAuto') },
@@ -312,12 +314,15 @@ export function ControllerSettingsCard() {
               { value: 'actual', label: tr('stream.viewportActual') },
               { value: 'stretch', label: tr('stream.viewportStretch') },
               { value: 'custom', label: tr('stream.viewportCustom') },
-            ]} />
+            ]}
+          />
           {current.viewportMode === 'custom' && (
-            <SelectField ariaLabel={tr('stream.viewportZoom')} value={String(current.viewportZoomPercent)}
-              onChange={(value) => updateStreamPreset({ viewportZoomPercent: Number(value) })}
-              options={Array.from(new Set([50, 75, 100, 125, 150, 175, 200, current.viewportZoomPercent]))
-                .sort((a, b) => a - b).map(value => ({ value: String(value), label: value + '%' }))} />
+            <label className="inline-flex items-center gap-2 text-xs text-vd-muted font-mono tabular-nums">
+              <input type="range" className="accent-vd-primary" min={50} max={200} step={5} aria-label={tr('stream.viewportZoom')}
+                value={current.viewportZoomPercent}
+                onChange={e => updateStreamPreset({ viewportZoomPercent: Number(e.currentTarget.value) })} />
+              <span>{current.viewportZoomPercent}%</span>
+            </label>
           )}
         </div>
       </div>

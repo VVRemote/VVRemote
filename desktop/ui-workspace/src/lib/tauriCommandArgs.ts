@@ -18,11 +18,13 @@ export interface DesktopCommandArgs {
   cancel_remote_file_transfer: { deviceId: string; transferId: string };
   check_app_update: { manual?: boolean | null; previews?: boolean | null };
   close_remote_terminal: { sessionId: string };
+  disconnect_stage_session: { sessionId: string };
   dismiss_stage_security_banner: EmptyArgs;
-  cancel_stage_launch: EmptyArgs;
+  cancel_stage_launch: { sessionId?: string };
   create_remote_folder: { deviceId: string; path: string; name: string };
   download_remote_file: { deviceId: string; path: string; directory: boolean; transferId: string };
   ensure_local_host_daemon: EmptyArgs;
+  focus_stage_session: { sessionId: string };
   generate_direct_shortcut: {
     targetEndpoint: string;
     pinnedServerEd25519Hex: string;
@@ -104,6 +106,7 @@ export interface DesktopCommandArgs {
   set_autostart_enabled: { enabled: boolean };
   set_desktop_language: { language: 'system' | 'zh-CN' | 'en' };
   set_desktop_theme: { theme: 'system' | 'light' | 'dark' };
+  set_keep_workbench_open: { enabled: boolean };
   start_app_update_download: {
     assetName: string;
     version: string;

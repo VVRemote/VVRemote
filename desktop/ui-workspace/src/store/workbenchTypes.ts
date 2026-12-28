@@ -15,6 +15,7 @@ import {
 
 export interface StageLaunchTarget {
   cancelling?: boolean;
+  sessionId?: string;
   deviceId: string;
   displayName: string;
   pinnedEd25519Hex: string;
@@ -38,6 +39,7 @@ export interface DeviceSubViewState {
 
 export type TierResolutionChoice = 'lan' | StreamPresetState['resolution'];
 export type TierFpsChoice = -1 | 0 | 30 | 60 | 90 | 120 | 144 | 165 | 240;
+export type ViewportModeChoice = 'auto' | 'fit' | 'actual' | 'stretch' | 'custom';
 
 export interface StreamPresetState {
   resolution: '3840x2160' | '2560x1440' | '1920x1080' | '1280x720' | 'native' | 'host';
@@ -54,7 +56,7 @@ export interface StreamPresetState {
   audioOutputMode: 'controller' | 'host' | 'both';
   asSecondary: boolean;
   stretchToFit: boolean;
-  viewportMode: 'auto' | 'fit' | 'actual' | 'stretch' | 'custom';
+  viewportMode: ViewportModeChoice;
   viewportZoomPercent: number;
   renderCursor: boolean;
   directTouch: boolean;
@@ -122,7 +124,10 @@ export interface WorkbenchStore {
   lastProbeLabel: string;
   natDiagnostics: NatDiagnosticsReport | null;
   stageStatus: StageSupervisorStatus | null;
-  launchingSession: StageLaunchTarget | null;
+  keepWorkbenchOpen: boolean;
+  pendingLaunches: StageLaunchTarget[];
+  stageCommandError: DisplayError | null;
+  savingKeepWorkbenchOpen: boolean;
   lastFailedLaunch: StageLaunchTarget | null;
   autostartStatus: AutostartStatus | null;
   hostAudioDriver: HostAudioDriverStatus | null;
@@ -176,44 +181,27 @@ export interface WorkbenchStore {
   deleteHostApp: (id: string) => Promise<void>;
   recoverVirtualDisplay: (mode?: string) => Promise<void>;
   validateBootstrapUris: (rawUris: string) => Promise<EasyTierUriValidationReport>;
-  registerRemoteHost: (
-    displayName: string,
-    endpoint: string,
-    ed25519PubkeyHex: string,
-  ) => Promise<FleetDeviceCard>;
+  registerRemoteHost: (displayName: string, endpoint: string, ed25519PubkeyHex: string) => Promise<FleetDeviceCard>;
   removeRemoteHost: (deviceId: string) => Promise<void>;
   pairRemoteDevice: (
-    deviceId: string,
-    endpoint: string,
-    pinCode: string,
-    onProgress?: (progress: MeshJoinProgress) => void,
+    deviceId: string, endpoint: string, pinCode: string, onProgress?: (progress: MeshJoinProgress) => void,
   ) => Promise<PairRemoteHostResult>;
   probeMeshNodes: (deviceId?: string) => Promise<MeshProbeResponse>;
-  pickTransferDirectory: (
-    currentDir: string,
-  ) => Promise<{ ok: boolean; cancelled: boolean; path: string }>;
+  pickTransferDirectory: (currentDir: string) => Promise<{ ok: boolean; cancelled: boolean; path: string }>;
   pickTransferFiles: () => Promise<PickedFileEntry[]>;
   saveDeviceWolMac: (deviceId: string, macAddress: string) => Promise<void>;
   sendRemoteUtf8Text: (endpoint: string, text: string, pinnedHex?: string) => Promise<RemoteTextResult>;
   queueRemoteFileTransfer: (
-    endpoint: string,
-    fileName: string,
-    sizeLabel: string,
-    sourcePath?: string,
-    pinnedHex?: string,
+    endpoint: string, fileName: string, sizeLabel: string, sourcePath?: string, pinnedHex?: string,
   ) => Promise<FileTransferDispatchResult>;
-  pushRemoteClipboard: (
-    endpoint: string,
-    text: string,
-    pinnedHex?: string,
-  ) => Promise<ClipboardSyncResult>;
-  pullRemoteClipboard: (
-    endpoint: string,
-    pinnedHex?: string,
-  ) => Promise<ClipboardSyncResult>;
+  pushRemoteClipboard: (endpoint: string, text: string, pinnedHex?: string) => Promise<ClipboardSyncResult>;
+  pullRemoteClipboard: (endpoint: string, pinnedHex?: string) => Promise<ClipboardSyncResult>;
   addCustomRemoteApp: (deviceId: string, pinnedEd25519Hex: string, title: string, cmd: string) => Promise<void>;
   connectToRemoteDevice: (device: FleetDeviceCard, appId?: number) => Promise<void>;
-  cancelStageLaunch: () => Promise<void>;
+  setKeepWorkbenchOpen: (keep: boolean) => Promise<void>;
+  focusStageSession: (sessionId: string) => Promise<void>;
+  disconnectStageSession: (sessionId: string) => Promise<void>;
+  cancelStageLaunch: (target: StageLaunchTarget) => Promise<void>;
   retryLastStageLaunch: () => Promise<void>;
   buildShortcutCommand: (device: FleetDeviceCard, appId?: number) => Promise<void>;
   sendWakeOnLan: (macAddress: string) => Promise<WakeOnLanDispatchResult>;

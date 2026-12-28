@@ -572,6 +572,61 @@ int main() {
     // No accepted submission yet. Writer pressure must not spend the attempt.
     CHECK(pan.select(end+130ms, 0, false) == Action::Refine);
     const auto initial = pan;
+    {
+      // A missed refinement changes the reference chain, so the host sends
+      // an IDR. Even a large repair must leave room for predictive detail.
+      auto retry = initial;
+      retry.encoded(end+130ms, 9200, 9500); // late, not submitted
+      for (int ms : {150, 210, 270}) {
+        const auto now = end + ms*1ms;
+        CHECK(retry.select(now, 0, true) == Action::Refresh);
+        retry.encoded(now, 4400, 4600);
+        retry.submitted_video(now, Action::Refresh, 800000);
+      }
+      CHECK(retry.select(end+275ms, 0, false) == Action::Unchanged);
+      CHECK(retry.select(end+345ms, 0, false) == Action::Refine);
+      // Repairs neither reset the byte meter nor extend the time limit.
+      auto aged = retry;
+      CHECK(aged.select(end+1400ms, 0, true) == Action::Refresh);
+      aged.submitted_video(end+1400ms, Action::Refresh, 800000);
+      CHECK(aged.select(end+1500ms, 0, false) == Action::Settle);
+      retry.submitted_video(end+345ms, Action::Refine, 600000);
+      CHECK(retry.select(end+440ms, 0, true) == Action::Refresh);
+      retry.submitted_video(end+440ms, Action::Refresh, 800000);
+      CHECK(retry.select(end+540ms, 0, false) == Action::Refine);
+      retry.submitted_video(end+540ms, Action::Refine, 120000);
+      CHECK(retry.select(end+620ms, 0, false) == Action::Unchanged && retry.idle());
+    }
+    {
+      // A spontaneous keyframe breaks any streak of small residuals. A
+      // driver producing large intra-only pictures must still stop promptly.
+      auto forced = initial;
+      for (int i = 0; i < 4; ++i) {
+        const auto now = end + 130ms + i*55ms;
+        CHECK(forced.select(now, 0, false) == Action::Refine);
+        forced.encoded(now, 4400, 4600);
+        forced.submitted_video(now, Action::Refine, i == 3 ? 750000 : 500, i % 2 != 0);
+      }
+      CHECK(forced.select(end+450ms, 0, false) == Action::Unchanged && forced.idle());
+    }
+    // Neither a pair of tiny edits nor a final burst of ordinary motion
+    // packets can establish that the resting picture has converged.
+    for (auto bytes : {200U, 60000U}) {
+      auto tail = initial;
+      CHECK(tail.select(end+140ms, 700, false) == Action::Send);
+      tail.encoded(end+140ms, 4400, 4600);
+      tail.submitted_video(end+140ms, Action::Send, 60000);
+      const int last = bytes == 200 ? 156 : 236;
+      for (int ms = 148; ms <= last; ms += 8) {
+        const auto now = end + ms*1ms;
+        CHECK(tail.select(now, 1, false, true) == Action::Send);
+        tail.encoded(now, 4400, 4600);
+        tail.submitted_video(now, Action::Send, bytes);
+      }
+      const auto due = end + std::max(260, last+55)*1ms;
+      CHECK(tail.select(due-1ms, 0, false) == Action::Unchanged);
+      CHECK(tail.select(due, 0, false) == Action::Refine);
+    }
     for (bool blinking : {false, true}) {
       auto run = initial;
       unsigned count = 0;

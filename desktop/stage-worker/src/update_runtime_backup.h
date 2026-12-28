@@ -15,7 +15,7 @@ namespace vv::update {
     if (name == L"vv-remote.exe" || name == L"vv-host-daemon.exe" || name == L"vv-stage-worker.exe"
         || name == L"uninstall.exe" || name == L"vvremote.ico" || name == L"sdl2.dll") return true;
     if (!name.ends_with(L".dll")) return false;
-    for (auto prefix : {L"msvcp", L"vcruntime", L"vccorlib", L"concrt", L"avcodec-", L"avutil-",
+    for (auto prefix : {L"msvcp", L"vcruntime", L"vccorlib", L"concrt", L"avcodec-", L"avformat-", L"avutil-",
                         L"swscale-", L"swresample-"})
       if (name.starts_with(prefix)) return true;
     return false;
