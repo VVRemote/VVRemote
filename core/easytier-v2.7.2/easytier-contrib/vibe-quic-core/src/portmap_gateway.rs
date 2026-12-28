@@ -5,8 +5,10 @@
 //! Single implementation backing `vibe_server_start_gateway_port_mapper` and
 //! `vibe_server_query_mapped_wan_endpoint` so `Vibepollo` requires zero C++ port-mapping code.
 
-use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
+mod upnp;
+pub use upnp::select_upnp_igd_service_and_control_url;
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -226,30 +228,6 @@ pub fn parse_pcp_v2_map_response(
     })
 }
 
-/// Selects the highest-priority UPnP-IGD WAN service (`WANIPConnection:2` -> `WANIPConnection:1` ->
-/// `WANPPPConnection:1`) and its normalized `/controlURL` from an IGD root description XML document.
-pub fn select_upnp_igd_service_and_control_url(desc_xml: &str) -> Option<(&'static str, String)> {
-    for svc in UPNP_IGD_WAN_SERVICES {
-        if let Some(svc_pos) = desc_xml.find(svc)
-            && let Some(raw_ctrl) = extract_xml_tag_value(&desc_xml[svc_pos..], "controlURL")
-            && !raw_ctrl.is_empty()
-        {
-            let ctrl_path = if let Some(after_http) = raw_ctrl.strip_prefix("http://") {
-                match after_http.find('/') {
-                    Some(idx) => after_http[idx..].to_string(),
-                    None => "/".to_string(),
-                }
-            } else if raw_ctrl.starts_with('/') {
-                raw_ctrl.to_string()
-            } else {
-                format!("/{}", raw_ctrl)
-            };
-            return Some((svc, ctrl_path));
-        }
-    }
-    None
-}
-
 fn is_virtual_tun_or_fakeip_v4(v4: Ipv4Addr) -> bool {
     let o = v4.octets();
     v4.is_loopback()
@@ -334,127 +312,6 @@ fn try_pcp_v2_on_gateway(
     parse_pcp_v2_map_response(&rbuf[..n], &nonce, udp_port)
 }
 
-fn extract_xml_tag_value<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
-    let open = format!("<{}", tag);
-    let close = format!("</{}>", tag);
-    let tag_pos = xml.find(&open)?;
-    let after_tag = &xml[tag_pos + open.len()..];
-    let gt_rel = after_tag.find('>')?;
-    let val_slice = &after_tag[gt_rel + 1..];
-    let end = val_slice.find(&close)?;
-    Some(val_slice[..end].trim())
-}
-
-fn soap_post(addr: SocketAddr, path: &str, service: &str, action: &str, body_xml: &str) -> Option<String> {
-    let timeout = Duration::from_millis(650);
-    let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
-    let envelope = format!(
-        "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
-         s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>{}</s:Body></s:Envelope>",
-        body_xml
-    );
-    let req = format!(
-        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: text/xml; charset=\"utf-8\"\r\n\
-         SOAPAction: \"{}#{}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        path,
-        addr,
-        service,
-        action,
-        envelope.len(),
-        envelope
-    );
-    stream.write_all(req.as_bytes()).ok()?;
-    let mut resp = String::new();
-    let _ = stream.take(16 * 1024).read_to_string(&mut resp).ok()?;
-    (resp.contains("200 OK")).then_some(resp)
-}
-
-fn try_minimal_upnp_igd(local_v4: Ipv4Addr, udp_port: u16, lease_secs: u32) -> Option<GatewayWanMapping> {
-    let sock = UdpSocket::bind(SocketAddr::V4(SocketAddrV4::new(local_v4, 0))).ok()?;
-    suppress_windows_udp_connreset(&sock);
-    let _ = sock.set_read_timeout(Some(Duration::from_millis(450)));
-    // Discover root InternetGatewayDevice (covers WANIPConnection:1/2 AND PPPoE WANPPPConnection:1).
-    for st_target in [
-        "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
-        "urn:schemas-upnp-org:service:WANIPConnection:1",
-        "urn:schemas-upnp-org:service:WANPPPConnection:1",
-    ] {
-        let msearch = format!(
-            "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n\
-             MAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {}\r\n\r\n",
-            st_target
-        );
-        let _ = sock.send_to(msearch.as_bytes(), "239.255.255.250:1900");
-    }
-    let mut buf = [0u8; 1500];
-    let (n, _) = sock.recv_from(&mut buf).ok()?;
-    let text = std::str::from_utf8(&buf[..n]).ok()?;
-    let loc_line = text
-        .lines()
-        .find(|l| l.to_ascii_lowercase().starts_with("location:"))?;
-    let loc_url = loc_line.split_once(':')?.1.trim();
-    let after_scheme = loc_url
-        .strip_prefix("http://")
-        .or_else(|| loc_url.strip_prefix("HTTP://"))?;
-    let (host_port, desc_path) = match after_scheme.find('/') {
-        Some(idx) => (&after_scheme[..idx], &after_scheme[idx..]),
-        None => (after_scheme, "/"),
-    };
-    let igd_addr: SocketAddr = host_port.parse().ok()?;
-
-    let timeout = Duration::from_millis(550);
-    let mut desc_stream = TcpStream::connect_timeout(&igd_addr, timeout).ok()?;
-    let _ = desc_stream.set_read_timeout(Some(timeout));
-    let get_req = format!(
-        "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-        desc_path, host_port
-    );
-    desc_stream.write_all(get_req.as_bytes()).ok()?;
-    let mut desc_xml = String::new();
-    let _ = desc_stream.take(48 * 1024).read_to_string(&mut desc_xml).ok()?;
-
-    let (svc, ctrl_path) = select_upnp_igd_service_and_control_url(&desc_xml)?;
-
-    let ext_xml = soap_post(
-        igd_addr,
-        &ctrl_path,
-        svc,
-        "GetExternalIPAddress",
-        &format!("<u:GetExternalIPAddress xmlns:u=\"{}\"></u:GetExternalIPAddress>", svc),
-    )?;
-    let ext_ip: Ipv4Addr = extract_xml_tag_value(&ext_xml, "NewExternalIPAddress")?
-        .parse()
-        .ok()?;
-    if !is_globally_routable_wan_ipv4(ext_ip) {
-        return None;
-    }
-
-    let add_body = format!(
-        "<u:AddPortMapping xmlns:u=\"{}\"><NewRemoteHost></NewRemoteHost>\
-         <NewExternalPort>{}</NewExternalPort><NewProtocol>UDP</NewProtocol>\
-         <NewInternalPort>{}</NewInternalPort><NewInternalClient>{}</NewInternalClient>\
-         <NewEnabled>1</NewEnabled><NewPortMappingDescription>VSP1</NewPortMappingDescription>\
-         <NewLeaseDuration>{}</NewLeaseDuration></u:AddPortMapping>",
-        svc, udp_port, udp_port, local_v4, lease_secs
-    );
-    if soap_post(igd_addr, &ctrl_path, svc, "AddPortMapping", &add_body).is_none() {
-        // Fallback to indefinite lease (`NewLeaseDuration = 0`) required by IGDv1 routers rejecting dynamic leases.
-        let static_body = add_body.replace(
-            &format!("<NewLeaseDuration>{}</NewLeaseDuration>", lease_secs),
-            "<NewLeaseDuration>0</NewLeaseDuration>",
-        );
-        let _ = soap_post(igd_addr, &ctrl_path, svc, "AddPortMapping", &static_body)?;
-    }
-    Some(GatewayWanMapping {
-        protocol: PortMapProtocol::UpnpIgd,
-        internal_port: udp_port,
-        external_addr: SocketAddrV4::new(ext_ip, udp_port),
-        lease_secs,
-    })
-}
-
 /// Executes one pass of the RFC 6887 §9 `PCP v2 -> NAT-PMP -> UPnP-IGD` waterfall, rejecting any
 /// CGNAT (`100.64.0.0/10`) or private double-NAT external IPv4.
 pub fn execute_gateway_portmap_waterfall(udp_port: u16, lease_secs: u32) -> Option<GatewayWanMapping> {
@@ -472,7 +329,7 @@ pub fn execute_gateway_portmap_waterfall(udp_port: u16, lease_secs: u32) -> Opti
             return Some(m);
         }
     }
-    try_minimal_upnp_igd(local_v4, udp_port, eff_lease)
+    upnp::try_minimal_upnp_igd(udp_port, eff_lease)
 }
 
 #[derive(Debug, Clone, Default)]

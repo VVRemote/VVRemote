@@ -34,7 +34,7 @@ use crate::congestion::{
 use crate::crypto_pair::{
     DeviceGrant, PinnedClientCertVerifier, VibeIdentity, ring_crypto_provider,
 };
-use crate::ffi_types::{CachePadded, VibeCReconfigureEvent, VibeCServerGamepadEvent};
+use crate::ffi_types::{CachePadded, VibeCReconfigureEvent};
 use crate::gcc::{LossRecoveryAction, LtrSlotTracker, VibeAbrDecision, VibeGccController};
 use crate::media_caps::{CHROMA_420, CODEC_HEVC, MediaCapabilityCatalog};
 use crate::net_policy::{VspEpochRingPolicy, VspMigrationPolicy};
@@ -142,6 +142,7 @@ pub(crate) struct ServerClient {
     pub grant: DeviceGrant,
     pub media_session_id: AtomicU64,
     pub(crate) mic_session_id: AtomicU64,
+    pub(crate) gamepads: Mutex<crate::gamepad_host::HostPads>,
     pub preparation: Mutex<crate::nat_rendezvous::warm::Preparation>,
     pub primary_anchor: Mutex<Option<(u64, u32, Instant)>>,
     pub last_video_path_us: AtomicU64,
@@ -156,6 +157,8 @@ pub(crate) struct ServerClient {
     pub(crate) clipboard_events: tokio::sync::broadcast::Sender<ClipboardMessage>,
     pub curtain_enabled: AtomicBool,
     pub media_sequence: crate::packetizer::MediaSequence,
+    // Serialize only competing LTR marks, never ordinary frames or feedback.
+    pub ltr_submission: Mutex<()>,
     pub input_timing: Arc<crate::input_timing::InputHistory>,
     pub patches: crate::server_patch::PatchSender,
     pub uni_video: DashMap<u8, Arc<TrackUniVideoDispatcher>>,
@@ -173,6 +176,7 @@ impl ServerClient {
             grant,
             media_session_id: AtomicU64::new(0),
             mic_session_id: AtomicU64::new(0),
+            gamepads: Default::default(),
             preparation: Default::default(),
             primary_anchor: Mutex::new(None),
             last_video_path_us: AtomicU64::new(0),
@@ -187,6 +191,7 @@ impl ServerClient {
             clipboard_events: tokio::sync::broadcast::channel(2).0,
             curtain_enabled: AtomicBool::new(false),
             media_sequence: crate::packetizer::MediaSequence::new(1),
+            ltr_submission: Mutex::new(()),
             input_timing: Default::default(),
             patches: Default::default(),
             uni_video: DashMap::new(),
@@ -241,7 +246,6 @@ pub struct VibeServerState {
     pub pacing_handle: Arc<SharedGccPacingHandle>,
     pub relay_breaker: RelayCircuitBreaker,
     pub track_inputs: DashMap<u8, Mutex<TrackInputAccumulator>>,
-    pub last_gamepad_seq: Mutex<[Option<u32>; 16]>,
     pub event_queue_mode: AtomicBool,
     pub media_epoch: AtomicU32,
     pub active_codec: AtomicU32,
@@ -265,7 +269,6 @@ pub struct VibeServerState {
     pub uni_video_preempt_resets: Arc<AtomicU32>,
     pub recent_inputs: CachePadded<Mutex<VecDeque<InputSnapshotPacket>>>,
     pub recent_input_events: CachePadded<Mutex<ServerInputEventQueue>>,
-    pub recent_gamepads: Mutex<VecDeque<VibeCServerGamepadEvent>>,
     pub recent_reconfigures: Mutex<VecDeque<VibeCReconfigureEvent>>,
     pub recent_key_syncs: Mutex<VecDeque<KeyStateSyncMessage>>,
     pub recent_ime: Mutex<VecDeque<ImeTextMessage>>,
@@ -644,7 +647,6 @@ impl VibeQuicServer {
             pacing_handle,
             relay_breaker: RelayCircuitBreaker::new(),
             track_inputs: DashMap::new(),
-            last_gamepad_seq: Mutex::new([None; 16]),
             event_queue_mode: AtomicBool::new(false),
             media_epoch: AtomicU32::new(1),
             active_codec: AtomicU32::new(CODEC_HEVC),
@@ -670,7 +672,6 @@ impl VibeQuicServer {
             recent_input_events: CachePadded::new(Mutex::new(
                 ServerInputEventQueue::with_capacity(512),
             )),
-            recent_gamepads: Mutex::new(VecDeque::with_capacity(64)),
             recent_reconfigures: Mutex::new(VecDeque::with_capacity(16)),
             recent_key_syncs: Mutex::new(VecDeque::with_capacity(32)),
             recent_ime: Mutex::new(VecDeque::with_capacity(32)),

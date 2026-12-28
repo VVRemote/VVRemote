@@ -141,6 +141,7 @@ impl RecentFrameSpans {
 }
 
 pub(crate) struct ClientRxContext {
+    pub gamepads: Arc<Mutex<crate::gamepad::ClientPads>>,
     pub microphone: Arc<crate::server_mic::ClientMic>,
     pub privacy: Arc<crate::privacy_state::ClientPrivacy>,
     pub network_debug: Arc<crate::network_debug::ClientDebug>,
@@ -263,6 +264,7 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
     let vr_close = ctx.video_ready.clone();
     let ar_close = ctx.audio_ready.clone();
     let audio_ready = ctx.audio_ready;
+    let gamepads = ctx.gamepads.clone();
 
     tokio::spawn(async move {
         let mut aux_reasm = VideoAuxReassembler::new();
@@ -290,6 +292,11 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                     }
                     let recv_us = rx_boot.elapsed().as_micros() as u64;
                     match dgram[0] {
+                        crate::protocol::DGRAM_GAMEPAD_RUMBLE => {
+                            if gamepads.lock().unwrap().receive_rumble(&dgram) {
+                                video_ready.notify_feedback();
+                            }
+                        }
                         DGRAM_VIDEO_SHARD => {
                             if let Some((tw_seq, send_us)) =
                                 VideoShardHeader::peek_tw_seq_and_send_ts(&dgram)
@@ -456,10 +463,12 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                 }
             }
         }
+        gamepads.lock().unwrap().begin(0);
     });
 
     let uni_conn = ctx.connection.clone();
     let patch_inbox = ctx.desktop_patches;
+    let pad_ready = ctx.video_ready.clone();
     let patch_ready = ctx.video_ready;
     let patch_slots = Arc::new(tokio::sync::Semaphore::new(2));
     let cq = ctx.cursor_q;
@@ -583,6 +592,8 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
     tokio::spawn(async move {
         while let Ok((send, mut recv)) = bi_conn.accept_bi().await {
             let microphone = ctx.microphone.clone();
+            let gamepads = ctx.gamepads.clone();
+            let pad_ready = pad_ready.clone();
             let privacy = ctx.privacy.clone();
             let debug = ctx.network_debug.clone();
             let (
@@ -619,6 +630,12 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                 if ft == FRAME_SESSION_CONTROL
                     && let Ok(notice) = SessionControlNotice::decode(raw)
                 {
+                    if notice.kind == crate::protocol::NOTICE_HOST_GAMEPAD_CAPABILITIES {
+                        if gamepads.lock().unwrap().receive_grant(&notice.extra_payload) {
+                            pad_ready.notify_feedback();
+                        }
+                        return;
+                    }
                     if notice.kind == crate::protocol::NOTICE_HOST_MIC_STOPPED {
                         microphone.receive_stop(&notice.extra_payload);
                         return;

@@ -3,10 +3,12 @@
  * @brief NDEBUG-safe contract & subprocess integration tests for `L3` `vv-stage-worker`.
  */
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -21,6 +23,10 @@
 #include "stage_viewport.h"
 #include "stage_peripheral_input.h"
 #include "stage_microphone.h"
+#include "stage_local_capture.h"
+#include "stage_session_control.h"
+#include "stage_decode_recovery.h"
+#include "frame_budget.h"
 
 #define VIBE_STAGE_CHECK(cond)                                                                       \
   do {                                                                                               \
@@ -32,23 +38,73 @@
 
 namespace {
 
-  std::string run_worker_with_stdin_json(const nlohmann::json &launch_block) {
+#include "test_stage_gamepad_feedback.h"
+
+  void check_session_control() {
+    using Pipe = vibe::stage::StageSessionControl;
+    using Action = Pipe::Action;
+#if defined(_WIN32)
+    HANDLE rx, tx;
+    VIBE_STAGE_CHECK(CreatePipe(&rx, &tx, nullptr, 0));
+    auto send_bytes = [&](const char *bytes, DWORD count) {
+      DWORD sent = 0;
+      VIBE_STAGE_CHECK(WriteFile(tx, bytes, count, &sent, nullptr) && sent == count);
+    };
+#else
+    int descriptors[2];
+    VIBE_STAGE_CHECK(::pipe(descriptors) == 0);
+    const int rx = descriptors[0], tx = descriptors[1];
+    auto send_bytes = [&](const char *bytes, size_t count) {
+      VIBE_STAGE_CHECK(::write(tx, bytes, count) == static_cast<ssize_t>(count));
+    };
+#endif
+    Pipe pipe(true, rx), disabled(false, rx);
+    auto now = Pipe::Clock::now();
+    auto next = [&] { return pipe.poll(now += std::chrono::milliseconds(80)); };
+    VIBE_STAGE_CHECK(next() == Action::None);
+    send_bytes("FF", 2);
+    VIBE_STAGE_CHECK(disabled.poll(now) == Action::None);
+    VIBE_STAGE_CHECK(next() == Action::Focus);
+    VIBE_STAGE_CHECK(next() == Action::None);
+    send_bytes("X", 1);
+    VIBE_STAGE_CHECK(next() == Action::None);
+    send_bytes("FQ", 2);
+    VIBE_STAGE_CHECK(next() == Action::Quit);
+#if defined(_WIN32)
+    CloseHandle(tx);
+#else
+    ::close(tx);
+#endif
+    VIBE_STAGE_CHECK(next() == Action::Quit);
+#if defined(_WIN32)
+    CloseHandle(rx);
+#else
+    ::close(rx);
+#endif
+  }
+
+  std::string run_worker_with_stdin_json(const nlohmann::json &launch_block, bool controlled = false) {
     const std::string tmp_in = "stage_pipe_in.tmp";
     const std::string tmp_out = "stage_pipe_out.tmp";
     {
       std::ofstream ofs(tmp_in, std::ios::binary);
       ofs << launch_block.dump();
+      if (controlled) ofs << "\n";
     }
     // Note: Keep redirection targets unquoted (no spaces) so Windows `cmd.exe /c` never strips the
     // leading executable quote when the command string ends with a quote character!
     const std::string cmd =
-      std::string("\"") + VIBE_STAGE_WORKER_BIN_PATH + "\" --dry-run-handshake --frames 4 < " +
+      std::string("\"") + VIBE_STAGE_WORKER_BIN_PATH + "\"" +
+      (controlled ? " --session-control" : "") + " --dry-run-handshake --frames 4 < " +
       tmp_in + " > " + tmp_out;
     const int sys_rc = std::system(cmd.c_str());
     (void) sys_rc;
 
-    std::ifstream ifs(tmp_out, std::ios::binary);
-    std::string out((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    std::string out;
+    {
+      std::ifstream ifs(tmp_out, std::ios::binary);
+      out.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    }
     std::remove(tmp_in.c_str());
     std::remove(tmp_out.c_str());
     return out;
@@ -58,6 +114,27 @@ namespace {
 
 int main() {
   using namespace vibe::stage;
+  check_session_control();
+
+  {
+    using namespace std::chrono_literals;
+    const auto now = std::chrono::steady_clock::time_point{};
+    StageVideoRepair repair;
+    repair.start(now);
+    VIBE_STAGE_CHECK(repair.active() && repair.due(now));
+    repair.start(now + 20ms);
+    VIBE_STAGE_CHECK(!repair.due(now + 899ms));
+    // Dropping the only IDR for missing its budget must leave a retry armed.
+    vibe::video::FrameBudget budget(144);
+    const auto first = budget.begin(now, repair.active());
+    VIBE_STAGE_CHECK(!first.admits(now + 18ms) && first.allowance() == 5555us);
+    budget.observe(first, now + 18ms);
+    VIBE_STAGE_CHECK(repair.due(now + 900ms) && !repair.due(now + 901ms));
+    const auto retry = budget.begin(now + 900ms, repair.active());
+    VIBE_STAGE_CHECK(retry.admits(now + 918ms) && retry.allowance().count() * retry.fps <= 800000);
+    repair.reset();
+    VIBE_STAGE_CHECK(!repair.active() && !repair.due(now + 12s));
+  }
 
   {
     const auto off = StagePreferences::parse(nlohmann::json{{"directTouch",false},
@@ -65,6 +142,7 @@ int main() {
     VIBE_STAGE_CHECK(!off.direct_touch && !off.gamepad_input && !off.stream_warnings);
     VIBE_STAGE_CHECK(StagePreferences{}.direct_touch && StagePreferences{}.gamepad_input);
 #if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_SDL2)
+    check_gamepad_feedback();
     VIBE_STAGE_CHECK(StagePeripheralInput::trigger(32767)==255 && StagePeripheralInput::trigger(-1)==0);
     VIBE_STAGE_CHECK(StagePeripheralInput::invert(INT16_MIN)==INT16_MAX);
     StageMicrophone::Samples pcm {};
@@ -313,7 +391,7 @@ int main() {
 
   // 5. Subprocess One-Shot Pipe Handshake (`STAGE_READY` + `-409` Self-Loopback + `-403` Pin Reject)
   {
-    const std::string out_ok = run_worker_with_stdin_json({
+    const nlohmann::json valid_launch = {
       {"target_endpoint", "192.168.1.88:47999"},
       {"client_ed25519_pubkey_hex", std::string(64U, '1')},
       {"pinned_server_ed25519_hex", std::string(64U, '2')},
@@ -321,7 +399,9 @@ int main() {
       {"height", 2160},
       {"fps_x100", 24000},
       {"enable_hdr10", true},
-    });
+    };
+    const auto out_ok = run_worker_with_stdin_json(valid_launch);
+    VIBE_STAGE_CHECK(run_worker_with_stdin_json(valid_launch, true).find("\"STAGE_READY\"") != std::string::npos);
     VIBE_STAGE_CHECK(out_ok.find("\"STAGE_READY\"") != std::string::npos);
     VIBE_STAGE_CHECK(out_ok.find("\"zero_draw_fastpath_frames\":4") != std::string::npos);
 
@@ -401,7 +481,7 @@ int main() {
     VIBE_STAGE_CHECK(abort_empty.at("reason") == "connect_failed" && !abort_empty.contains("p2p_startup"));
   }
 
-  // 6. Viewport Zoom (`Fit`, `1:1`, `Stretch`, `50%–200%`), Minimap Pan
+  // 7. Viewport Zoom (`Fit`, `1:1`, `Stretch`, `50%–200%`), Minimap Pan & Local PNG/Recording Capture
   {
     const auto r_fit = compute_viewport_rect(1280, 720, 1920, 1080, {ViewportMode::Fit, 100, 0.5f, 0.5f});
     VIBE_STAGE_CHECK(r_fit.x == 0 && r_fit.y == 0 && r_fit.w == 1280 && r_fit.h == 720);
@@ -422,6 +502,12 @@ int main() {
     map_window_to_remote_abs(640, 360, r_1to1, abs_x, abs_y);
     VIBE_STAGE_CHECK(abs_x >= 32760 && abs_x <= 32775 && abs_y >= 32760 && abs_y <= 32775);
 
+    // Clipped video rects when zoomed larger than window
+    ViewportRect c_src {}, c_dst {};
+    VIBE_STAGE_CHECK(clip_video_rects(1280, 720, 1920, 1080, r_1to1, c_src, c_dst));
+    VIBE_STAGE_CHECK(c_dst.x == 0 && c_dst.y == 0 && c_dst.w == 1280 && c_dst.h == 720);
+    VIBE_STAGE_CHECK(c_src.x == 320 && c_src.y == 180 && c_src.w == 1280 && c_src.h == 720);
+
     const auto retina = compute_viewport_rect(1280, 720, 1920, 1080, {ViewportMode::Actual1to1}, 2.f);
     VIBE_STAGE_CHECK(retina.w == 960 && retina.h == 540 && retina.x == 160 && retina.y == 90);
     const auto legacy = StagePreferences::parse({{"stretchToFit", true}});
@@ -437,6 +523,73 @@ int main() {
     VIBE_STAGE_CHECK(pan_x <= 0.01f && pan_y <= 0.01f);
     minimap_click_to_pan(mm.box_x + mm.box_w, mm.box_y + mm.box_h, mm, pan_x, pan_y);
     VIBE_STAGE_CHECK(pan_x >= 0.99f && pan_y >= 0.99f);
+    // An isolated capture directory that this test created exclusively.
+    const auto tmp_dir = std::filesystem::temp_directory_path() / ("vv_stage_png_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    VIBE_STAGE_CHECK(std::filesystem::create_directory(tmp_dir));
+    const auto png_path = tmp_dir / "shot_test.png";
+    const auto utf8 = [](const auto &path) {
+      const auto bytes = path.u8string();
+      return std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+    };
+
+    DecodedVideoSurface surf {};
+    surf.format = DecodedSurfaceFormat::Yuv420p;
+    surf.width = 64;
+    surf.height = 36;
+    surf.y_stride = 64;
+    surf.u_stride = 32;
+    surf.v_stride = 32;
+    surf.y_plane.assign(64 * 36, 180u);
+    surf.u_plane.assign(32 * 18, 96u);
+    surf.v_plane.assign(32 * 18, 160u);
+
+    {
+      StageLocalCapture cap;
+      VIBE_STAGE_CHECK(cap.enqueue_screenshot(surf, utf8(tmp_dir), utf8(png_path)));
+      cap.flush();
+      // Repeated UI requests must not truncate an earlier screenshot, even
+      // when its completion notice is still pending.
+      surf.y_plane[0] = 0;
+      VIBE_STAGE_CHECK(cap.enqueue_screenshot(surf, utf8(tmp_dir), utf8(png_path)));
+      cap.flush();
+      const auto result = cap.take_notice();
+      VIBE_STAGE_CHECK(result.kind == CaptureNotice::Kind::ScreenshotSaved && result.path == utf8(png_path));
+      VIBE_STAGE_CHECK(cap.take_notice().kind == CaptureNotice::Kind::ScreenshotFailed);
+      VIBE_STAGE_CHECK(cap.take_notice().kind == CaptureNotice::Kind::None);
+      surf.y_plane.clear();
+      VIBE_STAGE_CHECK(!cap.enqueue_screenshot(surf, utf8(tmp_dir)));
+    }
+    {
+      std::ifstream png_in(png_path, std::ios::binary);
+      VIBE_STAGE_CHECK(png_in.good());
+      std::vector<uint8_t> png_bytes((std::istreambuf_iterator<char>(png_in)), std::istreambuf_iterator<char>());
+      VIBE_STAGE_CHECK(png_bytes.size() > 64u);
+      VIBE_STAGE_CHECK(png_bytes[0] == 0x89u && png_bytes[1] == 'P' && png_bytes[2] == 'N' && png_bytes[3] == 'G');
+    }
+    VIBE_STAGE_CHECK(std::filesystem::remove(png_path));
+    {
+      // The exported PNG must restore the logical size of a fixed-center
+      // projection. Also cover the interleaved NV12 chroma path.
+      surf.format = DecodedSurfaceFormat::Nv12;
+      surf.width = surf.y_stride = surf.u_stride = 224;
+      surf.height = 168;
+      surf.logical_width = 320;
+      surf.logical_height = 240;
+      surf.y_plane.assign(224 * 168, 180);
+      surf.u_plane.assign(224 * 84, 128);
+      surf.v_plane.clear();
+      StageLocalCapture cap;
+      VIBE_STAGE_CHECK(cap.enqueue_screenshot(surf, utf8(tmp_dir), utf8(png_path)));
+      cap.flush();
+      VIBE_STAGE_CHECK(cap.take_notice().kind == CaptureNotice::Kind::ScreenshotSaved);
+      std::ifstream png(png_path, std::ios::binary);
+      unsigned char header[24] {};
+      VIBE_STAGE_CHECK(png.read(reinterpret_cast<char *>(header), sizeof(header)));
+      VIBE_STAGE_CHECK(header[18] == 1 && header[19] == 64 && header[22] == 0 && header[23] == 240);
+    }
+    VIBE_STAGE_CHECK(std::filesystem::remove(png_path));
+    VIBE_STAGE_CHECK(std::filesystem::remove(tmp_dir));
   }
 
   std::cout << "[PASS] test_stage_worker_contracts: all L3 Qt-free stage invariants verified.\n";

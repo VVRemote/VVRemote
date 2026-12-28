@@ -4,6 +4,7 @@ import { useUnsavedChanges } from '@/composables/useUnsavedChanges';
 import { useI18n } from 'vue-i18n';
 
 import { ApiError, apiGet, apiPost } from '@/api/client';
+import { requestFailure } from '@/services/requestFailure';
 import {
   AppButton,
   ConfirmDialog,
@@ -86,8 +87,8 @@ async function unpairAll(): Promise<void> {
     unpairAllOpen.value = false;
     notice.value = t('ui.devices.unpair_all.success');
     await loadDevices(true);
-  } catch {
-    error.value = t('ui.devices.error.action');
+  } catch (cause) {
+    error.value = requestFailure(cause, t('ui.devices.error.action'));
   } finally {
     unpairAllBusy.value = false;
   }
@@ -552,8 +553,8 @@ async function toggleEnabled(device: PairedDevice, event: Event): Promise<void> 
       enabled: !device.enabled,
     });
     if (!response.status) throw new Error('client-update-rejected');
-  } catch {
-    error.value = t('_common.error');
+  } catch (cause) {
+    error.value = requestFailure(cause, t('clients.update_failed'));
   } finally {
     // Failed revocation saves still disable access in memory. Keep controls
     // busy through readback and preserve dirty drafts through syncDrafts.
@@ -781,7 +782,7 @@ async function saveDevice(device: PairedDevice): Promise<void> {
   } catch (cause) {
     error.value =
       cause instanceof ApiError
-        ? t('clients.update_failed')
+        ? requestFailure(cause, t('clients.update_failed'))
         : cause instanceof Error
           ? cause.message
           : t('clients.update_failed');
@@ -825,7 +826,7 @@ async function confirmAction(): Promise<void> {
   } catch (cause) {
     error.value =
       cause instanceof ApiError
-        ? t('ui.devices.error.action')
+        ? requestFailure(cause, t('ui.devices.error.action'))
         : cause instanceof Error
           ? cause.message
           : t('ui.devices.error.action');

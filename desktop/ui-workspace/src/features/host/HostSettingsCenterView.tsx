@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { ExitButton } from '@/components/layout/ExitConfirmation';
 import { ControllerSettingsCard } from '@/features/controller/ControllerSettingsCard';
 import { Badge, Button, Card, Input, LiveNotice, SelectField, Switch } from '@/components/ui/Primitives';
+import { ErrorBanner } from '@/components/ui/ErrorBanner';
 import { HostAdvancedCatalogPanel } from '@/features/host/HostAdvancedCatalogPanel';
 import {
   formatInstallProgressLabel,
@@ -12,7 +13,7 @@ import {
 } from '@/features/update/useAppUpdater';
 import { hasTauriInternals } from '@/lib/tauriBridge';
 import { cn } from '@/lib/utils';
-import { pendingPreferences } from '@/store/controllerPreferences';
+import { toDisplayError, type DisplayError } from '@/lib/uiErrors';
 import {
   useWorkbenchStore,
   type SettingsTab,
@@ -43,52 +44,70 @@ export function HostSettingsCenterView() {
   const tabsId = useId();
   const activeTab = useWorkbenchStore(s => s.settingsTab);
   const dirtyCount = useWorkbenchStore(s => Object.keys(s.dirtyConfigPatch).length);
-  const streamPreset = useWorkbenchStore(s => s.streamPreset);
+  const downloadDir = useWorkbenchStore(s => s.streamPreset.downloadDir);
   const uiScale = useWorkbenchStore(s => s.uiScale);
   const platform = useWorkbenchStore(s => s.hostStatus?.os_family);
   const {
     setSettingsTab,
-    updateStreamPreset,
+    saveDownloadDirectory,
     setUiScale,
-    commitScopedConfigPatch,
     pickTransferDirectory,
   } = useWorkbenchStore.getState();
   const mac = platform === 'macos';
-  const [dirDraft, setDirDraft] = useState(streamPreset.downloadDir ?? '');
+  const [dirDraft, setDirDraft] = useState<string | null>(null);
   const [dirFeedback, setDirFeedback] = useState<UiText | null>(null);
-  const [dirFeedbackError, setDirFeedbackError] = useState(false);
+  const [dirError, setDirError] = useState<DisplayError | null>(null);
+  const [picking, setPicking] = useState(false);
   const [languageFailed, setLanguageFailed] = useState(false);
   const dirInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    setDirDraft(streamPreset.downloadDir ?? '');
-  }, [streamPreset.downloadDir]);
+  const dirRevision = useRef(0);
+  const submittedRevision = useRef<number | null>(null);
+  // Native pickers can return after this settings view has been replaced.
+  useEffect(() => () => { ++dirRevision.current; }, []);
 
   const persistDownloadDir = async (
-    rawValue: string,
+    rawValue: string | null,
     feedbackId: 'settings.savedFolder' | 'settings.savedDefault' = 'settings.savedFolder',
     force = false,
   ) => {
+    // Enter followed by blur submits once. A newer draft owns its own feedback.
+    if (rawValue === null || (!force && submittedRevision.current === dirRevision.current)) return;
+    const revision = ++dirRevision.current;
+    submittedRevision.current = revision;
     const trimmed = rawValue.trim();
-    if (!force && !dirFeedbackError && trimmed === (streamPreset.downloadDir ?? '').trim()) return;
     setDirDraft(trimmed);
-    setDirFeedbackError(false);
-    updateStreamPreset({ downloadDir: trimmed });
-    await pendingPreferences();
-    if (useWorkbenchStore.getState().settingsError) {
-      setDirFeedbackError(true);
-      setDirFeedback({ id: 'stream.saveFailure', args: [tr('errors.network')] });
+    setDirError(null);
+    setDirFeedback(null);
+    const error = await saveDownloadDirectory(trimmed);
+    if (revision !== dirRevision.current) return;
+    submittedRevision.current = null;
+    if (error) {
+      setDirError(error);
       return;
     }
+    setDirDraft(null);
+    setDirFeedback({ id: feedbackId, args: [trimmed] });
+  };
+
+  const chooseDownloadDir = async () => {
+    if (!hasTauriInternals() && dirInputRef.current) {
+      dirInputRef.current.click();
+      return;
+    }
+    const revision = dirRevision.current;
+    setPicking(true);
     try {
-      await commitScopedConfigPatch({ vsp_file_transfer_dir: trimmed });
-      setDirFeedback({ id: feedbackId, args: [trimmed] });
-    } catch {
-      setDirFeedbackError(true);
-      setDirFeedback({
-        id: 'stream.saveFailure',
-        args: [useWorkbenchStore.getState().hostMutationError ?? tr('host.serviceStopped')],
-      });
+      const picked = await pickTransferDirectory(downloadDir);
+      if (revision !== dirRevision.current || picked.cancelled) return;
+      if (!picked.ok || !picked.path?.trim()) throw new Error(tr('settings.folderPickFailed'));
+      await persistDownloadDir(picked.path, 'settings.savedDefault', true);
+    } catch (error) {
+      if (revision !== dirRevision.current) return;
+      ++dirRevision.current;
+      setDirFeedback(null);
+      setDirError({ ...toDisplayError(error), message: tr('settings.folderPickFailed') });
+    } finally {
+      setPicking(false);
     }
   };
   const autoCheck = useAppUpdaterStore(s => s.autoCheck);
@@ -202,7 +221,7 @@ export function HostSettingsCenterView() {
                 const first = e.target.files?.[0] as (File & { webkitRelativePath?: string }) | undefined;
                 const folder = first?.webkitRelativePath?.split('/')[0]?.trim();
                 if (folder) {
-                  const base = streamPreset.downloadDir.includes('\\')
+                  const base = downloadDir.includes('\\')
                     ? `C:\\Users\\Studio\\Downloads\\${folder}`
                     : `/Users/Studio/Downloads/${folder}`;
                   void persistDownloadDir(base, 'settings.savedFolder', true);
@@ -214,9 +233,14 @@ export function HostSettingsCenterView() {
               <label className="flex-1 min-w-[220px] flex flex-col gap-1">
                 <span className="text-xs font-medium text-vd-muted">{tr('settings.downloadFolder')}</span>
                 <Input
-                  value={dirDraft}
-                  aria-describedby="download-hint"
-                  onChange={(e) => setDirDraft(e.target.value)}
+                  value={dirDraft ?? downloadDir}
+                  aria-describedby={dirError ? 'download-hint download-error' : 'download-hint'}
+                  onChange={(e) => {
+                    ++dirRevision.current;
+                    setDirDraft(e.target.value);
+                    setDirError(null);
+                    setDirFeedback(null);
+                  }}
                   onBlur={() => void persistDownloadDir(dirDraft)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
@@ -230,20 +254,12 @@ export function HostSettingsCenterView() {
               <Button
                 variant="secondary"
                 size="md"
-                onClick={async () => {
-                  if (!hasTauriInternals() && dirInputRef.current) {
-                    dirInputRef.current.click();
-                    return;
-                  }
-                  const picked = await pickTransferDirectory(streamPreset.downloadDir);
-                  if (picked.ok && !picked.cancelled && picked.path.trim()) {
-                    const target = picked.path.trim();
-                    await persistDownloadDir(target, 'settings.savedDefault', true);
-                  }
-                }}
+                disabled={picking}
+                onClick={() => void chooseDownloadDir()}
               >{tr('settings.changeFolder')}</Button>
             </div>
-            <LiveNotice isError={dirFeedbackError}>{renderUiText(dirFeedback)}</LiveNotice>
+            <LiveNotice>{renderUiText(dirFeedback)}</LiveNotice>
+            <ErrorBanner id="download-error" error={dirError} />
           </Card>
 
           <Card className="p-4 flex flex-col gap-3">

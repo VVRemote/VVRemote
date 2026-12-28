@@ -1,4 +1,6 @@
 import { tr } from '@/i18n';
+import { matchesDevice } from '@/store/stageSessions';
+import { useStageLaunches } from '@/store/useStageLaunches';
 import { useEffect } from 'react';
 import { ThemeMenu } from './ThemeMenu';
 import {
@@ -28,7 +30,7 @@ export function WorkspaceTopbar() {
   const deviceSubView = useWorkbenchStore(s => s.deviceSubView);
   const activeDevice = useWorkbenchStore(s => s.deviceSubView.mode === 'none'
     ? null : s.fleet.find(d => d.device_id === s.deviceSubView.deviceId));
-  const launchingSession = useWorkbenchStore(s => s.launchingSession);
+  const launchingSession = useStageLaunches().find(l => activeDevice && matchesDevice(activeDevice, l.pinnedEd25519Hex));
   const { closeDeviceSubView, connectToRemoteDevice, bootstrap } = useWorkbenchStore.getState();
   const page = deviceSubView.mode === 'none' ? sectionTitle(activeSection)
     : { apps: tr('nav.applications'), transfer: tr('nav.files'), settings: tr('nav.streamSettings') }[deviceSubView.mode];
@@ -67,7 +69,7 @@ export function WorkspaceTopbar() {
             disabled={!activeDevice.connectable || Boolean(launchingSession)}
             onClick={() => void connectToRemoteDevice(activeDevice, 1)}
           >
-            {launchingSession?.deviceId === activeDevice.device_id ? (
+            {launchingSession ? (
               <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tr('connection.connecting')}</>
             ) : (
               <><Monitor className="h-3.5 w-3.5" />{tr('nav.openDesktop')}</>

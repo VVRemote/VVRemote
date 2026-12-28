@@ -152,6 +152,7 @@
     <string name="vibe_route_lan">局域网</string>
     <string name="vibe_route_wan">公网直连</string>
     <string name="vibe_route_offline">离线</string>
+    <string name="vibe_pc_active_stream">串流中</string>
     <string name="vibe_route_probing">探测中</string>
     <string name="vibe_route_self_node">本机</string>
     <string name="vibe_sidebar_display_section">当前画面与码率</string>

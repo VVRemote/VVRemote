@@ -13,7 +13,7 @@ export function AppUpdateBanner() {
   const inSettings = useWorkbenchStore(s => s.activeSection === 'settings');
   const stagePhase = useWorkbenchStore((s) => s.stageStatus?.phase ?? 'idle');
   const activeWorkerPid = useWorkbenchStore((s) => s.stageStatus?.active_worker_pid ?? null);
-  const launching = useWorkbenchStore((s) => Boolean(s.launchingSession));
+  const launching = useWorkbenchStore((s) => s.pendingLaunches.length > 0);
   const pairing = useWorkbenchStore(s => Boolean(s.stageStatus?.pairing_target || s.pairingTicket));
   const ignoredVersion = useAppUpdaterStore(s => s.ignoredVersion);
   const dismissedSessionVersion = useAppUpdaterStore(s => s.dismissedSessionVersion);

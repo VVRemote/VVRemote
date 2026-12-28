@@ -91,6 +91,7 @@ enum VVKeychain {
             change(&devices)
             guard previous != devices else { return false }
             try save(devices, account: devicesAccount)
+            VVFileGeneration.invalidateLostPeers(from: previous, to: devices)
             return true
         }
         if changed {

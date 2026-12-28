@@ -137,6 +137,7 @@ final class GameSessionControlFacade {
     }
 
     void handleWindowFocusChanged(boolean hasFocus) {
+        if (game.controllerHandler != null) game.controllerHandler.onGamepadFocus(hasFocus);
         if (hasFocus) game.immersion.restore();
         else game.immersion.cancel();
         game.clipboardSyncHelper.handleFocusChange(hasFocus);
@@ -227,7 +228,7 @@ final class GameSessionControlFacade {
     }
 
     void handleOnStart() {
-        if (game.lifecycleHelper.hasPendingBackgroundFailure()) {
+        if (game.displayedFailureDialog) {
             game.streamBackgrounded = false;
             return;
         }
@@ -281,7 +282,7 @@ final class GameSessionControlFacade {
     }
 
     void handleOnResume() {
-        if (game.lifecycleHelper.presentPendingBackgroundFailureIfNeeded()) {
+        if (game.lifecycleHelper.presentPendingBackgroundFailureIfNeeded() || game.displayedFailureDialog) {
             return;
         }
         game.immersion.restore();
@@ -305,6 +306,7 @@ final class GameSessionControlFacade {
     }
 
     void handleOnPause() {
+        if (game.controllerHandler != null) game.controllerHandler.onGamepadFocus(false);
         game.immersion.cancel();
         game.displayTransition.clear();
         if (game.isFinishing() || game.explicitExitRequested) {
@@ -323,6 +325,13 @@ final class GameSessionControlFacade {
     void handleOnStop() {
         if (game.vibeSessionCoordinator != null) {
             game.vibeSessionCoordinator.onWindowFocusLostOrBackground();
+        }
+        // Keep the user's recovery choices, including expanded details, while
+        // Android covers this window with Help or another app. The stream has ended.
+        if (game.displayedFailureDialog && !game.explicitExitRequested && !game.isFinishing()
+                && !game.sessionTornDown && !game.isDestroyed()) {
+            game.streamBackgrounded = true;
+            return;
         }
         if (game.shouldKeepStreamInBackground()) {
             if (game.gameMenuCallbacks != null) {
@@ -343,8 +352,7 @@ final class GameSessionControlFacade {
             }
             if (game.decoderRenderer != null) {
                 PowerManager pm = (PowerManager) game.getSystemService(Context.POWER_SERVICE);
-                boolean screenOff = pm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH
-                        && !pm.isInteractive();
+                boolean screenOff = pm != null && !pm.isInteractive();
                 boolean forceDetach = (game.streamContainer != null && game.streamContainer.is3DMode())
                         || screenOff;
                 game.decoderRenderer.notifyVideoBackground(forceDetach);
@@ -357,7 +365,6 @@ final class GameSessionControlFacade {
         }
 
         VibeProgressDialog.dismissFor(game);
-        Dialog.closeDialogs(game);
         teardownStreamSession(!game.restartingSession);
     }
 
@@ -468,11 +475,12 @@ final class GameSessionControlFacade {
     }
 
     void teardownStreamSession(boolean finishActivity) {
+        Dialog.closeDialogs(game);
+        game.lifecycleHelper.clearPendingBackgroundFailure();
         game.lifecycleHelper.stopNetworkHandoverCoordinator();
         game.lifecycleHelper.stopKeepAliveServiceIfNeeded();
         if (game.timerHandler != null) {
             game.timerHandler.removeCallbacks(game.overlaySidebarHelper.getApplyPerfHudRunnable());
-            game.timerHandler.removeCallbacks(game.lifecycleHelper.finishSecondScreenRunnable);
         }
         game.keyboardInputController.clearImeMirror();
         game.lifecycleHelper.releaseAllWifiLocks();
@@ -662,16 +670,12 @@ final class GameSessionControlFacade {
 
     static boolean hasLiveStreamSession() {
         Game active = Game.getActiveSession();
-        return active != null
-                && !active.isFinishing()
-                && !active.explicitExitRequested
-                && (active.connecting || active.connected);
+        return StreamResume.ownsSession(active) && (active.connecting || active.connected);
     }
 
     static boolean isLiveSessionMatching(String targetPcUuid, int targetAppId) {
         Game active = Game.getActiveSession();
-        if (active == null || active.isFinishing() || active.explicitExitRequested
-                || (!active.connecting && !active.connected)) {
+        if (!StreamResume.ownsSession(active) || (!active.connecting && !active.connected)) {
             return false;
         }
         boolean sameHost = targetPcUuid != null && targetPcUuid.equals(active.pcUuid);
@@ -680,8 +684,7 @@ final class GameSessionControlFacade {
 
     static Boolean toggleAudioMutedFromNotification() {
         Game active = Game.getActiveSession();
-        if (active == null || active.isFinishing() || active.explicitExitRequested
-                || (!active.connecting && !active.connected)) {
+        if (!StreamResume.ownsSession(active) || (!active.connecting && !active.connected)) {
             return null;
         }
         if (active.audioRenderer == null) {

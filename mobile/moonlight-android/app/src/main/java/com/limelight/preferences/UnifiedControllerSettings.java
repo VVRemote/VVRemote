@@ -103,7 +103,7 @@ final class UnifiedControllerSettings {
                 R.string.summary_checkbox_enable_audiofx, KEY_ENABLE_AUDIO_FX, false);
         toggle(activity.findViewById(R.id.vibeCursorSlot), R.id.vibeSwapVirtual,
                 R.id.vibeSwitchSwapVirtual, R.string.settings_swap_mouse, 0, KEY_SWAP_VIRTUAL_BUTTONS, false);
-        android.os.Vibrator motor = (android.os.Vibrator)activity.getSystemService(android.content.Context.VIBRATOR_SERVICE);
+        android.os.Vibrator motor = com.limelight.utils.VibratorCompat.systemVibrator(activity);
         if (motor != null && motor.hasVibrator()) action(activity.findViewById(R.id.vibeSecInputBody),
                 R.id.vibeKeysVibration, R.string.settings_keys_vibration, this::vibration);
         StreamValueEditor.attach(activity, R.id.vibeSpinResolution, R.id.vibeEditResolution,

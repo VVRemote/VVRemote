@@ -1,12 +1,12 @@
 import { tr } from '@/i18n';
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useState, type KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ControllerExperiments } from './ControllerExperiments';
 import { DeviceDefaultsDialog } from './DeviceDefaultsDialog';
 import { Badge, Button, Card, Input, ModalDialog, SelectField, Switch } from '@/components/ui/Primitives';
 import { ErrorBanner } from '@/components/ui/ErrorBanner';
 import { useWorkbenchStore, type StreamPresetState } from '@/store/useWorkbenchStore';
-import type { TierFpsChoice, TierResolutionChoice } from '@/store/workbenchTypes';
+import type { DeviceSetting, TierFpsChoice, TierResolutionChoice } from '@/store/workbenchTypes';
 
 type Flag = { [K in keyof StreamPresetState]: StreamPresetState[K] extends boolean ? K : never }[keyof StreamPresetState];
 type RouteTierTab = 'lan' | 'p2p' | 'relay';
@@ -33,10 +33,31 @@ function moveSelection(event: KeyboardEvent<HTMLDivElement>) {
   item.click();
 }
 
-export function ControllerSettingsCard() {
+function BitrateInput({ id, kbps, inherited, save }: {
+  id: string; kbps: number; inherited: boolean; save: (kbps: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  function commit() {
+    if (draft === null) return;
+    const value = Number(draft);
+    const next = Number.isFinite(value) && value > 0
+      ? Math.min(250000, Math.max(1500, Math.round(value * 1000))) : kbps;
+    setDraft(null);
+    if (next !== kbps) save(next);
+  }
+  return (
+    <Input id={id} type="number" min={1.5} max={250} step={0.5}
+      surfaceClass={inherited ? 'bg-vd-high text-vd-muted' : undefined}
+      value={draft ?? kbps / 1000} onChange={e => setDraft(e.currentTarget.value)}
+      onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit(); }}
+      onBlur={commit} />
+  );
+}
+
+export function ControllerSettingsCard({ inDialog = false }: { inDialog?: boolean }) {
   const {
-    fleet, localOs, streamPreset, devicePresets, deviceOverrides, deviceCapabilities, settingsTarget, settingsError,
-    editControllerSettings, updateStreamPreset, resetStreamPresetDefaults,
+    fleet, localOs, streamPreset, devicePresets, deviceOverrides, deviceCapabilities, settingsTarget: pageTarget, settingsError,
+    editControllerSettings, updateStreamPreset: updateProfile, resetStreamPresetDefaults: resetProfile,
   } = useWorkbenchStore(useShallow(s => ({
     fleet: s.fleet, localOs: s.hostStatus?.os_family, streamPreset: s.streamPreset, devicePresets: s.devicePresets,
     deviceOverrides: s.deviceOverrides, deviceCapabilities: s.deviceCapabilities,
@@ -46,14 +67,23 @@ export function ControllerSettingsCard() {
   })));
   const [confirm, setConfirm] = useState(false);
   const [routeTab, setRouteTab] = useState<RouteTierTab>('lan');
-  const [bitrateDraft, setBitrateDraft] = useState<string | null>(null);
+  const [dialogTarget, setDialogTarget] = useState<string | null>(null);
   const id = useId();
   const hosts = fleet.filter((pc) => !pc.is_self_host && pc.paired && devicePresets[pc.ed25519_pubkey_hex.toLowerCase()]);
-  const current = settingsTarget ? devicePresets[settingsTarget] : streamPreset;
-  if (!current) return null;
+  const settingsTarget = inDialog ? dialogTarget : pageTarget;
   const selected = hosts.find((pc) => pc.ed25519_pubkey_hex.toLowerCase() === settingsTarget);
+  useEffect(() => {
+    if (inDialog && dialogTarget && !selected) setDialogTarget(null);
+  }, [inDialog, dialogTarget, selected]);
+  const current = settingsTarget ? devicePresets[settingsTarget] : streamPreset;
+  if (!current || (inDialog && dialogTarget && !selected)) return null;
+  // A blur or confirmation must save the profile that rendered the control.
+  const updateStreamPreset = (patch: Partial<Pick<StreamPresetState, DeviceSetting>>) => updateProfile(patch, settingsTarget);
+  const resetStreamPresetDefaults = (fields?: DeviceSetting[]) => resetProfile(fields, settingsTarget);
   const mac = selected?.os_family?.toLowerCase() === 'macos';
   const macSdr = mac || localOs === 'macos';
+  const hdrDisabled = macSdr || current.codec === 'h264';
+  const canRequest444 = current.codec === 'h264' || (current.codec === 'auto' && !current.enableHdr10);
   const limited = mac || selected?.os_family?.toLowerCase() === 'linux';
   const resetText = tr('stream.resetDefaults');
 
@@ -121,14 +151,6 @@ export function ControllerSettingsCard() {
     else updateStreamPreset({ relayBitrateKbps: kbps });
   }
 
-  function commitBitrate(raw: string) {
-    const value = Number(raw);
-    const kbps = Number.isFinite(value) && value > 0
-      ? Math.min(250000, Math.max(1500, Math.round(value * 1000))) : displayBitrateKbps;
-    setBitrateDraft(null);
-    if (kbps !== displayBitrateKbps) saveTierBitrate(kbps);
-  }
-
   function toggle(field: Flag, label: string, detail: string, disabled = false, forcedChecked?: boolean) {
     const checked = forcedChecked ?? Boolean(current?.[field]);
     return (
@@ -159,7 +181,11 @@ export function ControllerSettingsCard() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SelectField ariaLabel={tr('stream.editTarget')} className="max-w-56" value={settingsTarget ?? ''}
-            onChange={(key) => editControllerSettings(key || null)}
+            onChange={(key) => {
+              setConfirm(false);
+              if (inDialog) setDialogTarget(key || null);
+              else editControllerSettings(key || null);
+            }}
             options={[{ value: '', label: tr('stream.globalDefaults') }, ...hosts.map((pc) => ({
               value: pc.ed25519_pubkey_hex.toLowerCase(), label: pc.display_name,
             }))]} />
@@ -169,7 +195,7 @@ export function ControllerSettingsCard() {
           ) : <Button variant="outline" size="sm" onClick={() => setConfirm(true)}>{resetText}</Button>}
         </div>
       </div>
-      <ErrorBanner error={settingsError} />
+      <ErrorBanner error={settingsError?.hostKey === undefined || settingsError.hostKey === settingsTarget ? settingsError : null} />
 
       <div role="tablist" aria-label={tr('stream.routeSettings')} onKeyDown={moveSelection}
         className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-vd-border bg-vd-surface p-1 self-start">
@@ -236,16 +262,8 @@ export function ControllerSettingsCard() {
               </button>
             )}
           </div>
-          <Input
-            id={`${id}-bitrate`}
-            type="number" min={1.5} max={250} step={0.5}
-            surfaceClass={followsLanBitrate ? 'bg-vd-high text-vd-muted' : undefined}
-            value={bitrateDraft ?? displayBitrateKbps / 1000}
-            onChange={e => setBitrateDraft(e.currentTarget.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitBitrate(e.currentTarget.value);
-            }}
-            onBlur={e => commitBitrate(e.currentTarget.value)} />
+          <BitrateInput key={`${settingsTarget}:${routeTab}`} id={`${id}-bitrate`}
+            kbps={displayBitrateKbps} inherited={followsLanBitrate} save={saveTierBitrate} />
         </div>
         <label className="flex flex-col gap-1 text-xs text-vd-muted">{tr('stream.codec')}
           <SelectField ariaLabel={tr('stream.codec')} value={current.codec}
@@ -304,7 +322,9 @@ export function ControllerSettingsCard() {
           <span className="text-xs text-vd-muted">{tr('stream.viewportModeHint')}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <SelectField ariaLabel={tr('stream.viewportMode')} value={current.viewportMode}
+          <SelectField
+            ariaLabel={tr('stream.viewportMode')}
+            value={current.viewportMode}
             onChange={(mode) => updateStreamPreset({ viewportMode: mode as StreamPresetState['viewportMode'] })}
             options={[
               { value: 'auto', label: tr('stream.viewportAuto') },
@@ -312,12 +332,15 @@ export function ControllerSettingsCard() {
               { value: 'actual', label: tr('stream.viewportActual') },
               { value: 'stretch', label: tr('stream.viewportStretch') },
               { value: 'custom', label: tr('stream.viewportCustom') },
-            ]} />
+            ]}
+          />
           {current.viewportMode === 'custom' && (
-            <SelectField ariaLabel={tr('stream.viewportZoom')} value={String(current.viewportZoomPercent)}
-              onChange={(value) => updateStreamPreset({ viewportZoomPercent: Number(value) })}
-              options={Array.from(new Set([50, 75, 100, 125, 150, 175, 200, current.viewportZoomPercent]))
-                .sort((a, b) => a - b).map(value => ({ value: String(value), label: value + '%' }))} />
+            <label className="inline-flex items-center gap-2 text-xs text-vd-muted font-mono tabular-nums">
+              <input type="range" className="accent-vd-primary" min={50} max={200} step={5} aria-label={tr('stream.viewportZoom')}
+                value={current.viewportZoomPercent}
+                onChange={e => updateStreamPreset({ viewportZoomPercent: Number(e.currentTarget.value) })} />
+              <span>{current.viewportZoomPercent}%</span>
+            </label>
           )}
         </div>
       </div>
@@ -343,7 +366,9 @@ export function ControllerSettingsCard() {
         {toggle('streamWarnings', tr('stream.warnings'), tr('stream.warningsDescription'))}
         {toggle('autoSyncClipboard', tr('stream.clipboard'), tr('stream.clipboardDescription'))}
         {toggle('enableHdr10', tr('stream.hdr'), macSdr ? tr('stream.notSupported') : tr('stream.hdrDescription'),
-          macSdr || current.codec === 'h264', macSdr ? false : undefined)}
+          hdrDisabled, hdrDisabled ? false : undefined)}
+        {toggle('requestYuv444', tr('stream.yuv444'), tr(canRequest444 ? 'stream.yuv444Description' : 'stream.yuv444RequiresSdr'),
+          !canRequest444, canRequest444 ? undefined : false)}
         {toggle('enableDuplexMic', tr('stream.microphone'), tr('stream.microphoneDescription'))}
         {toggle('dragDropTransfer', tr('stream.dragFiles'), tr('stream.dragFilesDescription'))}
       </div>

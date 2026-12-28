@@ -43,6 +43,8 @@ namespace vibe::host_daemon {
   public:
     enum class Change { None, Update, Reopen };
 
+    [[nodiscard]] uint32_t applied() const noexcept { return applied_; }
+
     void opened(uint32_t rate, uint64_t now, bool replacing = false) noexcept {
       fixed_driver_ = replacing && (fixed_driver_ || over_ || rejected_);
       applied_ = rate;

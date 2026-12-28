@@ -6,14 +6,13 @@ import { createProfileActions, pendingPreferences, restoreProfiles } from './con
 import { retainSnapshot, sanitizeBootstrapError, sanitizeBootstrapWarnings, sharedRefresh } from './refresh';
 import {
   type FleetDeviceCard,
-  type RemoteAppTile,
-  type NatDiagnosticsReport,
   hasTauriInternals,
   type HostRuntimePollPayload,
   invokeDesktopCommand,
   type WorkbenchBootstrapPayload,
 } from '@/lib/tauriBridge';
-import { createControllerActionsSlice, stageResult } from '@/store/controllerStoreSlice';
+import { createControllerActionsSlice } from '@/store/controllerStoreSlice';
+import { createStageActions, stageResult } from './stageSessions';
 import { createHostActionsSlice } from '@/store/hostStoreSlice';
 import {
   applyThemeToDom,
@@ -43,6 +42,7 @@ export type {
 
 let networkGeneration = 0;
 let discovery: Promise<void> | undefined;
+let syncedDuringPrewarm: Set<string> | undefined;
 let bootstrapGeneration = 0;
 let lastProbeKind: 'unchecked' | 'error' | 'time' = 'unchecked';
 
@@ -112,7 +112,10 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   lastProbeLabel: tr('errors.notChecked'),
   natDiagnostics: null,
   stageStatus: null,
-  launchingSession: null,
+  keepWorkbenchOpen: false,
+  pendingLaunches: [],
+  stageCommandError: null,
+  savingKeepWorkbenchOpen: false,
   lastFailedLaunch: null,
   autostartStatus: null,
   hostAudioDriver: null,
@@ -192,15 +195,16 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   syncDeviceCatalog: (deviceId, pin, apps, runningAppId) => {
     const lowerPin = pin.toLowerCase();
     set((s) => {
+      const target = s.fleet.find(d => d.device_id === deviceId && d.paired && !d.is_self_host &&
+        lowerPin && d.ed25519_pubkey_hex.toLowerCase() === lowerPin);
+      if (!target) return s;
+      // A successful manual refresh is authoritative even when its content did not change.
+      syncedDuringPrewarm?.add(deviceId);
       const nextRunning = { ...s.runningAppIds };
       if (runningAppId > 0) nextRunning[deviceId] = runningAppId;
       else delete nextRunning[deviceId];
       return {
-        fleet: reconcileFleet(s.fleet, s.fleet.map((card) =>
-          card.device_id === deviceId || (lowerPin && card.ed25519_pubkey_hex.toLowerCase() === lowerPin)
-            ? { ...card, apps }
-            : card,
-        )),
+        fleet: reconcileFleet(s.fleet, s.fleet.map(card => card === target ? { ...card, apps } : card)),
         runningAppIds: retainSnapshot(s.runningAppIds, nextRunning),
       };
     });
@@ -233,26 +237,15 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       const fleet = reconcileFleet(get().fleet, devices.filter((card) => !card.is_self_host));
       if (fleet !== get().fleet) set({ fleet });
       if (!get().prewarmEnabled || !mayPoll(get())) return;
-      const report = await invokeDesktopCommand<{
-        rtt_ms: Record<string, number>;
-        catalogs: Record<string, { name: string; apps: RemoteAppTile[]; running_app_id: number }>;
-        nat: NatDiagnosticsReport | null;
-      }>('prewarm_controller_peers');
-      if (generation !== networkGeneration || !get().prewarmEnabled) return;
-      set((s) => ({
-        fleet: reconcileFleet(s.fleet, s.fleet.map((card) => {
-          const catalog = report.catalogs[card.device_id];
-          return {
-            ...card,
-            rtt_ms: report.rtt_ms[card.device_id] ?? card.rtt_ms,
-            display_name: catalog?.name || card.display_name,
-            apps: catalog?.apps ?? card.apps,
-          };
-        })),
-        runningAppIds: retainSnapshot(s.runningAppIds, Object.fromEntries(Object.entries(report.catalogs)
-          .filter(([, c]) => c.running_app_id > 0).map(([key, c]) => [key, c.running_app_id]))),
-        natDiagnostics: retainSnapshot(s.natDiagnostics, report.nat ?? s.natDiagnostics),
-      }));
+      const synced = new Set<string>();
+      syncedDuringPrewarm = synced;
+      try {
+        const { prewarmPeers } = await import('./controllerPrewarm');
+        if (!mayPoll(get())) return;
+        await prewarmPeers(api, fleet, () => generation === networkGeneration, synced);
+      } finally {
+        if (syncedDuringPrewarm === synced) syncedDuringPrewarm = undefined;
+      }
     };
     const task = discover().catch(() => {
       if (generation === networkGeneration) {
@@ -303,6 +296,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
           ? pruneCommittedDirtyPatch(s.dirtyConfigPatch, data.host_config)
           : {};
         const baseFleet = paintedCache ? s.fleet : data.fleet.filter((c) => !c.is_self_host);
+        const status = s.stageStatus && (s.stageStatus.revision ?? 0) > (data.stage_status.revision ?? 0)
+          ? s.stageStatus : data.stage_status;
         return {
           ready: true,
           controllerReady: true,
@@ -325,7 +320,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
             data.autostart_status === undefined ? s.autostartStatus : data.autostart_status,
           hostAudioDriver: data.host_audio_driver ?? s.hostAudioDriver,
           ...restoreProfiles(data, s, savedDir || s.streamPreset.downloadDir),
-          ...stageResult(data.stage_status, baseFleet),
+          keepWorkbenchOpen: data.controller_profiles?.keep_workbench_open ?? s.keepWorkbenchOpen,
+          ...stageResult(status, baseFleet),
         };
       });
       if (mayPoll(get())) void get().refreshControllerAdapterSnapshot().catch(() => null);
@@ -363,7 +359,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
           hostDiagnostics: retainSnapshot(s.hostDiagnostics, snap.host_diagnostics ?? s.hostDiagnostics),
           telemetry: retainSnapshot(s.telemetry, snap.telemetry ?? s.telemetry),
           ...invitationResult(s, nextHost),
-          ...(stage && stage !== s.stageStatus ? stageResult(stage, s.fleet) : {}),
+          ...(stage && stage !== s.stageStatus ? stageResult(stage, s.fleet, s.stageStatus) : {}),
         };
         return (Object.keys(patch) as (keyof WorkbenchStore)[]).some(k => patch[k] !== s[k]) ? patch : s;
       });
@@ -374,6 +370,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
 
   ...createHostActionsSlice(set, get, api),
   ...createControllerActionsSlice(set, get, api),
+  ...createStageActions(set, get, api),
 }));
 
 export function markProbeTimestampRecorded() {

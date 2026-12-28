@@ -10,7 +10,6 @@ import android.app.PictureInPictureParams;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
-import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Point;
 import android.graphics.Rect;
@@ -25,6 +24,7 @@ import android.view.WindowManager;
 
 import androidx.core.app.NotificationManagerCompat;
 
+import com.limelight.preferences.LocalDisplayOptions;
 import com.limelight.preferences.PreferenceConfiguration;
 
 import java.lang.reflect.InvocationTargetException;
@@ -194,8 +194,7 @@ final class GameDisplayModeHelper {
         if (selection.hz() <= 0) return;
         float requestedHz = selection.hz();
         boolean external = game.onExternelDisplay || game.isOnExternalDisplay()
-                || game.getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-                || game.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEVISION);
+                || PreferenceConfiguration.isTelevisionDevice(game);
         boolean allowModeSwitch = !external || prefs.enforceDisplayMode || Build.VERSION.SDK_INT < Build.VERSION_CODES.S;
         request = new StreamDisplayRate.Request(requestedHz, allowModeSwitch);
         WindowManager.LayoutParams params = game.getWindow().getAttributes();
@@ -215,7 +214,6 @@ final class GameDisplayModeHelper {
                 + streamDisplay.getRefreshRate() + " Hz, source " + prefs.fps + " fps");
     }
 
-    @SuppressWarnings("deprecation")
     float prepareDisplayForRendering(Display currentDisplay) {
         PreferenceConfiguration prefConfig = game.prefConfig;
         streamDisplay = currentDisplay;
@@ -223,8 +221,7 @@ final class GameDisplayModeHelper {
 
         boolean aspectRatioMatch = false;
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            Point screenSize = new Point(0, 0);
-            currentDisplay.getSize(screenSize);
+            Point screenSize = LocalDisplayOptions.legacyAppSize(currentDisplay);
             double screenAspectRatio = ((double) screenSize.y) / screenSize.x;
             double streamAspectRatio = ((double) game.displayHeight) / game.displayWidth;
             if (Math.abs(screenAspectRatio - streamAspectRatio) < 0.001 || game.isOnExternalDisplay()) {

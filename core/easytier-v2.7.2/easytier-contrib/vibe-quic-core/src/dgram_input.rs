@@ -140,7 +140,7 @@ impl InputEdgeEvent {
     }
 }
 
-/// 48-byte fixed input snapshot datagram (`DGRAM_INPUT_SNAPSHOT = 0x03`).
+/// Fixed 48-byte input snapshot. Extended gamepad snapshots append a 16-byte offer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InputSnapshotPacket {
     pub track_id: u8,
@@ -212,7 +212,11 @@ impl InputSnapshotPacket {
     }
 
     pub fn encode(&self) -> Bytes {
-        let mut buf = BytesMut::with_capacity(Self::WIRE_LEN);
+        self.encode_buffer(0).freeze()
+    }
+
+    pub(crate) fn encode_buffer(&self, tail_capacity: usize) -> BytesMut {
+        let mut buf = BytesMut::with_capacity(Self::WIRE_LEN + tail_capacity);
         buf.put_u8(DGRAM_INPUT_SNAPSHOT);
         buf.put_u8(self.track_id);
         buf.put_u8(self.controller_id);
@@ -234,7 +238,7 @@ impl InputSnapshotPacket {
         }
         buf.put_u8(self.pointer_mode_and_mods);
         debug_assert_eq!(buf.len(), Self::WIRE_LEN);
-        buf.freeze()
+        buf
     }
 
     pub fn decode(mut raw: Bytes) -> Option<Self> {

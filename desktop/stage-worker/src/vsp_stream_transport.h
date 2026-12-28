@@ -73,6 +73,7 @@ namespace vibe::stage {
     bool target_supports_vsp1 = true;
     std::string easytier_pipe_json;
     StagePreferences preferences;
+    bool session_control = false;  // Local workbench pipe only.
 
     void set_monitor(DisplayPixels pixels) {
       monitor = pixels.stream_size();
@@ -139,10 +140,13 @@ namespace vibe::stage {
       std::span<const uint8_t> raw_wire_frame
     );
 
+    static constexpr int VideoRepairNeeded = 2;
+
     /**
      * @brief Polls one reassembled video access unit from `vibe_client_pop_video_frame` into the reusable
      *        padded buffer. Feedback follows the actual decoder output PTS.
-     * @return 1 if ingested, 0 if idle, negative on failure.
+     * @return VideoRepairNeeded on a rejected picture, 1 if ingested, 0 if idle,
+     *         negative for transport or terminal local errors.
      */
     [[nodiscard]] int pump_live_video_and_telemetry_once();
 

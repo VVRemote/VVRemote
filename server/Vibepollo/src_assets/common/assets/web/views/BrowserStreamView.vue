@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 
 import { apiGet, apiPost } from '@/api/client';
+import { requestFailure } from '@/services/requestFailure';
 import {
   AppButton,
   ConfirmDialog,
@@ -20,6 +21,7 @@ import {
   fetchWebRtcHostCapabilities,
   unavailableHostCapabilities,
   WebRtcConnectionCanceledError,
+  WebRtcStreamError,
   type BrowserVideoCapabilities,
   type WebRtcHostCapabilities,
 } from '@/services/webrtc';
@@ -628,7 +630,8 @@ const startDisabled = computed(
 );
 
 function messageFromError(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  if (error instanceof WebRtcStreamError) return t(error.messageKey, { codec: error.codec });
+  return requestFailure(error, fallback);
 }
 
 function stopSessionStatusPolling(): void {
@@ -966,7 +969,7 @@ async function connect(resume: boolean): Promise<void> {
     }
     cancelAutoFullscreen();
     connectionState.value = 'failed';
-    streamError.value = messageFromError(error, t('ui.browser_stream.errors.connect'));
+    streamError.value = messageFromError(error, t('ui.browser_stream.errors.connection_failed'));
   } finally {
     isConnecting.value = false;
     if (!isConnected.value) startSessionStatusPolling();
@@ -1008,7 +1011,7 @@ async function confirmTerminate(): Promise<void> {
   try {
     const response = await apiPost<MutationResponse>('/api/apps/close', {});
     if (response.status !== true) {
-      throw new Error(response.error || t('webrtc.termination_failed_desc'));
+      throw new Error(t('webrtc.termination_failed_desc'));
     }
     terminateOpen.value = false;
     startAfterTerminate.value = false;
@@ -1797,7 +1800,7 @@ onBeforeUnmount(() => {
       tone="warning"
       :title="t('ui.browser_stream.host_not_ready')"
     >
-      {{ hostCapabilities.availability.reason || t('ui.browser_stream.reasons.host_unverified') }}
+      {{ codecUnavailableReason(form.encoding) }}
     </InlineAlert>
 
     <InlineAlert

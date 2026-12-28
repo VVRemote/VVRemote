@@ -18,13 +18,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use network_interface::{NetworkInterface, NetworkInterfaceConfig};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+#[cfg(not(test))]
+use serde_json::Value;
 use vibe_quic_core::channels::{
     ImeTextMessage, VSP_IME_ACTION_COMMIT_UTF8,
 };
 use vibe_quic_core::crypto_pair::{VibeIdentity, hex_decode_32, hex_encode};
 use vibe_quic_core::endpoint::VibeQuicClient;
-use vibe_quic_core::file_transfer::upload_local_path_resumable;
 use vibe_quic_core::lan_discovery::DiscoveredLanHost;
 use vibe_quic_core::nat_classify::{NatMappingBehavior, NatStunSample, classify_nat_samples};
 use vibe_quic_core::net_policy::VspTraversalPolicy;
@@ -719,96 +719,11 @@ pub async fn pull_clipboard_from_remote_host(
         .ok_or_else(|| crate::ui_error::UiErrorPayload::new("clipboard.empty"))
 }
 
-pub async fn upload_file_to_remote_host(
-    endpoint: &str,
-    pinned_ed25519_hex: &str,
-    source_path: &str,
-    controller_identity: &VibeIdentity,
-    pool: &crate::file_session_pool::FileSessionPool,
-) -> Result<Value, crate::ui_error::UiErrorPayload> {
-    use crate::file_session_pool::FileSessionError;
-    use crate::ui_error::{UiErrorPayload, map_transfer_error};
-
-    let path = Path::new(source_path);
-    let meta = tokio::fs::symlink_metadata(path)
-        .await
-        .map_err(|e| {
-            UiErrorPayload::with_params_and_detail(
-                "transfer.sourceUnreadable",
-                vec![source_path.to_string()],
-                e.to_string(),
-            )
-        })?;
-    if meta.file_type().is_symlink() {
-        return Err(UiErrorPayload::new("transfer.symlinkUnsupported"));
-    }
-    if !meta.is_file() && !meta.is_dir() {
-        return Err(UiErrorPayload::with_params(
-            "transfer.notRegularFile",
-            vec![source_path.to_string()],
-        ));
-    }
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("upload")
-        .to_string();
-
-    let pk = hex_decode_32(pinned_ed25519_hex)
-        .map_err(|_| UiErrorPayload::new("transfer.pairFirst"))?;
-    let pooled = pool
-        .acquire_session(
-            endpoint, pinned_ed25519_hex, pk, controller_identity, Duration::from_millis(3500),
-        )
-        .await
-        .map_err(|err| match err {
-            FileSessionError::Pairing => UiErrorPayload::new("transfer.pairFirst"),
-            FileSessionError::Resolve(detail) => UiErrorPayload::with_params_and_detail(
-                "transfer.resolveFailed", vec![endpoint.to_string()], detail,
-            ),
-            FileSessionError::Timeout => UiErrorPayload::with_params(
-                "transfer.timeout", vec![endpoint.to_string()],
-            ),
-            FileSessionError::Transport(detail) => map_transfer_error(detail),
-        })?;
-
-    let started = Instant::now();
-    // Losing the commit acknowledgement does not tell us whether the host
-    // already saved the file. Evict a closed session without replaying writes.
-    let (total_bytes, file_count, _) = upload_local_path_resumable(
-        &pooled.session.connection,
-        pooled.session.pacing.clone(),
-        path,
-        "",
-    )
-    .await
-    .map_err(|err| {
-        if pooled.session.connection.close_reason().is_some() {
-            pool.evict_if_same(&pooled.key, &pooled.session);
-        }
-        map_transfer_error(err)
-    })?;
-
-    let elapsed_sec = started.elapsed().as_secs_f64().max(0.001);
-    let mbps = ((total_bytes as f64) / (1024.0 * 1024.0)) / elapsed_sec;
-    let size_label = if meta.is_dir() {
-        crate::ui_language::item_count(format_byte_size_label(total_bytes), &file_count)
-    } else {
-        format_byte_size_label(total_bytes)
-    };
-
-    Ok(json!({
-        "ok": true,
-        "transfer_id": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros() as u64,
-        "file_name": file_name,
-        "bytes_sent": total_bytes,
-        "size_label": size_label,
-        "throughput_mb_s": (mbps * 10.0).round() / 10.0,
-    }))
-}
+mod upload;
+pub use upload::upload_file_to_remote_host;
 
 #[cfg(target_os = "linux")]
-fn choose_linux_paths(folder: bool, initial_dir: String) -> Vec<String> {
+fn choose_linux_paths(folder: bool, initial_dir: String) -> Result<Vec<String>, String> {
     use gtk::prelude::*;
     use gtk::{FileChooserAction, FileChooserNative, ResponseType};
     let (send, recv) = std::sync::mpsc::sync_channel(1);
@@ -825,15 +740,23 @@ fn choose_linux_paths(folder: bool, initial_dir: String) -> Vec<String> {
         if !initial_dir.is_empty() {
             dialog.set_current_folder(&initial_dir);
         }
-        let files = if dialog.run() == ResponseType::Accept {
-            dialog.filenames().into_iter().filter_map(|p| p.into_os_string().into_string().ok()).collect()
-        } else {
-            Vec::new()
+        let files = match dialog.run() {
+            ResponseType::Accept => {
+                let paths: Vec<_> = dialog.filenames().into_iter()
+                    .filter_map(|p| p.into_os_string().into_string().ok()).collect();
+                if paths.is_empty() {
+                    Err(crate::ui_language::invalid_picker_result().to_string())
+                } else {
+                    Ok(paths)
+                }
+            }
+            ResponseType::Cancel | ResponseType::DeleteEvent => Ok(Vec::new()),
+            _ => Err(crate::ui_language::invalid_picker_result().to_string()),
         };
         dialog.destroy();
         let _ = send.send(files);
     });
-    recv.recv().unwrap_or_default()
+    recv.recv().map_err(|error| error.to_string())?
 }
 
 pub async fn pick_native_folder_for_transfer() -> Option<PickedFileEntry> {
@@ -853,35 +776,56 @@ pub async fn pick_native_folder_for_transfer() -> Option<PickedFileEntry> {
 }
 
 pub async fn pick_native_directory_dialog(initial_dir: String) -> Option<String> {
+    pick_directory_checked(initial_dir).await.ok().flatten()
+}
+
+// The transfer picker keeps its Option API. Only an explicit cancel should
+// suppress feedback when the user is changing the download directory.
+#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+fn directory_selection(code: Option<i32>, cancel: i32, output: &[u8]) -> Result<Option<String>, String> {
+    if code == Some(cancel) {
+        return Ok(None);
+    }
+    if code != Some(0) {
+        return Err(crate::ui_language::invalid_picker_result().to_string());
+    }
+    let path = std::str::from_utf8(output).map_err(|error| error.to_string())?
+        .trim_end_matches(['\r', '\n']);
+    if path.trim().is_empty() {
+        return Err(crate::ui_language::invalid_picker_result().to_string());
+    }
+    Ok(Some(path.to_string()))
+}
+
+pub(crate) async fn pick_directory_checked(initial_dir: String) -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(move || {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let escaped = initial_dir.replace('\'', "''");
-            let script = format!(
-                "Add-Type -AssemblyName System.Windows.Forms; \
+            let script = "$ErrorActionPreference = 'Stop'; \
+                 Add-Type -AssemblyName System.Windows.Forms; \
                  $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
                  $d.Description = $env:VVREMOTE_DIALOG_TITLE; \
-                 if ('{escaped}' -ne '' -and (Test-Path '{escaped}')) {{ $d.SelectedPath = '{escaped}' }}; \
-                 if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ \
-                   [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
-                   Write-Output $d.SelectedPath \
-                 }}"
-            );
+                 if ([IO.Directory]::Exists($env:VVREMOTE_INITIAL_DIR)) { $d.SelectedPath = $env:VVREMOTE_INITIAL_DIR }; \
+                 $result = $d.ShowDialog(); \
+                 if ($result -eq [System.Windows.Forms.DialogResult]::Cancel) { exit 2 }; \
+                 if ($result -ne [System.Windows.Forms.DialogResult]::OK) { exit 1 }; \
+                 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+                 Write-Output $d.SelectedPath";
             let out = Command::new("powershell")
                 .env("VVREMOTE_DIALOG_TITLE", crate::ui_language::download_dialog())
-                .args(["-NoProfile", "-Sta", "-Command", &script])
+                .env("VVREMOTE_INITIAL_DIR", initial_dir)
+                .args(["-NoProfile", "-Sta", "-Command", script])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
-                .ok()?;
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            (!s.is_empty()).then_some(s)
+                .map_err(|error| error.to_string())?;
+            directory_selection(out.status.code(), 2, &out.stdout)
         }
         #[cfg(target_os = "linux")]
-        { choose_linux_paths(true, initial_dir).into_iter().next() }
+        { Ok(choose_linux_paths(true, initial_dir)?.into_iter().next()) }
         #[cfg(target_os = "macos")]
-        { crate::macos::pick_paths(true, &initial_dir).into_iter().next() }
+        { Ok(crate::macos::pick_paths(true, &initial_dir)?.into_iter().next()) }
         #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             let mut cmd = Command::new("zenity");
@@ -889,17 +833,12 @@ pub async fn pick_native_directory_dialog(initial_dir: String) -> Option<String>
             if !initial_dir.trim().is_empty() {
                 cmd.arg(format!("--filename={}/", initial_dir.trim()));
             }
-            let out = cmd.output().ok()?;
-            if !out.status.success() {
-                return None;
-            }
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            (!s.is_empty()).then_some(s)
+            let out = cmd.output().map_err(|error| error.to_string())?;
+            directory_selection(out.status.code(), 1, &out.stdout)
         }
     })
     .await
-    .ok()
-    .flatten()
+    .map_err(|error| error.to_string())?
 }
 
 pub async fn pick_native_files_dialog() -> Vec<PickedFileEntry> {
@@ -934,9 +873,9 @@ pub async fn pick_native_files_dialog() -> Vec<PickedFileEntry> {
                     .unwrap_or_default()
             }
             #[cfg(target_os = "linux")]
-            { choose_linux_paths(false, String::new()) }
+            { choose_linux_paths(false, String::new()).unwrap_or_default() }
             #[cfg(target_os = "macos")]
-            { crate::macos::pick_paths(false, "") }
+            { crate::macos::pick_paths(false, "").unwrap_or_default() }
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             {
                 Command::new("zenity")

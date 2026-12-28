@@ -236,7 +236,7 @@ impl VibeQuicServer {
     }
 
     pub fn pop_gamepad_event(&self) -> Option<VibeCServerGamepadEvent> {
-        self.state.recent_gamepads.lock().unwrap().pop_front()
+        self.state.pop_gamepad()
     }
 
     pub fn pop_reconfigure_event(&self) -> Option<VibeCReconfigureEvent> {

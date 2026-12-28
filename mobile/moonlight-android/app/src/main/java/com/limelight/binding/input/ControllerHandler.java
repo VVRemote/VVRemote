@@ -27,6 +27,7 @@ import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.nvstream.input.MouseButtonPacket;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.GameGestures;
+import com.limelight.utils.VibratorCompat;
 
 import org.cgutman.shieldcontrollerextensions.SceManager;
 
@@ -54,10 +55,10 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     final ControllerHapticsSensorsHelper hapticsSensorsHelper;
     final ControllerAxisTouchpadProcessor axisProcessor;
+    final VspGamepads gamepads;
 
     private boolean hasGameController;
     private boolean stopped = false;
-    private final java.util.concurrent.atomic.AtomicInteger gamepadSequence = new java.util.concurrent.atomic.AtomicInteger();
     private short currentControllers;
     private short initialControllers;
 
@@ -71,7 +72,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         this.conn = conn;
         this.gestures = gestures;
         this.prefConfig = prefConfig;
-        this.deviceVibrator = (Vibrator) activityContext.getSystemService(Context.VIBRATOR_SERVICE);
+        this.deviceVibrator = VibratorCompat.systemVibrator(activityContext);
         this.deviceSensorManager = (SensorManager) activityContext.getSystemService(Context.SENSOR_SERVICE);
         this.inputManager = (InputManager) activityContext.getSystemService(Context.INPUT_SERVICE);
         this.mainThreadHandler = new Handler(Looper.getMainLooper());
@@ -91,6 +92,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         this.sceManager.start();
 
         this.hapticsSensorsHelper = new ControllerHapticsSensorsHelper(this);
+        this.gamepads = new VspGamepads(this);
         this.axisProcessor = new ControllerAxisTouchpadProcessor(this);
         this.defaultContext = new InputDeviceContext(this);
 
@@ -177,14 +179,17 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
         LimeLog.info("Device changed: " + existingContext.name + " (" + deviceId + ")");
         InputDeviceContext newContext = ControllerDeviceClassifier.createInputDeviceContext(this, device);
+        if (conn == null) gamepads.remove(existingContext, false);
         newContext.migrateContext(existingContext);
         inputDeviceContexts.put(deviceId, newContext);
+        if (conn == null && newContext.assignedControllerNumber) gamepads.restore(newContext);
     }
 
     public void stop() {
         if (stopped) {
             return;
         }
+        onGamepadFocus(false);
         stopped = true;
         if (inputManager != null) {
             inputManager.unregisterInputDeviceListener(this);
@@ -281,10 +286,27 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             stop();
         }
         sceManager.stop();
-        backgroundHandlerThread.quit();
+        backgroundHandlerThread.quitSafely();
+    }
+
+    public void attachGamepads(com.limelight.vibe.VibeSessionCoordinator session) {
+        if (conn == null) gamepads.attach(session);
+    }
+
+    public void onGamepadFocus(boolean focused) {
+        if (conn != null || stopped) return;
+        if (!focused) {
+            for (int i = 0; i < inputDeviceContexts.size(); i++) inputDeviceContexts.valueAt(i).cancelMouseMotion();
+            for (int i = 0; i < usbDeviceContexts.size(); i++) usbDeviceContexts.valueAt(i).cancelMouseMotion();
+        }
+        gamepads.focus(focused);
     }
 
     public void disableSensors() {
+        if (conn == null) {
+            onGamepadFocus(false);
+            return;
+        }
         for (int i = 0; i < inputDeviceContexts.size(); i++) {
             inputDeviceContexts.valueAt(i).disableSensors();
         }
@@ -294,25 +316,29 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         if (stopped) {
             return;
         }
+        if (conn == null) {
+            gamepads.focus(activityContext.hasWindowFocus());
+            return;
+        }
         for (int i = 0; i < inputDeviceContexts.size(); i++) {
             inputDeviceContexts.valueAt(i).enableSensors();
         }
     }
 
-    private void releaseControllerNumber(GenericControllerContext context) {
+    private synchronized void releaseControllerNumber(GenericControllerContext context) {
         if (context.reservedControllerNumber) {
             LimeLog.info("Controller number " + context.controllerNumber + " is now available");
             currentControllers &= (short) ~(1 << context.controllerNumber);
         }
         if (context.assignedControllerNumber && conn == null) {
-            sendStandaloneGamepad(context.controllerNumber, 0, 0, 0, (short)0, (short)0, (short)0, (short)0);
+            gamepads.remove((InputDeviceContext) context, true);
         } else if (context.assignedControllerNumber) {
             conn.sendControllerInput(context.controllerNumber, getActiveControllerMask(),
                     (short) 0, (byte) 0, (byte) 0, (short) 0, (short) 0, (short) 0, (short) 0);
         }
     }
 
-    private short reserveNextAvailableControllerSlot() {
+    private synchronized short reserveNextAvailableControllerSlot() {
         for (short i = 0; i < MAX_GAMEPADS; i++) {
             if ((currentControllers & (1 << i)) == 0) {
                 currentControllers |= (short) (1 << i);
@@ -335,7 +361,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                     if (slot >= 0) {
                         context.controllerNumber = slot;
                         context.reservedControllerNumber = true;
-                    }
+                    } else return;
                 } else {
                     context.controllerNumber = 0;
                 }
@@ -347,7 +373,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                     if (slot >= 0) {
                         context.controllerNumber = slot;
                         context.reservedControllerNumber = true;
-                    }
+                    } else return;
                 } else if (!devContext.hasJoystickAxes) {
                     context.controllerNumber = 0;
                     InputDevice associatedDevice = InputDevice.getDevice(devContext.id + 1);
@@ -365,6 +391,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                         }
                         if (!associatedCtx.assignedControllerNumber) {
                             assignControllerNumberIfNeeded(associatedCtx);
+                            if (!associatedCtx.assignedControllerNumber) return;
                         }
                         context.controllerNumber = associatedCtx.controllerNumber;
                     }
@@ -375,7 +402,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
             if (prefConfig.gamepadMotionSensorsFallbackToDevice
                     && context.controllerNumber == 0
-                    && (prefConfig.forceMotionSensorsFallbackToDevice || devContext.sensorManager == null)) {
+                    && (prefConfig.forceMotionSensorsFallbackToDevice || (devContext.sensorManager == null
+                    && (conn != null || !gamepads.hasUsbMotion(devContext))))) {
                 devContext.sensorManager = deviceSensorManager;
             }
         }
@@ -434,6 +462,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     void sendControllerInputPacket(GenericControllerContext originalContext) {
         assignControllerNumberIfNeeded(originalContext);
+        if (!originalContext.assignedControllerNumber) return;
 
         short controllerNumber = originalContext.controllerNumber;
         int inputMap = 0;
@@ -482,28 +511,16 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             rightStickY |= maxByMagnitude(rightStickY, defaultContext.rightStickY);
         }
 
-        if (conn == null) {
-            sendStandaloneGamepad(controllerNumber, inputMap, leftTrigger & 255, rightTrigger & 255,
-                    leftStickX, leftStickY, rightStickX, rightStickY);
-        } else if (originalContext.mouseEmulationActive) {
+        if (originalContext.mouseEmulationActive) {
             dispatchEmulatedMouseButtons(originalContext, controllerNumber, inputMap);
+        } else if (conn == null) {
+            gamepads.send((InputDeviceContext) originalContext, inputMap, leftTrigger & 255, rightTrigger & 255,
+                    leftStickX, leftStickY, rightStickX, rightStickY);
         } else {
             conn.sendControllerInput(
                     controllerNumber, getActiveControllerMask(), inputMap,
                     leftTrigger, rightTrigger, leftStickX, leftStickY, rightStickX, rightStickY);
         }
-    }
-
-    private void sendStandaloneGamepad(int number, int buttons, int lt, int rt,
-                                       short lx, short ly, short rx, short ry) {
-        if (!(activityContext instanceof com.limelight.Game)) return;
-        com.limelight.Game game = (com.limelight.Game)activityContext;
-        com.limelight.vibe.VibeSessionCoordinator session = game.getVibeSessionCoordinator();
-        if (!game.connected || session == null || session.isClosed()) return;
-        long handle = session.getActiveVspClientHandle();
-        if (handle > 0 && com.limelight.vibe.VibeQuicNativeBridge.isNativeLoaded())
-            com.limelight.vibe.VibeQuicNativeBridge.nativeSendControllerSnapshot(handle, number,
-                    gamepadSequence.incrementAndGet(), buttons, lt, rt, lx, ly, rx, ry);
     }
 
     private void dispatchEmulatedMouseButtons(
@@ -526,6 +543,11 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             if (originalContext.mouseEmulationPixelMultiplier > 255) {
                 originalContext.mouseEmulationPixelMultiplier = 1;
             }
+        }
+        if (conn == null) {
+            gamepads.mouseButtons(changedMask, inputMap);
+            originalContext.scheduleMouseMotion();
+            return;
         }
         if ((changedMask & ControllerPacket.A_FLAG) != 0) {
             if (aDown) conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
@@ -644,9 +666,11 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             float motionY,
             float motionZ
     ) {
-        GenericControllerContext context = usbDeviceContexts.get(controllerId);
+        UsbDeviceContext context = usbDeviceContexts.get(controllerId);
         if (context != null && conn != null) {
             conn.sendControllerMotionEvent((byte) context.controllerNumber, motionType, motionX, motionY, motionZ);
+        } else if (context != null) {
+            gamepads.usbMotion(context, motionType, motionX, motionY, motionZ);
         }
     }
 

@@ -5,15 +5,11 @@ export function serializeSettingSaveValue(
   value: unknown,
   hostPlatform: string,
 ): unknown {
-  if (key === 'global_prep_cmd') {
-    return serializeCommandRows(value, hostPlatform).filter(
-      (row) => row.do.trim() || row.undo.trim(),
-    );
+  if (key === 'global_prep_cmd' || key === 'global_state_cmd') {
+    return serializeCommandRows(value, hostPlatform);
   }
   if (key === 'server_cmd') {
-    return serializeServerCommandRows(value, hostPlatform).filter(
-      (row) => row.name.trim() && row.cmd.trim(),
-    );
+    return serializeServerCommandRows(value, hostPlatform);
   }
   if (
     ['keybindings', 'dd_snapshot_exclude_devices'].includes(key) &&

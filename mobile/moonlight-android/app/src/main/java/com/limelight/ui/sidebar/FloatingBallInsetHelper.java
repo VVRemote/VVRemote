@@ -8,6 +8,7 @@ import android.view.View;
 import android.view.WindowInsets;
 
 import androidx.annotation.NonNull;
+import androidx.core.view.WindowInsetsCompat;
 
 /**
  * Pure WindowInsets, DisplayCutout vertical evasion, and Android 10+ system-gesture exclusion
@@ -30,9 +31,8 @@ final class FloatingBallInsetHelper {
             Insets bars = wi.getInsets(WindowInsets.Type.systemBars());
             return dockedRight ? (bars.right > 0) : (bars.left > 0);
         }
-        return dockedRight
-                ? (wi.getSystemWindowInsetRight() > 0)
-                : (wi.getSystemWindowInsetLeft() > 0);
+        var bars = WindowInsetsCompat.toWindowInsetsCompat(wi).getInsets(WindowInsetsCompat.Type.systemBars());
+        return dockedRight ? bars.right > 0 : bars.left > 0;
     }
 
     @NonNull
@@ -72,17 +72,13 @@ final class FloatingBallInsetHelper {
                     leftInset = Math.max(leftInset, barsAndIme.left + edgeGap);
                     rightInset = Math.max(rightInset, barsAndIme.right + edgeGap);
                 } else {
-                    leftInset = Math.max(leftInset, wi.getSystemWindowInsetLeft() + edgeGap);
-                    rightInset = Math.max(rightInset, wi.getSystemWindowInsetRight() + edgeGap);
-                    topInset = Math.max(topInset, wi.getSystemWindowInsetTop() + edgeMarginPx);
-                    bottomInset = Math.max(bottomInset, wi.getSystemWindowInsetBottom() + edgeMarginPx);
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        DisplayCutout cutout = wi.getDisplayCutout();
-                        if (cutout != null) {
-                            topInset = Math.max(topInset, cutout.getSafeInsetTop() + edgeMarginPx);
-                            bottomInset = Math.max(bottomInset, cutout.getSafeInsetBottom() + edgeMarginPx);
-                        }
-                    }
+                    WindowInsetsCompat insets = WindowInsetsCompat.toWindowInsetsCompat(wi);
+                    var barsAndIme = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime());
+                    var cutout = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout());
+                    topInset = Math.max(topInset, Math.max(barsAndIme.top, cutout.top) + edgeMarginPx);
+                    bottomInset = Math.max(bottomInset, Math.max(barsAndIme.bottom, cutout.bottom) + edgeMarginPx);
+                    leftInset = Math.max(leftInset, barsAndIme.left + edgeGap);
+                    rightInset = Math.max(rightInset, barsAndIme.right + edgeGap);
                 }
             }
         }

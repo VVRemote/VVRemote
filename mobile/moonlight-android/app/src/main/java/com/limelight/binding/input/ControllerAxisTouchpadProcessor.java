@@ -279,6 +279,9 @@ final class ControllerAxisTouchpadProcessor {
                 || context.touchpadYRange == null) {
             return false;
         }
+        // VSP carries the pad click but has no controller contact channel.
+        // Do not turn contacts into desktop pointer input without that choice.
+        if (h.conn == null) return true;
 
         if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
             for (int i = 0; i < event.getPointerCount(); i++) {
@@ -316,19 +319,23 @@ final class ControllerAxisTouchpadProcessor {
     ) {
         Vector2d vector = convertRawStickAxisToPixelMovement(x, y);
         if (vector.getMagnitude() >= 1) {
+            short dx = (short) vector.getX(), dy = (short) -vector.getY();
             if (mouseEmulationXDown) {
-                h.conn.sendMouseMove(
-                        (short) (Integer.signum((int) vector.getX()) * mouseEmulationPixelMultiplier),
-                        (short) (Integer.signum((int) -vector.getY()) * mouseEmulationPixelMultiplier));
-            } else {
-                h.conn.sendMouseMove((short) vector.getX(), (short) -vector.getY());
+                dx = (short) (Integer.signum(dx) * mouseEmulationPixelMultiplier);
+                dy = (short) (Integer.signum(dy) * mouseEmulationPixelMultiplier);
             }
+            if (h.conn == null) h.gamepads.pointer(dx, dy, 0, 0);
+            else h.conn.sendMouseMove(dx, dy);
         }
     }
 
     void sendEmulatedMouseScroll(short x, short y) {
         Vector2d vector = convertRawStickAxisToPixelMovement(x, y);
         if (vector.getMagnitude() >= 1) {
+            if (h.conn == null) {
+                h.gamepads.pointer(0, 0, (int) vector.getY(), (int) vector.getX());
+                return;
+            }
             h.conn.sendMouseHighResScroll((short) vector.getY());
             h.conn.sendMouseHighResHScroll((short) vector.getX());
         }

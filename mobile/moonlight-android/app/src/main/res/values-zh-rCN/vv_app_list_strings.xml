@@ -1,0 +1,9 @@
+<resources>
+    <string name="vv_apps_loading">正在加载应用列表…</string>
+    <string name="vv_apps_retry">重试</string>
+    <string name="vv_apps_quit_other_device">请在发起串流的设备或被控电脑上结束会话。（错误 %1$d）</string>
+    <string name="vv_apps_unavailable">暂时无法加载应用列表。</string>
+    <string name="vv_apps_empty">被控端暂未发布应用。</string>
+    <string name="vv_apps_filtered">没有找到匹配的应用。</string>
+    <string name="vv_apps_hidden">所有应用均已隐藏，可从设备菜单打开完整列表。</string>
+</resources>

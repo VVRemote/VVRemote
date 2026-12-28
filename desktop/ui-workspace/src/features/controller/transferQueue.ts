@@ -1,15 +1,3 @@
-import type { UiText } from '@/i18n';
-import type { DisplayError } from '@/lib/uiErrors';
-
-export interface TransferQueueItem {
-  id: string;
-  name: string | UiText;
-  detail: UiText;
-  done: boolean;
-  failed?: boolean;
-  error?: DisplayError;
-}
-
 export const MAX_CONCURRENT_FILE_UPLOADS = 4;
 
 /**

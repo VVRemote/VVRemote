@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 
 import LinuxCaptureStatus from '@/components/settings/LinuxCaptureStatus.vue';
 import VirtualDisplayRecovery from '@/components/VirtualDisplayRecovery.vue';
-import { ApiError, apiGet } from '@/api/client';
+import { apiGet } from '@/api/client';
+import { requestFailure } from '@/services/requestFailure';
 import {
   AppButton,
   EmptyState,
@@ -15,7 +17,6 @@ import {
   type StatusTone,
 } from '@/components/ui';
 import type { HostInfo, HostStatsSnapshot } from '@/types/host';
-import type { SessionStatus } from '@/types/sessions';
 import { useSystemStore } from '@/stores/system';
 import { formatBytes } from '@/utils/format';
 import { displayRecoverySupported } from '@/utils/displayRecovery';
@@ -37,23 +38,33 @@ interface VigemHealth {
 
 const { locale, t } = useI18n();
 const system = useSystemStore();
-const session = ref<SessionStatus | null>(null);
+const { session, isStreaming } = storeToRefs(system);
 const hostStats = ref<HostStatsSnapshot | null>(null);
 const statsStale = ref(false);
 const hostInfo = ref<HostInfo | null>(null);
-const hostPlatform = ref('');
+const hostPlatform = computed(() => system.metadata?.platform ?? '');
 const vigemInstalled = ref<boolean | null>(null);
 const vigemRequired = ref<boolean | null>(null);
 const vigemVersion = ref('');
 const controllerEnabled = ref<boolean | null>(null);
 const loading = ref(true);
 const refreshing = ref(false);
-const fetchErrors = ref<string[]>([]);
+const infoError = ref('');
+const statsError = ref('');
+const fetchErrors = computed(() =>
+  [
+    system.sessionUnavailable ? t('ui.overview.errors.streamStatus') : '',
+    statsError.value,
+    infoError.value,
+  ].filter(Boolean),
+);
 const lastUpdatedAt = ref<number | null>(null);
-let pollTimer: number | undefined;
+const lifetime = new AbortController();
+let infoPending = false;
+let vigemPending = false;
 
-function errorMessage(cause: unknown, fallback: string): string {
-  return cause instanceof ApiError ? fallback : cause instanceof Error ? cause.message : fallback;
+function requestSignal(): AbortSignal {
+  return AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)]);
 }
 
 function isWindowsPlatform(value: unknown): boolean {
@@ -73,9 +84,9 @@ function enabledValue(value: unknown): boolean {
   return false;
 }
 
-async function refreshVigem(platform: string): Promise<void> {
+async function refreshVigem(): Promise<void> {
   // ViGEm is Windows-only. Do not request its endpoint on another host.
-  if (!isWindowsPlatform(platform)) {
+  if (!isWindowsPlatform(hostPlatform.value)) {
     controllerEnabled.value = null;
     vigemInstalled.value = null;
     vigemRequired.value = null;
@@ -83,8 +94,11 @@ async function refreshVigem(platform: string): Promise<void> {
     return;
   }
 
+  if (vigemPending) return;
+  vigemPending = true;
   try {
-    const config = await apiGet<Record<string, unknown>>('/api/config');
+    const config = await system.readShellConfig();
+    if (lifetime.signal.aborted || !isWindowsPlatform(hostPlatform.value)) return;
     if (config.status === false) throw new Error('vigem-config-rejected');
     const enabled = enabledValue(config.controller);
     controllerEnabled.value = enabled;
@@ -95,7 +109,7 @@ async function refreshVigem(platform: string): Promise<void> {
       return;
     }
 
-    const health = await apiGet<VigemHealth>('/api/health/vigem');
+    const health = await apiGet<VigemHealth>('/api/health/vigem', { signal: requestSignal() });
     // Only a successful, explicit boolean false means the driver is absent.
     // Auth, network, malformed, and unknown responses remain unknown.
     if (health && health.status !== false && typeof health.installed === 'boolean') {
@@ -112,58 +126,50 @@ async function refreshVigem(platform: string): Promise<void> {
     vigemInstalled.value = null;
     vigemRequired.value = null;
     vigemVersion.value = '';
+  } finally {
+    vigemPending = false;
   }
 }
 
-async function refresh(silent = false): Promise<void> {
+async function refreshInfo(): Promise<void> {
+  if (infoPending) return;
+  infoPending = true;
+  try {
+    hostInfo.value = await apiGet<HostInfo>('/api/host/info', { signal: requestSignal() });
+    infoError.value = '';
+  } catch (cause) {
+    infoError.value = requestFailure(cause, t('ui.overview.errors.hostInfo'));
+  } finally {
+    infoPending = false;
+  }
+}
+
+async function refreshMetrics(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
-  if (!silent) loading.value = true;
-
-  void system.refreshHost();
-  const results = await Promise.allSettled([
-    apiGet<SessionStatus>('/api/session/status'),
-    apiGet<HostStatsSnapshot>('/api/host/stats'),
-    apiGet<HostInfo>('/api/host/info'),
-  ]);
-
-  const nextErrors: string[] = [];
-  const [sessionResult, statsResult, infoResult] = results;
-
-  if (sessionResult.status === 'fulfilled') {
-    session.value = sessionResult.value;
-  } else {
-    nextErrors.push(errorMessage(sessionResult.reason, t('ui.overview.errors.streamStatus')));
-  }
-
-  if (statsResult.status === 'fulfilled') {
-    hostStats.value = statsResult.value;
+  if (!hostInfo.value || infoError.value) void refreshInfo();
+  try {
+    hostStats.value = await apiGet<HostStatsSnapshot>('/api/host/stats', {
+      signal: requestSignal(),
+    });
     statsStale.value = false;
-  } else {
+    statsError.value = '';
+    lastUpdatedAt.value = Date.now();
+  } catch (cause) {
     statsStale.value = true;
-    nextErrors.push(errorMessage(statsResult.reason, t('ui.overview.errors.hostMetrics')));
+    statsError.value = requestFailure(cause, t('ui.overview.errors.hostMetrics'));
+  } finally {
+    refreshing.value = false;
+    loading.value = false;
   }
-
-  if (infoResult.status === 'fulfilled') {
-    hostInfo.value = infoResult.value;
-  } else {
-    nextErrors.push(errorMessage(infoResult.reason, t('ui.overview.errors.hostInfo')));
-  }
-
-  // The system store discovers metadata independently; a display-driver wait
-  // must not hold the dashboard's session status and metrics in loading state.
-  hostPlatform.value = system.metadata?.platform ?? hostPlatform.value;
-  await refreshVigem(hostPlatform.value || system.metadata?.platform || '');
-
-  fetchErrors.value = [...new Set(nextErrors)];
-  lastUpdatedAt.value = Date.now();
-  refreshing.value = false;
-  loading.value = false;
 }
 
-const isStreaming = computed(() =>
-  Boolean(session.value?.appRunning || (session.value?.activeSessions ?? 0) > 0),
-);
+function refresh(): void {
+  void system.refreshHost();
+  void refreshMetrics();
+  void refreshInfo();
+  void refreshVigem();
+}
 
 const warnings = computed<OverviewWarning[]>(() => {
   const result: OverviewWarning[] = [];
@@ -214,7 +220,7 @@ const warnings = computed<OverviewWarning[]>(() => {
 
 const showVigemBanner = computed(
   () =>
-    isWindowsPlatform(hostPlatform.value || system.metadata?.platform) &&
+    isWindowsPlatform(hostPlatform.value) &&
     controllerEnabled.value === true &&
     vigemInstalled.value === false &&
     vigemRequired.value !== false,
@@ -309,19 +315,25 @@ function percent(value: number | undefined): string {
 }
 
 function onVisibilityChange(): void {
-  if (document.visibilityState === 'visible') void refresh(true);
+  if (document.visibilityState === 'visible') void system.refreshHost();
 }
 
+// AppShell owns the host clock. Render metrics independently of display
+// discovery, machine details and the optional Windows diagnostic.
+watch(
+  () => system.loadingHost,
+  (pending) => {
+    if (pending) void refreshMetrics();
+  },
+);
+watch(hostPlatform, refreshVigem, { immediate: true });
 onMounted(() => {
-  void refresh();
-  pollTimer = window.setInterval(() => {
-    if (document.visibilityState === 'visible') void refresh(true);
-  }, 10_000);
+  void refreshMetrics();
   document.addEventListener('visibilitychange', onVisibilityChange);
 });
 
 onBeforeUnmount(() => {
-  if (pollTimer) window.clearInterval(pollTimer);
+  lifetime.abort();
   document.removeEventListener('visibilitychange', onVisibilityChange);
 });
 </script>
@@ -340,15 +352,15 @@ onBeforeUnmount(() => {
             variant="secondary"
             :busy="refreshing"
             :busy-label="t('ui.overview.refreshing')"
-            @click="refresh(true)"
+            @click="refresh"
           />
         </div>
       </template>
     </PageHeader>
     <div class="visually-hidden" aria-live="polite" aria-atomic="true">{{ readiness.label }}</div>
     <VirtualDisplayRecovery
-      v-if="displayRecoverySupported(hostPlatform || system.metadata?.platform || '')"
-      @recovered="refresh(true)"
+      v-if="displayRecoverySupported(hostPlatform)"
+      @recovered="refresh"
     />
     <template v-if="loading">
       <LoadingSkeleton variant="block" height="184px" :label="t('ui.overview.loadingReadiness')" />

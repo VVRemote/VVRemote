@@ -9,12 +9,13 @@
 
 use std::collections::HashSet;
 use std::future::poll_fn;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
+use arc_swap::ArcSwap;
 use async_trait::async_trait;
 use bytes::Bytes;
 use dashmap::DashMap;
@@ -75,7 +76,7 @@ pub struct EasyTierRawPipe {
     peer_manager: Arc<PeerManager>,
     inbound: Arc<InboundVspQueue>,
     outbound_sched: Arc<DualPriorityCoDelQueue>,
-    topology_cache: Arc<RwLock<Arc<TopologyCache>>>,
+    topology_cache: Arc<ArcSwap<TopologyCache>>,
     atomic_link_cache: Arc<AtomicPeerLinkCache>,
     last_conn_error: Arc<RwLock<String>>,
     refresh_notify: Arc<tokio::sync::Notify>,
@@ -198,21 +199,7 @@ impl EasyTierRawPipe {
     }
 
     pub fn resolve_virtual_ip(&self, ip: IpAddr) -> Option<u32> {
-        let canon = canonicalize_embedded_ip(ip);
-        let guard = self
-            .topology_cache
-            .read()
-            .unwrap_or_else(|p| p.into_inner());
-        if let Some(&pid) = guard.ip_to_peer.get(&canon) {
-            return Some(pid);
-        }
-        if let Some((pid, _)) =
-            vibe_quic_core::transport::decode_stateless_tunnel_ula(SocketAddr::new(canon, 47999))
-            && guard.by_peer.contains_key(&pid)
-        {
-            return Some(pid);
-        }
-        None
+        self.topology_cache.load().resolve_virtual_ip(ip)
     }
 
     pub fn probe_stun_roundtrip(
@@ -290,10 +277,7 @@ impl EasyTierRawPipe {
         if fast.is_some() || !has_overflow {
             return fast;
         }
-        let guard = self
-            .topology_cache
-            .read()
-            .unwrap_or_else(|p| p.into_inner());
+        let guard = self.topology_cache.load();
         guard.by_peer.get(&peer_id).map(|s| (s.link_kind, s.rtt_us))
     }
 
@@ -303,18 +287,12 @@ impl EasyTierRawPipe {
     }
 
     pub(crate) fn overlay_cost(&self, peer_id: u32) -> Option<u32> {
-        self.topology_cache
-            .read()
-            .ok()?
-            .by_peer
-            .get(&peer_id)?
-            .overlay_cost
+        self.topology_cache.load().by_peer.get(&peer_id)?.overlay_cost
     }
 
     pub(crate) fn peer_underlay_lan_ipv4(&self, peer_id: u32) -> Option<std::net::Ipv4Addr> {
         self.topology_cache
-            .read()
-            .ok()?
+            .load()
             .by_peer
             .get(&peer_id)?
             .underlay_lan_ipv4
@@ -323,27 +301,16 @@ impl EasyTierRawPipe {
     }
 
     pub fn reachable_peer_ids(&self) -> Vec<u32> {
-        let guard = self
-            .topology_cache
-            .read()
-            .unwrap_or_else(|p| p.into_inner());
+        let guard = self.topology_cache.load();
         guard.ordered.iter().map(|s| s.peer_id).collect()
     }
 
     pub fn reachable_peers(&self) -> Vec<RawPeerPathSnapshot> {
-        let guard = self
-            .topology_cache
-            .read()
-            .unwrap_or_else(|p| p.into_inner());
-        guard.ordered.clone()
+        self.topology_cache.load().ordered.clone()
     }
 
     pub fn status_report(&self) -> RawPipeStatusReport {
-        let topo = self
-            .topology_cache
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let topo = self.topology_cache.load_full();
         let err = self
             .last_conn_error
             .read()
@@ -502,7 +469,7 @@ pub(crate) fn start_raw_pipe_with(
     let handle = NEXT_PIPE_HANDLE.fetch_add(1, Ordering::Relaxed);
     let inbound = Arc::new(InboundVspQueue::new());
     let outbound_sched = Arc::new(DualPriorityCoDelQueue::new());
-    let topology_cache = Arc::new(RwLock::new(Arc::new(TopologyCache::default())));
+    let topology_cache = Arc::new(ArcSwap::from_pointee(TopologyCache::default()));
     let atomic_link_cache = Arc::new(AtomicPeerLinkCache::new());
     let last_conn_error = Arc::new(RwLock::new(String::new()));
     let refresh_notify = Arc::new(tokio::sync::Notify::new());

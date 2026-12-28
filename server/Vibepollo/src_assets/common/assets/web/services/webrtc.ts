@@ -403,7 +403,6 @@ export async function fetchWebRtcHostCapabilities(): Promise<WebRtcHostCapabilit
     enabled: payload.enabled === true,
     availability: {
       state: payload.availability?.state ?? 'unverified',
-      reason: payload.availability?.reason,
     },
     codecs: {
       h264: codec('h264'),
@@ -416,18 +415,15 @@ export async function fetchWebRtcHostCapabilities(): Promise<WebRtcHostCapabilit
   };
 }
 
-function describeApiError(error: unknown, fallback: string): Error {
-  if (error instanceof ApiError) {
-    const payload = error.payload as { error?: unknown; message?: unknown } | null;
-    const detail =
-      typeof payload?.error === 'string'
-        ? payload.error
-        : typeof payload?.message === 'string'
-          ? payload.message
-          : '';
-    return new Error(detail || `${fallback} (HTTP ${error.status})`);
+export class WebRtcStreamError extends Error {
+  readonly messageKey: string;
+  readonly codec: string;
+
+  constructor(messageKey: string, codec = '') {
+    super(messageKey);
+    this.messageKey = messageKey;
+    this.codec = codec.toUpperCase();
   }
-  return error instanceof Error ? error : new Error(fallback);
 }
 
 function encodingOfferedInSdp(sdp: string, encoding: EncodingType): boolean {
@@ -501,10 +497,11 @@ async function createSession(config: StreamConfig): Promise<CreatedWebRtcSession
       width: config.width,
     });
     const id = payload.session?.id;
-    if (!id) throw new Error('The host did not return a WebRTC session identifier.');
+    if (!id) throw new WebRtcStreamError('ui.browser_stream.errors.missing_session_id');
     return { id, iceServers: payload.ice_servers ?? [] };
   } catch (error) {
-    throw describeApiError(error, 'Unable to create the browser stream.');
+    if (error instanceof ApiError || error instanceof WebRtcStreamError) throw error;
+    throw new WebRtcStreamError('ui.browser_stream.errors.connection_failed');
   }
 }
 
@@ -522,15 +519,17 @@ async function waitForAnswer(
       if (result.answer_ready && result.sdp) {
         return { type: result.type ?? 'answer', sdp: result.sdp };
       }
-      if (result.error && result.error !== 'Answer not ready') throw new Error(result.error);
+      if (result.error && result.error !== 'Answer not ready') {
+        throw new WebRtcStreamError('ui.browser_stream.errors.negotiation');
+      }
     } catch (error) {
       if (error instanceof ApiError && error.status === 404)
-        throw describeApiError(error, 'WebRTC session disappeared.');
-      if (error instanceof Error && error.message !== 'Answer not ready') throw error;
+        throw new WebRtcStreamError('ui.sessions.error.webrtc_not_found');
+      throw error;
     }
     await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
   }
-  throw new Error('Timed out waiting for the WebRTC answer.');
+  throw new WebRtcStreamError('ui.browser_stream.errors.answer_timeout');
 }
 
 async function deleteSessionQuietly(sessionId: string): Promise<void> {
@@ -586,9 +585,7 @@ export class BrowserWebRtcSession {
 
     const PeerConnection = peerConnectionConstructor();
     if (!PeerConnection) {
-      throw new Error(
-        'This browser does not provide the WebRTC APIs required for browser streaming.',
-      );
+      throw new WebRtcStreamError('ui.browser_stream.errors.unsupported');
     }
 
     const session = await createSession(config);
@@ -624,9 +621,7 @@ export class BrowserWebRtcSession {
         const supportsHdr = await browserSupportsHdrStream(config);
         this.throwIfCanceled(generation);
         if (!supportsHdr) {
-          throw new Error(
-            `This browser cannot confirm HDR ${config.encoding.toUpperCase()} decoding at the selected stream settings.`,
-          );
+          throw new WebRtcStreamError('ui.browser_stream.reasons.browser_hdr_unavailable', config.encoding);
         }
       }
 
@@ -699,9 +694,7 @@ export class BrowserWebRtcSession {
       });
       this.throwIfCanceled(generation);
       if (!encodingOfferedInSdp(offer.sdp ?? '', config.encoding)) {
-        throw new Error(
-          `The browser did not offer ${config.encoding.toUpperCase()} for this stream.`,
-        );
+        throw new WebRtcStreamError('ui.browser_stream.reasons.browser_codec_unavailable', config.encoding);
       }
       await connection.setLocalDescription(offer);
       this.throwIfCanceled(generation);
@@ -711,7 +704,7 @@ export class BrowserWebRtcSession {
       );
       this.throwIfCanceled(generation);
       if (answer.error && answer.error !== 'Answer not ready') {
-        throw new Error(answer.error);
+        throw new WebRtcStreamError('ui.browser_stream.errors.negotiation');
       }
       const remoteDescription =
         answer.answer_ready && answer.sdp
@@ -725,7 +718,8 @@ export class BrowserWebRtcSession {
       if (error instanceof WebRtcConnectionCanceledError || !this.isCurrent(generation)) {
         throw new WebRtcConnectionCanceledError();
       }
-      throw describeApiError(error, 'Unable to negotiate the browser stream.');
+      if (error instanceof ApiError || error instanceof WebRtcStreamError) throw error;
+      throw new WebRtcStreamError('ui.browser_stream.errors.negotiation');
     }
   }
 

@@ -8,13 +8,13 @@ use crate::net_policy::VspEpochRingPolicy;
 /// Returns `true` iff `s1` is strictly newer than `s2` in 16-bit RFC 1982 serial space.
 #[inline]
 pub const fn seq_gt_u16(s1: u16, s2: u16) -> bool {
-    s1 != s2 && (s1.wrapping_sub(s2) as i16) > 0
+    seq_diff_u16(s1, s2) > 0
 }
 
 /// Returns `true` iff `s1` is newer than or equal to `s2` in 16-bit RFC 1982 serial space.
 #[inline]
 pub const fn seq_ge_u16(s1: u16, s2: u16) -> bool {
-    s1 == s2 || (s1.wrapping_sub(s2) as i16) > 0
+    seq_diff_u16(s1, s2) >= 0
 }
 
 /// Signed forward distance `s1 - s2` in 16-bit RFC 1982 serial space (`[-32768, +32767]`).
@@ -26,13 +26,13 @@ pub const fn seq_diff_u16(s1: u16, s2: u16) -> i16 {
 /// Returns `true` iff `s1` is strictly newer than `s2` in 32-bit RFC 1982 serial space.
 #[inline]
 pub const fn seq_gt_u32(s1: u32, s2: u32) -> bool {
-    s1 != s2 && (s1.wrapping_sub(s2) as i32) > 0
+    seq_diff_u32(s1, s2) > 0
 }
 
 /// Returns `true` iff `s1` is newer than or equal to `s2` in 32-bit RFC 1982 serial space.
 #[inline]
 pub const fn seq_ge_u32(s1: u32, s2: u32) -> bool {
-    s1 == s2 || (s1.wrapping_sub(s2) as i32) > 0
+    seq_diff_u32(s1, s2) >= 0
 }
 
 /// Signed forward distance `s1 - s2` in 32-bit RFC 1982 serial space.
@@ -104,5 +104,23 @@ impl CumulativePointerTracker {
         self.last_accum_x = accum_x;
         self.last_accum_y = accum_y;
         Some((dx, dy))
+    }
+}
+
+#[test]
+fn wrapped_serial_order_distinguishes_equal_and_half_range() {
+    for (delta16, delta32, newer, equal_or_newer) in [
+        (0, 0, false, true),
+        (1, 1, true, true),
+        (0x7fff, 0x7fff_ffff, true, true),
+        (0x8000, 0x8000_0000, false, false),
+        (u16::MAX, u32::MAX, false, false),
+    ] {
+        let a = u16::MAX.wrapping_add(delta16);
+        assert_eq!(seq_gt_u16(a, u16::MAX), newer);
+        assert_eq!(seq_ge_u16(a, u16::MAX), equal_or_newer);
+        let b = u32::MAX.wrapping_add(delta32);
+        assert_eq!(seq_gt_u32(b, u32::MAX), newer);
+        assert_eq!(seq_ge_u32(b, u32::MAX), equal_or_newer);
     }
 }

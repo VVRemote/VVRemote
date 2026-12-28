@@ -114,7 +114,8 @@ describe('FleetCompactGrid', () => {
     expect(unavailable.queryByText(/8 ms/)).toBeNull();
     expect(unavailable.getByRole('button', { name: tr('nav.openDesktop') })).toBeDisabled();
 
-    rerender(<Grid fleet={devices} isLaunching launchingDeviceId={online.device_id} {...handlers} />);
+    rerender(<Grid fleet={devices} launches={[{ deviceId: online.device_id, displayName: online.display_name,
+      pinnedEd25519Hex: online.ed25519_pubkey_hex, appId: 1 }]} {...handlers} />);
     expect(screen.getByRole('button', { name: tr('connection.connecting') })).toBeDisabled();
     expect(screen.getByRole('button', { name: tr('nav.openDesktop') })).toBeDisabled();
   });

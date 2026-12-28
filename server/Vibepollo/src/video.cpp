@@ -55,6 +55,7 @@ extern "C" {
 #include "video_encoder_probe_policy.h"
 #include "video_policy.h"
 #include "vsp_host_coordinator.h"
+#include "vsp_video_adapter.h"
 #include "webrtc_stream.h"
 
 #if defined(__linux__) && defined(SUNSHINE_BUILD_CUDA)
@@ -1679,6 +1680,7 @@ namespace video {
     config_t config;
     int frame_nr;
     void *channel_data;
+    int bitrate_ceiling_kbps = config.bitrate;
     // Last HDR info raised to this session's client, used to suppress duplicates on reinit.
     std::optional<hdr_info_raw_t> last_hdr_info;
     rtx_hdr_metadata_refresh_state_t rtx_hdr_metadata_refresh;
@@ -3931,6 +3933,18 @@ namespace video {
     return 0;
   }
 
+  static bool vsp_requires_rebuild(
+    encode_session_t &session, config_t &config, int ceiling_kbps, void *channel_data, int64_t frame_nr
+  ) {
+    if (!channel_data) return false;
+    const auto directive = vibe::coordinator::VspHostCoordinator::instance().consume_pending_encoder_directive();
+    if (!directive || !vibe::standalone::requires_encoder_rebuild(session, config.bitrate, ceiling_kbps, *directive, frame_nr)) {
+      return false;
+    }
+    BOOST_LOG(info) << "Rebuilding encoder to apply VSP bitrate "sv << config.bitrate << " kbps"sv;
+    return true;
+  }
+
   int encode(
     int64_t frame_nr,
     encode_session_t &session,
@@ -3941,22 +3955,6 @@ namespace video {
     std::optional<std::chrono::steady_clock::time_point> host_processing_timestamp
   ) {
     thread_local logging::min_max_avg_periodic_logger<double> encode_duration_logger(debug, "Video encode call duration", "ms");
-    if (channel_data != nullptr) {
-      if (const auto vsp_dir = vibe::coordinator::VspHostCoordinator::instance().consume_pending_encoder_directive()) {
-        if (vsp_dir->update_bitrate && vsp_dir->new_bitrate_kbps > 0) {
-          (void) session.set_bitrate(static_cast<int>(vsp_dir->new_bitrate_kbps));
-        }
-        if (vsp_dir->recovery_kind == vibe::abr::RecoveryDirectiveKind::ColdStartIdr) {
-          session.request_idr_frame();
-        } else if (vsp_dir->recovery_kind == vibe::abr::RecoveryDirectiveKind::LtrDirectedPFrame) {
-          (void) session.request_ltr_repair(
-            vsp_dir->repair_ltr_slot,
-            static_cast<int64_t>(vsp_dir->repair_ltr_frame_id),
-            frame_nr
-          );
-        }
-      }
-    }
     const auto encode_start = std::chrono::steady_clock::now();
     int result = -1;
     if (auto avcodec_session = dynamic_cast<avcodec_encode_session_t *>(&session)) {
@@ -5211,6 +5209,7 @@ namespace video {
     safe::mail_t mail,
     img_event_t images,
     config_t &config,
+    int &bitrate_ceiling_kbps,
     std::shared_ptr<platf::display_t> disp,
     std::unique_ptr<platf::encode_device_t> encode_device,
     std::unique_ptr<encode_session_t> prepared_session,
@@ -5635,6 +5634,7 @@ namespace video {
       if (latest_bitrate) {
         config.bitrate = *latest_bitrate;
         config.client_requested_bitrate = *latest_bitrate;
+        bitrate_ceiling_kbps = *latest_bitrate;
         if (session->set_bitrate(*latest_bitrate)) {
           BOOST_LOG(info) << "Applied runtime bitrate "sv << *latest_bitrate << " kbps (live)"sv;
         } else if (frame_nr > 1) {
@@ -5830,6 +5830,9 @@ namespace video {
         continue;
       }
 
+      if (vsp_requires_rebuild(*session, config, bitrate_ceiling_kbps, channel_data, frame_nr)) {
+        break;
+      }
       if (encode(frame_nr++, *session, packets, channel_data, frame_timestamp, capture_timestamp, host_processing_timestamp)) {
         BOOST_LOG(error) << "Could not encode video packet"sv;
         native_amf_runtime_failed = native_amf_session;
@@ -6350,6 +6353,7 @@ namespace video {
             if (latest_bitrate) {
               ctx->config.bitrate = *latest_bitrate;
               ctx->config.client_requested_bitrate = *latest_bitrate;
+              ctx->bitrate_ceiling_kbps = *latest_bitrate;
               if (pos->session->set_bitrate(*latest_bitrate)) {
                 BOOST_LOG(info) << "Applied runtime bitrate "sv << *latest_bitrate << " kbps (live, sync)"sv;
               } else {
@@ -6423,6 +6427,10 @@ namespace video {
             continue;
           }
 
+          if (vsp_requires_rebuild(*pos->session, ctx->config, ctx->bitrate_ceiling_kbps, ctx->channel_data, ctx->frame_nr)) {
+            ec = platf::capture_e::reinit;
+            return false;
+          }
           if (encode(ctx->frame_nr++, *pos->session, ctx->packets, ctx->channel_data, frame_timestamp, capture_timestamp, host_processing_timestamp)) {
             BOOST_LOG(error) << "Could not encode video packet"sv;
             ctx->shutdown_event->raise(true);
@@ -6772,6 +6780,7 @@ namespace video {
     }
 
     int frame_nr = 1;
+    int bitrate_ceiling_kbps = config.bitrate;
 
     // Suppress duplicate client HDR messages across capture reinitialization.
     std::optional<hdr_info_raw_t> last_hdr_info;
@@ -6954,6 +6963,7 @@ namespace video {
         mail,
         images,
         config,
+        bitrate_ceiling_kbps,
         display,
         std::move(encode_device),
         std::move(prepared_session),
