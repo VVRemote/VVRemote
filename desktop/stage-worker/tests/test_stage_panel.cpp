@@ -1,5 +1,6 @@
 #include "stage_display_pixels.h"
 #include "stage_preferences.h"
+#include "stage_media_catalog.h"
 #include "stage_session_panel.h"
 #include "stage_minimap.h"
 #include "vsp_stream_transport.h"
@@ -42,6 +43,34 @@ static void check_display_profiles() {
   CHECK(w == 3840 && h == 2160);
   prefs.resolve_post_connect_mode(0,0,screen.width,screen.height,w,h,fps);
   CHECK(w == 1920 && h == 1080);
+}
+
+static void check_chroma_preferences() {
+  const auto offers444 = [](const nlohmann::json &catalog) {
+    for (const auto &profile : catalog.at("videoProfiles"))
+      if (profile.value("codec", 0) == 1 && profile.value("bitDepth", 0) == 8 &&
+          profile.value("chromaSubsampling", 0) == 3) return true;
+    return false;
+  };
+  auto prefs = StagePreferences::parse(nlohmann::json::object());
+  auto offer = desktop_session_catalog(prefs, 1280, 720, false, false, {});
+  CHECK(offer["requestYuv444"] == false && !offers444(offer));
+  prefs = StagePreferences::parse({{"requestYuv444", true}, {"experimentRequests", 7}});
+  offer = desktop_session_catalog(prefs, 1280, 720, false, false, {});
+  CHECK(offer["requestYuv444"] == true && offers444(offer) == desktop_yuv444_supported());
+  CHECK(!offers444(desktop_session_catalog(prefs, 1280, 720, true, false, {})));
+  CHECK(!StagePreferences::parse({{"requestYuv444", true}, {"enableHdr10", true}}).wants_yuv444(false));
+  CHECK(StagePreferences::parse({{"requestYuv444", true}, {"enableHdr10", true}, {"codec", "h264"}}).wants_yuv444(false));
+  for (const auto *codec : {"auto", "h264", "hevc", "av1"}) {
+    prefs.codec = codec;
+    prefs.apply(offer, false, false);
+    const bool compatible = prefs.codec == "auto" || prefs.codec == "h264";
+    CHECK(offer["requestYuv444"] == compatible);
+    CHECK(offer["preferredCodec"] == codec && offer["experimentRequests"] == 7);
+    prefs.apply(offer, true, false);
+    CHECK(offer["requestYuv444"] == false && offer["requestHdr10"] == true);
+    CHECK(prefs.request_yuv444);
+  }
 }
 
 static void check_toolbar_hover() {
@@ -154,6 +183,14 @@ static void check_capture_buttons(ImGuiStageHud &hud) {
 
 static void check_menu(bool compact, const char *language) {
   vv::ui::set_language(language);
+  panel::Picture picture;
+  CHECK(std::string(picture.chroma_label()) == "—" && !picture.chroma_hint(true));
+  picture.chroma = panel::Chroma::Yuv420;
+  CHECK(std::string(picture.chroma_label()) == "4:2:0" && !picture.chroma_hint(false));
+  CHECK(std::string(picture.chroma_hint(true)) == vv::ui::session_chroma_fallback());
+  picture.chroma = panel::Chroma::Yuv444;
+  CHECK(std::string(picture.chroma_label()) == "4:4:4");
+  CHECK(std::string(picture.chroma_hint(true)) == vv::ui::session_chroma_experiments());
   ImGui::CreateContext();
   auto &io = ImGui::GetIO();
   io.IniFilename = nullptr;
@@ -264,6 +301,7 @@ static void check_menu(bool compact, const char *language) {
 
 int main() {
   check_display_profiles();
+  check_chroma_preferences();
   check_toolbar_hover();
   check_scale_model();
   std::vector<int> events;

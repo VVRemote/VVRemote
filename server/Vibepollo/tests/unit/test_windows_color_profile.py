@@ -130,7 +130,6 @@ guard_start = sunshine.index("        // Resolve known driver hardware IDs befor
 guard_end = sunshine.index("        bool success = false;", guard_start)
 guard = sunshine[guard_start:guard_end]
 predicates = "\n".join(sunshine_function(name) for name in [
-    "bool equals_ci(const std::string &lhs, const std::string &rhs)",
     "bool contains_ci(const std::string &haystack, const std::string &needle)",
     "bool starts_with_ci(const std::string &value, const std::string &prefix)",
 ])
@@ -146,6 +145,8 @@ guard_program = r"""
 #include <string>
 #include <vector>
 #include "src/color_profile_policy.h"
+#include "src/platform/windows/virtual_display_match.h"
+using vdisplay_win32::equals_ci;
 struct Edid { std::string m_manufacturer_id, m_product_code; };
 struct Device { std::string m_monitor_device_path, m_friendly_name; std::optional<Edid> m_edid; };
 namespace display_device { enum class DeviceEnumerationDetail { Minimal }; }

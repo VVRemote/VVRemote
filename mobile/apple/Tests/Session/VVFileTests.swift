@@ -91,6 +91,22 @@ final class VVFileTests: XCTestCase {
         XCTAssertEqual(closed, [1, 2, 3, 4, 5, 6])
     }
 
+    func testFileBrowserDropsAnIdleConnectionWhenSamePublicKeyIsPairedAgain() throws {
+        let device = VVDevice(id: UUID().uuidString, address: "example.local", name: "Desk")
+        let sheet = VVFileRoute(sheet: UUID(), network: 1, mesh: 1, meshIPs: [], lanConfirmed: true)
+        var scope = VVFileScope(route: sheet, peer: device.id, controller: "local",
+                                addresses: [device.address], pairingEpoch: VVFileGeneration(peer: device.id).epoch)
+        var closed: [UInt64] = []
+        let browser = VVFileBrowser(state: { _ in 1 }, release: { closed.append($0) })
+        XCTAssertEqual(try browser.use(scope: scope, listing: false, open: { 1 }) { $0 }, 1)
+        VVFileGeneration.invalidateLostPeers(from: [device], to: [])
+        scope.pairingEpoch = VVFileGeneration(peer: device.id).epoch
+        XCTAssertEqual(try browser.use(scope: scope, listing: false, open: { 2 }) { $0 }, 2)
+        XCTAssertEqual(closed, [1])
+        browser.close()
+        XCTAssertEqual(closed, [1, 2])
+    }
+
     func testCreateOnlyOneNamedFolder() {
         XCTAssertTrue(VVSession.isFolderName("Team 项目"))
         for name in ["", " ", ".", "..", ".. ", "a/b", "a\\b", "bad\0name", "D:"] {

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
+import { ApiError } from '@/api/client';
 import LocaleSwitcher from '@/components/layout/LocaleSwitcher.vue';
 import { UiIcon } from '@/components/ui';
 import { useSystemStore } from '@/stores/system';
@@ -15,7 +16,8 @@ const password = ref('');
 const confirmPassword = ref('');
 const rememberMe = ref(true);
 const submitting = ref(false);
-const error = ref('');
+const errorKey = ref('');
+const error = computed(() => (errorKey.value ? t(errorKey.value) : ''));
 
 const isSetup = computed(() => system.needsSetup);
 const previousTitle = document.title;
@@ -34,13 +36,15 @@ onBeforeUnmount(() => {
 });
 
 async function submit(): Promise<void> {
-  error.value = '';
+  if (submitting.value) return;
+  errorKey.value = '';
+  if (system.error !== 'ui.auth.logout_failed') system.error = '';
   if (!username.value.trim() || !password.value) {
-    error.value = t('ui.auth.credentials_required');
+    errorKey.value = 'ui.auth.credentials_required';
     return;
   }
   if (isSetup.value && password.value !== confirmPassword.value) {
-    error.value = t('auth.password_mismatch');
+    errorKey.value = 'auth.password_mismatch';
     return;
   }
 
@@ -52,8 +56,16 @@ async function submit(): Promise<void> {
     } else {
       await system.login(username.value.trim(), password.value, rememberMe.value);
     }
-  } catch {
-    error.value = t(isSetup.value ? 'auth.create_user_failed' : 'auth.login_failed');
+  } catch (cause) {
+    if (!(cause instanceof ApiError)) {
+      errorKey.value = 'auth.login_network_error';
+    } else if (!isSetup.value && cause.code === 'request-failed' && cause.status === 401) {
+      errorKey.value = 'ui.auth.invalid_credentials';
+    } else if (cause.messageKey === 'auth.request_failed') {
+      errorKey.value = isSetup.value ? 'auth.create_user_failed' : 'auth.login_failed';
+    } else {
+      errorKey.value = cause.messageKey;
+    }
   } finally {
     submitting.value = false;
   }
@@ -80,6 +92,18 @@ async function submit(): Promise<void> {
       </div>
 
       <form class="auth-form" novalidate @submit.prevent="submit">
+        <div v-if="system.error" class="form-error" role="alert">
+          <UiIcon name="alert-triangle" />
+          <span>{{ t(system.error) }}</span>
+          <button
+            v-if="system.error === 'ui.auth.logout_failed'"
+            type="button"
+            class="button"
+            @click="system.logout"
+          >
+            {{ t('navbar.logout') }}
+          </button>
+        </div>
         <div v-if="error" :id="errorId" class="form-error" role="alert">
           <UiIcon name="alert-triangle" />
           <span>{{ error }}</span>

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JIntArray, JString};
-use jni::sys::{jboolean, jbyteArray, jint, jlong, jshort, jstring};
+use jni::sys::{jboolean, jbyteArray, jfloat, jint, jlong, jshort, jstring};
 use vibe_quic_core::protocol::{
     KEY_EDGE_EXTENDED_E0, PERM_ALL_DEFAULT, POINTER_HAS_WHEEL_RX_RY, VIDEO_FLAG_KEYFRAME,
     VIDEO_FLAG_LTR_MARK,
@@ -85,6 +85,10 @@ pub(crate) const DESCRIPTOR_CHECKS: &[(&str, &str)] = &[
     ("nativeDropSessionAbrupt", "(J)V"),
     ("nativeSendImeUtf8Commit", "(JLjava/lang/String;)I"),
     ("nativeSendControllerSnapshot", "(JIIIIISSSS)I"),
+    ("nativeSetGamepadCapabilities", "(JII)I"),
+    ("nativeAllowedGamepadCapabilities", "(JI)I"),
+    ("nativeSendGamepadMotion", "(JIIJFFF)I"),
+    ("nativePopGamepadRumble", "(J)J"),
     ("nativeSendPointerKeyAndWheel", "(JIIIIIIIIZZII)I"),
     ("nativeSendKeyAllUpSync", "(JII)I"),
     ("nativeFileSessionConnect", "(Ljava/lang/String;JLjava/lang/String;)J"),
@@ -109,6 +113,9 @@ impl JniTypeToken for () {
 }
 impl JniTypeToken for jint {
     const TOKEN: &'static str = "I";
+}
+impl JniTypeToken for jfloat {
+    const TOKEN: &'static str = "F";
 }
 impl JniTypeToken for jlong {
     const TOKEN: &'static str = "J";
@@ -201,6 +208,10 @@ fn test_static_jni_method_descriptor_table_exact_alignment() {
     assert_jni_desc!(verified, "nativeDropSessionAbrupt", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeDropSessionAbrupt, (jlong) -> (), "(J)V");
     assert_jni_desc!(verified, "nativeSendImeUtf8Commit", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendImeUtf8Commit, (jlong, JString<'static>) -> jint, "(JLjava/lang/String;)I");
     assert_jni_desc!(verified, "nativeSendControllerSnapshot", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendControllerSnapshot, (jlong, jint, jint, jint, jint, jint, jshort, jshort, jshort, jshort) -> jint, "(JIIIIISSSS)I");
+    assert_jni_desc!(verified, "nativeSetGamepadCapabilities", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSetGamepadCapabilities, (jlong, jint, jint) -> jint, "(JII)I");
+    assert_jni_desc!(verified, "nativeAllowedGamepadCapabilities", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeAllowedGamepadCapabilities, (jlong, jint) -> jint, "(JI)I");
+    assert_jni_desc!(verified, "nativeSendGamepadMotion", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendGamepadMotion, (jlong, jint, jint, jlong, jfloat, jfloat, jfloat) -> jint, "(JIIJFFF)I");
+    assert_jni_desc!(verified, "nativePopGamepadRumble", Java_com_limelight_vibe_VibeQuicNativeBridge_nativePopGamepadRumble, (jlong) -> jlong, "(J)J");
     assert_jni_desc!(verified, "nativeSendPointerKeyAndWheel", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendPointerKeyAndWheel, (jlong, jint, jint, jint, jint, jint, jint, jint, jint, jboolean, jboolean, jint, jint) -> jint, "(JIIIIIIIIZZII)I");
     assert_jni_desc!(verified, "nativeSendKeyAllUpSync", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendKeyAllUpSync, (jlong, jint, jint) -> jint, "(JII)I");
     assert_jni_desc!(verified, "nativeFileSessionConnect", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeFileSessionConnect, (JString<'static>, jlong, JString<'static>) -> jlong, "(Ljava/lang/String;JLjava/lang/String;)J");
@@ -213,7 +224,7 @@ fn test_static_jni_method_descriptor_table_exact_alignment() {
     assert_jni_desc!(verified, "nativeFileTransferEnd", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeFileTransferEnd, (jlong, jboolean, jboolean) -> jstring, "(JZZ)Ljava/lang/String;");
     assert_jni_desc!(verified, "nativePopHostFileOfferJson", Java_com_limelight_vibe_VibeQuicNativeBridge_nativePopHostFileOfferJson, (jlong) -> jstring, "(J)Ljava/lang/String;");
     assert_eq!(verified, DESCRIPTOR_CHECKS.len());
-    assert_eq!(DESCRIPTOR_CHECKS.len(), 55);
+    assert_eq!(DESCRIPTOR_CHECKS.len(), 59);
 }
 
 #[test]

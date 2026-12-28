@@ -117,11 +117,19 @@
         android:layout_below="@id/vibeAppTopBar"
         android:background="@color/vibe_outline_variant" />
 
+    <include
+        layout="@layout/vv_app_list_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/vibe_page_margin"
+        android:layout_marginEnd="@dimen/vibe_page_margin"
+        android:layout_below="@id/vibeAppTopDivider" />
+
     <FrameLayout
         android:id="@+id/appFragmentContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_below="@id/vibeAppTopDivider"
+        android:layout_below="@id/vvAppListStatus"
         android:layout_alignParentBottom="true"
         android:paddingLeft="8dp"
         android:paddingRight="8dp" />

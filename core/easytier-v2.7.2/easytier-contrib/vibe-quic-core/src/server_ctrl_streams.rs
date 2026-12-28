@@ -388,14 +388,13 @@ impl VibeQuicServer {
                                 );
                             client.downlink_audio_layout.store(eff_audio_layout, Ordering::Release);
                             client.local_cursor.store(local_cursor, Ordering::Release);
-                            let plan = crate::performance_options::plan(resp.performance_flags,
-                                resp.negotiated_codec, requested_size.0, requested_size.1);
-                            client.performance_plan.store(
-                                crate::performance_options::with_capabilities(plan, resp.experiment_capabilities),
-                                Ordering::Release,
+                            let plan = crate::desktop_media::yuv444::launch_plan(
+                                &resp, requested_size.0, requested_size.1,
                             );
+                            client.performance_plan.store(plan, Ordering::Release);
                             client.experiments.begin(offer, &resp);
                             client.patches.start(if resp.desktop_patches { resp.session_id } else { 0 });
+                            client.gamepads.lock().unwrap().begin(resp.session_id);
                             client.publish_media_session(&state, &mut resp);
                             state.host_pump.notify();
                             state.note_device_access(client.pubkey);

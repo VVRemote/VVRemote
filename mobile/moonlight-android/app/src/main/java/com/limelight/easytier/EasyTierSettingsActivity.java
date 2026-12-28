@@ -87,13 +87,8 @@ public class EasyTierSettingsActivity extends AppCompatActivity
         }
 
         wireDashboardInteractions();
+        VibeMotionHelper.bindTabBack(this);
         VibeMotionHelper.animateTabArrival(this, R.id.vibeNavTabMesh, findViewById(R.id.etResponsiveContainer));
-    }
-
-    @Override
-    public void onBackPressed() {
-        super.onBackPressed();
-        VibeMotionHelper.applyTabFinishTransition(this);
     }
 
     private void wireDashboardInteractions() {

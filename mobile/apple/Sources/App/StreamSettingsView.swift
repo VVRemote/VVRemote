@@ -155,6 +155,7 @@ struct StreamSettingsView: View {
                     Toggle("stream.trackpad", isOn: options.binding(.trackpad, false))
                     Toggle("mouse.virtual", isOn: options.binding(.virtualMouse, false))
                     Toggle("stream.relativeMouse", isOn: options.binding(.relative, false))
+                    VVGamepadOptions(options: options)
                     VStack(spacing: 8) {
                         LabeledContent("settings.trackpadSensitivity") {
                             Text(verbatim: String(format: "%.2f×", options.value(.gain, 1.35)))
@@ -174,7 +175,8 @@ struct StreamSettingsView: View {
                     }
                 } header: { Text("settings.playback") }
                 footer: { if VVPictureInPicture.supported { Text("settings.pictureHelp") } }
-                VVExperimentSection(mask: $options.experimentMask)
+                VVExperimentSection(mask: $options.experimentMask, limits: VVExperimentLimits(
+                    hdr10: VVMediaPlayer.displaySupportsEDR && options.value(.hdr, false)))
                 if device == nil {
                     Section {
                         Button("live.reset", role: .destructive) { restoreDefaults = true }

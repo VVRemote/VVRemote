@@ -51,22 +51,48 @@ function mergeMessages(base: LocaleMessages, overlay: LocaleMessages): LocaleMes
   return result;
 }
 
-async function loadMessages(locale: string): Promise<LocaleMessages> {
-  const baseUrl = import.meta.env.BASE_URL;
-  const englishBase = await loadJson(`${baseUrl}assets/locale/en.json`);
-  const englishInterface = await loadJson(`${baseUrl}assets/locale/ui/en.json`);
-  let messages = mergeMessages(englishBase, englishInterface);
-  if (locale === 'en') return messages;
+const catalogs = new Map<string, Promise<LocaleMessages>>();
 
-  const encoded = encodeURIComponent(locale);
-  const base = await loadJson(`${baseUrl}assets/locale/${encoded}.json`);
-  messages = mergeMessages(messages, base);
-  try {
-    const interfaceMessages = await loadJson(`${baseUrl}assets/locale/ui/${encoded}.json`);
-    return mergeMessages(messages, interfaceMessages);
-  } catch {
-    return messages;
+function loadCatalog(name: string): Promise<LocaleMessages> {
+  const cached = catalogs.get(name);
+  if (cached) return cached;
+  const request = loadJson(`${import.meta.env.BASE_URL}assets/locale/${name}.json`).catch((error) => {
+    catalogs.delete(name);
+    throw error;
+  });
+  catalogs.set(name, request);
+  return request;
+}
+
+async function loadMessages(locale: string): Promise<LocaleMessages> {
+  const name = encodeURIComponent(locale);
+  const hasInterface = SUPPORTED_UI_LOCALES.some((item) => item.backendCode === locale);
+  const [base, ui] = await Promise.all([
+    loadCatalog(name),
+    hasInterface ? loadCatalog(`ui/${name}`).catch(() => ({})) : {},
+  ]);
+  return mergeMessages(base, ui);
+}
+
+async function resolveMessages(preferred: string | Promise<string>) {
+  const [english, overlays] = await Promise.all([
+    loadMessages('en'),
+    Promise.resolve(preferred).then((locale) => {
+      // Merge in fallback order, regardless of which request finishes first.
+      const codes = locale === 'zh_TW' ? ['zh', 'zh_TW'] : locale === 'en' ? [] : [locale];
+      return Promise.all(
+        codes.map(async (code) => ({ code, messages: await loadMessages(code).catch(() => null) })),
+      );
+    }),
+  ]);
+  let effectiveBackend = 'en';
+  let loaded = english;
+  for (const overlay of overlays) {
+    if (!overlay.messages) continue;
+    loaded = mergeMessages(loaded, overlay.messages);
+    effectiveBackend = overlay.code;
   }
+  return { english, loaded, effectiveBackend };
 }
 
 const KNOWN_BACKEND_LOCALES: Record<string, string> = {
@@ -143,14 +169,7 @@ export async function switchVibepolloLocale(
   const backendLocale = normalizeBackendLocale(nextRawLocale) || 'en';
   if (!sharedI18n) return;
 
-  let effectiveBackend = backendLocale;
-  let loaded: LocaleMessages;
-  try {
-    loaded = await loadMessages(effectiveBackend);
-  } catch {
-    effectiveBackend = 'en';
-    loaded = await loadMessages('en');
-  }
+  const { loaded, effectiveBackend } = await resolveMessages(backendLocale);
   const tag = browserLocaleTag(effectiveBackend);
   sharedI18n.global.setLocaleMessage(tag, loaded);
   sharedI18n.global.locale.value = tag;
@@ -167,32 +186,20 @@ export async function switchVibepolloLocale(
   }
 }
 
-export async function createVibepolloI18n() {
+async function preferredLocale(): Promise<string> {
   const stored = readStoredBackendLocale();
+  if (stored) return stored;
   const serverConfigured = await configuredLocale();
-  const preferred =
-    stored ||
-    (serverConfigured && serverConfigured !== 'en'
-      ? serverConfigured
-      : detectBrowserPreferredBackendLocale()) ||
-    'en';
+  return serverConfigured && serverConfigured !== 'en'
+    ? serverConfigured
+    : detectBrowserPreferredBackendLocale();
+}
 
-  const english = await loadMessages('en');
-  const messages: Record<string, LocaleMessages> = { en: english };
-  let activeTag = 'en';
-  activeBackendLocale.value = 'en';
-
-  if (preferred !== 'en') {
-    try {
-      const preferredMessages = await loadMessages(preferred);
-      activeTag = browserLocaleTag(preferred);
-      messages[activeTag] = preferredMessages;
-      activeBackendLocale.value = preferred;
-    } catch {
-      activeTag = 'en';
-    }
-  }
-
+export async function createVibepolloI18n() {
+  const { english, loaded, effectiveBackend } = await resolveMessages(preferredLocale());
+  const activeTag = browserLocaleTag(effectiveBackend);
+  const messages: Record<string, LocaleMessages> = { en: english, [activeTag]: loaded };
+  activeBackendLocale.value = effectiveBackend;
   document.documentElement.lang = activeTag;
   const instance = createI18n({
     legacy: false,

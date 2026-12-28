@@ -35,7 +35,7 @@ final class MediaCodecHdrMetadataApplier {
             format.setInteger(MediaFormat.KEY_MAX_WIDTH, initialWidth);
             format.setInteger(MediaFormat.KEY_MAX_HEIGHT, initialHeight);
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && initialWidth * initialHeight >= 1920 * 1080) {
+        if (initialWidth * initialHeight >= 1920 * 1080) {
             int minSafeBytes = Math.max(2 * 1024 * 1024, (initialWidth * initialHeight * 3) / 4);
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, minSafeBytes);
         }

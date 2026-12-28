@@ -1,5 +1,7 @@
 package com.limelight.preferences;
 
+import android.app.Activity;
+import android.content.Intent;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewParent;
@@ -129,6 +131,48 @@ public class StreamSettingsSectionsTest {
 
     @Test @Config(qualifiers="zh-rCN-w400dp-h840dp-port-night")
     public void portraitDeviceSettingsIsNotATopLevelTab() { verifyDeviceSubpage(); }
+
+    @Test public void keyboardImportCanBeCancelledAndOpenedAgain() {
+        try (var host = Robolectric.buildActivity(StreamSettings.class).setup()) {
+            StreamSettings screen = host.get();
+            idle();
+            screen.findViewById(R.id.vibeMoreKeys).performClick();
+            idle();
+            StreamSettingsFragment fragment = (StreamSettingsFragment)
+                    screen.getSupportFragmentManager().findFragmentById(R.id.stream_settings);
+            Preference picker = fragment.findPreference(KEY_IMPORT_KEYBOARD_FILE);
+            var activity = Shadows.shadowOf(screen);
+            for (int i = 0; i < 2; i++) {
+                picker.getOnPreferenceClickListener().onPreferenceClick(picker);
+                Intent intent = activity.getNextStartedActivityForResult().intent;
+                assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.getAction());
+                assertTrue(intent.hasCategory(Intent.CATEGORY_OPENABLE));
+                assertArrayEquals(new String[]{"application/json", "application/octet-stream", "text/plain"},
+                        intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES));
+                activity.receiveResult(intent, Activity.RESULT_CANCELED, null);
+                idle();
+                assertFalse(screen.isFinishing());
+            }
+            screen.getOnBackPressedDispatcher().onBackPressed();
+            assertTrue(screen.isFinishing());
+        }
+    }
+
+    @Test public void seekBarKeepsPersistedValueAheadOfTheXmlDefault() {
+        try (var host = Robolectric.buildActivity(StreamSettings.class).setup()) {
+            idle();
+            StreamSettingsFragment fragment = (StreamSettingsFragment)
+                    host.get().getSupportFragmentManager().findFragmentById(R.id.stream_settings);
+            SeekBarPreference deadzone = fragment.findPreference(KEY_DEADZONE);
+            var prefs = deadzone.getSharedPreferences();
+            prefs.edit().remove(KEY_DEADZONE).commit();
+            deadzone.onSetInitialValue(5);
+            assertEquals(5, deadzone.getProgress());
+            prefs.edit().putInt(KEY_DEADZONE, 9).commit();
+            deadzone.onSetInitialValue(null);
+            assertEquals(9, deadzone.getProgress());
+        }
+    }
 
     @Test public void appSettingsAreFlatAndLanguageIsFirst() {
         try (var host = Robolectric.buildActivity(StreamSettings.class).setup()) {

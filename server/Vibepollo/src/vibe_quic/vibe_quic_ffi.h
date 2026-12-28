@@ -40,6 +40,12 @@ inline constexpr int VIBE_CONNECT_ERR_KIND_REFUSED_OR_UNREACHABLE = 5;
 inline constexpr int VIBE_CONNECT_ERR_KIND_PRIVACY_UNAVAILABLE = 6;
 inline constexpr int VIBE_CONNECT_ERR_KIND_OTHER = 7;
 inline constexpr int32_t VSP_WAIT_LINK_STALLED = 2;
+inline constexpr uint8_t VSP_GAMEPAD_RUMBLE = 1;
+inline constexpr uint8_t VSP_GAMEPAD_ACCEL = 2;
+inline constexpr uint8_t VSP_GAMEPAD_GYRO = 4;
+inline constexpr uint8_t VSP_GAMEPAD_REMOVED = 8; // standalone, neutral snapshot only
+inline constexpr uint8_t VSP_GAMEPAD_MOTION_ACCEL = 1; // m/s² including gravity
+inline constexpr uint8_t VSP_GAMEPAD_MOTION_GYRO = 2;  // rad/s
 inline constexpr int VSP_DISPLAY_MODE_STRETCH_BIT = 0x100;
 inline constexpr int VSP_DISPLAY_MODE_PRIVACY_SCREEN_BIT = 0x200;
 
@@ -127,6 +133,9 @@ inline constexpr uint32_t VSP_NOTICE_PRIVILEGE_DESKTOP_BLOCKED = 6U;
 inline constexpr uint32_t VSP_NOTICE_SET_PRIVACY_CURTAIN = 7U;
 inline constexpr uint32_t VSP_NOTICE_HOST_PRIVACY_STATE = 9U;
 inline constexpr uint32_t VSP_NOTICE_HOST_MIC_STOPPED = 10U;
+inline constexpr uint32_t VSP_NOTICE_HOST_GAMEPAD_CAPABILITIES = 11U;
+inline constexpr uint8_t VSP_DGRAM_GAMEPAD_MOTION = 0x0B;
+inline constexpr uint8_t VSP_DGRAM_GAMEPAD_RUMBLE = 0x0C;
 inline constexpr uint64_t VSP_HOST_PRIVACY_LOCKED = 1ULL << 48;
 inline constexpr uint64_t VSP_HOST_PRIVACY_UNSUPPORTED = 1ULL << 49;
 inline constexpr uint64_t VSP_HOST_CURTAIN_REPORTED = 1ULL << 50;
@@ -221,9 +230,22 @@ extern "C" {
     uint8_t lt;
     uint8_t rt;
     uint8_t track_id;
-    uint32_t reserved;
+    uint32_t reserved; // VSP_GAMEPAD_* capabilities or VSP_GAMEPAD_REMOVED
   };
   static_assert(sizeof(VibeCServerGamepadEvent) == 20, "VibeCServerGamepadEvent must match Rust #[repr(C)] 20B layout");
+
+  struct VibeCGamepadMotion {
+    uint64_t timestamp_us; // monotonic sensor clock, independent per slot and kind
+    float x, y, z; // right-handed, +X right, +Y up, +Z toward the player
+    uint8_t controller_id, kind;
+    uint16_t reserved;
+  };
+  struct VibeCGamepadRumble {
+    uint16_t low, high, duration_ms; // 0..65535 per motor, max 500 ms, both zero to stop
+    uint8_t controller_id, reserved;
+  };
+  static_assert(sizeof(VibeCGamepadMotion) == 24);
+  static_assert(sizeof(VibeCGamepadRumble) == 8);
 
   struct VibeCReconfigureEvent {
     uint32_t width;
@@ -353,6 +375,18 @@ extern "C" {
   int vibe_server_take_pointer_delta_track(uint64_t server_handle, uint8_t track_id, int32_t *out_dx, int32_t *out_dy);
   int vibe_server_pop_input_event(uint64_t server_handle, VibeCServerInputEvent *out_ev);
   int vibe_server_pop_gamepad_event(uint64_t server_handle, VibeCServerGamepadEvent *out_ev);
+  // All calls are non-blocking. Slots 0..15. Pop returns 1 for an event, 0 if empty.
+  // Set/send returns 0 for success, 1 for inactive/rate limited. Negative means error.
+  int vibe_server_set_gamepad_capabilities(uint64_t server, uint64_t session, uint8_t id, uint8_t flags);
+  int vibe_server_pop_gamepad_motion(uint64_t server, uint64_t session, VibeCGamepadMotion *out);
+  int vibe_server_send_gamepad_rumble(uint64_t server, uint64_t session, uint8_t id,
+                                     uint16_t low, uint16_t high, uint16_t duration_ms);
+  // Apply before the next ordinary state snapshot. Never start sensors before host approval.
+  int vibe_client_set_gamepad_capabilities(uint64_t client, uint8_t id, uint8_t flags);
+  int vibe_client_gamepad_allowed_capabilities(uint64_t client, uint8_t id);
+  int vibe_client_send_gamepad_motion(uint64_t client, uint8_t id, uint8_t kind,
+                                     uint64_t timestamp_us, float x, float y, float z);
+  int vibe_client_pop_gamepad_rumble(uint64_t client, VibeCGamepadRumble *out);
   int vibe_server_pop_reconfigure_event(uint64_t server_handle, VibeCReconfigureEvent *out_ev);
   int vibe_server_active_client_permissions(uint64_t server_handle, uint32_t *out_perms_mask);
   int vibe_server_pop_privacy_curtain_event(uint64_t server_handle, uint8_t *out_enabled);
@@ -609,11 +643,14 @@ extern "C" {
   // LAN-only VDP1 rectangles. Geometry = w,h and normalized left,top,right,bottom.
   // Plan bits 0..7 negotiated features, 8..15 codec, 16..31 / 32..47 logical width / height,
   // 48..55 supported experiments, bit 56 set when the host probe is known.
+  // Bit 57 marks negotiated 8-bit SDR H.264 4:4:4 for this desktop session.
   int vibe_server_set_performance_options(uint64_t handle, uint32_t options);
   // Publish one complete native desktop media probe before authorizing peers.
   // options bits 0..7 = performance features, 16..18 = hardware AVC/HEVC/AV1.
-  // software_codecs bits 0..2 use the same order. Zero disables the respective
-  // direction. Frame duration is measured at the opened 48 kHz stereo encoder.
+  // software_codecs bits 0..2 use the same order. Additional H.264 4:4:4
+  // support uses options bit 24 (hardware) / software_codecs bit 8 (software).
+  // A 4:2:0 AVC fallback is required. Frame duration is measured at the opened
+  // 48 kHz stereo encoder. Zero disables the respective audio direction.
   int vibe_server_set_desktop_media_capabilities(uint64_t handle, uint32_t options,
       uint32_t software_codecs, uint32_t downlink_frame_us, uint8_t uplink_mic);
   uint64_t vibe_server_performance_plan(uint64_t handle, uint64_t session);

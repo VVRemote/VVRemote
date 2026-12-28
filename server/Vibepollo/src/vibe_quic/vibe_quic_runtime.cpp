@@ -115,28 +115,19 @@ namespace vibe::quic {
       host_ed25519_hex_.assign(raw_pub_hex);
       vibe_free_string(raw_pub_hex);
     }
-#if defined(_WIN32)
     bool persisted = cfg_.identity_pkcs8_path.empty();
-#endif
     if (raw_pkcs8_hex != nullptr) {
       const std::string active_pkcs8(raw_pkcs8_hex);
       vibe_free_string(raw_pkcs8_hex);
-#if defined(_WIN32)
       persisted = persisted || active_pkcs8 == saved_pkcs8 ||
         (saved_pkcs8.empty() && detail::persist_pkcs8_hex_atomically(cfg_.identity_pkcs8_path, active_pkcs8));
-#else
-      if (!cfg_.identity_pkcs8_path.empty() && active_pkcs8 != saved_pkcs8)
-        (void) detail::persist_pkcs8_hex_atomically(cfg_.identity_pkcs8_path, active_pkcs8);
-#endif
     }
-#if defined(_WIN32)
     if (!persisted) {
       vibe_identity_destroy(identity_handle_);
       identity_handle_ = 0;
       host_ed25519_hex_.clear();
       return false;
     }
-#endif
 
     uint16_t actual_port = 0;
     const auto start_server = encoder_manages_ltr_slots ? vibe_server_start : vibe_server_start_desktop;

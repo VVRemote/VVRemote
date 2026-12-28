@@ -40,9 +40,6 @@ import java.util.function.Consumer;
  */
 final class StreamSettingsActionBinder {
 
-    static final int READ_REQUEST_CODE = 1001;
-    static final int READ_REQUEST_SPECIAL_CODE = 1002;
-
     private StreamSettingsActionBinder() {
     }
 
@@ -58,7 +55,7 @@ final class StreamSettingsActionBinder {
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
                 intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "application/octet-stream", "text/plain"});
-                fragment.startActivityForResult(intent, READ_REQUEST_CODE);
+                fragment.importKeyboard.launch(intent);
                 return false;
             });
         }
@@ -198,8 +195,7 @@ final class StreamSettingsActionBinder {
         }
     }
 
-    static void handleImportResult(@NonNull StreamSettingsFragment fragment, int requestCode, @NonNull Uri uri) {
-        if (requestCode != READ_REQUEST_CODE && requestCode != READ_REQUEST_SPECIAL_CODE) return;
+    static void handleImportResult(@NonNull StreamSettingsFragment fragment, @NonNull Uri uri) {
         Activity act = fragment.requireActivity();
         SpecialKeyLibrary library = new SpecialKeyLibrary(act);
         new Thread(() -> {

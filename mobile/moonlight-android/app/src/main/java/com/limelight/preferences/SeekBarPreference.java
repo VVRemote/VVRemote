@@ -170,15 +170,9 @@ public class SeekBarPreference extends Preference
     }
 
     @Override
-    protected void onSetInitialValue(boolean restore, Object defaultValue)
-    {
-        super.onSetInitialValue(restore, defaultValue);
-        if (restore) {
-            currentValue = shouldPersist() ? getPersistedInt(this.defaultValue) : 0;
-        }
-        else {
-            currentValue = (Integer) defaultValue;
-        }
+    protected void onSetInitialValue(Object defaultValue) {
+        int fallback = defaultValue instanceof Integer ? (Integer) defaultValue : this.defaultValue;
+        currentValue = getPersistedInt(fallback);
     }
 
     public void setProgress(int progress) {

@@ -94,10 +94,27 @@ final class ControllerDeviceContext {
         public int mouseEmulationPixelMultiplier = 1;
         public int mouseEmulationLastInputMap;
         public final int mouseEmulationReportPeriod = 50;
+        private boolean motionScheduled;
+
+        synchronized void scheduleMouseMotion() {
+            if (motionScheduled || !mouseEmulationActive) return;
+            if (owner.conn == null && (!owner.gamepads.canPoint()
+                    || (leftStickX | leftStickY | rightStickX | rightStickY) == 0)) return;
+            motionScheduled = owner.mainThreadHandler.postDelayed(mouseEmulationRunnable, mouseEmulationReportPeriod);
+        }
+
+        synchronized void cancelMouseMotion() {
+            if (owner.conn == null) owner.gamepads.mouseButtons(mouseEmulationLastInputMap, 0);
+            mouseEmulationLastInputMap = 0;
+            mouseEmulationXDown = false;
+            motionScheduled = false;
+            owner.mainThreadHandler.removeCallbacks(mouseEmulationRunnable);
+        }
 
         public final Runnable mouseEmulationRunnable = new Runnable() {
             @Override
             public void run() {
+                synchronized (GenericControllerContext.this) { motionScheduled = false; }
                 if (!mouseEmulationActive) {
                     return;
                 }
@@ -117,7 +134,7 @@ final class ControllerDeviceContext {
                     axisProcessor.sendEmulatedMouseMove(
                             rightStickX, rightStickY, mouseEmulationXDown, mouseEmulationPixelMultiplier);
                 }
-                owner.mainThreadHandler.postDelayed(this, mouseEmulationReportPeriod);
+                scheduleMouseMotion();
             }
         };
 
@@ -138,19 +155,20 @@ final class ControllerDeviceContext {
         }
 
         public void toggleMouseEmulation() {
-            owner.mainThreadHandler.removeCallbacks(mouseEmulationRunnable);
+            cancelMouseMotion();
             mouseEmulationActive = !mouseEmulationActive;
             Toast.makeText(owner.activityContext,
                     "Mouse emulation is: " + (mouseEmulationActive ? "ON" : "OFF"),
                     Toast.LENGTH_SHORT).show();
             if (mouseEmulationActive) {
-                owner.mainThreadHandler.postDelayed(mouseEmulationRunnable, mouseEmulationReportPeriod);
+                if (owner.conn == null) owner.gamepads.remove((InputDeviceContext) this, false);
+                scheduleMouseMotion();
             }
         }
 
         public void destroy() {
             mouseEmulationActive = false;
-            owner.mainThreadHandler.removeCallbacks(mouseEmulationRunnable);
+            cancelMouseMotion();
         }
 
         public void sendControllerArrival() {
@@ -166,9 +184,9 @@ final class ControllerDeviceContext {
         public short leftTriggerMotor, rightTriggerMotor;
 
         public SensorManager sensorManager;
-        public SensorEventListener gyroListener;
+        public volatile SensorEventListener gyroListener;
         public short gyroReportRateHz;
-        public SensorEventListener accelListener;
+        public volatile SensorEventListener accelListener;
         public short accelReportRateHz;
 
         public InputDevice inputDevice;
@@ -385,13 +403,17 @@ final class ControllerDeviceContext {
             this.reservedControllerNumber = oldContext.reservedControllerNumber;
             this.controllerNumber = oldContext.controllerNumber;
 
-            if (oldContext.sensorManager == owner.deviceSensorManager) {
+            if (oldContext.sensorManager == owner.deviceSensorManager && (owner.conn != null
+                    || (owner.prefConfig.gamepadMotionSensorsFallbackToDevice
+                    && (sensorManager == null || owner.prefConfig.forceMotionSensorsFallbackToDevice)))) {
                 this.sensorManager = owner.deviceSensorManager;
             }
             this.needsClickpadEmulation = oldContext.needsClickpadEmulation;
 
-            enableSensors();
-            owner.backgroundThreadHandler.post(batteryStateUpdateRunnable);
+            if (owner.conn != null) {
+                enableSensors();
+                owner.backgroundThreadHandler.post(batteryStateUpdateRunnable);
+            }
         }
 
         public void disableSensors() {
@@ -402,7 +424,7 @@ final class ControllerDeviceContext {
                     sensorManager.unregisterListener(gyroListener);
                 }
                 gyroListener = null;
-                conn.sendControllerMotionEvent(
+                if (conn != null) conn.sendControllerMotionEvent(
                         (byte) controllerNumber, MoonBridge.LI_MOTION_TYPE_GYRO, 0.f, 0.f, 0.f);
             }
             if (accelListener != null) {

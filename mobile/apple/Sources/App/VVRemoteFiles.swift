@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
     @EnvironmentObject private var store: VVAppStore
+    @ObservedObject private var history = VVTransferHistory.shared
     @State private var browserID = UUID()
     let session: VVSession
     let device: VVDevice
@@ -29,7 +30,7 @@ import UniformTypeIdentifiers
     @State private var stopping = false
 
     private var path: String { listing?.currentPath ?? "" }
-    private var busy: Bool { operation != nil }
+    private var busy: Bool { operation != nil || history.running(for: device.id) }
     private var writable: Bool { listing?.mode == "dir" && !path.isEmpty && !busy }
     private var target: VVTransferTarget {
         if inStream { return .stream(peer: device.id, client: session.activeClient(for: device.id)) }
@@ -59,6 +60,7 @@ import UniformTypeIdentifiers
         NavigationStack {
             List {
                 if busy && transfer == nil { ProgressView() }
+                interruptedTransfers
                 if let status {
                     Section {
                         HStack {
@@ -123,6 +125,10 @@ import UniformTypeIdentifiers
                 }
             }
             .onAppear { if listing == nil { load("") } }
+            .onChange(of: history.running(for: device.id)) { _, running in
+                // A prior sheet may still be draining its streams when this one opens.
+                if !running, listing == nil, failedPath == nil, !busy { load("") }
+            }
             .onDisappear { stopBrowsing() }
             .onChange(of: scene) { if scene == .background { stopBrowsing() } }
             .onReceive(NotificationCenter.default.publisher(for: VVKeychain.devicesDidChangeNotification)) { _ in
@@ -145,7 +151,10 @@ import UniformTypeIdentifiers
             .confirmationDialog("transfer.uploadHere", isPresented: Binding(
                 get: { pendingUpload != nil }, set: { if !$0 { pendingUpload = nil } }
             ), titleVisibility: .visible, presenting: pendingUpload) { choice in
-                Button("transfer.uploadHere") { upload(choice) }
+                Button("transfer.uploadHere") {
+                    guard writable, path == choice.destination else { return }
+                    start(VVFileRequest(peer: device.id, item: .upload(choice)))
+                }
                 Button("action.cancel", role: .cancel) {}
             } message: { choice in
                 Text(verbatim: choice.message(confirming: true))
@@ -225,6 +234,49 @@ import UniformTypeIdentifiers
             .foregroundStyle(.secondary)
     }
 
+    @ViewBuilder private var interruptedTransfers: some View {
+        let rows = history.records(for: device.id)
+        if !rows.isEmpty {
+            Section("transfer.interrupted") {
+                ForEach(rows) { row in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            switch row.request.item {
+                            case .upload(let choice):
+                                Label("files.upload", systemImage: "arrow.up.doc")
+                                let index = row.request.checkpoint.nextItem
+                                if choice.sources.indices.contains(index) {
+                                    Text(verbatim: VVAppLocale.format("transfer.uploadItem",
+                                        [String(index + 1), String(choice.sources.count),
+                                         choice.sources[index].lastPathComponent]))
+                                }
+                                Text(verbatim: choice.destination).foregroundStyle(.secondary)
+                            case .download(let item, let dir):
+                                Label("transfer.download", systemImage: "arrow.down.doc")
+                                Text(verbatim: item.fullPath)
+                                if let dir { Text(verbatim: dir.lastPathComponent).foregroundStyle(.secondary) }
+                                else { Text("transfer.defaultFolder").foregroundStyle(.secondary) }
+                            }
+                            if let value = row.progress, value.total > 0 {
+                                Text(verbatim: VVAppLocale.format("transfer.progress",
+                                    [bytes(value.done), bytes(value.total)]))
+                            }
+                            if let error = row.failure { Text(verbatim: error).foregroundStyle(.red) }
+                            else { Text("transfer.paused").foregroundStyle(.secondary) }
+                        }.font(.footnote)
+                        Spacer()
+                        Button(LocalizedStringKey(row.failure == nil ? "transfer.resume" : "action.retry")) {
+                            start(row.request)
+                        }.buttonStyle(.bordered)
+                        Button("transfer.removeRecord", systemImage: "xmark") {
+                            history.remove(row.id, peer: device.id)
+                        }.labelStyle(.iconOnly).buttonStyle(.borderless)
+                    }
+                }
+            }.disabled(busy)
+        }
+    }
+
     private func location(_ dir: VVRemoteFileLocation, icon: String) -> some View {
         Button { load(dir.path) } label: {
             Label { Text(verbatim: dir.displayName) } icon: { Image(systemName: icon) }
@@ -263,22 +315,23 @@ import UniformTypeIdentifiers
         importing = true
     }
 
-    private func run(transferring: Bool = false,
+    private func run(request: VVFileRequest? = nil,
                      loadingPath: String? = nil,
                      action: @escaping @MainActor (VVTransferJob, VVTransferTarget) async throws -> Void) {
         guard !busy else { return }
         let token = UUID()
         let selected = target
+        let job = request?.makeJob { update in
+            DispatchQueue.main.async { if operation == token { progress = update } }
+        } ?? VVTransferJob()
+        if let request, !history.begin(request, target: selected, job: job) { return }
         operation = token
         downloadedURL = nil
         failedPath = nil
         status = nil
         progress = nil
         stopping = false
-        let job = VVTransferJob { update in
-            DispatchQueue.main.async { if operation == token { progress = update } }
-        }
-        if transferring { transfer = job }
+        if request != nil { transfer = job }
         task = Task {
             defer {
                 if operation == token {
@@ -288,12 +341,18 @@ import UniformTypeIdentifiers
                     task = nil
                 }
             }
-            do { try await action(job, selected) }
-            catch is CancellationError {
-                if transferring { status = VVAppLocale.string(job.discarding ? "transfer.cancelled" : "transfer.paused") }
+            do {
+                try await action(job, selected)
+                if let request { history.finish(request, job: job) }
             } catch {
-                failedPath = loadingPath
-                status = error.localizedDescription
+                if let request {
+                    let failure = error is CancellationError ? nil : error.localizedDescription
+                    history.finish(request, job: job, interrupted: !job.discarding, failure: failure, progress: progress)
+                    if job.discarding { status = VVAppLocale.string("transfer.cancelled") }
+                } else if !(error is CancellationError) {
+                    failedPath = loadingPath
+                    status = error.localizedDescription
+                }
             }
         }
     }
@@ -315,30 +374,34 @@ import UniformTypeIdentifiers
     }
 
     private func download(_ item: VVRemoteFileItem) {
-        let dir = destination
-        run(transferring: true) { job, selected in
-            let saved = try await session.downloadRemoteItem(item, to: dir, target: selected, job: job)
-            downloadedURL = dir == nil ? saved : nil
-            status = Self.savedDownloadMessage(for: saved)
-        }
+        start(VVFileRequest(peer: device.id, item: .download(item, destination)))
     }
 
-    private func upload(_ choice: VVUploadSelection) {
-        guard writable, choice.destination == path else { return }
-        run(transferring: true) { job, selected in
-            for (index, url) in choice.sources.enumerated() {
-                try job.check()
-                try Task.checkCancellation()
-                progress = nil
-                uploadItem = VVAppLocale.format("transfer.uploadItem",
-                    [String(index + 1), String(choice.sources.count), url.lastPathComponent])
-                // Stage and discard one private copy at a time. The stream
-                // handle and destination stay fixed for the whole selection.
-                try await session.uploadLocalFile(url, to: choice.destination, target: selected, job: job)
-            }
-            status = choice.message(confirming: false)
-            if let updated = try? await session.listRemoteDirectory(path: choice.destination, target: selected) {
-                listing = updated
+    private func start(_ request: VVFileRequest) {
+        run(request: request) { job, selected in
+            switch request.item {
+            case .download(let item, let dir):
+                let saved = try await session.downloadRemoteItem(item, to: dir, target: selected, job: job)
+                guard request.generation.current else { return }
+                downloadedURL = dir == nil ? saved : nil
+                status = Self.savedDownloadMessage(for: saved)
+            case .upload(let choice):
+                for index in choice.sources.indices.dropFirst(job.checkpoint.nextItem) {
+                    let url = choice.sources[index]
+                    try job.check()
+                    try Task.checkCancellation()
+                    progress = nil
+                    uploadItem = VVAppLocale.format("transfer.uploadItem",
+                        [String(index + 1), String(choice.sources.count), url.lastPathComponent])
+                    // Only one private copy of a selected root exists at a time.
+                    try await session.uploadLocalFile(url, to: choice.destination, target: selected, job: job)
+                }
+                guard request.generation.current else { return }
+                status = choice.message(confirming: false)
+                if path == choice.destination,
+                   let updated = try? await session.listRemoteDirectory(path: choice.destination, target: selected) {
+                    listing = updated
+                }
             }
         }
     }

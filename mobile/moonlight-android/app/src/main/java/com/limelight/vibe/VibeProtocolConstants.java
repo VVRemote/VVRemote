@@ -183,6 +183,7 @@ public final class VibeProtocolConstants {
     /** Live control notice ID toggling Windows {@code WDA_EXCLUDEFROMCAPTURE} host privacy curtain. */
     public static final int NOTICE_SET_PRIVACY_CURTAIN = 7;
     public static final int NOTICE_HOST_MIC_STOPPED = 10;
+    public static final int NOTICE_HOST_GAMEPAD_CAPABILITIES = 11;
     public static final int NOTICE_HOST_PRIVACY_STATE = 9;
     public static final long HOST_PRIVACY_LOCKED = 1L << 48;
     public static final long HOST_PRIVACY_UNSUPPORTED = 1L << 49;
@@ -192,6 +193,8 @@ public final class VibeProtocolConstants {
 
     public static final int DGRAM_TIMING_PROBE = 0x08;
     public static final int DGRAM_PATH_MIGRATION_PROBE = 0x09;
+    public static final int DGRAM_GAMEPAD_MOTION = 0x0B;
+    public static final int DGRAM_GAMEPAD_RUMBLE = 0x0C;
     public static final int FRAME_INPUT_KEY_SYNC = 0x1A;
 
     // ---- vsp.ime.v1 Action Taxonomy (channels.rs / vibe_quic_ffi.h IME_ACTION_* parity) ----

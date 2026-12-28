@@ -20,6 +20,7 @@ namespace vibe::stage {
     int relay_fps = -1;
     int relay_bitrate_kbps = 0;
     std::string codec = "auto";
+    bool request_yuv444 = false;
     std::string display = "mirror";
     std::string audio_output = "controller";
     std::string audio_channels = "stereo";
@@ -41,6 +42,10 @@ namespace vibe::stage {
     int default_experiments = 0;
     int physical_scale = 0;
     int virtual_scale = 0;
+
+    [[nodiscard]] bool wants_yuv444(bool hdr) const noexcept {
+      return request_yuv444 && !hdr && (codec == "auto" || codec == "h264");
+    }
 
     [[nodiscard]] uint32_t audio_output_code() const noexcept {
       if (audio_output == "host") return 1U;
@@ -67,6 +72,9 @@ namespace vibe::stage {
       p.relay_fps = j.value("relayFps", -1);
       p.relay_bitrate_kbps = j.value("relayBitrateKbps", 0);
       p.codec = j.value("codec", "auto");
+      // An unavailable HDR display must not turn a saved HDR preference into
+      // a new 4:4:4 request. Explicit H.264 always uses SDR.
+      p.request_yuv444 = j.value("requestYuv444", false) && (p.codec == "h264" || !j.value("enableHdr10", false));
       p.display = j.value("displayMode", "mirror");
       p.audio_output = j.value("audioOutputMode", "controller");
       if (p.audio_output != "controller" && p.audio_output != "host" && p.audio_output != "both") {
@@ -170,6 +178,7 @@ namespace vibe::stage {
       j["preferLocalCursorChannel"] = render_cursor;
       j["preferredCodec"] = codec;
       j["requestHdr10"] = hdr;
+      j["requestYuv444"] = wants_yuv444(hdr);
       j["requestMicUplink"] = mic;
       j["hasHardwareAec"] = false;
       j["supportsDuplexMicVm"] = mic;

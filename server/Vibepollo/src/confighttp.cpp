@@ -48,6 +48,7 @@
 // local includes
 #include "config.h"
 #include "config_http_log_policy.h"
+#include "config_http_log_read.h"
 #include "config_http_login_limiter.h"
 #include "host_stream_control.h"
 #include "update.h"
@@ -73,6 +74,7 @@
 #include "platform/common.h"
 #include "rtsp.h"
 #include "session_history.h"
+#include "single_flight.h"
 #include "stream.h"
 #include "host_stats.h"
 #include "video.h"
@@ -592,8 +594,8 @@ namespace confighttp {
   // handlers remain provider-local in confighttp_steam.cpp.
   void getSteamStatus(resp_https_t response, req_https_t request);
   void getSteamGames(resp_https_t response, req_https_t request);
-  void postSteamForceSync(resp_https_t response, req_https_t request);
-  void postSteamLaunch(resp_https_t response, req_https_t request);
+  void postSteamForceSync(resp_https_t response, req_https_t request, const std::function<bool()> &cancelled);
+  void postSteamLaunch(resp_https_t response, req_https_t request, const std::function<bool()> &cancelled);
 
 #ifdef __linux__
   void getLutrisStatus(resp_https_t response, req_https_t request);
@@ -629,7 +631,7 @@ namespace confighttp {
   void postExportGoldenDisplay(resp_https_t response, req_https_t request);
   // Helper log readers (Windows-only)
   bool is_helper_log_source(const std::string &source);
-  bool read_helper_log(const std::string &source, std::string &out);
+  std::optional<std::filesystem::path> latest_helper_log(const std::string &source);
 #endif
 
   enum class op_e {
@@ -4874,15 +4876,6 @@ namespace confighttp {
 
     print_req(request);
 
-    auto read_sunshine_log = [](std::string &out) {
-      auto log_path = logging::current_log_file();
-      if (!log_path.empty()) {
-        const std::string log_path_str = log_path.string();
-        out = file_handler::read_file(log_path_str.c_str());
-      }
-    };
-
-    std::string content;
     std::string source = "sunshine";
     const auto query = request->parse_query_string();
     if (const auto it = query.find("source"); it != query.end() && !it->second.empty()) {
@@ -4890,55 +4883,27 @@ namespace confighttp {
       boost::algorithm::to_lower(source);
     }
 
-    bool handled = false;
-    if (source == "sunshine") {
-      read_sunshine_log(content);
-      handled = true;
-    }
+    auto path = logging::current_log_file();
+    bool normalize_crlf = false;
 #ifdef _WIN32
-    else if (is_helper_log_source(source)) {
-      handled = true;
-      read_helper_log(source, content);
+    if (is_helper_log_source(source)) {
+      path = latest_helper_log(source).value_or(std::filesystem::path {});
+    } else {
+      normalize_crlf = true;
     }
 #endif
-    if (!handled) {
-      read_sunshine_log(content);
-    }
-
-    // The logs page polls this endpoint. Returning the complete file on every poll
-    // can overwhelm the browser once a long-running host has accumulated a large log.
-    // Keep the legacy full response unless the caller explicitly requests a tail.
+    std::size_t tail_lines = 0;
     if (const auto it = query.find("tail"); it != query.end()) {
       try {
-        constexpr std::size_t kMaxTailLines = 10000;
-        const auto requested = std::stoull(it->second);
-        const auto tail_lines = std::min<std::size_t>(requested, kMaxTailLines);
-        if (tail_lines > 0 && !content.empty()) {
-          std::size_t cursor = content.size();
-          if (content.back() == '\n') {
-            --cursor;
-          }
-
-          std::size_t tail_start = 0;
-          for (std::size_t line = 0; line < tail_lines && cursor > 0; ++line) {
-            const auto separator = content.rfind('\n', cursor - 1);
-            if (separator == std::string::npos) {
-              tail_start = 0;
-              break;
-            }
-            tail_start = separator + 1;
-            cursor = separator;
-          }
-          if (tail_start > 0) {
-            content.erase(0, tail_start);
-          }
-        }
+        tail_lines = std::min(std::stoull(it->second), 10000ULL);
       } catch (const std::exception &) {
         // Invalid tail values preserve the legacy full-log response.
       }
     }
-
+    std::ifstream input(path, std::ios::binary);
+    auto content = policy::read_log(input, tail_lines, log_export::support_log_read_limit, normalize_crlf);
     SimpleWeb::CaseInsensitiveMultimap headers;
+    if (content.truncated) headers.emplace("X-Log-Truncated", "true");
     std::string contentType = "text/plain";
 #ifdef _WIN32
     contentType += "; charset=";
@@ -4947,7 +4912,7 @@ namespace confighttp {
     headers.emplace("Content-Type", contentType);
     headers.emplace("X-Frame-Options", "DENY");
     headers.emplace("Content-Security-Policy", "frame-ancestors 'none';");
-    response->write(success_ok, content, headers);
+    response->write(success_ok, content.text, headers);
   }
 
 #ifdef _WIN32
@@ -6409,12 +6374,14 @@ namespace confighttp {
     blocking_route_pool.start(1);
     thread_pool_util::ThreadPool metadata_route_pool;
     metadata_route_pool.start(1);
+    thread_pool_util::ThreadPool steam_route_pool(1);
+    thread_pool_util::ThreadPool log_route_pool(1);
     clear_token_route_catalog();
     auto register_api_route = [&](const char *pattern, const char *method, const auto &handler, bool stream_start = false) {
       server.resource[pattern][method] = [method, handler, stream_start](resp_https_t response, req_https_t request) {
         // Preserve startup intake across every outer authentication/CSRF gate.
         // Ordinary operations receive no admission fence.
-        const auto ticket = stream_start ? host_stream_control::request_ticket() : host_stream_control::ticket_t {};
+        [[maybe_unused]] const auto ticket = stream_start ? host_stream_control::request_ticket() : host_stream_control::ticket_t {};
         const std::string_view verb {method};
         if (verb == "POST" || verb == "PATCH" || verb == "PUT" || verb == "DELETE") {
           const auto client_id = get_client_id(request);
@@ -6467,10 +6434,44 @@ namespace confighttp {
       }, stream_start);
     };
 
+    // One queued or running request per route. Serialize Steam cache updates,
+    // and keep log collection off both the Steam and host-control workers.
+    auto register_io_route = [&](const char *pattern, const char *method, const auto &handler, thread_pool_util::ThreadPool &pool) {
+      auto admission = std::make_shared<single_flight::admission_t>();
+      const auto timeout = std::chrono::seconds(server.config.timeout_content);
+      register_api_route(pattern, method, [admission, handler, &pool, timeout, shutdown_event](resp_https_t response, req_https_t request) {
+        if (!authenticate(response, request)) return;
+        const auto deadline = timeout > 0s ? std::chrono::steady_clock::now() + timeout :
+                                            std::chrono::steady_clock::time_point::max();
+        auto task = [handler, response, request = std::move(request), shutdown_event, deadline] {
+          // ThreadPool drains queued tasks on stop. Do not run a stale launch
+          // or sync in that drain. Handlers also recheck authorization.
+          if (shutdown_event->peek()) return;
+          const auto cancelled = [shutdown_event, deadline] {
+            return shutdown_event->peek() || std::chrono::steady_clock::now() >= deadline;
+          };
+          try {
+            if (cancelled()) {
+              gateway_timeout(response, "Request expired in the work queue");
+            } else if constexpr (std::is_invocable_v<decltype(handler), resp_https_t, req_https_t, const std::function<bool()> &>) {
+              handler(response, request, cancelled);
+            } else {
+              handler(response, request);
+            }
+          } catch (...) {
+            bad_request(response, request, "Internal server error");
+          }
+        };
+        if (shutdown_event->peek() || !admission->try_submit([&pool](auto work) { pool.push(std::move(work)); }, std::move(task))) {
+          service_unavailable(response, "Request already in progress or server stopping");
+        }
+      });
+    };
+
     register_api_route("^/api/pin$", "POST", savePin);
     register_api_route("^/api/otp$", "POST", getOTP);
     register_api_route("^/api/apps$", "GET", getApps);
-    register_api_route("^/api/logs$", "GET", getLogs);
+    register_io_route("^/api/logs$", "GET", getLogs, log_route_pool);
     register_api_route("^/api/browse$", "GET", browseDirectory);
     register_api_route("^/api/csrf-token$", "GET", getCSRFToken);
     register_api_route("^/api/apps$", "POST", saveApp);
@@ -6483,7 +6484,6 @@ namespace confighttp {
 #if defined(_WIN32) || defined(__linux__)
     register_api_route("^/api/apps/rtx_hdr/live$", "POST", updateAppRtxHdrLive);
 #endif
-    register_api_route("^/api/logs$", "GET", getLogs);
     register_api_route("^/api/config$", "GET", getConfig);
     register_api_route("^/api/config$", "POST", saveConfig);
     // Partial updates for config settings; merges with existing file and
@@ -6566,10 +6566,10 @@ namespace confighttp {
 #if defined(_WIN32) || defined(__linux__)
     register_api_route("^/api/frame-limiter/status$", "GET", getFrameLimiterStatus);
 #endif
-    register_api_route("^/api/steam/status$", "GET", getSteamStatus);
-    register_api_route("^/api/steam/games$", "GET", getSteamGames);
-    register_api_route("^/api/steam/force_sync$", "POST", postSteamForceSync);
-    register_api_route("^/api/steam/launch$", "POST", postSteamLaunch);
+    register_io_route("^/api/steam/status$", "GET", getSteamStatus, steam_route_pool);
+    register_io_route("^/api/steam/games$", "GET", getSteamGames, steam_route_pool);
+    register_io_route("^/api/steam/force_sync$", "POST", postSteamForceSync, steam_route_pool);
+    register_io_route("^/api/steam/launch$", "POST", postSteamLaunch, steam_route_pool);
 #ifdef __linux__
     register_api_route("^/api/lutris/status$", "GET", getLutrisStatus);
     register_api_route("^/api/lutris/games$", "GET", getLutrisGames);
@@ -6590,11 +6590,11 @@ namespace confighttp {
     // Export logs bundle (Windows only). Collection and sanitizing can take
     // seconds on large log sets; keep it off the single io thread so the rest
     // of the WebUI stays responsive during an export.
-    register_blocking_api_route("^/api/logs/export$", "GET", downloadPlayniteLogs);
-    register_blocking_api_route("^/api/logs/export_crash/manifest$", "GET", getCrashBundleManifest);
-    register_blocking_api_route("^/api/logs/export_crash$", "GET", downloadCrashBundle);
+    register_io_route("^/api/logs/export$", "GET", downloadPlayniteLogs, log_route_pool);
+    register_io_route("^/api/logs/export_crash/manifest$", "GET", getCrashBundleManifest, log_route_pool);
+    register_io_route("^/api/logs/export_crash$", "GET", downloadCrashBundle, log_route_pool);
 #else
-    register_blocking_api_route("^/api/logs/export$", "GET", downloadLogs);
+    register_io_route("^/api/logs/export$", "GET", downloadLogs, log_route_pool);
 #endif
     server.resource["^/images/sunshine.ico$"]["GET"] = getFaviconImage;
     server.resource["^/images/logo-apollo-45.png$"]["GET"] = getApolloLogoImage;
@@ -6653,8 +6653,12 @@ namespace confighttp {
     tcp.join();
     blocking_route_pool.stop();
     metadata_route_pool.stop();
+    steam_route_pool.stop();
+    log_route_pool.stop();
     blocking_route_pool.join();
     metadata_route_pool.join();
+    steam_route_pool.join();
+    log_route_pool.join();
     webrtc_stream::shutdown_all_sessions();
     // std::jthread (cleanup_thread) auto-joins on destruction, no need for joinable/join
   }

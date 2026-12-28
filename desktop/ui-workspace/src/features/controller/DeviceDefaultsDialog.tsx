@@ -30,6 +30,7 @@ const labels: Record<DeviceSetting, [Message, Message?]> = {
   streamWarnings: ['stream.warnings'],
   autoSyncClipboard: ['stream.clipboard'],
   enableHdr10: ['stream.hdr'],
+  requestYuv444: ['stream.yuv444'],
   enableDuplexMic: ['stream.microphone'],
   dragDropTransfer: ['stream.dragFiles'],
   experimentRequests: ['experiments.heading'],

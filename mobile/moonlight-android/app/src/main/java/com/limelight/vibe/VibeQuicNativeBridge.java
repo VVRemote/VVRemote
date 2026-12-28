@@ -560,6 +560,13 @@ public final class VibeQuicNativeBridge {
             long clientHandle, int controller, int seq, int buttons, int lt, int rt,
             short lx, short ly, short rx, short ry);
 
+    public static native int nativeSetGamepadCapabilities(long handle, int controller, int flags);
+    public static native int nativeAllowedGamepadCapabilities(long handle, int controller);
+    public static native int nativeSendGamepadMotion(long handle, int controller, int type,
+            long timestampUs, float x, float y, float z);
+    /** -1 on error, 0 when empty. Otherwise bit 56 is set, then slot, duration, high and low. */
+    public static native long nativePopGamepadRumble(long handle);
+
     public static native int nativeSendPointerKeyAndWheel(
             long clientHandle, int trackId, int seq, int xOrDx, int yOrDy, int pointerModeFlags,
             int wheelV120, int wheelH120, int buttonFlags, boolean hasEdge,

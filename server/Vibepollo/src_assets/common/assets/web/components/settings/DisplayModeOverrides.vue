@@ -260,11 +260,14 @@ function finalRefreshValid(value: string): boolean {
   return Number.isFinite(parsed) && parsed > 0 && parsed <= 1000;
 }
 
-function finalValuePresent(entry: MappingEntry): boolean {
-  if (props.simple || mappingType.value === 'resolution_only') {
+function finalValuePresent(
+  entry: MappingEntry,
+  type: MappingType = props.simple ? 'resolution_only' : mappingType.value,
+): boolean {
+  if (type === 'resolution_only') {
     return Boolean(entry.final_resolution.trim());
   }
-  if (mappingType.value === 'refresh_rate_only') return Boolean(entry.final_refresh_rate.trim());
+  if (type === 'refresh_rate_only') return Boolean(entry.final_refresh_rate.trim());
   return Boolean(entry.final_resolution.trim() || entry.final_refresh_rate.trim());
 }
 
@@ -272,21 +275,27 @@ function hasRefreshValues(entry: MappingEntry): boolean {
   return Boolean(entry.requested_fps.trim() || entry.final_refresh_rate.trim());
 }
 
+// All three lists are submitted together. A different mode or the Everyday
+// editor can hide a draft, but must not make an invalid entry saveable.
+function validList(type: MappingType): boolean {
+  return remapping.value[type].every(
+    (entry) =>
+      (type === 'refresh_rate_only' ||
+        (resolutionValid(entry.requested_resolution) && resolutionValid(entry.final_resolution))) &&
+      (type === 'resolution_only' ||
+        (requestedFpsValid(entry.requested_fps) && finalRefreshValid(entry.final_refresh_rate))) &&
+      finalValuePresent(entry, type),
+  );
+}
+
 const entriesValid = computed(
   () =>
     sourceValid.value &&
     !simplePolicyConflict.value &&
-    entries.value.every(
-      (entry) =>
-        (!showsResolution.value ||
-          (resolutionValid(entry.requested_resolution) &&
-            resolutionValid(entry.final_resolution))) &&
-        (!showsRefresh.value ||
-          (requestedFpsValid(entry.requested_fps) &&
-            finalRefreshValid(entry.final_refresh_rate))) &&
-        (!props.simple || Boolean(entry.requested_resolution.trim())) &&
-        finalValuePresent(entry),
-    ),
+    validList('mixed') &&
+    validList('resolution_only') &&
+    validList('refresh_rate_only') &&
+    (!props.simple || entries.value.every((entry) => entry.requested_resolution.trim())),
 );
 
 watch(entriesValid, (valid) => emit('validity-change', valid), { immediate: true });

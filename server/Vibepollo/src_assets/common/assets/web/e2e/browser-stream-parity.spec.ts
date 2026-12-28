@@ -708,6 +708,17 @@ test('browser stream requests fullscreen from the terminate confirmation gesture
   await expect(page.getByText('Connected', { exact: true })).toBeVisible();
 });
 
+test('browser stream hides the host response when WebRTC negotiation fails', async ({ page }) => {
+  await installBrowserStreamFixtures(page);
+  await localRoute(page, '**/api/webrtc/sessions/*/offer', (route) =>
+    route.fulfill({ json: { status: false, error: 'private-fixture-detail' } }),
+  );
+  await page.goto('/stream');
+  await page.getByRole('button', { name: 'Start browser stream' }).click();
+  await expect(page.getByRole('alert')).toContainText('could not agree on stream settings');
+  await expect(page.locator('body')).not.toContainText('private-fixture-detail');
+});
+
 test('browser stream exits auto fullscreen when connection startup fails', async ({ page }) => {
   await installBrowserStreamFixtures(page, { failConnection: true, rejectFullscreen: true });
   await page.setViewportSize({ width: 1440, height: 1000 });

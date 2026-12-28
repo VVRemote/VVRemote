@@ -393,8 +393,17 @@
     },
     "auth": {
       "credentials_required": "Enter a username and password.",
+      "forbidden": "You don’t have permission to perform this action.",
+      "invalid_credentials": "Check your username and password and try again.",
+      "invalid_response": "The host sent an unexpected response. Please try again.",
       "login_description": "Sign in to manage this Vibepollo host.",
-      "security_note": "This page is served directly by your host. Credentials do not leave this machine.",
+      "logout_failed": "The host couldn’t confirm sign-out. Try signing out again before leaving this device.",
+      "retry_action": "Your session was restored. Please submit the action again.",
+      "security_note": "This page is served by your host. Your sign-in details are sent only to this host.",
+      "service_unavailable": "The host is temporarily unavailable. Try again in a moment.",
+      "session_expired": "Your session expired. Sign in again to continue.",
+      "too_many_requests": "Too many attempts. Wait a moment and try again.",
+      "verification_failed": "The host couldn’t verify this request. Please try again.",
       "setup_description": "Create the administrator account used to manage streaming and paired devices."
     },
     "common": {
@@ -788,6 +797,8 @@
         "menuLabel": "Actions for {name}",
         "moreLabel": "More actions for {name}",
         "removePlaynite": "Remove Playnite entries",
+        "restoreSystem": "Restore system apps",
+        "restore": "Restore {name}",
         "showMore": "Show more",
         "tryAgain": "Try again",
         "sources": "Manage sources"
@@ -830,7 +841,8 @@
         "delete": "Unable to delete the application.",
         "load": "Unable to load the application library.",
         "missingUuid": "{name} does not have a UUID and cannot be edited safely.",
-        "missingUuidGeneric": "This application does not have a UUID."
+        "missingUuidGeneric": "This application does not have a UUID.",
+        "restore": "Unable to restore this system app."
       },
       "loading": "Loading applications",
       "page": {
@@ -1177,6 +1189,10 @@
       "errors": {
         "connect": "Unable to start browser stream",
         "connection_failed": "The browser stream connection failed.",
+        "answer_timeout": "The host did not answer the WebRTC request in time.",
+        "missing_session_id": "The host did not return a WebRTC session identifier.",
+        "negotiation": "The host and browser could not agree on stream settings.",
+        "unsupported": "This browser lacks the WebRTC features needed for streaming.",
         "inspect_browser": "This browser could not confirm its video decoding capabilities.",
         "load_apps": "The application library could not be loaded.",
         "playback": "Click to start browser playback",
@@ -2430,6 +2446,8 @@
       "audio_summary": "Use automatic audio routing, or open Audio to select a specific device.",
       "validation": {
         "number": "Enter a number within the allowed range.",
+        "prepCommand": "Enter a command to run or undo, or remove the empty row.",
+        "serverCommand": "Enter both a name and a command for each row, or remove incomplete rows.",
         "port_required": "Enter a base port.",
         "port_integer": "Enter a whole number for the base port.",
         "port_dependent_low": "This base port would place the TCP listener at base − 5 below 1024. Choose a base port of at least 1029.",

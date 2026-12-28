@@ -3,9 +3,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jint, jlong, jshort};
+use jni::sys::{jboolean, jfloat, jint, jlong, jshort};
 
 use crate::vibe_jni::read_jstr;
+use vibe_quic_core::ffi_gamepad;
 use vibe_quic_core::{
     vibe_client_send_ime_commit, vibe_client_send_key_all_up_sync, vibe_client_send_pointer_key_and_wheel,
 };
@@ -51,6 +52,97 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendCo
             lt as u8, rt as u8, lx, ly, rx, ry,
         )
     })).unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSetGamepadCapabilities(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: jint,
+    flags: jint,
+) -> jint {
+    // 0..7 are capabilities. 8 is an explicit removal, never combined with flags.
+    if handle <= 0 || !(0..16).contains(&id) || !(0..=8).contains(&flags) {
+        return -1;
+    }
+    ffi_gamepad::vibe_client_set_gamepad_capabilities(handle as u64, id as u8, flags as u8)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeAllowedGamepadCapabilities(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: jint,
+) -> jint {
+    if handle <= 0 || !(0..16).contains(&id) {
+        return -1;
+    }
+    ffi_gamepad::vibe_client_gamepad_allowed_capabilities(handle as u64, id as u8)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeSendGamepadMotion(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: jint,
+    kind: jint,
+    timestamp_us: jlong,
+    x: jfloat,
+    y: jfloat,
+    z: jfloat,
+) -> jint {
+    if handle <= 0 || !(0..16).contains(&id) || !matches!(kind, 1 | 2)
+        || timestamp_us <= 0 || !x.is_finite() || !y.is_finite() || !z.is_finite()
+    {
+        return -1;
+    }
+    ffi_gamepad::vibe_client_send_gamepad_motion(
+        handle as u64, id as u8, kind as u8, timestamp_us as u64, x, y, z,
+    )
+}
+
+// The presence bit keeps a stop for pad 0 distinct from an empty queue.
+fn pack_rumble(event: ffi_gamepad::VibeCGamepadRumble) -> jlong {
+    (1 << 56)
+        | (jlong::from(event.controller_id) << 48)
+        | (jlong::from(event.duration_ms) << 32)
+        | (jlong::from(event.high) << 16)
+        | jlong::from(event.low)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePopGamepadRumble(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jlong {
+    if handle <= 0 {
+        return -1;
+    }
+    let mut event = ffi_gamepad::VibeCGamepadRumble::default();
+    // SAFETY: the out pointer is writable for the duration of this synchronous pop.
+    match unsafe { ffi_gamepad::vibe_client_pop_gamepad_rumble(handle as u64, &mut event) } {
+        1 if event.controller_id < 16 && event.duration_ms <= 500 => pack_rumble(event),
+        0 => 0,
+        _ => -1,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn rumble_preserves_zero_stop_and_unsigned_motors() {
+    assert_eq!(pack_rumble(Default::default()), 1 << 56);
+    let event = ffi_gamepad::VibeCGamepadRumble {
+        controller_id: 15,
+        duration_ms: 500,
+        high: 0x8001,
+        low: 0xffff,
+        ..Default::default()
+    };
+    assert_eq!(pack_rumble(event), 0x010f_01f4_8001_ffff);
 }
 
 #[unsafe(no_mangle)]

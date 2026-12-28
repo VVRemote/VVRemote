@@ -46,6 +46,13 @@ public final class VibeVideoReceiveLoop {
         void onTransportLost(long clientHandle);
     }
 
+    /** Invoked on existing receive wakes. No extra polling thread or timer. */
+    public interface GamepadFeedback {
+        void poll(long handle);
+        void suspend(long handle);
+    }
+    @Nullable volatile GamepadFeedback gamepads;
+
     public static final int WAIT_VIDEO_LINK_STALLED = 2;
     private static final int IDLE_WAIT_MS = 40;
 
@@ -107,14 +114,17 @@ public final class VibeVideoReceiveLoop {
     /** A delayed stall check must never stop a newly attached stream. */
     boolean stopFor(long expectedHandle) {
         final Thread toJoin;
+        final long stoppedHandle;
         synchronized (lifecycleLock) {
             if (expectedHandle != 0 && (activeClientHandle != expectedHandle || !running.get())) return false;
             running.set(false);
+            stoppedHandle = activeClientHandle;
             activeClientHandle = 0L;
             toJoin = workerThread;
             workerThread = null;
             activeSink = null;
         }
+        if (gamepads != null && stoppedHandle > 0) gamepads.suspend(stoppedHandle);
         VibeDesktopPatchOverlay overlay = patches;
         if (overlay != null) overlay.clear();
         if (toJoin != null && toJoin != Thread.currentThread()) {
@@ -197,6 +207,7 @@ public final class VibeVideoReceiveLoop {
             if (handle <= 0L || sink == null) {
                 break;
             }
+            if (gamepads != null && !stalledNotified) gamepads.poll(handle);
             int drained = drainAvailableFramesOnce(handle, sink, adaptiveBuf, meta4, 8);
             if (drained == VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE) {
                 break;
@@ -228,6 +239,7 @@ public final class VibeVideoReceiveLoop {
                 if (ready == WAIT_VIDEO_LINK_STALLED) {
                     if (!stalledNotified && running.get() && handle == this.activeClientHandle) {
                         stalledNotified = true;
+                        if (gamepads != null) gamepads.suspend(handle);
                         TransportEventsListener l = this.transportEventsListener;
                         if (l != null) l.onTransportStalled(handle);
                     }
@@ -257,6 +269,7 @@ public final class VibeVideoReceiveLoop {
             running.set(false);
         }
         if (lostHandleToNotify > 0L) {
+            if (gamepads != null) gamepads.suspend(lostHandleToNotify);
             TransportEventsListener l = this.transportEventsListener;
             if (l != null) {
                 if (closedReason == VibeProtocolConstants.ERR_HOST_UPDATING) {

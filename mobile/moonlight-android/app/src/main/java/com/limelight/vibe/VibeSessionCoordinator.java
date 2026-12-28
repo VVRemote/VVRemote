@@ -142,6 +142,7 @@ public final class VibeSessionCoordinator {
         rootContainer.addView(localCursorOverlay);
     }
     public void setPatchTarget(@Nullable android.view.View view) { videoReceiveLoop.setPatchTarget(view); }
+    public void setGamepadFeedback(VibeVideoReceiveLoop.GamepadFeedback feedback) { videoReceiveLoop.gamepads = feedback; }
     @NonNull public String buildClientMediaCatalogJson() {
         return lastSessionAttachMode == SessionAttachMode.VSP_PRIMARY_STANDALONE
                 ? com.limelight.binding.video.VspDecoderOptions.offer(mediaCapabilities, prefConfig, profile,

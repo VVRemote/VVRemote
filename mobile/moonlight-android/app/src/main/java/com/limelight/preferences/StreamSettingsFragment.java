@@ -1,7 +1,6 @@
 package com.limelight.preferences;
 
 import android.app.Activity;
-import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -11,7 +10,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Vibrator;
-import android.util.DisplayMetrics;
 import android.util.Range;
 import android.util.TypedValue;
 import android.view.Display;
@@ -21,9 +19,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.DialogFragment;
 import androidx.preference.CheckBoxPreference;
 import androidx.preference.TwoStatePreference;
@@ -41,12 +42,19 @@ import com.limelight.diagnostics.LogSubsystem;
 import com.limelight.utils.Dialog;
 import com.limelight.utils.PerformanceDataTracker;
 import com.limelight.utils.UiHelper;
+import com.limelight.utils.VibratorCompat;
 
 import java.util.Arrays;
 
 public class StreamSettingsFragment extends PreferenceFragmentCompat {
-    private static final int READ_REQUEST_CODE = 1001;
-    private static final int READ_REQUEST_SPECIAL_CODE = 1002;
+    final ActivityResultLauncher<Intent> importKeyboard = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                Intent data = result.getData();
+                if (result.getResultCode() == Activity.RESULT_OK && data != null && data.getData() != null
+                        && isAdded()) {
+                    StreamSettingsActionBinder.handleImportResult(this, data.getData());
+                }
+            });
 
     private int nativeResolutionStartIndex = Integer.MAX_VALUE;
     private boolean nativeFramerateShown = false;
@@ -417,7 +425,7 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
         }
 
         PreferenceCategory categoryGamepadSettings = findPreference("category_gamepad_settings");
-        Vibrator vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+        Vibrator vibrator = VibratorCompat.systemVibrator(activity);
         if (vibrator == null || !vibrator.hasVibrator()) {
             safeRemovePref(categoryGamepadSettings, findPreference(StreamPrefContract.KEY_VIBRATE_FALLBACK));
             safeRemovePref(categoryGamepadSettings, findPreference(StreamPrefContract.KEY_VIBRATE_FALLBACK_STRENGTH));
@@ -460,7 +468,8 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
             }
         }
 
-        Display display = activity.getWindowManager().getDefaultDisplay();
+        Display display = ContextCompat.getDisplayOrDefault(activity);
+        LocalDisplayOptions local = new LocalDisplayOptions(display);
         float maxSupportedFps = display.getRefreshRate();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -474,21 +483,21 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
                     int widthInsets = cutout.getSafeInsetLeft() + cutout.getSafeInsetRight();
                     int heightInsets = cutout.getSafeInsetBottom() + cutout.getSafeInsetTop();
                     if (widthInsets != 0 || heightInsets != 0) {
-                        DisplayMetrics metrics = new DisplayMetrics();
-                        display.getRealMetrics(metrics);
-                        int width = Math.max(metrics.widthPixels - widthInsets, metrics.heightPixels - heightInsets);
-                        int height = Math.min(metrics.widthPixels - widthInsets, metrics.heightPixels - heightInsets);
+                        var area = LocalDisplayOptions.cutoutArea(activity, display);
+                        int width = Math.max(area.getWidth() - widthInsets, area.getHeight() - heightInsets);
+                        int height = Math.min(area.getWidth() - widthInsets, area.getHeight() - heightInsets);
                         addNativeResolutionEntries(width, height, false, false);
                         hasInsets = true;
                     }
                 }
             }
 
+            boolean television = PreferenceConfiguration.isTelevisionDevice(activity);
             for (Display.Mode candidate : display.getSupportedModes()) {
                 int width = Math.max(candidate.getPhysicalWidth(), candidate.getPhysicalHeight());
                 int height = Math.min(candidate.getPhysicalWidth(), candidate.getPhysicalHeight());
 
-                if (!pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION) || (width > 3840 || height > 2160)) {
+                if (!television || width > 3840 || height > 2160) {
                     addNativeResolutionEntries(width, height, hasInsets, false);
                 }
 
@@ -550,11 +559,7 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
                 }
             }
         } else {
-            DisplayMetrics metrics = new DisplayMetrics();
-            display.getRealMetrics(metrics);
-            int width = Math.max(metrics.widthPixels, metrics.heightPixels);
-            int height = Math.min(metrics.widthPixels, metrics.heightPixels);
-            addNativeResolutionEntries(width, height, false, false);
+            addNativeResolutionEntries(local.landscape.getWidth(), local.landscape.getHeight(), false, false);
         }
 
         if (!PreferenceConfiguration.readPreferences(activity, getPrefs()).unlockFps) {
@@ -572,7 +577,6 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
                 appendPreferenceEntry(list, getString(R.string.live_follow_host), StreamPrefContract.FOLLOW_HOST);
             }
         }
-        LocalDisplayOptions local = new LocalDisplayOptions(activity);
         markLocalOption(PreferenceConfiguration.RESOLUTION_PREF_STRING, local.landscape.toString(),
                 local.label(activity, local.landscape.toString(), true));
         markLocalOption(PreferenceConfiguration.FPS_PREF_STRING, Integer.toString(local.fpsX100 / 100),
@@ -590,18 +594,7 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
             LimeLog.info("Excluding HDR toggle based on OS");
             safeRemovePref(findPreference("category_video_settings"), findPreference(StreamPrefContract.KEY_ENABLE_HDR));
         } else {
-            Display.HdrCapabilities hdrCaps = display.getHdrCapabilities();
-            boolean foundHdr10 = false;
-            if (hdrCaps != null) {
-                for (int hdrType : hdrCaps.getSupportedHdrTypes()) {
-                    if (hdrType == Display.HdrCapabilities.HDR_TYPE_HDR10) {
-                        foundHdr10 = true;
-                        break;
-                    }
-                }
-            }
-
-            if (!foundHdr10) {
+            if (!LocalDisplayOptions.supportsHdr10(display)) {
                 LimeLog.info("Excluding HDR toggle based on display capabilities");
                 safeRemovePref(findPreference("category_video_settings"), findPreference(StreamPrefContract.KEY_ENABLE_HDR));
             } else if (PreferenceConfiguration.isShieldAtvFirmwareWithBrokenHdr()) {
@@ -717,18 +710,6 @@ public class StreamSettingsFragment extends PreferenceFragmentCompat {
                 ((StreamSettings) host).reloadSettings();
             }
         }, 500);
-    }
-
-    @Override
-    public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
-            return;
-        }
-        Activity act = getActivity();
-        if (act != null) {
-            StreamSettingsActionBinder.handleImportResult(this, requestCode, data.getData());
-        }
     }
 
     @Override

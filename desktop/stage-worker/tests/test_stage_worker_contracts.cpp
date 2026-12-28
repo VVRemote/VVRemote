@@ -25,6 +25,8 @@
 #include "stage_microphone.h"
 #include "stage_local_capture.h"
 #include "stage_session_control.h"
+#include "stage_decode_recovery.h"
+#include "frame_budget.h"
 
 #define VIBE_STAGE_CHECK(cond)                                                                       \
   do {                                                                                               \
@@ -35,6 +37,8 @@
   } while (false)
 
 namespace {
+
+#include "test_stage_gamepad_feedback.h"
 
   void check_session_control() {
     using Pipe = vibe::stage::StageSessionControl;
@@ -113,11 +117,32 @@ int main() {
   check_session_control();
 
   {
+    using namespace std::chrono_literals;
+    const auto now = std::chrono::steady_clock::time_point{};
+    StageVideoRepair repair;
+    repair.start(now);
+    VIBE_STAGE_CHECK(repair.active() && repair.due(now));
+    repair.start(now + 20ms);
+    VIBE_STAGE_CHECK(!repair.due(now + 899ms));
+    // Dropping the only IDR for missing its budget must leave a retry armed.
+    vibe::video::FrameBudget budget(144);
+    const auto first = budget.begin(now, repair.active());
+    VIBE_STAGE_CHECK(!first.admits(now + 18ms) && first.allowance() == 5555us);
+    budget.observe(first, now + 18ms);
+    VIBE_STAGE_CHECK(repair.due(now + 900ms) && !repair.due(now + 901ms));
+    const auto retry = budget.begin(now + 900ms, repair.active());
+    VIBE_STAGE_CHECK(retry.admits(now + 918ms) && retry.allowance().count() * retry.fps <= 800000);
+    repair.reset();
+    VIBE_STAGE_CHECK(!repair.active() && !repair.due(now + 12s));
+  }
+
+  {
     const auto off = StagePreferences::parse(nlohmann::json{{"directTouch",false},
         {"gamepadInput",false},{"streamWarnings",false}});
     VIBE_STAGE_CHECK(!off.direct_touch && !off.gamepad_input && !off.stream_warnings);
     VIBE_STAGE_CHECK(StagePreferences{}.direct_touch && StagePreferences{}.gamepad_input);
 #if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_SDL2)
+    check_gamepad_feedback();
     VIBE_STAGE_CHECK(StagePeripheralInput::trigger(32767)==255 && StagePeripheralInput::trigger(-1)==0);
     VIBE_STAGE_CHECK(StagePeripheralInput::invert(INT16_MIN)==INT16_MAX);
     StageMicrophone::Samples pcm {};

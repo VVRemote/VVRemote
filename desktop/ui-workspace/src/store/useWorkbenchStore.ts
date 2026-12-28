@@ -6,8 +6,6 @@ import { createProfileActions, pendingPreferences, restoreProfiles } from './con
 import { retainSnapshot, sanitizeBootstrapError, sanitizeBootstrapWarnings, sharedRefresh } from './refresh';
 import {
   type FleetDeviceCard,
-  type RemoteAppTile,
-  type NatDiagnosticsReport,
   hasTauriInternals,
   type HostRuntimePollPayload,
   invokeDesktopCommand,
@@ -44,6 +42,7 @@ export type {
 
 let networkGeneration = 0;
 let discovery: Promise<void> | undefined;
+let syncedDuringPrewarm: Set<string> | undefined;
 let bootstrapGeneration = 0;
 let lastProbeKind: 'unchecked' | 'error' | 'time' = 'unchecked';
 
@@ -196,15 +195,16 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
   syncDeviceCatalog: (deviceId, pin, apps, runningAppId) => {
     const lowerPin = pin.toLowerCase();
     set((s) => {
+      const target = s.fleet.find(d => d.device_id === deviceId && d.paired && !d.is_self_host &&
+        lowerPin && d.ed25519_pubkey_hex.toLowerCase() === lowerPin);
+      if (!target) return s;
+      // A successful manual refresh is authoritative even when its content did not change.
+      syncedDuringPrewarm?.add(deviceId);
       const nextRunning = { ...s.runningAppIds };
       if (runningAppId > 0) nextRunning[deviceId] = runningAppId;
       else delete nextRunning[deviceId];
       return {
-        fleet: reconcileFleet(s.fleet, s.fleet.map((card) =>
-          card.device_id === deviceId || (lowerPin && card.ed25519_pubkey_hex.toLowerCase() === lowerPin)
-            ? { ...card, apps }
-            : card,
-        )),
+        fleet: reconcileFleet(s.fleet, s.fleet.map(card => card === target ? { ...card, apps } : card)),
         runningAppIds: retainSnapshot(s.runningAppIds, nextRunning),
       };
     });
@@ -237,26 +237,15 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
       const fleet = reconcileFleet(get().fleet, devices.filter((card) => !card.is_self_host));
       if (fleet !== get().fleet) set({ fleet });
       if (!get().prewarmEnabled || !mayPoll(get())) return;
-      const report = await invokeDesktopCommand<{
-        rtt_ms: Record<string, number>;
-        catalogs: Record<string, { name: string; apps: RemoteAppTile[]; running_app_id: number }>;
-        nat: NatDiagnosticsReport | null;
-      }>('prewarm_controller_peers');
-      if (generation !== networkGeneration || !get().prewarmEnabled) return;
-      set((s) => ({
-        fleet: reconcileFleet(s.fleet, s.fleet.map((card) => {
-          const catalog = report.catalogs[card.device_id];
-          return {
-            ...card,
-            rtt_ms: report.rtt_ms[card.device_id] ?? card.rtt_ms,
-            display_name: catalog?.name || card.display_name,
-            apps: catalog?.apps ?? card.apps,
-          };
-        })),
-        runningAppIds: retainSnapshot(s.runningAppIds, Object.fromEntries(Object.entries(report.catalogs)
-          .filter(([, c]) => c.running_app_id > 0).map(([key, c]) => [key, c.running_app_id]))),
-        natDiagnostics: retainSnapshot(s.natDiagnostics, report.nat ?? s.natDiagnostics),
-      }));
+      const synced = new Set<string>();
+      syncedDuringPrewarm = synced;
+      try {
+        const { prewarmPeers } = await import('./controllerPrewarm');
+        if (!mayPoll(get())) return;
+        await prewarmPeers(api, fleet, () => generation === networkGeneration, synced);
+      } finally {
+        if (syncedDuringPrewarm === synced) syncedDuringPrewarm = undefined;
+      }
     };
     const task = discover().catch(() => {
       if (generation === networkGeneration) {

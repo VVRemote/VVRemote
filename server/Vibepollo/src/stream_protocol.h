@@ -83,6 +83,14 @@ namespace stream {
   };
 
   std::optional<control_packet_view_t> decode_control_packet(std::string_view packet_bytes);
+  // Inputs must not alias result. The sender keeps its storage across frames.
+  void concat_and_insert(
+    std::vector<std::uint8_t> &result,
+    std::uint64_t insert_size,
+    std::uint64_t slice_size,
+    std::string_view data1,
+    std::string_view data2
+  );
   std::vector<std::uint8_t> concat_and_insert(
     std::uint64_t insert_size,
     std::uint64_t slice_size,
