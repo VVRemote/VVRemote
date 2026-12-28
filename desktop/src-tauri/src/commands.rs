@@ -529,25 +529,6 @@ pub mod tauri_commands {
         app: AppHandle,
         state: State<'_, AppDaemonState>,
     ) -> Result<StageSupervisorStatus, String> {
-        let slot = match state.stage_sup.reserve_launch() {
-            Ok(slot) => slot,
-            Err(active) => {
-                use zeroize::Zeroize;
-                request.client_pkcs8_hex.zeroize();
-                request.easytier_pipe_json.zeroize();
-                return Ok(active);
-            }
-        };
-        let (local_fp, host_cfg) = tokio::join!(
-            state.local_host_key(),
-            async {
-                if request.easytier_pipe_json.is_empty() {
-                    Some(state.host_ipc.call_or_shadow("host.get_config", json!({})).await)
-                } else {
-                    None
-                }
-            },
-        );
         let rec = state.store.controller_record();
         if request.client_ed25519_pubkey_hex.is_empty() {
             request.client_ed25519_pubkey_hex = rec.ed25519_pubkey_hex.clone();
@@ -559,36 +540,106 @@ pub mod tauri_commands {
             request.pinned_server_ed25519_hex =
                 resolve_pinned_pubkey(&state, &request.target_endpoint, None);
         }
+        let mut slot = match state.stage_sup.reserve_launch(&mut request) {
+            Ok(slot) => slot,
+            Err(status) => return Ok(status),
+        };
+        crate::ui_events::emit_sync(&app, "bootstrap");
+        let (local_fp, host_cfg) = tokio::select! {
+            biased;
+            _ = slot.cancelled() => return Ok(state.stage_sup.status()),
+            info = async {
+                tokio::join!(
+                    state.local_host_key(),
+                    async {
+                        if request.easytier_pipe_json.is_empty() {
+                            Some(state.host_ipc.call_or_shadow("host.get_config", json!({})).await)
+                        } else {
+                            None
+                        }
+                    },
+                )
+            } => info,
+        };
         if let Some(host_cfg) = host_cfg {
             request.easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
         }
 
-        let target_endpoint = request.target_endpoint.clone();
-        let pinned_key = request.pinned_server_ed25519_hex.clone();
-        let app_for_close = app.clone();
+        let app_for_ready = app.clone();
+        let app_for_exit = app.clone();
         let outcome = state
             .stage_sup
-            .launch_reserved(slot, request, &local_fp, false, move || {
-                destroy_lobby_webview_to_zero_ram(&app_for_close);
-            })
+            .start_reserved(
+                slot,
+                request,
+                &local_fp,
+                false,
+                move |keep_workbench_open| {
+                    if !keep_workbench_open {
+                        destroy_lobby_webview_to_zero_ram(&app_for_ready);
+                    } else {
+                        crate::ui_events::emit_sync(&app_for_ready, "bootstrap");
+                    }
+                },
+                move |is_last_session, _exit_code| {
+                    use tauri::Manager;
+                    let current = app_for_exit.state::<AppDaemonState>().stage_sup.status();
+                    if is_last_session && current.should_reopen_lobby_webview() {
+                        let _ = open_or_focus_lobby_webview(&app_for_exit);
+                    }
+                    crate::ui_events::emit_sync(&app_for_exit, "bootstrap");
+                },
+            )
             .await;
-        if outcome.last_exit_code == crate::ssot_constants::VSP_CONNECT_ERR_SECURITY_PIN_REJECTED {
-            state.file_sessions.evict_peer(&pinned_key);
-            state.file_sessions.evict_endpoint(&target_endpoint);
-        }
 
-        if outcome.should_reopen_lobby_webview() {
-            let _ = open_or_focus_lobby_webview(&app);
-            crate::ui_events::emit_sync(&app, "bootstrap");
-        }
+        crate::ui_events::emit_sync(&app, "bootstrap");
         Ok(outcome)
     }
 
     #[tauri::command]
-    pub fn cancel_stage_launch(
+    pub async fn set_keep_workbench_open(
+        enabled: bool,
+        app: AppHandle,
+        state: State<'_, AppDaemonState>,
+    ) -> Result<StageSupervisorStatus, String> {
+        state
+            .store
+            .write(move |s| s.save_keep_workbench_open(enabled))
+            .await??;
+        let status = state.stage_sup.set_keep_workbench_open(enabled);
+        crate::ui_events::emit_sync(&app, "bootstrap");
+        Ok(status)
+    }
+
+    #[tauri::command]
+    pub fn focus_stage_session(
+        session_id: String,
         state: State<'_, AppDaemonState>,
     ) -> StageSupervisorStatus {
-        state.stage_sup.cancel_stage_launch()
+        let _ = state.stage_sup.focus_session(&session_id);
+        state.stage_sup.status()
+    }
+
+    #[tauri::command]
+    pub fn disconnect_stage_session(
+        session_id: String,
+        app: AppHandle,
+        state: State<'_, AppDaemonState>,
+    ) -> StageSupervisorStatus {
+        let status = state.stage_sup.disconnect_session(&session_id);
+        crate::ui_events::emit_sync(&app, "bootstrap");
+        status
+    }
+
+    #[tauri::command]
+    pub fn cancel_stage_launch(
+        session_id: Option<String>,
+        app: AppHandle,
+        state: State<'_, AppDaemonState>,
+    ) -> StageSupervisorStatus {
+        let status = state.stage_sup.cancel_pending(session_id.as_deref());
+        crate::ui_events::emit_sync(&app, "bootstrap");
+        status
     }
 
     #[tauri::command]
@@ -937,31 +988,5 @@ pub mod tauri_commands {
         state: State<'_, AppDaemonState>,
     ) -> Result<HostAudioDriverInstallResult, String> {
         install_valve_virtual_audio_driver(confirmed, &state.host_ipc).await
-    }
-
-    #[tauri::command]
-    pub async fn encode_relay_bundle(
-        payload: vibe_quic_core::relay_bundle::RelayBundlePayload,
-        passphrase: String,
-    ) -> Result<String, String> {
-        tokio::task::spawn_blocking(move || {
-            vibe_quic_core::relay_bundle::encode_relay_bundle(&payload, &passphrase)
-                .map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-
-    #[tauri::command]
-    pub async fn decode_relay_bundle(
-        bundle: String,
-        passphrase: String,
-    ) -> Result<vibe_quic_core::relay_bundle::RelayBundlePayload, String> {
-        tokio::task::spawn_blocking(move || {
-            vibe_quic_core::relay_bundle::decode_relay_bundle(&bundle, &passphrase)
-                .map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| e.to_string())?
     }
 }

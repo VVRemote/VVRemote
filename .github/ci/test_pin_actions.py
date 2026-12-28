@@ -23,7 +23,7 @@ class ActionPins(unittest.TestCase):
             pins.resolve("actions/github-script@373c709c69115d41ff229c7e5df9f8788daa9553")
 
     def test_cache_subactions_share_a_commit_without_changing_the_action_path(self):
-        for ref in ("v4", "v5"):
+        for ref in ("v4", "v5", "v6"):
             version, sha = pins.PINS["actions/cache", ref]
             for subpath in ("", "/save", "/restore"):
                 source = f'  - uses: "actions/cache{subpath}@{ref}"\r\n'

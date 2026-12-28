@@ -34,12 +34,14 @@ $FfmpegRoot = "$SdkRoot/ffmpeg/$FfmpegPackage"
 $RuntimeDlls = @(
   "$SdlRoot/lib/x64/SDL2.dll"
   "$FfmpegRoot/bin/avcodec-62.dll"
+  "$FfmpegRoot/bin/avformat-62.dll"
   "$FfmpegRoot/bin/avutil-60.dll"
   "$FfmpegRoot/bin/swresample-6.dll"
   "$FfmpegRoot/bin/swscale-9.dll"
 )
 foreach ($file in $RuntimeDlls + @(
   "$SdlRoot/include/SDL.h", "$SdlRoot/lib/x64/SDL2.lib", "$FfmpegRoot/include/libavcodec/avcodec.h",
+  "$FfmpegRoot/include/libavformat/avformat.h", "$FfmpegRoot/lib/avformat.lib",
   "$FfmpegRoot/lib/avcodec.lib", "$FfmpegRoot/lib/avutil.lib", "$FfmpegRoot/lib/swscale.lib"
 )) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing SDK input $file" }

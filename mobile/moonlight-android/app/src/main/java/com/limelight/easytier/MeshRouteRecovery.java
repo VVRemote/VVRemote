@@ -1,7 +1,7 @@
 package com.limelight.easytier;
 
 import android.os.SystemClock;
-import com.limelight.Game;
+import com.limelight.StreamResume;
 import com.limelight.LimeLog;
 import com.limelight.diagnostics.LogSubsystem;
 import com.limelight.vibe.files.VibeFileTransferManager;
@@ -47,7 +47,7 @@ final class MeshRouteRecovery {
     }
 
     private static boolean inUse(BooleanSupplier busy) {
-        return busy.getAsBoolean() || Game.getActiveSession() != null || VibeFileTransferManager.hasWork();
+        return busy.getAsBoolean() || StreamResume.blocksDiscovery() || VibeFileTransferManager.hasWork();
     }
 
     static ScheduledFuture<?> watch(ScheduledExecutorService worker, BooleanSupplier busy,

@@ -132,7 +132,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     volatile boolean connecting = false;
     private volatile boolean autoEnterPip = false;
     volatile boolean surfaceCreated = false;
-    boolean attemptedConnection = false;
+    volatile boolean attemptedConnection = false;
     int suppressPipRefCount = 0;
 
     String pcName;

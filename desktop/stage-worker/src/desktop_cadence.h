@@ -157,7 +157,7 @@ namespace vibe::video {
     // substantial video changes can leave several frames' worth of residual
     // detail. Reuse the existing 8% pacing target, with a hard stop even for
     // encoders that pad every packet. Never request an IDR for refinement.
-    void submitted_video(Time now, Action action, size_t bytes) noexcept {
+    void submitted_video(Time now, Action action, size_t bytes, bool keyframe = false) noexcept {
       ++sent_video_;
       if (pending_area_ >= 16) {
         // Even one short scroll can displace text across the entire window.
@@ -170,10 +170,16 @@ namespace vibe::video {
         last_large_video_ = now;
         refine_due_ = now + motion_pause;
       } else if (refinements_left_) {
-        // Normal video updates after the pan also refine the underlying picture.
-        --refinements_left_;
-        small_residuals_ = bytes <= 2048 ? small_residuals_ + 1 : 0;
-        residual_bytes_ += bytes;
+        // Only predictive pictures after motion settles can indicate how
+        // much detail remains. A repair replaces the reference instead.
+        const bool anchor = action == Action::Refresh || keyframe;
+        const bool residual = !anchor && now - *last_large_video_ >= motion_pause;
+        // Charge every requested refinement even on an intra-only driver.
+        if (residual || action == Action::Refine) {
+          --refinements_left_;
+          residual_bytes_ += bytes;
+        }
+        small_residuals_ = residual && bytes <= 2048 ? small_residuals_ + 1 : 0;
         if (small_residuals_ >= 2 || residual_bytes_ >= refinement_bytes ||
             now - *last_large_video_ >= std::chrono::milliseconds(1400))
           refinements_left_ = 0;

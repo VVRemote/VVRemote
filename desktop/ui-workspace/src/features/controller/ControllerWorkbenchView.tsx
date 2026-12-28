@@ -9,24 +9,17 @@ import {
 } from '@/lib/meshInvitation';
 import { KeyPairModal, MeshInviteFields, type PairNotice } from './MeshInviteFields';
 import { lazy, Suspense, useState } from 'react';
-import {
-  LayoutGrid,
-  LayoutList,
-  Loader2,
-  Play,
-  SlidersHorizontal,
-  Zap,
-} from 'lucide-react';
+import { LayoutGrid, LayoutList, Loader2, Play, SlidersHorizontal, Zap } from 'lucide-react';
 import { Badge, Button, Card, Input, LiveNotice, ModalDialog } from '@/components/ui/Primitives';
+import { ActiveSessionsBar } from '@/features/controller/ActiveSessionsBar';
 import { ErrorBanner } from '@/components/ui/ErrorBanner';
 import { fromCommandError, toDisplayError } from '@/lib/uiErrors';
 import {
-  FleetCardsGrid,
-  FleetCompactGrid,
-  isPhysicalLanDevice,
-  formatResolutionShort,
+  FleetCardsGrid, FleetCompactGrid, isPhysicalLanDevice, formatResolutionShort,
 } from '@/features/controller/FleetCardsAndWall';
 import { type FleetDeviceCard } from '@/lib/tauriBridge';
+import { matchesDevice, rejectedHost } from '@/store/stageSessions';
+import { useStageLaunches } from '@/store/useStageLaunches';
 import { cn } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
@@ -35,11 +28,8 @@ const ControllerSettingsCard = lazy(() => import('@/features/controller/Controll
 
 function generateRandomPin6(): string {
   const buf = new Uint32Array(1);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(buf);
-  } else {
-    buf[0] = Math.floor(Math.random() * 1_000_000);
-  }
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(buf);
+  else buf[0] = Math.floor(Math.random() * 1_000_000);
   return String(buf[0] % 1_000_000).padStart(6, '0');
 }
 
@@ -55,20 +45,16 @@ export function ControllerWorkbenchView() {
   const fleetViewMode = useWorkbenchStore(s => s.fleetViewMode);
   const streamPreset = useWorkbenchStore(s => s.streamPreset);
   const shortcutPreview = useWorkbenchStore(s => s.shortcutPreview);
-  const launchingSession = useWorkbenchStore(s => s.launchingSession);
-  const rejected = useWorkbenchStore(s => s.stageStatus?.phase === 'security_pin_rejected'
-    ? s.stageStatus.pairing_target : null);
+  const sessions = useWorkbenchStore(s => s.stageStatus?.active_sessions);
+  const activeSessions = sessions?.filter(s => s.phase === 'streaming_zero_webview') ?? [];
+  const savingKeepOpen = useWorkbenchStore(s => s.savingKeepWorkbenchOpen);
+  const keepWorkbenchOpen = useWorkbenchStore(s => s.keepWorkbenchOpen);
+  const launches = useStageLaunches();
+  const rejected = useWorkbenchStore(s => rejectedHost(s.stageStatus));
   const {
-    setFleetViewMode,
-    openDeviceSubView,
-    editControllerSettings,
-    connectToRemoteDevice,
-    buildShortcutCommand,
-    dismissSecurityBanner,
-    pairRemoteDevice,
-    registerRemoteHost,
-    removeRemoteHost,
-    bootstrap,
+    setFleetViewMode, openDeviceSubView, editControllerSettings, connectToRemoteDevice,
+    setKeepWorkbenchOpen, focusStageSession, disconnectStageSession, buildShortcutCommand,
+    dismissSecurityBanner, pairRemoteDevice, registerRemoteHost, removeRemoteHost, bootstrap,
   } = useWorkbenchStore.getState();
 
   const [quickInput, setQuickInput] = useState('');
@@ -93,6 +79,9 @@ export function ControllerWorkbenchView() {
   const target = rejected && (fleet.find(sameKey) ?? rejected);
   const remoteHosts = fleet.filter(d => !d.is_self_host && (d.paired || d.online !== false || sameKey(d)))
     .map(d => sameKey(d) ? { ...d, paired: false, connectable: false, apps: [] } : d);
+
+  const quickHost = remoteHosts.find(d => d.endpoint === normalizeQuickTarget(quickInput));
+  const quickLaunching = quickHost && launches.some(l => matchesDevice(quickHost, l.pinnedEd25519Hex));
 
   // Native failures can include the submitted URL. Keep invitations out of live regions.
   const pair = (
@@ -138,7 +127,7 @@ export function ControllerWorkbenchView() {
           onSubmit={async (e) => {
             e.preventDefault();
             const target = normalizeQuickTarget(quickInput);
-            if (!target || launchingSession) return;
+            if (!target || quickLaunching) return;
             if (target.startsWith('vsp://')) {
               if (hasMeshInvite(target)) setManualSaveNotice({ text: tr('connection.meshJoining'), isError: false });
               const res = await pair('', target, target, {
@@ -159,7 +148,7 @@ export function ControllerWorkbenchView() {
               }
               return;
             }
-            const existing = remoteHosts.find((d) => d.endpoint === target);
+            const existing = quickHost;
             if (existing && existing.paired) {
               setQuickInput('');
               await connectToRemoteDevice(existing, 1);
@@ -199,12 +188,12 @@ export function ControllerWorkbenchView() {
             variant="primary"
             disabled={
               !quickInput.trim()
-              || Boolean(launchingSession)
+              || Boolean(quickLaunching)
               || (isEncryptedMeshInvite(quickInput) && !quickPassphrase.trim())
               || (isLegacyPlaintextMeshInvite(quickInput) && !quickLegacyConfirmed)
             }
           >
-            {launchingSession ? (
+            {quickLaunching ? (
               <><Loader2 className="h-4 w-4 animate-spin" />{tr('connection.connecting')}</>
             ) : (
               <><Play className="h-4 w-4" />{tr('connection.connect')}</>
@@ -230,6 +219,16 @@ export function ControllerWorkbenchView() {
           <code className="mt-1 block truncate font-mono text-xs text-vd-fg">{shortcutPreview}</code>
         </Card>
       )}
+
+      <ActiveSessionsBar
+        sessions={activeSessions}
+        fleet={remoteHosts}
+        keepWorkbenchOpen={keepWorkbenchOpen}
+        savingKeepOpen={savingKeepOpen}
+        onToggleKeepOpen={(keep) => void setKeepWorkbenchOpen(keep)}
+        onFocus={(id) => void focusStageSession(id)}
+        onDisconnect={(id) => void disconnectStageSession(id)}
+      />
 
       <section className="flex flex-col gap-3" aria-labelledby="devices-heading">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -283,11 +282,13 @@ export function ControllerWorkbenchView() {
 
         <FleetGrid
           fleet={remoteHosts}
-          launchingDeviceId={launchingSession?.deviceId ?? null}
-          isLaunching={Boolean(launchingSession)}
+          activeSessions={activeSessions}
+          launches={launches}
           onOpenSubView={openDeviceSubView}
           onSettings={(d) => editControllerSettings(d.ed25519_pubkey_hex)}
           onConnect={(d) => void connectToRemoteDevice(d, 1)}
+          onFocusSession={(id) => void focusStageSession(id)}
+          onDisconnectSession={(id) => void disconnectStageSession(id)}
           onBuildShortcut={(d) => void buildShortcutCommand(d, 1)}
           onRefresh={() => void bootstrap()}
           onRemoveCustomHost={requestRemoveHost}

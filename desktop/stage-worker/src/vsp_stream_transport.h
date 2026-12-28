@@ -73,6 +73,7 @@ namespace vibe::stage {
     bool target_supports_vsp1 = true;
     std::string easytier_pipe_json;
     StagePreferences preferences;
+    bool session_control = false;  // Local workbench pipe only.
 
     void set_monitor(DisplayPixels pixels) {
       monitor = pixels.stream_size();

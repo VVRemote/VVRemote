@@ -147,6 +147,11 @@ final class VVDeviceOptions: ObservableObject {
         revision &+= 1
     }
 
+    var experimentMask: UInt32 {
+        get { UInt32(truncatingIfNeeded: value(.experiments, 0)) & VVStreamSettings.clientExperiments }
+        set { set(.experiments, Int(newValue & VVStreamSettings.clientExperiments)) }
+    }
+
     func savePrivacy(screen: Bool, curtain: Bool? = nil) {
         updateLocal { values in
             values[Option.privacyScreen.rawValue] = screen

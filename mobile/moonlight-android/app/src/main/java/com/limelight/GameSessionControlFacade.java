@@ -662,16 +662,12 @@ final class GameSessionControlFacade {
 
     static boolean hasLiveStreamSession() {
         Game active = Game.getActiveSession();
-        return active != null
-                && !active.isFinishing()
-                && !active.explicitExitRequested
-                && (active.connecting || active.connected);
+        return StreamResume.ownsSession(active) && (active.connecting || active.connected);
     }
 
     static boolean isLiveSessionMatching(String targetPcUuid, int targetAppId) {
         Game active = Game.getActiveSession();
-        if (active == null || active.isFinishing() || active.explicitExitRequested
-                || (!active.connecting && !active.connected)) {
+        if (!StreamResume.ownsSession(active) || (!active.connecting && !active.connected)) {
             return false;
         }
         boolean sameHost = targetPcUuid != null && targetPcUuid.equals(active.pcUuid);
@@ -680,8 +676,7 @@ final class GameSessionControlFacade {
 
     static Boolean toggleAudioMutedFromNotification() {
         Game active = Game.getActiveSession();
-        if (active == null || active.isFinishing() || active.explicitExitRequested
-                || (!active.connecting && !active.connected)) {
+        if (!StreamResume.ownsSession(active) || (!active.connecting && !active.connected)) {
             return null;
         }
         if (active.audioRenderer == null) {

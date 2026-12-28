@@ -1,0 +1,10 @@
+[
+  [
+    "改善 Windows 使用 AMD 显卡串流时的流畅度，减少码率变化时的画面停顿。",
+    "Reduced stuttering when the bitrate changes during streaming from a Windows PC with an AMD GPU."
+  ],
+  [
+    "改善快速滚动后文字的清晰度，减少网络短暂波动时码率连续下降的情况。",
+    "Improved text clarity after fast scrolling and reduced repeated bitrate drops during brief network fluctuations."
+  ]
+]

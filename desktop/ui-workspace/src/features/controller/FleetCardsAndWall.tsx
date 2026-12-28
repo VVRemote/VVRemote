@@ -1,6 +1,7 @@
 import { tr } from '@/i18n';
+import { matchesDevice } from '@/store/stageSessions';
 import { Laptop, Monitor, Server } from 'lucide-react';
-import { Card } from '@/components/ui/Primitives';
+import { Badge, Card } from '@/components/ui/Primitives';
 import { type FleetDeviceCard } from '@/lib/tauriBridge';
 import { cn } from '@/lib/utils';
 import {
@@ -39,11 +40,13 @@ function DeviceOsIcon({ device }: { device: FleetDeviceCard }) {
 
 export function FleetCardsGrid({
   fleet,
-  isLaunching,
-  launchingDeviceId,
+  activeSessions = [],
+  launches = [],
   onOpenSubView,
   onSettings,
   onConnect,
+  onFocusSession,
+  onDisconnectSession,
   onBuildShortcut,
   onRefresh,
   onRequestPinPair,
@@ -55,84 +58,92 @@ export function FleetCardsGrid({
 
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3 items-stretch">
-      {remoteOnly.map((device) => (
-        <Card
-          key={device.device_id}
-          role="article"
-          aria-label={device.display_name}
-          className={cn(
-            'h-full p-4 flex flex-col justify-between gap-3.5',
-            device.paired ? 'hover:border-vd-primary/50' : 'hover:border-vd-tertiary/50',
-          )}
-        >
-          <div className="flex flex-col gap-3">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-3 min-w-0">
-                <DeviceOsIcon device={device} />
-                <div className="min-w-0">
-                  <h3 className="truncate font-display text-sm font-semibold text-vd-fg">
-                    {device.display_name}
-                  </h3>
-                  <p className="truncate font-mono text-xs text-vd-muted tabular-nums">
-                    {device.endpoint}
-                  </p>
+      {remoteOnly.map((device) => {
+        const activeSession = activeSessions.find(s => matchesDevice(device, s.host_pubkey_hex));
+        return (
+          <Card
+            key={device.device_id}
+            role="article"
+            aria-label={device.display_name}
+            className={cn(
+              'h-full p-4 flex flex-col justify-between gap-3.5',
+              activeSession ? 'border-vd-primary/60' : device.paired ? 'hover:border-vd-primary/50' : 'hover:border-vd-tertiary/50',
+            )}
+          >
+            <div className="flex flex-col gap-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  <DeviceOsIcon device={device} />
+                  <div className="min-w-0">
+                    <h3 className="truncate font-display text-sm font-semibold text-vd-fg">
+                      {device.display_name}
+                    </h3>
+                    <p className="truncate font-mono text-xs text-vd-muted tabular-nums">
+                      {device.endpoint}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {activeSession && <Badge tone="emerald">{tr('connection.streaming')}</Badge>}
+                  {renderRouteBadge(device.route_badge, device.paired)}
                 </div>
               </div>
-              {renderRouteBadge(device.route_badge, device.paired)}
+
+              <div className="grid grid-cols-3 gap-2 rounded-[6px] border border-vd-border/70 bg-vd-container p-3">
+                <div>
+                  <span className="block text-xs text-vd-muted">{tr('devices.latency')}</span>
+                  <span
+                    className={cn(
+                      'font-mono text-xs font-medium tabular-nums',
+                      device.route_badge === 'lan_direct'
+                        ? 'text-vd-secondary'
+                        : device.route_badge === 'p2p_hole_punched'
+                          ? 'text-vd-primary'
+                          : 'text-vd-tertiary',
+                    )}
+                  >
+                    {device.online === false ? tr('access.offline') : device.rtt_ms > 0 ? `${device.rtt_ms} ms` : tr('devices.pending')}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-xs text-vd-muted">{tr('devices.hardwareEncoder')}</span>
+                  <span className="block truncate font-mono text-xs font-medium text-vd-fg">
+                    {formatEncoderShort(device.gpu_encoder)}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-xs text-vd-muted">{tr('devices.maxMode')}</span>
+                  <span className="font-mono text-xs font-medium text-vd-fg tabular-nums">
+                    {formatResolutionShort(device.max_resolution)} · {device.max_fps}Hz
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 rounded-[6px] border border-vd-border/70 bg-vd-container p-3">
-              <div>
-                <span className="block text-xs text-vd-muted">{tr('devices.latency')}</span>
-                <span
-                  className={cn(
-                    'font-mono text-xs font-medium tabular-nums',
-                    device.route_badge === 'lan_direct'
-                      ? 'text-vd-secondary'
-                      : device.route_badge === 'p2p_hole_punched'
-                        ? 'text-vd-primary'
-                        : 'text-vd-tertiary',
-                  )}
-                >
-                  {device.online === false ? tr('access.offline') : device.rtt_ms > 0 ? `${device.rtt_ms} ms` : tr('devices.pending')}
-                </span>
-              </div>
-              <div className="min-w-0">
-                <span className="block text-xs text-vd-muted">{tr('devices.hardwareEncoder')}</span>
-                <span className="block truncate font-mono text-xs font-medium text-vd-fg">
-                  {formatEncoderShort(device.gpu_encoder)}
-                </span>
-              </div>
-              <div>
-                <span className="block text-xs text-vd-muted">{tr('devices.maxMode')}</span>
-                <span className="font-mono text-xs font-medium text-vd-fg tabular-nums">
-                  {formatResolutionShort(device.max_resolution)} · {device.max_fps}Hz
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {device.paired ? (
-            <PairedDeviceActions
-              device={device}
-              isLaunching={isLaunching}
-              launchingDeviceId={launchingDeviceId}
-              onSettings={onSettings}
-              onOpenSubView={onOpenSubView}
-              onRemoveCustomHost={onRemoveCustomHost}
-              onBuildShortcut={onBuildShortcut}
-              onConnect={onConnect}
-            />
-          ) : (
-            <UnpairedDeviceActions
-              device={device}
-              onRemoveCustomHost={onRemoveCustomHost}
-              onRequestPinPair={onRequestPinPair}
-              onRequestKeyPair={onRequestKeyPair}
-            />
-          )}
-        </Card>
-      ))}
+            {device.paired ? (
+              <PairedDeviceActions
+                device={device}
+                activeSession={activeSession}
+                isLaunching={launches.some(l => matchesDevice(device, l.pinnedEd25519Hex))}
+                onSettings={onSettings}
+                onOpenSubView={onOpenSubView}
+                onRemoveCustomHost={onRemoveCustomHost}
+                onBuildShortcut={onBuildShortcut}
+                onConnect={onConnect}
+                onFocusSession={onFocusSession}
+                onDisconnectSession={onDisconnectSession}
+              />
+            ) : (
+              <UnpairedDeviceActions
+                device={device}
+                onRemoveCustomHost={onRemoveCustomHost}
+                onRequestPinPair={onRequestPinPair}
+                onRequestKeyPair={onRequestKeyPair}
+              />
+            )}
+          </Card>
+        );
+      })}
     </div>
   );
 }
