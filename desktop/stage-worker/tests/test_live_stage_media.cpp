@@ -125,7 +125,7 @@ namespace {
         if (s.transport.active_width()!=event.width || s.transport.active_height()!=event.height) return 63;
         if (native || pass) {
           if (event.width!=2560 || event.height!=1440 || display!=host_daemon::DisplayMode::Exclusive) return 64;
-        } else if (event.width!=3840 || event.height!=2160 || display!=host_daemon::DisplayMode::Mirror) return 65;
+        } else if (event.width!=3840 || event.height!=2160 || display!=host_daemon::DisplayMode::Exclusive) return 65;
       }
       VibeCReconfigureEvent extra {};
       if (vibe_server_pop_reconfigure_event(s.server,&extra)>0) return 72;
@@ -163,7 +163,8 @@ namespace {
         ++m.writes;
         m.current=uint32_t(value);
       } else ++m.queries;
-      *state={m.current,125,250,1,m.output};
+      // First response after switching still describes the previous desktop.
+      *state={m.current,125,250,1,m.output, m.queries==3 ? 1280u : 2560u, m.queries==3 ? 720u : 1440u};
       return 1;
     };
     VibeCE2eDiagnostic diag{};
@@ -184,10 +185,10 @@ namespace {
     mock.current=175; // The user changed the scale in Windows.
     if (!poll(2,1) || mock.current!=175) return 83;
     controls.output_changed();
-    if (!poll(3,1) || mock.current!=175) return 84;
+    if (!poll(4,1) || mock.current!=175) return 84;
     ++mock.output;
     controls.output_changed();
-    if (!poll(4,2) || mock.current!=150) return 85;
+    if (!poll(5,2) || mock.current!=150) return 85;
     return 0;
   }
 

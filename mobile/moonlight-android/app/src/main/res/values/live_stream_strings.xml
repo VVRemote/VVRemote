@@ -34,7 +34,7 @@
     <string name="host_mode_virtual">Use a virtual display</string>
     <string name="host_mode_physical">Resize the physical display</string>
     <string name="host_mode_mirror">Leave the physical display unchanged</string>
-    <string name="host_virtual_detail">When the sizes differ, use only the virtual display. Physical displays return on disconnect.</string>
+    <string name="host_virtual_detail">Use only the virtual display, even when resolutions match. Physical displays go blank during streaming.</string>
     <string name="host_physical_detail">Apply a supported resolution temporarily and restore it on disconnect.</string>
     <string name="host_mirror_detail">Keep the host resolution and fit the image to the stream.</string>
     <string name="compat_stretch_title">Compatibility mode</string>

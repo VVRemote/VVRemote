@@ -13,6 +13,9 @@ import androidx.core.content.ContextCompat;
 
 import com.limelight.R;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /** The controller's physical display, independent of the host desktop and system bar insets. */
 public final class LocalDisplayOptions {
     public final Size landscape;
@@ -81,6 +84,17 @@ public final class LocalDisplayOptions {
             if (type == Display.HdrCapabilities.HDR_TYPE_HDR10) return true;
         }
         return false;
+    }
+
+    public static List<Size> resolutions(Size current) {
+        List<Size> sizes = new ArrayList<>();
+        boolean portrait = current.getHeight() > current.getWidth();
+        for (int[] s : new int[][]{{854, 480}, {1280, 720}, {1280, 800}, {1600, 900},
+                {1920, 1080}, {1920, 1200}, {2560, 1440}, {2560, 1600}, {3840, 2160}}) {
+            sizes.add(portrait ? new Size(s[1], s[0]) : new Size(s[0], s[1]));
+        }
+        if (!sizes.contains(current)) sizes.add(0, current);
+        return sizes;
     }
 
     public Size orientedSize(boolean portrait) {

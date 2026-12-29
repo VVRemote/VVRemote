@@ -175,7 +175,11 @@ VSP/1 在同一 UDP 端口上传送控制消息、音视频、输入和桌面更
 
 已启动的媒体会话可在独立双向控制流发送 `FRAME_DISPLAY_SCALE_REQUEST`（0x1D），接收 `FRAME_DISPLAY_SCALE_RESPONSE`（0x1E）。请求字段 1 为有符号倍率，0 表示读取，-1 表示恢复，正值为 Windows 支持的百分比。字段 2 是本次输出的标识。写入和恢复须携带查询返回的标识，并且当前会话仍须具备输入权限。主机替换显示器时更新标识，拒绝对旧输出发出的写操作。
 
-响应字段 1 至 6 依次为已应用标记、当前百分比、初始百分比、支持的最高百分比、是否为虚拟屏及输出标识。安卓只保存 Windows 已确认的手动选择。视频重配时传入的 DPI 建议值与用户手动选择分离。显示倍率控制不推进媒体代次，结束会话时先恢复原倍率，再撤销显示器覆盖。
+响应字段 1 至 6 依次为已应用标记、当前百分比、初始百分比、支持的最高百分比、是否为虚拟屏及输出标识。字段 7 和 8 为同一显示输出的桌面宽度和高度（`uint32`，物理像素，缩放及编码前）。任一维缺失、为零或超过 65535 时，控制端视为尺寸未知，不用串流尺寸代替。
+
+`vibe_client_display_scale(client, percent, output, desktop_size)` 返回原有 64 位倍率数据。低位起依次为当前倍率、原始倍率、最大倍率（各 10 位）、虚拟屏标记和已应用标记，高 32 位为输出标识。`desktop_size` 可为空指针，非空时须指向可写的两个 `uint32_t`，按宽、高顺序写入同一应答的数据，未知时均为零。安卓 `nativeDisplayScale(JII[I)J` 使用至少两个元素的 `int[]` 同步返回相同尺寸。每次异步操作均按当前连接和输出变更代次核对结果。
+
+安卓只保存 Windows 已确认的手动选择。视频重配时传入的 DPI 建议值与用户手动选择分离。显示倍率控制不推进媒体代次，结束会话时先恢复原倍率，再撤销显示器覆盖。
 
 鼠标 `button_flags` 使用 HID 位序。位 0 至 4 依次为左、右、中、后退、前进，对应 Moonlight 按钮编号 1、3、2、4、5。安卓虚拟鼠标和外设在 VSP 边界统一转换，Windows 和 SDL 按同一顺序解释。
 
@@ -214,7 +218,7 @@ VSP/1 在同一 UDP 端口上传送控制消息、音视频、输入和桌面更
 3. **Win10 `Build >= 19041` 硬门控四路秒关防窥幕布、双钥单次熔断看门狗与 `SudoVDA` 异客户端抢占**：
    - **`ntdll!RtlGetVersion` `Build >= 19041` 防远端黑屏硬门控（`win32_privacy_curtain.h`）**：因 `WDA_EXCLUDEFROMCAPTURE (0x11)` 最低位包含 `WDA_MONITOR (0x01)`，在 Windows 10 2004 之前的旧内核（`< 19041`，如 `1809 / 1909 LTSC`）上调用 `SetWindowDisplayAffinity(hwnd, 0x11)` 会返回 `TRUE` 却按 `WDA_MONITOR` 执行，导致物理屏与 DXGI/WGC 远端采集画面**同时全黑**。宿主在创建遮罩 `HWND` 前必须直调 `ntdll.dll!RtlGetVersion`（免疫 Manifest 版本伪装）硬校验 **`major > 10 || (major == 10 && build >= 19041)`**，不满足则拒绝创建遮罩窗，确保远端画面永不黑屏。幕布默认关闭（`false`），支持 **4 路独立瞬时关闭**：Android `QuickSidebarDrawer`（`NOTICE_SET_PRIVACY_CURTAIN = 7`）、宿主本地热键 `Ctrl+Alt+Shift+P`（锁存防强开）、Web UI `POST /api/vsp/easytier/privacy-curtain`、以及普通会话主动退出或宽限期到期后撤除。持久隐私锁需要用户显式解锁。
    - **`8 s` 两振出局 `2-of-2` 双 Ed25519 回滚看门狗与单次熔断（`service_startup_watchdog.h`）**：连续 2 次启动 `< 8,000 ms` 异常崩溃时，必须**同时通过 `2-of-2` 分离信任校验**——即 `online_release_pubkey != offline_cold_root_pubkey` 且两把独立公钥对 `"vibepollo-rollback-v1\n<sha256_hex>\n<version_seq>"` 的标准 RFC 8032 Ed25519 签名（严拒 `S >= L` 可塑性签名）与磁盘 `<exe>.prev` 实算 SHA-256 全部匹配——随后原子执行 `<exe> -> <exe>.failed`、`<exe>.prev -> <exe>`，并**立即删除已消费的 `<exe>.prev.manifest` 作为单次回滚防死循环熔断器**（若回滚后环境级故障仍致崩溃，因清单已消费将直接停机告警，绝不陷入 `.failed <-> .prev` 无限乒乓重启风暴）。
-   - **虚拟屏回收与复用**。由已验证的客户端 Ed25519 公钥派生显示器 GUID。媒体线程在 Windows 驱动创建成功后登记实际占用，首次提交画面后才具备断线保留资格。主动退出 `NOTICE_CLIENT_TEARDOWN (5)` 立即开始回收，启动失败、实体屏回退和零宽限期均不保留虚拟屏。意外断线时按主机配置保留布局和幕布，默认 300 秒，范围 0 到 3600 秒。期限内原设备可复用同一显示器，超时或已授权的新设备接入时先释放原显示器。仅控制端播放且启用了串流音频时可在此期间保持主机静音。持久隐私锁独立于普通宽限期，断开后仍保持遮挡和静音，直至用户明确解除。
+   - **虚拟屏回收与复用**。由已验证的客户端 Ed25519 公钥派生显示器 GUID。媒体线程在 Windows 驱动创建成功后登记实际占用，首次提交画面后才具备断线保留资格。主动退出 `NOTICE_CLIENT_TEARDOWN (5)` 立即开始回收，同一控制端切换分辨率和刷新率时优先对已验证的虚拟目标试设并读回显示模式。虚拟模式不会因分辨率相同或创建失败自动改采实体屏。启动失败和零宽限期均不保留普通虚拟屏。Windows 无法建立目标时按媒体会话 ID 发送 QUIC 关闭码 414，控制端按显示不可用处理，旧会话不得关闭新会话。意外断线时按主机配置保留布局和幕布，默认 300 秒，范围 0 到 3600 秒。期限内原设备可复用同一显示器，超时或已授权的新设备接入时先释放原显示器。仅控制端播放且启用了串流音频时可在此期间保持主机静音。持久隐私锁独立于普通宽限期，断开后仍保持遮挡和静音，直至用户明确解除。
 
    - **隐私状态**。`PrivacyScreenMode`（`0x23/0x24`）字段 4 为媒体会话 ID，字段 5 为主机回复序号，均为 uint64。旧端缺省 0。主机核对当前连接、会话和启动权限。回复只确认锁定策略。幕布窗口状态变化后，主机以 `NOTICE_HOST_PRIVACY_STATE (9)` 单向通知当前媒体连接。`extra_payload` 恰为 17 字节，依次为小端 uint64 会话 ID、小端 uint64 递增序号、1 字节状态，其中位 0 为隐私锁，位 1 为 Windows 确认可见，位 2 为请求显示。丢弃会话不符或过期的报告。`vibe_client_host_display_mode` 与 `nativeHostDisplayMode` 保持低 48 位不变，位 48 至 52 依次为锁定、不支持、已收到幕布报告、幕布可见、请求显示。位 50 为 0 时可见性未知。
 
@@ -349,6 +353,7 @@ Windows 的物理 UDP 接收队列需要覆盖一组视频分片和并发到达�
 | 13 | `VibeCSpsVuiLowLatencyParams` | **`8 B`** | `u8 bitstream_restriction_flag`, `u8 motion_vectors_over_pic_boundaries_flag`, `u8 max_bytes_per_pic_denom`, `u8 max_bits_per_mb_denom`, `u8 log2_max_mv_length_horizontal`, `u8 log2_max_mv_length_vertical`, `u8 num_reorder_frames (== 0)`, `u8 max_dec_frame_buffering` |
 | 14 | `VibeCGamepadMotion` | **`24 B`** | `u64 timestamp_us`, `f32 x`, `f32 y`, `f32 z`, `u8 controller_id`, `u8 kind`, `u16 reserved` |
 | 15 | `VibeCGamepadRumble` | **`8 B`** | `u16 low`, `u16 high`, `u16 duration_ms`, `u8 controller_id`, `u8 reserved` |
+| 16 | `VibeDisplayScaleInfo` | **`28 B`** | `u32 current`, `u32 original`, `u32 maximum`, `u32 virtual_display`, `u32 output`, `u32 width`, `u32 height` |
 
 ### 5.3 跨语言常量
 

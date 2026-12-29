@@ -346,12 +346,22 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeClipbo
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeDisplayScale(
-    _env: JNIEnv, _class: JClass, handle: jlong, percent: jint, output: jint,
+    env: JNIEnv, _class: JClass, handle: jlong, percent: jint, output: jint,
+    desktop_size: jni::objects::JIntArray,
 ) -> jlong {
     catch_unwind(AssertUnwindSafe(|| {
-        let Some(client) = vibe_quic_core::get_client(handle as u64) else { return 0 };
-        vibe_quic_core::ffi_block_on(client.display_scale(percent, output as u32))
-            .map_or(0, |state| state.pack() as jlong)
+        if desktop_size.is_null() || env.get_array_length(&desktop_size).unwrap_or(0) < 2 { return 0; }
+        let mut size = [0u32; 2];
+        // SAFETY: the local array lives through the synchronous call.
+        let packed = unsafe {
+            vibe_quic_core::ffi::vibe_client_display_scale(
+                handle as u64, percent, output as u32, size.as_mut_ptr(),
+            )
+        };
+        if env.set_int_array_region(&desktop_size, 0, &[size[0] as jint, size[1] as jint]).is_err() {
+            return 0;
+        }
+        packed as jlong
     })).unwrap_or(0)
 }
 

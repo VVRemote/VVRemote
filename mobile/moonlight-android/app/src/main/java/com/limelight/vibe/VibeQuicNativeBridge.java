@@ -500,8 +500,8 @@ public final class VibeQuicNativeBridge {
     public static native boolean nativeMicUplinkActive(long clientHandle);
     public static native long nativePerformancePlan(long clientHandle);
     public static native int nativePatchPresented(long clientHandle, int base, int serial);
-    /** Read (0), restore (-1), or set Windows DPI on the identified active output. */
-    public static native long nativeDisplayScale(long clientHandle, int percent, int output);
+    /** Read (0), restore (-1), or set DPI. desktopSize receives [width, height] in host pixels or [0, 0]. */
+    public static native long nativeDisplayScale(long clientHandle, int percent, int output, int[] desktopSize);
     /** UTF-8, with null for failure or cancellation and an empty array for an acknowledgement. */
     public static native byte[] nativeClipboard(long clientHandle, int action, byte[] text);
 
