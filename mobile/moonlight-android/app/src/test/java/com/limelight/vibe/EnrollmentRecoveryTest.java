@@ -2,10 +2,15 @@ package com.limelight.vibe;
 
 import static org.junit.Assert.*;
 
+import android.app.Activity;
 import android.content.DialogInterface;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.net.Uri;
 import android.os.Looper;
 
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.IntentCompat;
 
 import com.limelight.R;
 import com.limelight.nvstream.StreamPortProfile;
@@ -20,6 +25,9 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowDialog;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.file.Files;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
 
@@ -76,6 +84,42 @@ public class EnrollmentRecoveryTest {
             EnrollmentFailure failure = assertThrows(EnrollmentFailure.class,
                     () -> EnrollmentFailure.requireVerified(status, KEY));
             assertEquals(messages[i], EnrollmentFailure.messageFor(failure));
+        }
+    }
+
+    @Test public void galleryCanBeCancelledThenReopenedToScanAnImage() throws Exception {
+        try (var owner = Robolectric.buildActivity(VibeQrScannerActivity.class).setup()) {
+            var scanner = owner.get();
+            var activity = Shadows.shadowOf(scanner);
+            var pick = scanner.findViewById(R.id.vibeQrPickImageBtn);
+            pick.performClick();
+            Intent chooser = activity.getNextStartedActivityForResult().intent;
+            assertEquals(Intent.ACTION_CHOOSER, chooser.getAction());
+            Intent request = IntentCompat.getParcelableExtra(chooser, Intent.EXTRA_INTENT, Intent.class);
+            assertNotNull(request);
+            assertEquals(Intent.ACTION_GET_CONTENT, request.getAction());
+            assertEquals("image/*", request.getType());
+            assertTrue(request.hasCategory(Intent.CATEGORY_OPENABLE));
+            activity.receiveResult(chooser, Activity.RESULT_CANCELED, null);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(scanner.isFinishing());
+
+            // Invalid enrollment fields exercise the real decoder without contacting a host.
+            File image = File.createTempFile("gallery-", ".png", scanner.getCacheDir());
+            try {
+                Bitmap qr = VibeQrDecoder.encodeQrBitmap("vsp://pair?host=missing-fields", 320);
+                try (FileOutputStream out = new FileOutputStream(image)) {
+                    assertTrue(qr.compress(Bitmap.CompressFormat.PNG, 100, out));
+                }
+                pick.performClick();
+                Intent second = activity.getNextStartedActivityForResult().intent;
+                activity.receiveResult(second, Activity.RESULT_OK, new Intent().setData(Uri.fromFile(image)));
+                waitForFailure().getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertTrue(scanner.isFinishing());
+            } finally {
+                Files.deleteIfExists(image.toPath());
+            }
         }
     }
 

@@ -222,145 +222,14 @@ impl PeerCache {
             .filter(|hint| hint.matches(endpoint, route))
     }
 
-    async fn prepare(
-        self: &Arc<Self>,
-        fleet: Vec<FleetDeviceCard>,
-        id: &VibeIdentity,
-        generation: u64,
-        route: ControllerRoute,
-    ) -> HashMap<String, u32> {
-        let mut tasks = tokio::task::JoinSet::new();
-        let mut times = HashMap::new();
-        if matches!(route, ControllerRoute::Socks5 { .. }) {
-            return times;
-        }
-        // Limit both open sockets and concurrent DNS calls. A large fleet is
-        // never a reason to queue unbounded work in front of a real connection.
-        let mut candidates = fleet
-            .into_iter()
-            .filter(|d| d.paired && !d.is_self_host && d.connectable)
-            .take(16);
-        loop {
-            while tasks.len() < 4 {
-                let Some(card) = candidates.next() else {
-                    break;
-                };
-                let key = card.ed25519_pubkey_hex.to_ascii_lowercase();
-                let Ok(peer) = hex_decode_32(&key) else {
-                    continue;
-                };
-                let cache = self.cache.lock().unwrap();
-                if cache.generation != generation {
-                    return HashMap::new();
-                }
-                if let Some(entry) = cache
-                    .ready
-                    .get(&key)
-                    .filter(|e| e.matches(&card.endpoint, route) && !e.refresh_due())
-                {
-                    times.insert(card.device_id, entry.rtt_ms());
-                    continue;
-                }
-                let id = id.clone();
-                tasks.spawn_blocking(move || {
-                    let hint = PreparedRoute::probe(&card.endpoint, peer, &id, route).ok()?;
-                    Some((key, card.device_id, hint))
-                });
-            }
-            let Some(outcome) = tasks.join_next().await else {
-                break;
-            };
-            if let Ok(Some((key, device_id, hint))) = outcome {
-                let mut cache = self.cache.lock().unwrap();
-                if cache.generation != generation {
-                    return HashMap::new();
-                }
-                times.insert(device_id, hint.rtt_ms());
-                cache.ready.insert(key.clone(), hint);
-                let weak = Arc::downgrade(self);
-                tokio::spawn(async move {
-                    tokio::time::sleep(ROUTE_LIFETIME).await;
-                    if let Some(peers) = weak.upgrade() {
-                        let mut cache = peers.cache.lock().unwrap();
-                        if generation == cache.generation
-                            && cache.ready.get(&key).is_some_and(|entry| !entry.is_fresh())
-                        {
-                            cache.ready.remove(&key);
-                        }
-                    }
-                });
-            }
-        }
-        times
-    }
-
-    async fn catalogs(
-        &self,
-        cards: &[FleetDeviceCard],
-        id: &VibeIdentity,
-        generation: u64,
-        route: ControllerRoute,
-    ) -> HashMap<String, Catalog> {
-        let mut result = HashMap::new();
-        let mut queries = tokio::task::JoinSet::new();
-        let slots = Arc::new(tokio::sync::Semaphore::new(4));
-        for card in cards.iter().filter(|c| c.paired && !c.is_self_host) {
-            let key = card.ed25519_pubkey_hex.to_ascii_lowercase();
-            let Ok(peer) = hex_decode_32(&key) else {
-                continue;
-            };
-            let cache = self.cache.lock().unwrap();
-            if cache.generation != generation {
-                return HashMap::new();
-            }
-            if let Some((_, data)) = cache
-                .catalogs
-                .get(&key)
-                .filter(|(at, _)| at.elapsed() < Duration::from_secs(45))
-            {
-                result.insert(card.device_id.clone(), data.clone());
-                continue;
-            }
-            let Some(path) = cache
-                .ready
-                .get(&key)
-                .filter(|p| p.matches(&card.endpoint, route))
-            else {
-                continue;
-            };
-            let address = path.address();
-            let identity = id.clone();
-            let gate = slots.clone();
-            let device = card.device_id.clone();
-            queries.spawn(async move {
-                let _permit = gate.acquire().await.ok()?;
-                let boot = tokio::time::timeout(
-                    Duration::from_millis(800),
-                    VibeQuicClient::query_status(address, &identity, peer, route),
-                )
-                .await
-                .ok()?
-                .ok()?;
-                let data = Catalog::from(boot);
-                Some((device, key, data))
-            });
-        }
-        while let Some(reply) = queries.join_next().await {
-            if let Ok(Some((device, key, data))) = reply {
-                let mut cache = self.cache.lock().unwrap();
-                if generation != cache.generation {
-                    return HashMap::new();
-                }
-                cache.catalogs.insert(key, (Instant::now(), data.clone()));
-                result.insert(device, data);
-            }
-        }
-        result
-    }
 }
 
-#[derive(Serialize)]
+#[path = "peer_prewarm.rs"]
+mod warming;
+
+#[derive(Default, Serialize)]
 pub struct WarmReport {
+    targets: HashMap<String, warming::Target>,
     rtt_ms: HashMap<String, u32>,
     catalogs: HashMap<String, Catalog>,
     nat: Option<NatDiagnosticsReport>,
@@ -610,20 +479,24 @@ pub async fn refresh_device_apps(
     device_id: String, state: tauri::State<'_, crate::AppDaemonState>,
 ) -> Result<Catalog, String> {
     let peers = &state.stage_sup.peers;
+    let generation = peers.generation();
     let id = state.store.controller_identity();
     let card = peers.fleet_for_store(&state.store).await?.into_iter()
         .find(|c| c.device_id == device_id && c.paired && !c.is_self_host)
         .ok_or(crate::ui_language::missing_device())?;
-    let pin = hex_decode_32(&card.ed25519_pubkey_hex).map_err(|_| crate::ui_language::invalid_identity())?;
+    let key = card.ed25519_pubkey_hex.to_ascii_lowercase();
+    let revision = state.store.pairing_revision(&key);
+    let pin = hex_decode_32(&key).map_err(|_| crate::ui_language::invalid_identity())?;
     let route = ControllerRoute::current()?;
     let address = crate::controller_net::resolve_endpoint(&card.endpoint).await?;
     let reply = tokio::time::timeout(Duration::from_millis(2200),
         VibeQuicClient::query_status(address, id, pin, route))
         .await.map_err(|_| crate::ui_language::apps_timeout())??;
-    let catalog = Catalog::from(reply);
-    peers.cache.lock().unwrap().catalogs.insert(
-        card.ed25519_pubkey_hex.to_ascii_lowercase(), (Instant::now(), catalog.clone()));
-    Ok(catalog)
+    if !state.store.is_paired_pubkey(&key) || state.store.pairing_revision(&key) != revision {
+        return Err(crate::ui_language::missing_device().into());
+    }
+    peers.store_manual_catalog(generation, key, Catalog::from(reply))
+        .ok_or_else(|| crate::ui_language::apps_network_changed().into())
 }
 
 #[cfg(feature = "desktop-shell")]
@@ -659,16 +532,15 @@ pub async fn refresh_controller_fleet(
 #[cfg(feature = "desktop-shell")]
 #[tauri::command]
 pub async fn prewarm_controller_peers(
+    webview: tauri::Webview,
+    on_peer: Option<tauri::ipc::JavaScriptChannelId>,
     state: tauri::State<'_, crate::AppDaemonState>,
 ) -> Result<WarmReport, String> {
     let peers = &state.stage_sup.peers;
+    let on_peer: Option<tauri::ipc::Channel<warming::PeerReady>> = on_peer.map(|id| id.channel_on(webview));
     let _gate = peers.checking.lock().await;
     if !state.network.background_checks() {
-        return Ok(WarmReport {
-            rtt_ms: HashMap::new(),
-            catalogs: HashMap::new(),
-            nat: None,
-        });
+        return Ok(WarmReport::default());
     }
     let generation = peers.generation();
     let route = ControllerRoute::current()?;
@@ -683,14 +555,16 @@ pub async fn prewarm_controller_peers(
         .map(|(_, report)| report.clone());
     // Populate routes as peers reply. The stage does not wait on the WAN
     // classification or on any unresponsive saved device.
-    let ((rtt_ms, catalogs), nat) = tokio::join!(
-        async {
-            let times = peers
-                .prepare(fleet.clone(), identity, generation, route)
-                .await;
-            let catalogs = peers.catalogs(&fleet, identity, generation, route).await;
-            (times, catalogs)
-        },
+    let (mut report, nat) = tokio::join!(
+        peers.warm_peers(fleet, identity, generation, route, |peer| {
+            if let Some(channel) = &on_peer
+                && state.network.background_checks()
+                && state.store.is_paired_pubkey(&peer.target.ed25519_pubkey_hex)
+                && generation == peers.generation()
+            {
+                let _ = channel.send(peer);
+            }
+        }),
         async {
             if cached.is_some() || route != ControllerRoute::System {
                 return cached;
@@ -700,11 +574,13 @@ pub async fn prewarm_controller_peers(
             Some(report)
         }
     );
-    Ok(WarmReport {
-        rtt_ms,
-        catalogs,
-        nat,
-    })
+    if !state.network.background_checks()
+        || !peers.reconcile_report(generation, &mut report, |key| state.store.is_paired_pubkey(key))
+    {
+        return Ok(WarmReport::default());
+    }
+    report.nat = nat;
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -769,8 +645,8 @@ mod tests {
         let route = ControllerRoute::System;
         assert!(
             cache
-                .prepare(vec![card.clone()], &id, 0, route)
-                .await
+                .warm_peers(vec![card.clone()], &id, 0, route, |_| unreachable!())
+                .await.rtt_ms
                 .is_empty()
         );
         card.paired = true;
@@ -780,14 +656,32 @@ mod tests {
         };
         assert!(
             cache
-                .prepare(vec![card.clone()], &id, 0, proxy)
-                .await
+                .warm_peers(vec![card.clone()], &id, 0, proxy, |_| unreachable!())
+                .await.rtt_ms
                 .is_empty()
         );
-        let warmed = cache.prepare(vec![card.clone()], &id, 0, route).await;
-        assert!(warmed[&card.device_id] > 0);
-        let catalog = cache.catalogs(&[card.clone()], &id, 0, route).await;
-        assert_eq!(catalog[&card.device_id].running_app_id, 7);
+        let mut offline = card.clone();
+        let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        offline.device_id = "offline".to_string();
+        offline.endpoint = silent.local_addr().unwrap().to_string();
+        offline.ed25519_pubkey_hex = VibeIdentity::generate("silent").unwrap().ed25519_pubkey_hex();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let task = cache.warm_peers(vec![offline, card.clone()], &id, 0, route, |peer| {
+            tx.send(peer).unwrap();
+        });
+        tokio::pin!(task);
+        let early = tokio::select! {
+            biased;
+            ready = rx.recv() => ready.unwrap(),
+            _ = &mut task => panic!("online catalog waited behind a silent device"),
+        };
+        assert_eq!(early.device_id, card.device_id);
+        assert_eq!(early.target.endpoint, card.endpoint);
+        assert_eq!(early.catalog.running_app_id, 7);
+        let warmed = task.await;
+        assert!(warmed.rtt_ms[&card.device_id] > 0);
+        assert_eq!(warmed.catalogs[&card.device_id].running_app_id, 7);
+        assert!(!warmed.catalogs.contains_key("offline"));
         assert!(!listener.active_client_ed25519_status().0);
         assert!(
             cache
@@ -802,11 +696,11 @@ mod tests {
         cache.invalidate();
         assert!(
             cache
-                .prepare(vec![card.clone()], &id, 0, route)
-                .await
+                .warm_peers(vec![card.clone()], &id, 0, route, |_| unreachable!())
+                .await.rtt_ms
                 .is_empty()
         );
-        assert!(cache.catalogs(&[card], &id, 0, route).await.is_empty());
+        assert!(cache.warm_peers(vec![card], &id, 0, route, |_| unreachable!()).await.catalogs.is_empty());
     }
 
     #[test]

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_scale_virtual_size_info">Virtual display %1$d×%2$d · Restores to %3$d%% on disconnect</string>
+    <string name="host_scale_physical_size_info">Physical display %1$d×%2$d · Restores to %3$d%% on disconnect</string>
+</resources>

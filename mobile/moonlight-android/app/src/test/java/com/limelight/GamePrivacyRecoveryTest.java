@@ -68,7 +68,7 @@ public class GamePrivacyRecoveryTest {
     private View offer() {
         coord.bindActiveTransportHandle(13L, null);
         coord.syncHostPrivacyScreenFromPackedMode(LOCK);
-        game.displayTransition.prepare(LOCK, 1920, 1080);
+        game.displayTransition.prepare(LOCK);
         assertFalse(recovery.poll(coord, 13L, false, false));
         ShadowLooper.idleMainLooper();
         View unlock = progress.findViewById(R.id.vibePrivacyRecovery);

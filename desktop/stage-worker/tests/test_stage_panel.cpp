@@ -1,5 +1,6 @@
 #include "stage_display_pixels.h"
 #include "stage_preferences.h"
+#include "stage_media_catalog.h"
 #include "stage_session_panel.h"
 #include "stage_minimap.h"
 #include "vsp_stream_transport.h"
@@ -44,6 +45,34 @@ static void check_display_profiles() {
   CHECK(w == 1920 && h == 1080);
 }
 
+static void check_chroma_preferences() {
+  const auto offers444 = [](const nlohmann::json &catalog) {
+    for (const auto &profile : catalog.at("videoProfiles"))
+      if (profile.value("codec", 0) == 1 && profile.value("bitDepth", 0) == 8 &&
+          profile.value("chromaSubsampling", 0) == 3) return true;
+    return false;
+  };
+  auto prefs = StagePreferences::parse(nlohmann::json::object());
+  auto offer = desktop_session_catalog(prefs, 1280, 720, false, false, {});
+  CHECK(offer["requestYuv444"] == false && !offers444(offer));
+  prefs = StagePreferences::parse({{"requestYuv444", true}, {"experimentRequests", 7}});
+  offer = desktop_session_catalog(prefs, 1280, 720, false, false, {});
+  CHECK(offer["requestYuv444"] == true && offers444(offer) == desktop_yuv444_supported());
+  CHECK(!offers444(desktop_session_catalog(prefs, 1280, 720, true, false, {})));
+  CHECK(!StagePreferences::parse({{"requestYuv444", true}, {"enableHdr10", true}}).wants_yuv444(false));
+  CHECK(StagePreferences::parse({{"requestYuv444", true}, {"enableHdr10", true}, {"codec", "h264"}}).wants_yuv444(false));
+  for (const auto *codec : {"auto", "h264", "hevc", "av1"}) {
+    prefs.codec = codec;
+    prefs.apply(offer, false, false);
+    const bool compatible = prefs.codec == "auto" || prefs.codec == "h264";
+    CHECK(offer["requestYuv444"] == compatible);
+    CHECK(offer["preferredCodec"] == codec && offer["experimentRequests"] == 7);
+    prefs.apply(offer, true, false);
+    CHECK(offer["requestYuv444"] == false && offer["requestHdr10"] == true);
+    CHECK(prefs.request_yuv444);
+  }
+}
+
 static void check_toolbar_hover() {
   const panel::Bounds bar{1050,8,460,54};
   panel::ToolbarHover hover;
@@ -86,6 +115,12 @@ static void check_scale_model() {
   const uint64_t flags=(1ULL<<31)|(1ULL<<30)|(225ULL<<20)|(125ULL<<10);
   StageScaleSession session;
   CHECK(!StageScale::unpack(0).output);
+  const uint64_t packed=(42ULL<<32)|flags|125;
+  const auto resized=StageScale::unpack(packed,2560,1600);
+  CHECK(resized.output==42 && resized.width==2560 && resized.height==1600);
+  CHECK(resized.awaiting_virtual(1920,1080) && !resized.awaiting_virtual(2560,1600));
+  CHECK(!StageScale::unpack(packed).width && !StageScale::unpack(packed,0,1600).height);
+  CHECK(!StageScale::unpack(packed,65536,1600).width && !StageScale::unpack(0,1280,720).height);
   CHECK(!StageScale::unpack((1ULL<<32)|flags|250).output);
   session.value=StageScale::unpack((1ULL<<32)|flags|100);
   CHECK(session.value.adjacent(-1)==100 && session.value.adjacent(1)==125);
@@ -107,8 +142,61 @@ static void check_scale_model() {
   CHECK(session.restore_once(0)==0);
 }
 
+// Exercise the same screenshot/record controls used by the floating bar and
+// the drawer. Use the measured item rectangles at the current font scale.
+static void check_capture_buttons(ImGuiStageHud &hud) {
+  auto &io=ImGui::GetIO();
+  for (bool toolbar : {false,true}) {
+    panel::CaptureActions state;
+    ImVec2 shot{}, record{};
+    auto draw=[&](ImVec2 at, bool down=false) {
+      io.AddMousePosEvent(at.x,at.y);
+      io.AddMouseButtonEvent(0,down);
+      ImGui::NewFrame();
+      const auto pass=hud.begin_and_record_same_swapchain_pass(uint32_t(io.DisplaySize.x));
+      ImGui::SetNextWindowPos({0,0});
+      ImGui::SetNextWindowSize(io.DisplaySize);
+      ImGui::Begin("##test-capture",nullptr,ImGuiWindowFlags_NoDecoration);
+      const auto start=ImGui::GetCursorScreenPos();
+      const auto f=ImGui::GetFontSize();
+      const float width=toolbar ? 2.4f*f : (ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)*.5f;
+      shot={start.x+width*.5f,start.y+(toolbar ? f : ImGui::GetFrameHeight()*.5f)};
+      record={shot.x+width+ImGui::GetStyle().ItemSpacing.x,shot.y};
+      panel::Changes result;
+      panel::capture_buttons(pass.calibrated_theme,state,toolbar,result);
+      ImGui::End();
+      ImGui::Render();
+      return result;
+    };
+    auto click=[&](ImVec2 at) {
+      draw(at); draw(at,true); return draw(at);
+    };
+    draw({-1,-1});
+    const auto png=click(shot);
+    CHECK(png.screenshot && !png.record);
+    const auto start=click(record);
+    CHECK(start.record && !start.screenshot);
+    state.requested=true;
+    CHECK(click(record).record);
+    state.recording=true;
+    CHECK(click(record).record);
+    state={};
+    state.screenshot_disabled="disabled";
+    state.record_disabled="disabled";
+    CHECK(!click(shot).screenshot && !click(record).record);
+  }
+}
+
 static void check_menu(bool compact, const char *language) {
   vv::ui::set_language(language);
+  panel::Picture picture;
+  CHECK(std::string(picture.chroma_label()) == "—" && !picture.chroma_hint(true));
+  picture.chroma = panel::Chroma::Yuv420;
+  CHECK(std::string(picture.chroma_label()) == "4:2:0" && !picture.chroma_hint(false));
+  CHECK(std::string(picture.chroma_hint(true)) == vv::ui::session_chroma_fallback());
+  picture.chroma = panel::Chroma::Yuv444;
+  CHECK(std::string(picture.chroma_label()) == "4:4:4");
+  CHECK(std::string(picture.chroma_hint(true)) == vv::ui::session_chroma_experiments());
   ImGui::CreateContext();
   auto &io = ImGui::GetIO();
   io.IniFilename = nullptr;
@@ -199,22 +287,27 @@ static void check_menu(bool compact, const char *language) {
     ImGui::Render();
   };
   for (int i=0;i<3;++i) toolbar();
+  const auto tb = pane.toolbar_bounds();
+  const int first_btn_x = int(std::lround(tb.x + 22.f));
+  const int last_btn_x = int(std::lround(tb.x + tb.w - 22.f));
   auto press = [&](int x) { toolbar(x); toolbar(x,true); toolbar(x); };
-  press(compact ? 149 : 205);
+  press(first_btn_x);
   CHECK(hud.is_expanded() && !hud.teardown_requested());
   draw();
   CHECK(page==panel::Page::Controls);
   pane.close(hud);
   for (int i=0;i<3;++i) toolbar();
-  press(compact ? 281 : 535);
+  press(last_btn_x);
   CHECK(hud.is_expanded() && !hud.teardown_requested());
   draw();
   CHECK(page==panel::Page::Controls);
+  check_capture_buttons(hud);
   ImGui::DestroyContext();
 }
 
 int main() {
   check_display_profiles();
+  check_chroma_preferences();
   check_toolbar_hover();
   check_scale_model();
   std::vector<int> events;

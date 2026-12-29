@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
 use std::time::Duration;
 
-#[cfg(unix)]
 fn sample_request(pin: &str) -> StageLaunchRequest {
     StageLaunchRequest {
         target_endpoint: "192.0.2.7:47999".into(),
@@ -124,17 +123,22 @@ exit 0"#,
 #[test]
 fn stale_worker_exit_never_clears_active_pid_or_status() {
     let sup = StageSupervisor::default();
-    {
-        let mut inner = sup.state.lock().expect("stage mutex");
-        inner.session_generation = 2;
-        inner.active_generation = Some(2);
-        inner.status.phase = StageLifecyclePhase::StreamingZeroWebview;
-        inner.status.active_worker_pid = Some(2222);
-        inner.status.webview_destroyed_for_zero_ram = true;
-    }
+    let key = "bc".repeat(32);
+    let mut first = sup.reserve_launch(&mut sample_request(&key)).unwrap();
+    assert!(first.attach(Some(1111)));
+    sup.cancel_stage_launch();
+    let mut second = sup.reserve_launch(&mut sample_request(&key)).unwrap();
+    assert!(second.attach(Some(2222)));
+    assert_eq!(second.ready(), Some(false));
 
     // Stale generation exit must be ignored.
-    let after_stale_gen = sup.finish_worker_exit(1, Some(1111), -1, false, None);
+    let after_stale_gen = first.finish(
+        Some(1111),
+        WorkerExit {
+            code: -1,
+            ..Default::default()
+        },
+    );
     assert_eq!(
         after_stale_gen.phase,
         StageLifecyclePhase::StreamingZeroWebview
@@ -144,7 +148,13 @@ fn stale_worker_exit_never_clears_active_pid_or_status() {
     assert!(!after_stale_gen.should_reopen_lobby_webview());
 
     // Matching generation but mismatched PID must also be ignored.
-    let after_wrong_pid = sup.finish_worker_exit(2, Some(9999), -1, false, None);
+    let after_wrong_pid = second.finish(
+        Some(9999),
+        WorkerExit {
+            code: -1,
+            ..Default::default()
+        },
+    );
     assert_eq!(
         after_wrong_pid.phase,
         StageLifecyclePhase::StreamingZeroWebview
@@ -152,7 +162,13 @@ fn stale_worker_exit_never_clears_active_pid_or_status() {
     assert_eq!(after_wrong_pid.active_worker_pid, Some(2222));
 
     // Matching generation + PID updates cleanly and uses plain-language alert without raw code.
-    let after_match = sup.finish_worker_exit(2, Some(2222), 42, true, None);
+    let after_match = second.finish(
+        Some(2222),
+        WorkerExit {
+            code: 42,
+            ..Default::default()
+        },
+    );
     assert_eq!(after_match.phase, StageLifecyclePhase::Failed);
     assert_eq!(after_match.active_worker_pid, None);
     assert_eq!(after_match.last_exit_code, 42);
@@ -220,14 +236,24 @@ async fn cancel_stage_launch_during_handshake_kills_worker_and_resets_idle() {
 #[test]
 fn cancel_while_resolving_local_configuration_invalidates_the_launch() {
     let sup = StageSupervisor::default();
-    let first = sup.reserve_launch().ok().unwrap();
-    assert!(sup.reserve_launch().is_err());
+    let key = "de".repeat(32);
+    let mut first = sup.reserve_launch(&mut sample_request(&key)).unwrap();
+    assert!(sup.reserve_launch(&mut sample_request(&key)).is_err());
     let status = sup.cancel_stage_launch();
     assert_eq!(status.phase, StageLifecyclePhase::Idle);
-    assert!(*first.cancel_rx.borrow());
-    let second = sup.reserve_launch().ok().unwrap();
+    assert!(first.cancel_rx.try_recv().is_ok());
+    let mut second = sup.reserve_launch(&mut sample_request(&key)).unwrap();
     assert_ne!(first.generation, second.generation);
-    let status = sup.finish_worker_exit(first.generation, None, 42, false, None);
+    let status = first.finish(
+        None,
+        WorkerExit {
+            code: 42,
+            ..Default::default()
+        },
+    );
     assert_eq!(status.phase, StageLifecyclePhase::Handshaking);
-    assert!(!*second.cancel_rx.borrow());
+    assert_eq!(
+        second.cancel_rx.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    );
 }

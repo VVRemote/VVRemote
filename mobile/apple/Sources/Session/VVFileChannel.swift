@@ -4,6 +4,47 @@ import Foundation
 enum VVTransferTarget: Equatable {
     case stream(peer: String, client: UInt64?)
     case standalone(peer: String, route: VVFileRoute? = nil)
+
+    var peer: String {
+        switch self {
+        case .standalone(let peer, _), .stream(let peer, _): return peer
+        }
+    }
+}
+
+/// A generation can invalidate a file action but never authorize one.
+/// Capture before queueing so forgetting and quickly pairing the same key
+/// cannot revive an old request or reuse its file-only connection.
+struct VVFileGeneration: Equatable, Sendable {
+    private final class Registry: @unchecked Sendable {
+        let lock = NSLock()
+        var epochs = [String: UUID]()
+    }
+
+    private static let registry = Registry()
+    let peer: String
+    let epoch: UUID
+
+    init(peer: String) {
+        self.peer = peer
+        epoch = Self.registry.lock.withLock {
+            if let current = Self.registry.epochs[peer] { return current }
+            let fresh = UUID()
+            Self.registry.epochs[peer] = fresh
+            return fresh
+        }
+    }
+
+    var current: Bool { Self.registry.lock.withLock { Self.registry.epochs[peer] == epoch } }
+
+    static func invalidateLostPeers(from previous: [VVDevice], to devices: [VVDevice]) {
+        let trusted = Set(devices.filter { !$0.requiresPairing }.map(\.id))
+        registry.lock.withLock {
+            for device in previous where !device.requiresPairing && !trusted.contains(device.id) {
+                registry.epochs[device.id] = nil
+            }
+        }
+    }
 }
 
 struct VVTransferProgress {
@@ -11,16 +52,26 @@ struct VVTransferProgress {
     let total: UInt64
 }
 
-/// One serial file worker owns each job and its streams. Only stop requests
-/// cross queues. Pause, dismissal and remote disconnect preserve resume data.
+/// One serial file worker owns the selection. Its bounded stream workers
+/// share cancellation and logical byte counts, never individual file handles.
 final class VVTransferJob: @unchecked Sendable {
     private let lock = NSLock()
     private var stopRequested: Bool?
+    private let reporting = NSLock()
     private let progress: (VVTransferProgress) -> Void
     private var lastUpdate: TimeInterval = -.infinity
     private var lastDone: UInt64?
+    private var bytes: UInt64 = 0
+    private var committed: UInt64 = 0
+    let checkpoint: VVUploadCheckpoint
+    let generation: VVFileGeneration?
 
-    init(progress: @escaping (VVTransferProgress) -> Void = { _ in }) { self.progress = progress }
+    init(checkpoint: VVUploadCheckpoint = VVUploadCheckpoint(), generation: VVFileGeneration? = nil,
+         progress: @escaping (VVTransferProgress) -> Void = { _ in }) {
+        self.checkpoint = checkpoint
+        self.generation = generation
+        self.progress = progress
+    }
 
     var discarding: Bool { lock.withLock { stopRequested == true } }
 
@@ -32,14 +83,40 @@ final class VVTransferJob: @unchecked Sendable {
 
     func check() throws {
         if lock.withLock({ stopRequested != nil }) { throw CancellationError() }
+        if generation?.current == false { throw VVSessionError.authorizationDenied }
     }
 
     func beginItem() {
-        lastUpdate = -.infinity
-        lastDone = nil
+        reporting.withLock {
+            lastUpdate = -.infinity
+            lastDone = nil
+            bytes = 0
+            committed = 0
+        }
+    }
+
+    var committedBytes: UInt64 { reporting.withLock { committed } }
+
+    func didCommit(_ size: UInt64) {
+        reporting.withLock { committed += size }
     }
 
     func report(done: UInt64, total: UInt64) {
+        reporting.withLock {
+            bytes = done
+            emit(done: done, total: total)
+        }
+    }
+
+    func advance(_ count: UInt64, total: UInt64) {
+        reporting.withLock {
+            bytes += count
+            emit(done: bytes, total: total)
+        }
+    }
+
+    // Keep notifications ordered without holding the cancellation lock.
+    private func emit(done: UInt64, total: UInt64) {
         let now = ProcessInfo.processInfo.systemUptime
         guard done != lastDone, done == total || now - lastUpdate >= 0.1 else { return }
         lastDone = done
@@ -54,6 +131,7 @@ struct VVFileMeta: Codable {
     var effective_offset: UInt64?
     var fp_hex: String?
     var restarted: Bool?
+    var mtime_ms: UInt64?
 }
 
 struct VVFileChannel {
@@ -84,6 +162,7 @@ struct VVFileChannel {
               vv_file_mkdir(handle, streaming, base, relative) == 0 else {
             throw VVSessionError.unavailable
         }
+        try check()
     }
 
     /// Every successful open must have exactly one end, even for malformed

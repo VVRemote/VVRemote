@@ -3,6 +3,7 @@
  * @brief Windows UAC / Winlogon broker protocol, capture policy, and viewport/cursor contract tests.
  */
 #include "capture_policy.h"
+#include "host_capture_target.h"
 #include "host_screen_capture.h"
 #include "host_win_session.h"
 #include "host_winlogon_capture.h"
@@ -62,6 +63,40 @@ int main() {
 
   // 3. WinlogonSharedCapturer initial/reset viewport & non-elevated broker fallback safety:
   {
+    using Output = WindowsCaptureTarget::Output;
+    const StreamViewport left {-1920, 120, 1920, 1080};
+    const WindowsCaptureTarget secondary {L"DISPLAY2", left, true};
+    CHECK(secondary.matches(L"DISPLAY2", -1920, 120, 0, 1200));
+    CHECK(!secondary.matches(L"DISPLAY1", -1920, 120, 0, 1200));
+    CHECK(!secondary.matches(L"DISPLAY2", 0, 0, 1920, 1080));
+    CHECK(!secondary.matches(L"DISPLAY2", -1920, 120, 640, 1560));
+    CHECK(secondary.accepts_frame(1920, 1080));
+    CHECK(!secondary.accepts_frame(2560, 1440));
+    CHECK(secondary.broker_output(true, false, true, true) == Output::Preferred);
+    CHECK(secondary.broker_output(false, false, true, true) == Output::None);
+    CHECK(secondary.broker_output(false, false, false, true) == Output::None);
+    CHECK(secondary.broker_output(false, false, false, false) == Output::None);
+
+    // Reusing the same name after a mode switch must reject old surfaces.
+    const StreamViewport resized {0, 0, 2560, 1440};
+    const WindowsCaptureTarget exclusive {L"DISPLAY2", resized, true};
+    CHECK(!exclusive.accepts_frame(1920, 1080));
+    CHECK(exclusive.matches(L"DISPLAY2", 0, 0, 2560, 1440));
+    CHECK(exclusive.broker_output(true, true, true, true) == Output::Preferred);
+    const WindowsCaptureTarget missing {L"", resized, true};
+    CHECK(!missing.valid());
+    CHECK(!missing.accepts_frame(2560, 1440));
+    CHECK(missing.broker_output(true, true, true, true) == Output::None);
+
+    // Normal sessions still permit the secure desktop's primary and
+    // auto-target broker fallback across a Windows user switch.
+    const WindowsCaptureTarget normal {L"", left, false};
+    CHECK(normal.valid() && normal.accepts_frame(1280, 720));
+    CHECK(normal.broker_output(true, false, true, true) == Output::Primary);
+    CHECK(normal.broker_output(true, false, false, true) == Output::Preferred);
+    CHECK(normal.broker_output(false, false, false, true) == Output::FirstAttached);
+    CHECK(normal.broker_output(false, false, false, false) == Output::Auto);
+
     WinlogonSharedCapturer wl;
     CHECK(!wl.has_viewport());
     wl.reset();

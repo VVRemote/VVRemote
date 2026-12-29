@@ -50,6 +50,8 @@ impl ClientExperiments {
             && answer.serial == self.serial
             && answer.plan != 0
             && opt::valid_capabilities(answer.plan)
+            && (answer.plan ^ current) & opt::YUV444 == 0
+            && (answer.plan & opt::YUV444 == 0 || !answer.patches)
             && difference >> 16 == 0
             && (1..=3).contains(&((answer.plan >> 8) & 255))
             && (restart || (difference & !u64::from(opt::LIVE)) == 0)

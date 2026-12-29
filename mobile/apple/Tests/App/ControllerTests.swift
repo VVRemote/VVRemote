@@ -2,6 +2,33 @@ import XCTest
 @testable import VVRemote
 
 final class ControllerTests: XCTestCase {
+    func testExperimentsFollowGlobalSettingsUntilOverriddenForOneDevice() throws {
+        let suite = "VVRemoteTests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let global = VVDeviceOptions(defaults: defaults)
+        let device = VVDeviceOptions("tablet-host", defaults: defaults)
+        func offer() -> Int {
+            StreamProfile.read(from: defaults, maxFPS: 120, hevc: true,
+                               deviceID: "tablet-host").experimentsMask
+        }
+
+        XCTAssertEqual(offer(), 0)
+        global.experimentMask = 0xFF
+        XCTAssertEqual(global.experimentMask, VVStreamSettings.clientExperiments)
+        XCTAssertEqual(offer(), Int(VVStreamSettings.clientExperiments))
+        XCTAssertTrue(device.overrides.isEmpty)
+        device.experimentMask = 0
+        global.experimentMask = 0x21
+        XCTAssertEqual(offer(), 0)
+        device.experimentMask |= 0x12
+        XCTAssertEqual(offer(), 0x02)
+        XCTAssertEqual(global.experimentMask, 0x21)
+        XCTAssertEqual(device.overrides, [.experiments])
+        device.follow([.experiments])
+        XCTAssertEqual(offer(), 0x21)
+    }
+
     func testLetterboxingAndReleaseOutsideVideo() {
         let rect = InputMapping.viewport(frame: CGSize(width: 1920, height: 1080),
                                          in: CGRect(x: 0, y: 0, width: 1024, height: 768))

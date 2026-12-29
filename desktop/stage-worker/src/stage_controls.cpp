@@ -40,7 +40,7 @@ namespace vibe::stage {
       }
     }
     prefs_.privacy_screen = transport_.remote_privacy_screen_enabled();
-    display_transition.start(host_mode_, prefs_, transport_.active_width(), transport_.active_height());
+    display_transition.start(host_mode_, prefs_);
     proposed_experiments_ = prefs_.experiments;
   }
 
@@ -146,6 +146,7 @@ namespace vibe::stage {
 
   void StageControls::suspend_for_reconnect() {
     display_transition.cancel();
+    input.disable_gamepads(transport_);
     scale_.invalidate(true);
     retry_scale_ = false;
     cursor.reset();
@@ -213,7 +214,7 @@ namespace vibe::stage {
   void StageControls::output_changed() {
     scale_.invalidate();
     scale_retries_ = 2;
-    display_transition.start(host_mode_, prefs_, transport_.active_width(), transport_.active_height());
+    display_transition.start(host_mode_, prefs_);
     retry_scale_ = true;
     scale_retry_at_ = Clock::now() + 650ms;
   }
@@ -226,7 +227,9 @@ namespace vibe::stage {
     manual_scale_ = manual;
     scale_target_ = value;
     scaling_ = std::async(std::launch::async, [client = client_, value, output] {
-      return vibe_client_display_scale(client, value, output);
+      uint32_t desktop[2] {};
+      const auto packed = vibe_client_display_scale(client, value, output, desktop);
+      return StageScale::unpack(packed, desktop[0], desktop[1]);
     });
   }
 
@@ -243,11 +246,16 @@ namespace vibe::stage {
     const bool opening=panel_visible && !scale_panel_open_;
     scale_panel_open_=panel_visible;
     if (done(scaling_)) {
-      const StageScale reply=StageScale::unpack(scaling_.get());
+      const StageScale reply=scaling_.get();
       if (scale_revision_==scale_.revision && !retry_scale_) {
         const StageScale previous=scale_.value;
-        scale_.value=reply;
-        if (!reply.output) {
+        // A live resize can be acknowledged before Windows commits the mode.
+        // Spend only the existing retry budget, then show the actual read-back.
+        const bool waiting = !scale_target_ && !previous.output && reply.output && scale_retries_ &&
+            display_controls_available() && (prefs_.privacy_screen || prefs_.secondary || prefs_.display == "virtual") &&
+            reply.awaiting_virtual(transport_.active_width(), transport_.active_height());
+        if (!waiting) scale_.value=reply;
+        if (!reply.output || waiting) {
           if (scale_target_) notice_=::vv::ui::scale_failed();
           if (scale_retries_) {
             --scale_retries_;
@@ -599,8 +607,20 @@ namespace vibe::stage {
         publish({{"directTouch", prefs_.direct_touch}});
       }
       if (panel::toggle(::vv::ui::gamepad(), &prefs_.gamepad_input)) {
-        if (!prefs_.gamepad_input) input.cancel(transport_);
+        if (!prefs_.gamepad_input) input.disable_gamepads(transport_);
         publish({{"gamepadInput", prefs_.gamepad_input}});
+      }
+      if (prefs_.gamepad_input) {
+        using Motion = StagePeripheralInput::Motion;
+        const auto status = input.motion_status();
+        bool motion = input.motion_requested();
+        ImGui::BeginDisabled(status == Motion::Unsupported);
+        if (panel::toggle(::vv::ui::gamepad_motion(), &motion)) input.request_motion(motion);
+        ImGui::EndDisabled();
+        if (status == Motion::Unsupported) panel::hint(::vv::ui::gamepad_motion_unavailable());
+        else if (motion && status == Motion::Waiting) panel::hint(::vv::ui::gamepad_motion_waiting());
+        else if (motion && status == Motion::Failed) panel::hint(::vv::ui::gamepad_motion_failed());
+        else panel::hint(::vv::ui::gamepad_motion_hint());
       }
       return false;
     }

@@ -15,19 +15,26 @@ final class VVVideoPresenter {
     }
 
     private struct Overlay {
-        let patch: VVDesktopPatch
+        let patch: VVDesktopPacket
         let ticket: UInt64
         let confirm: () -> Void
     }
 
     private let renderer: AVSampleBufferVideoRenderer
-    private let queue = DispatchQueue(label: "VVRemote.present", qos: .userInteractive)
+    private let queue: DispatchQueue
+    // VT callbacks and the receive worker only exchange these two slots. A
+    // busy renderer must never grow a dispatch backlog of retained surfaces.
+    private let inbox = NSLock()
+    private var incomingFrame: Frame?
+    private var incomingOverlay: Overlay?
+    private var scheduled = false
+    private var retiredThrough: UInt64 = 0
+    private var latestReceipt: (ticket: UInt64, serial: UInt32)?
     private var pending: Frame?
     private var newest: UInt64 = 0
     private var compositor: VVMetalDesktop?
     private var reference: Frame?
     private var overlay: Overlay?
-    private var latestReceipt: (ticket: UInt64, serial: UInt32)?
     private var epoch: UInt64 = 0
     private var busy = false
     private var centerMisses = 0
@@ -48,13 +55,17 @@ final class VVVideoPresenter {
     var onResize: ((CGSize) -> Void)?
     var onFailure: (() -> Void)?
 
-    init(renderer: AVSampleBufferVideoRenderer) { self.renderer = renderer }
+    init(renderer: AVSampleBufferVideoRenderer,
+         queue: DispatchQueue = DispatchQueue(label: "VVRemote.present", qos: .userInteractive)) {
+        self.renderer = renderer
+        self.queue = queue
+    }
 
-    func prepareDesktop() -> Bool {
+    func prepareDesktop() -> VVDesktopUploads? {
         queue.sync {
-            guard !stopped else { return false }
+            guard !stopped else { return nil }
             if compositor == nil { compositor = try? VVMetalDesktop() }
-            return compositor != nil
+            return compositor?.uploads
         }
     }
 
@@ -73,33 +84,59 @@ final class VVVideoPresenter {
 
     func show(_ image: CVPixelBuffer, pts: CMTime, frameID: UInt32, serial: UInt64,
               layout: VVDesktopLayout? = nil, stage: @escaping VVVideoDecoder.Stage) {
-        queue.sync {
-            guard !stopped, serial > newest else {
-                stage(frameID, .discarded)
-                return
-            }
-            newest = serial
-            // Never source a move from the result of a previous patch. A patch may
-            // reach us while the matching access unit is still in VideoToolbox.
-            reference = nil
-            if let overlay, overlay.ticket < serial { self.overlay = nil }
-            if let pending { pending.stage(pending.id, .discarded) }
-            pending = Frame(image: image, pts: pts, id: frameID, ticket: serial, layout: layout, stage: stage)
-            drain()
+        let frame = Frame(image: image, pts: pts, id: frameID, ticket: serial, layout: layout, stage: stage)
+        let dropped: Frame? = inbox.withLock {
+            guard serial > retiredThrough, serial > (incomingFrame?.ticket ?? 0) else { return frame }
+            let old = incomingFrame
+            incomingFrame = frame
+            if let incomingOverlay, incomingOverlay.ticket < serial { self.incomingOverlay = nil }
+            schedule()
+            return old
         }
+        if let dropped { dropped.stage(dropped.id, .discarded) }
     }
 
-    func offer(_ patch: VVDesktopPatch, ticket: UInt64, confirm: @escaping () -> Void) {
-        queue.sync {
-            guard !stopped, ticket >= newest, compositor != nil else { return }
+    func offer(_ patch: VVDesktopPacket, ticket: UInt64, confirm: @escaping () -> Void) {
+        inbox.withLock {
+            guard ticket > retiredThrough, ticket >= (incomingFrame?.ticket ?? 0),
+                  ticket >= (incomingOverlay?.ticket ?? 0) else { return }
             if patch.serial != 0 {
                 if let prev = latestReceipt, prev.ticket == ticket,
                    !VVDesktopPatch.isNewer(patch.serial, than: prev.serial) { return }
                 latestReceipt = (ticket, patch.serial)
             }
-            overlay = Overlay(patch: patch, ticket: ticket, confirm: confirm)
-            drain()
+            incomingOverlay = Overlay(patch: patch, ticket: ticket, confirm: confirm)
+            schedule()
         }
+    }
+
+    // Called under inbox. Only decoded pictures and cumulative patches may be coalesced.
+    private func schedule() {
+        guard !scheduled else { return }
+        scheduled = true
+        queue.async { [weak self] in self?.accept() }
+    }
+
+    private func accept() {
+        let (frame, update) = inbox.withLock {
+            defer { incomingFrame = nil; incomingOverlay = nil; scheduled = false }
+            return (incomingFrame, incomingOverlay)
+        }
+        if let frame {
+            if !stopped, frame.ticket > newest {
+                newest = frame.ticket
+                // A patch can arrive before VT decodes its base. Moves must always
+                // read that original picture, never the preceding composition.
+                reference = nil
+                if let overlay, overlay.ticket < newest { self.overlay = nil }
+                if let pending { pending.stage(pending.id, .discarded) }
+                pending = frame
+            } else {
+                frame.stage(frame.id, .discarded)
+            }
+        }
+        if let update, !stopped, update.ticket >= newest, compositor != nil { overlay = update }
+        drain()
     }
 
     func setPaused(_ value: Bool) {
@@ -151,7 +188,7 @@ final class VVVideoPresenter {
 
     private func compose(_ frame: Frame, layout: VVDesktopLayout, update: Overlay?) {
         let generation = epoch
-        let deadline = update?.patch.deadline ?? layout.deadline
+        let deadline = update?.patch.layout.deadline ?? layout.deadline
         busy = true
         let submitted = compositor?.render(frame.image, layout: layout, patch: update?.patch,
                                            deadline: deadline) { [weak self] image in
@@ -167,7 +204,10 @@ final class VVVideoPresenter {
         busy = false
         defer { drain() }
         let now = DispatchTime.now().uptimeNanoseconds
-        let current = newest == frame.ticket && !paused
+        let current = newest == frame.ticket && !paused && inbox.withLock {
+            frame.ticket > retiredThrough && (incomingFrame?.ticket ?? 0) <= frame.ticket &&
+                (update == nil || incomingOverlay == nil)
+        }
         if current && result == nil { recordWork(deadline, now: now) }
         if let update {
             // A superseding cumulative update wins even if Metal finishes the old one first.
@@ -279,11 +319,23 @@ final class VVVideoPresenter {
         return sample
     }
 
-    func stop() { flush(permanent: true) }
+    func stop() { flush(permanent: true, through: .max) }
 
-    func resetForReconnect(keepImage: Bool = false) { flush(permanent: false, keepImage: keepImage) }
+    func resetForReconnect(through ticket: UInt64, keepImage: Bool = false) {
+        flush(permanent: false, through: ticket, keepImage: keepImage)
+    }
 
-    private func flush(permanent: Bool, keepImage: Bool = false) {
+    private func flush(permanent: Bool, through ticket: UInt64, keepImage: Bool = false) {
+        // A packet captured before reconfiguration may leave the reader gate
+        // after this reset. Decoder tickets are monotonic across reconnects.
+        let dropped: Frame? = inbox.withLock {
+            retiredThrough = max(retiredThrough, ticket)
+            latestReceipt = nil
+            incomingOverlay = nil
+            defer { incomingFrame = nil }
+            return incomingFrame
+        }
+        if let dropped { dropped.stage(dropped.id, .discarded) }
         queue.sync {
             guard !stopped else { return }
             stopped = permanent
@@ -292,7 +344,6 @@ final class VVVideoPresenter {
             centerMisses = 0
             reference = nil
             overlay = nil
-            latestReceipt = nil
             if permanent { compositor = nil; centerFailure = nil }
             format = nil
             if !keepImage { previousSize = .zero }

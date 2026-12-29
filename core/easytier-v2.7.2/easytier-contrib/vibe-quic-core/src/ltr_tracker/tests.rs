@@ -3,6 +3,23 @@ use crate::gcc::VibeGccController;
 use crate::protocol::TransportFeedbackPacket;
 
 #[test]
+fn feedback_during_packetization_does_not_relabel_the_wire_slot() {
+    let mut tracker = LtrSlotTracker::new();
+    assert_eq!(tracker.record_server_ltr_emitted(10), 0);
+    assert_eq!(tracker.record_server_ltr_emitted(11), 1);
+    let planned = tracker.planned_slot(12);
+    assert_eq!(planned, 0);
+    tracker.record_client_ltr_ack(0, 10);
+    assert_eq!(tracker.acked_slot(), Some((0, 10)));
+    assert_eq!(tracker.choose_next_writable_slot(), 1);
+    tracker.record_admitted_slot(12, planned);
+    assert_eq!(tracker.emitted_frame_for_slot(0), Some(12));
+    assert_eq!(tracker.emitted_frame_for_slot(1), Some(11));
+    assert_eq!(tracker.acked_slot(), None);
+    assert_eq!(tracker.planned_slot(12), planned);
+}
+
+#[test]
 fn secondary_mask_cannot_ack_a_lost_overwrite() {
     let mut gcc = VibeGccController::new(50_000, 3_000, 6_000, 0);
     let report = |feedback_seq, slot, frame_id, mask| {

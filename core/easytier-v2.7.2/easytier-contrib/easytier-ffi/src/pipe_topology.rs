@@ -22,6 +22,9 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 use vibe_quic_core::transport_ula::encode_stateless_tunnel_ula;
 
+mod virtual_ip;
+use virtual_ip::VirtualIpIndex;
+
 use crate::android_diagnostics::{
     DIAG_LEVEL_INFO, DIAG_LEVEL_WARN, DIAGNOSTIC_RING, SecretRedactor,
 };
@@ -142,7 +145,7 @@ pub(crate) struct TopologyCache {
     pub pending_seeds: Vec<SeedConn>,
     pub route_sync_stalled: bool,
     pub by_peer: HashMap<u32, RawPeerPathSnapshot>,
-    pub ip_to_peer: HashMap<IpAddr, u32>,
+    pub ip_to_peer: VirtualIpIndex,
     pub ordered: Vec<RawPeerPathSnapshot>,
     pub local_virtual_ipv4: String,
     pub stun_nat_type: String,
@@ -451,7 +454,7 @@ pub(crate) async fn build_topology_snapshot(
     candidate_ids.sort_unstable();
 
     let mut by_peer = HashMap::with_capacity(candidate_ids.len());
-    let mut ip_to_peer = HashMap::with_capacity(candidate_ids.len() * 2);
+    let mut ip_to_peer = VirtualIpIndex::with_capacity(candidate_ids.len() * 2);
     let mut used_v4 = HashSet::with_capacity(candidate_ids.len() + 1);
     used_v4.insert(local_vip);
     let mut ordered = Vec::with_capacity(candidate_ids.len());
@@ -705,7 +708,7 @@ pub(crate) struct TopologyLoopArgs {
     pub seeds: crate::pipe_servers::Seeds,
     pub bound_udp_port: Arc<AtomicU16>,
     pub event_rx: EventBusSubscriber,
-    pub topology_cache: Arc<RwLock<Arc<TopologyCache>>>,
+    pub topology_cache: Arc<arc_swap::ArcSwap<TopologyCache>>,
     pub atomic_link_cache: Arc<AtomicPeerLinkCache>,
     pub last_conn_error: Arc<RwLock<String>>,
     pub refresh_notify: Arc<tokio::sync::Notify>,
@@ -812,13 +815,7 @@ pub(crate) async fn run_topology_and_event_loop(mut args: TopologyLoopArgs) {
                     eg.clear();
                 }
             }
-            let previous = {
-                let mut cache = args
-                    .topology_cache
-                    .write()
-                    .unwrap_or_else(|p| p.into_inner());
-                std::mem::replace(&mut *cache, next.clone())
-            };
+            let previous = args.topology_cache.swap(next.clone());
             args.atomic_link_cache.refresh_from(&next);
             let flags = args.peer_manager.p2p_policy_flags();
             if flags.need_p2p && !flags.disable_p2p && needs_direct_attempt(&previous, &next) {

@@ -16,6 +16,10 @@ final class VVInput {
     private var touchSeq: UInt32 = 0
     private var syncSeq: UInt32 = 0
     private var gamepadSeq: [UInt32] = [0, 0, 0, 0]
+    private var gamepads: [UInt8: VVGamepadChannel] = [:]
+    private var connectedSlots = Set<UInt8>()
+    private var gamepadFeedback = VVGamepadFeedbackGate()
+    private var nextGrantCheck: UInt64 = 0
 
     init(client: UInt64) { self.client = client }
 
@@ -111,10 +115,79 @@ final class VVInput {
                  lx: Int16, ly: Int16, rx: Int16, ry: Int16) {
         guard slot < 4 else { return }
         queue.async { [self] in
-            guard !closed else { return }
+            guard !closed, let pad = gamepads[slot], pad.active else { return }
+            pad.receivedInput()
             let idx = Int(slot)
             gamepadSeq[idx] &+= 1
             _ = vv_gamepad(client, slot, gamepadSeq[idx], buttons, lt, rt, lx, ly, rx, ry)
+        }
+    }
+
+    private func neutral(_ slot: UInt8) {
+        gamepadSeq[Int(slot)] &+= 1
+        _ = vv_gamepad(client, slot, gamepadSeq[Int(slot)], 0, 0, 0, 0, 0, 0, 0)
+    }
+
+    func configureGamepad(slot: UInt8, channel: VVGamepadChannel?, removed: Bool = false) {
+        guard slot < 4 else { return }
+        queue.async { [self] in
+            guard !closed, channel?.active != false, channel != nil || connectedSlots.contains(slot) else { return }
+            gamepads[slot]?.cancel()
+            gamepads[slot] = channel
+            if removed { connectedSlots.remove(slot) } else { connectedSlots.insert(slot) }
+            let flags = removed ? VVGamepadFeatures.removed : (channel?.requested.rawValue ?? 0)
+            _ = vv_gamepad_capabilities(client, slot, flags)
+            neutral(slot)
+            nextGrantCheck = 0
+            lock.withLock { gamepadFeedback.enabled = gamepads.values.contains { !$0.requested.isEmpty } }
+            // A fast acknowledgement may already have woken the reader while
+            // feedback was still disabled for the previous slot configuration.
+            serviceGamepads()
+        }
+    }
+
+    func gamepadMotion(_ channel: VVGamepadChannel, timestampUs: UInt64,
+                       acceleration: SIMD3<Float>?, rotation: SIMD3<Float>?) {
+        queue.async { [self] in
+            guard !closed, channel.active, gamepads[channel.slot] === channel else { return }
+            if let a = acceleration, channel.granted.contains(.acceleration) {
+                _ = vv_gamepad_motion(client, channel.slot, 1, timestampUs, a.x, a.y, a.z)
+            }
+            if let r = rotation, channel.granted.contains(.rotation) {
+                _ = vv_gamepad_motion(client, channel.slot, 2, timestampUs, r.x, r.y, r.z)
+            }
+        }
+    }
+
+    func serviceGamepads() {
+        guard lock.withLock({ !closing && gamepadFeedback.schedule() }) else { return }
+        queue.async { [self] in
+            guard lock.withLock({ gamepadFeedback.begin() && !closing }), !gamepads.isEmpty else { return }
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now >= nextGrantCheck {
+                nextGrantCheck = now + 100_000_000
+                for pad in gamepads.values where pad.active && !pad.requested.isEmpty {
+                    pad.update(grant: vv_gamepad_allowed(client, pad.slot))
+                    if pad.shouldRetryNeutral(now: now) { neutral(pad.slot) }
+                }
+            }
+            // vv_wait_video also wakes for feedback. Never throttle a short
+            // pulse behind another 50 ms wait on a motionless desktop.
+            guard gamepads.values.contains(where: { $0.active && $0.requested.contains(.rumble) }) else { return }
+            var event = VVGamepadRumble()
+            for _ in 0..<4 {
+                let status = vv_gamepad_rumble(client, &event)
+                if status < 0 {
+                    lock.withLock { gamepadFeedback.enabled = false }
+                    for pad in gamepads.values { pad.streamEnded() }
+                    return
+                }
+                guard status == 1 else { return }
+                guard let pad = gamepads[event.controller_id], pad.active else { continue }
+                let pulse = VVGamepadPulse(low: event.low, high: event.high,
+                                           milliseconds: event.duration_ms, now: now)
+                pad.update(grant: vv_gamepad_allowed(client, pad.slot), pulse: pulse)
+            }
         }
     }
 
@@ -139,10 +212,7 @@ final class VVInput {
         vv_release_keys(client, syncSeq)
         touchSeq &+= 1
         vv_touch(client, touchSeq, 0, 8, 0, 0)
-        for slot: UInt8 in 0..<4 where gamepadSeq[Int(slot)] > 0 {
-            gamepadSeq[Int(slot)] &+= 1
-            _ = vv_gamepad(client, slot, gamepadSeq[Int(slot)], 0, 0, 0, 0, 0, 0, 0)
-        }
+        for slot in connectedSlots { neutral(slot) }
     }
 
     func reset() {
@@ -156,9 +226,13 @@ final class VVInput {
             return true
         }) else { completion?(); return }
         queue.async { [self] in
+            for pad in gamepads.values { pad.streamEnded() }
             if abrupt {
                 vv_drop_abrupt(client)
             } else {
+                for slot in connectedSlots {
+                    _ = vv_gamepad_capabilities(client, slot, VVGamepadFeatures.removed)
+                }
                 releaseAll()
                 vv_close(client)
             }

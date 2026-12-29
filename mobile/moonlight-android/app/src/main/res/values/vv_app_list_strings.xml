@@ -1,0 +1,9 @@
+<resources>
+    <string name="vv_apps_loading">Loading applications…</string>
+    <string name="vv_apps_retry">Retry</string>
+    <string name="vv_apps_quit_other_device">End this session on the device that started it or on the computer. (Error %1$d)</string>
+    <string name="vv_apps_unavailable">Could not load the application list.</string>
+    <string name="vv_apps_empty">The computer has no published applications.</string>
+    <string name="vv_apps_filtered">No applications match your search.</string>
+    <string name="vv_apps_hidden">All applications are hidden. Open the full list from the device menu.</string>
+</resources>

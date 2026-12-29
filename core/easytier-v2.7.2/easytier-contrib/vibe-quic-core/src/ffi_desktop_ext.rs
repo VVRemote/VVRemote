@@ -274,11 +274,20 @@ pub extern "C" fn vibe_client_host_display_mode(handle: u64) -> u64 {
     })
 }
 
+/// # Safety
+/// desktop_size must be null or point to two writable u32 values for this call.
 #[unsafe(no_mangle)]
-pub extern "C" fn vibe_client_display_scale(handle: u64, percent: i32, output: u32) -> u64 {
+pub unsafe extern "C" fn vibe_client_display_scale(
+    handle: u64, percent: i32, output: u32, desktop_size: *mut u32,
+) -> u64 {
     ffi_catch!(0, || {
-        let Some(c) = crate::get_client(handle) else { return 0 };
-        crate::ffi_block_on(c.display_scale(percent, output)).map_or(0, |r| r.pack())
+        let response = crate::get_client(handle)
+            .and_then(|c| crate::ffi_block_on(c.display_scale(percent, output)).ok())
+            .unwrap_or_default();
+        if !desktop_size.is_null() {
+            unsafe { desktop_size.cast::<[u32; 2]>().write(response.desktop_size()) };
+        }
+        response.pack()
     })
 }
 
@@ -296,6 +305,17 @@ pub extern "C" fn vibe_server_display_mode(server_handle: u64, session_id: u64) 
 pub extern "C" fn vibe_server_notify_host_updating(server_handle: u64) -> c_int {
     ffi_catch!(-1, || {
         get_server(server_handle).map_or(-1, |srv| i32::from(srv.notify_host_updating()))
+    })
+}
+
+/// Fail only the display owner's media session. Never disconnect a newer launch.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_fail_display(server_handle: u64, session_id: u64) -> c_int {
+    ffi_catch!(-1, || {
+        let Some(srv) = get_server(server_handle) else {
+            return -1;
+        };
+        i32::from(srv.fail_display(session_id))
     })
 }
 
@@ -512,9 +532,12 @@ pub extern "C" fn vibe_client_send_gamepad_state(
         let Some(client) = get_client(client_handle) else {
             return -1;
         };
+        if controller_id >= 16 {
+            return -1;
+        }
         let pkt = InputSnapshotPacket {
             track_id: 0,
-            controller_id: controller_id.min(15),
+            controller_id,
             edge_count: 0,
             input_seq: seq,
             client_ts_us: client.now_mono_us(),

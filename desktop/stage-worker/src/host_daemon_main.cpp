@@ -3,15 +3,12 @@
  * @brief `vv-host-daemon` (`L4` Host Service Sidecar entrypoint & media/sidechannel worker loop).
  */
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
-#include <cstring>
 #include <iostream>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -184,9 +181,10 @@ namespace {
         persistent_display.set_output_name(backend.output_name());
         backend.os_bridge().set_stream_viewport({});
 #endif
-        stream->encoder_settings = *backend.encoder_settings();
         backend.interaction.clear();
         const auto plan = vibe_server_performance_plan(srv, session);
+        // Chroma is fixed on launch, including across an in-session IDR restart.
+        stream->encoder_settings = backend.stream_encoder_settings((plan & (1ULL << 57)) != 0);
         stream->features = uint32_t(plan & 255u);
         stream->codec = uint32_t((plan >> 8) & 255u);
         streaming_session = session;
@@ -244,6 +242,17 @@ namespace {
       const auto width = backend.target_width(), height = backend.target_height();
       bool display_changed = false;
       if (!vibe::host_daemon::win_session::is_current_session_wts_active()) {
+#if defined(_WIN32)
+        if (vibe::host_daemon::needs_virtual_output(s.display_mode)) {
+          // Do not let the broker substitute a physical desktop while this
+          // session cannot validate its own target. Rebind after activation.
+          if (s.display_bound) persistent_display.revalidate_after_resume();
+          if (!persistent_display.keep_alive()) coord.restore_default_display_from_host();
+          s.display_bound = false;
+          std::this_thread::sleep_for(std::chrono::milliseconds(35));
+          continue;
+        }
+#endif
         if (!s.force_virtual) {
           if (persistent_display.is_virtual() || persistent_display.is_exclusive() ||
               !coord.should_retain_session_display()) {
@@ -272,6 +281,14 @@ namespace {
           s.force_virtual
         );
         if (!persistent_display.capture_ready() || (s.force_virtual && !persistent_display.is_exclusive())) {
+#if defined(_WIN32)
+          if (s.display_bound || s.captured.width) {
+            s.captured = {};
+            s.patch.invalidate();
+            backend.os_bridge().set_stream_viewport({});
+          }
+          if (persistent_display.virtual_failed()) (void)vibe_server_fail_display(srv, session);
+#endif
 #if defined(VIBE_HAS_X11)
           if (s.display_bound || s.captured.width) {
             s.capturer.set_output_name({});
@@ -313,9 +330,11 @@ namespace {
         const auto applied = vibe_server_pump_display_scale(srv, session, &persistent_display,
           [](void *context, int32_t percent, uint32_t output, VibeDisplayScaleInfo *reply) -> int32_t {
             vibe::host_daemon::DisplayScaleSnapshot scale {};
-            const bool ok = static_cast<vibe::host_daemon::HostSessionDisplay *>(context)
-              ->display_scale(percent, output, scale);
-            *reply = {scale.current, scale.original, scale.maximum, scale.virtual_display, scale.output};
+            auto &display = *static_cast<vibe::host_daemon::HostSessionDisplay *>(context);
+            const bool ok = display.display_scale(percent, output, scale);
+            const auto &area = display.viewport();
+            *reply = {scale.current, scale.original, scale.maximum, scale.virtual_display, scale.output,
+                      uint32_t(std::max(0, area.width)), uint32_t(std::max(0, area.height))};
             return ok ? 1 : 0;
           });
         if (applied > 0) s.need_anchor = true;
@@ -354,7 +373,10 @@ namespace {
                         idle_wait ? backend.interaction.wake_event() : nullptr);
       if (vibe_server_active_media_session_id(srv) != session) continue;
       auto deadline = s.budget.begin(Clock::now(), s.need_anchor);
-      auto capture = backend.capture_options(s.gpu, coord.can_capture_system_desktop(), s.features);
+      // The D3D11 encoder surface is NV12. Read the original BGRA pixels for
+      // both verified 444 encoders, even after a display rebind resets s.gpu.
+      auto capture = backend.capture_options(s.gpu && !s.encoder_settings.avc444,
+                                             coord.can_capture_system_desktop(), s.features);
       capture.recheck_idle_source = recheck_idle_source;
       capture.composite_cursor = vibe_server_cursor_mode(srv, session) == 0;
       const bool interacting = !backend.os_bridge().is_input_paused() && backend.interaction.recent(deadline.start);
@@ -529,7 +551,11 @@ namespace {
       if (work_before && work_after && *work_after >= *work_before) engine_us = *work_after - *work_before;
       s.cadence.encoded(deadline.start, engine_us, s.encoded.encode_dur_us);
       if (!got_unit) {
-        if (++s.encode_failures >= 3 && s.encoder.uses_gpu_input()) s.gpu = false;
+        if (++s.encode_failures >= 3) {
+          if (s.encoder.uses_gpu_input()) s.gpu = false;
+          auto &avc444 = s.encoder_settings.avc444;
+          if (avc444 && avc444->software && s.encoder.is_hardware_encoder()) avc444->nvenc = false;
+        }
         s.need_anchor = true;
         continue;
       }
@@ -574,7 +600,8 @@ namespace {
           s.last_idr_frame = s.frame_id - 1;
           ++s.idrs;
         }
-        s.cadence.submitted_video(deadline.start, action, s.encoded.annex_b_bytes.size());
+        s.cadence.submitted_video(deadline.start, action, s.encoded.annex_b_bytes.size(),
+                                  s.encoded.is_keyframe);
         s.patch.commit_base(s.frame_id - 1);
         s.waiting_patch = false;
         s.capturer.committed();
@@ -663,6 +690,8 @@ namespace {
       const bool audio_owner = backend.is_session_network_owner() && !backend.is_self_test();
       const bool waiting = session && vibe_server_waiting_for_relay_consent(srv) == 1;
       const bool locked = coord.is_privacy_screen_locked() || (srv && vibe_server_is_privacy_screen_locked(srv) == 1);
+      backend.os_bridge().pump_gamepads(srv, session,
+        !waiting && !locked && (coord.active_client_permissions() & VSP_PERM_INPUT), streaming_session != session);
       audio_streamer.set_target(vibe::host_daemon::resolve_host_audio_routing_target(
         audio_owner,
         backend.stream_audio_enabled(),
@@ -734,7 +763,6 @@ namespace {
           }
         }
       }
-      if (session != streaming_session) backend.os_bridge().bind_gamepad_session(session);
       cursor.attach(srv, session && vibe_server_cursor_mode(srv, session) == 1 ? session : 0,
                     backend.os_bridge().stream_viewport(), backend.os_bridge().take_pointer_update());
       if (!session) {
@@ -753,6 +781,7 @@ namespace {
       backend.os_bridge().tick_held_inputs();
       std::this_thread::sleep_for(std::chrono::milliseconds(8));
     }
+    backend.os_bridge().pump_gamepads(0, 0, false, true);
     audio_streamer.stop_and_restore();
 #if defined(_WIN32)
     if (active_stream_ev != nullptr) {

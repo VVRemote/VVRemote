@@ -1,10 +1,13 @@
-"""Run the PR and pre-commit checks against the Git index, without fixing files."""
+"""Run CI and pre-commit checks against the Git index, without fixing files."""
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+import tempfile
 import warnings
 import xml.etree.ElementTree as ET
 
@@ -32,11 +35,29 @@ RULES = {
 }
 
 
-def git(root, *args):
-    result = subprocess.run(["git", *args], cwd=root, capture_output=True)
+def git(root, *args, stdin=None):
+    result = subprocess.run(["git", *args], cwd=root, input=stdin, capture_output=True)
     if result.returncode:
         raise SystemExit("Git could not read the requested baseline or index")
     return result.stdout
+
+
+def ci_base(root, event, sha):
+    if event == "workflow_dispatch":
+        # A shallow boundary can hide a parent from HEAD^ even when the commit
+        # has one. Only a genuine root commit should use the empty tree here.
+        header = git(root, "cat-file", "commit", "HEAD").partition(b"\n\n")[0]
+        parent = re.search(rb"(?m)^parent ([0-9a-f]+)$", header)
+        sha = parent[1].decode() if parent else "0" * 40
+    elif event not in ("pull_request", "push"):
+        raise SystemExit("Unsupported quality check event")
+    if sha == "0" * 40 and event != "pull_request":
+        return git(root, "hash-object", "-t", "tree", "--stdin", stdin=b"").decode().strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha) or sha == "0" * 40:
+        raise SystemExit("Missing or invalid CI comparison commit")
+    if subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=root, capture_output=True).returncode:
+        raise SystemExit("CI comparison commit unavailable. Fetch the event's exact baseline and retry.")
+    return sha
 
 
 def language_of(path):
@@ -107,7 +128,17 @@ def native_checks(language, source, added, lines):
     if language not in commands:
         return
     command = commands[language]
-    result = subprocess.run(command, input=source, capture_output=True)
+    if language == "swift" and sys.platform == "win32":
+        # Windows swiftc requires a .swift filename. Parse only the index blob.
+        temp = Path(tempfile.gettempdir()).resolve()
+        if temp.is_relative_to(ROOT):
+            raise SystemExit("Swift checks require a temporary directory outside the repository")
+        with tempfile.TemporaryDirectory(dir=temp) as folder:
+            path = Path(folder) / "Input.swift"
+            path.write_bytes(source)
+            result = subprocess.run([*command[:-1], str(path)], cwd=folder, capture_output=True)
+    else:
+        result = subprocess.run(command, input=source, capture_output=True)
     if result.returncode:
         yield 1, f"{command[0]} failed to parse source"
     elif language == "rust" and added and result.stdout.replace(b"\r\n", b"\n") != source:
@@ -164,9 +195,13 @@ if __name__ == "__main__":
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--staged", action="store_true", help="compare the index to HEAD")
     target.add_argument("--base", help="compare the index to this Git ref")
+    target.add_argument("--ci", action="store_true", help="use the GitHub event and BASE_SHA from CI")
     parser.add_argument("--tools", action="store_true", help="also require native CI tools")
     options = parser.parse_args()
     try:
-        check(ROOT, options.base, options.tools)
+        base = options.base
+        if options.ci:
+            base = ci_base(ROOT, os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("BASE_SHA", ""))
+        check(ROOT, base, options.tools)
     except FileNotFoundError as error:
         raise SystemExit(f"Required tool unavailable: {error.filename}") from None

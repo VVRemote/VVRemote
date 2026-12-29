@@ -68,6 +68,33 @@ static bool scoped(const Path &path, bool directory = false) {
   return true;
 }
 
+static bool stop_policy(PSECURITY_DESCRIPTOR sd, const std::wstring &sid) {
+  BOOL has_acl = FALSE, defaulted = FALSE;
+  PACL acl = nullptr;
+  if (!GetSecurityDescriptorDacl(sd, &has_acl, &acl, &defaulted) || !has_acl || !acl) return false;
+  bool supervisor = sid == L"S-1-5-18", installer = false, daemon = false;
+  for (DWORD i = 0; i < acl->AceCount; ++i) {
+    void *raw = nullptr;
+    if (!GetAce(acl, i, &raw)) return false;
+    auto &ace = *static_cast<ACCESS_ALLOWED_ACE *>(raw);
+    LPWSTR text = nullptr;
+    if (ace.Header.AceType != ACCESS_ALLOWED_ACE_TYPE ||
+        !ConvertSidToStringSidW(&ace.SidStart, &text)) return false;
+    LocalAllocation release(text, LocalFree);
+    const std::wstring_view account(text);
+    if (account == sid) {
+      daemon = ace.Mask == (SYNCHRONIZE | READ_CONTROL | EVENT_MODIFY_STATE);
+    } else if (account == L"S-1-5-18") {
+      supervisor = ace.Mask == EVENT_MODIFY_STATE;
+    } else if (account == L"S-1-5-32-544") {
+      installer = ace.Mask == EVENT_MODIFY_STATE;
+    } else if (account != L"S-1-3-4" || ace.Mask != READ_CONTROL) {
+      return false;
+    }
+  }
+  return supervisor && installer && daemon;
+}
+
 int main() try {
   Fixture fixture;
   const auto dir = fixture.root / L"VVRemote";
@@ -167,6 +194,26 @@ int main() try {
   CHECK(role(first, first) && !role(first, second));
   CHECK(role(second, second) && !role(second, first));
   CHECK(!role(L"S-1-5-18", first) && !role(L"S-1-5-18", second));
+
+  // Exercise pre-login and post-login ACLs in memory, then signal a private
+  // fixture event using the same access as the service and the NSIS updater.
+  namespace session = vibe::host_daemon::win_session;
+  for (const auto &sid : {first, second, std::wstring(L"S-1-5-18")}) {
+    const auto permissions = session::stop_event_permissions(sid);
+    CHECK(stop_policy(permissions.get(), sid));
+  }
+  const auto name = L"Local\\VVRemoteAclFixture-" + fixture.root.filename().wstring();
+  const auto permissions = session::stop_event_permissions(user_sid());
+  Handle waiter(session::create_named_stop_event(name, permissions.get()));
+  CHECK(waiter && WaitForSingleObject(waiter.value, 0) == WAIT_TIMEOUT);
+  PSECURITY_DESCRIPTOR actual = nullptr;
+  CHECK(GetSecurityInfo(waiter.value, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION,
+                        nullptr, nullptr, nullptr, nullptr, &actual) == ERROR_SUCCESS);
+  LocalAllocation release(actual, LocalFree);
+  CHECK(stop_policy(actual, user_sid()));
+  Handle signal(OpenEventW(EVENT_MODIFY_STATE, FALSE, name.c_str()));
+  CHECK(signal && SetEvent(signal.value));
+  CHECK(WaitForSingleObject(waiter.value, 0) == WAIT_OBJECT_0);
   return 0;
 } catch (const std::exception &error) {
   std::fprintf(stderr, "Host ACL fixture failed: %s\n", error.what());

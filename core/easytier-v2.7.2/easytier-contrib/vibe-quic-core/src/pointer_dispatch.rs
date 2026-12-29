@@ -121,7 +121,14 @@ impl VibeQuicClient {
                     window.finish();
                     return Err("keyboard queue unavailable".into());
                 }
-                let result = sample.send(&self.connection, &self.timing);
+                let result = if pkt.controller_id < 16 {
+                    let raw = self.gamepads.lock().unwrap().snapshot(pkt);
+                    self.timing.on_input(false, pkt.track_id, pkt.input_seq, sample.at);
+                    self.connection.send_datagram(raw)
+                        .map_err(|e| format!("send_input_snapshot failed: {e}"))
+                } else {
+                    sample.send(&self.connection, &self.timing)
+                };
                 if result.is_err() {
                     window.finish();
                 }

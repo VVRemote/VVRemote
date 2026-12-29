@@ -60,16 +60,54 @@ pub async fn upload_local_path_resumable(
     upload_with_progress(conn, pacing, local_path, remote_base_dir, &|_, _| 0).await
 }
 
-// 0 continues, 1 is explicit cancel (discard the current part), 2 pauses
-// on a session change. Callers must never wait for the UI in this callback.
 pub const TRANSFER_CANCELLED: &str = "transfer cancelled";
 
+/// Reports logical bytes sent across the complete tree, including resumed bytes.
+/// Return 0 to continue, 1 to cancel and discard the current part, or 2 to
+/// pause and keep it for resume. The callback must not wait for the UI.
 pub(crate) async fn upload_with_progress(
     conn: &Connection,
     pacing: Arc<SharedGccPacingHandle>,
     local_path: &Path,
     remote_base_dir: &str,
     progress: &(dyn Fn(u64, u64) -> i32 + Sync),
+) -> Result<(u64, u32, String), String> {
+    upload_with_cancellation(
+        conn, pacing, local_path, remote_base_dir, progress, std::future::pending(),
+    ).await
+}
+
+/// The cancellation future also wakes stalled network reads, without polling
+/// the UI or dropping a frame midway through a write. The progress callback
+/// retains its existing continue (0), discard (1), and pause (2) semantics.
+pub async fn upload_with_cancellation(
+    conn: &Connection,
+    pacing: Arc<SharedGccPacingHandle>,
+    local_path: &Path,
+    remote_base_dir: &str,
+    progress: &(dyn Fn(u64, u64) -> i32 + Sync),
+    cancellation: impl std::future::Future<Output = ()>,
+) -> Result<(u64, u32, String), String> {
+    let batch = BatchProgress::new(progress);
+    let mut upload = std::pin::pin!(upload_tree(conn, pacing, local_path, remote_base_dir, &batch));
+    tokio::select! {
+        biased;
+        result = &mut upload => result,
+        () = cancellation => {
+            // Re-poll the same workers. They own ABORT/FIN, pending frames
+            // and filesystem operations, including in the single-file case.
+            batch.cancel();
+            upload.await
+        }
+    }
+}
+
+async fn upload_tree(
+    conn: &Connection,
+    pacing: Arc<SharedGccPacingHandle>,
+    local_path: &Path,
+    remote_base_dir: &str,
+    batch: &BatchProgress<'_>,
 ) -> Result<(u64, u32, String), String> {
     let root = local_path.to_path_buf();
     let (is_folder, title, dirs, files, batch_total_bytes) =
@@ -103,11 +141,9 @@ pub(crate) async fn upload_with_progress(
         .await
         .map_err(|e| e.to_string())??;
 
-    let batch = BatchProgress::new(progress);
-    let tracker = &batch;
-    run_bounded(dirs.iter(), &batch, |rel| async move {
-        tracker.check(batch_total_bytes)?;
-        tracker
+    run_bounded(dirs.iter(), batch, |rel| async move {
+        batch.check(batch_total_bytes)?;
+        batch
             .network(client_mkdir_remote(conn, remote_base_dir, rel))
             .await
     })
@@ -132,10 +168,10 @@ pub(crate) async fn upload_with_progress(
             batch_total,
             &committed_bytes,
             batch_total_bytes,
-            &batch,
+            batch,
         )
     };
-    run_bounded(head_files.iter().enumerate(), &batch, send).await?;
+    run_bounded(head_files.iter().enumerate(), batch, send).await?;
     // The host uses the last index to publish the only completion notice.
     let saved = send((head_files.len(), last_item)).await?;
     Ok((committed_bytes.load(Ordering::Relaxed), batch_total, saved))

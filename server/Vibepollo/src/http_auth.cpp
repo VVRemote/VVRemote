@@ -1333,23 +1333,6 @@ namespace confighttp {
 
   AuthResult make_auth_error(StatusCode code, const std::string &error) {
     return make_request_auth_policy().make_error(code, error);
-#if 0
-    AuthResult result {false, code, {}, {}};
-    // Always add CORS origin header for auth errors (and redirects) to satisfy UI expectations
-    {
-      std::uint16_t https_port = net::map_port(confighttp::PORT_HTTPS);
-      std::string cors_origin = std::format("https://localhost:{}", https_port);
-      result.headers.emplace("Access-Control-Allow-Origin", cors_origin);
-    }
-    if (!error.empty()) {
-      nlohmann::json j;
-      j["status"] = false;
-      j["error"] = error;
-      result.body = j.dump();
-      result.headers.emplace("Content-Type", "application/json");
-    }
-    return result;
-#endif
   }
 
   AuthResult make_basic_auth_error(const std::string &error_message = "Unauthorized") {
@@ -1403,122 +1386,18 @@ namespace confighttp {
 
   AuthResult check_bearer_auth(const std::string &raw_auth, const std::string &path, const std::string &method) {
     return make_request_auth_policy().check_bearer(raw_auth, path, method);
-#if 0
-    if (!api_token_manager.authenticate_bearer(raw_auth, path, method)) {
-      return make_auth_error(StatusCode::client_error_forbidden, "Forbidden: Token does not have permission for this path/method.");
-    }
-    return {true, StatusCode::success_ok, {}, {}};
-#endif
   }
 
   AuthResult check_session_auth(const std::string &raw_auth) {
     return make_request_auth_policy().check_session(raw_auth);
-#if 0
-    if (raw_auth.rfind("Session ", 0) != 0) {
-      return make_auth_error(StatusCode::client_error_unauthorized, "Invalid session token format");
-    }
-
-    std::string token = raw_auth.substr(8);
-
-    if (APIResponse api_response = session_token_api.validate_session(token); api_response.status_code == StatusCode::success_ok) {
-      return {true, StatusCode::success_ok, {}, {}};
-    }
-
-    return make_auth_error(StatusCode::client_error_unauthorized, "Invalid or expired session token");
-#endif
   }
 
   bool is_html_request(const std::string &path) {
     return make_request_auth_policy().is_html_request(path);
-#if 0
-    // API requests start with /api/
-    if (path.rfind("/api/", 0) == 0) {
-      return false;
-    }
-
-    // Asset requests in known directories
-    if (path.rfind("/assets/", 0) == 0 || path.rfind("/images/", 0) == 0) {
-      return false;
-    }
-
-    // Static file extensions should not be treated as HTML
-    {
-      std::string ext = std::filesystem::path(path).extension().string();
-      boost::algorithm::to_lower(ext);
-      static const std::vector<std::string> non_html_ext = {".js", ".css", ".map", ".json", ".woff", ".woff2", ".ttf", ".eot", ".ico", ".png", ".jpg", ".jpeg", ".svg"};
-      if (std::ranges::find(non_html_ext, ext) != non_html_ext.end()) {
-        return false;
-      }
-    }
-
-    // Everything else is likely an HTML page request
-    return true;
-#endif
   }
 
   AuthResult check_auth(const std::string &remote_address, const std::string &auth_header, const std::string &path, const std::string &method) {
     return make_request_auth_policy().check(remote_address, auth_header, path, method);
-#if 0
-    // Strip query string from path for matching
-    auto base_path = path;
-    if (auto qpos = base_path.find('?'); qpos != std::string::npos) {
-      base_path.resize(qpos);
-    }
-
-    // Allow welcome page without authentication
-    if (base_path == "/welcome" || base_path == "/welcome/") {
-      return {true, StatusCode::success_ok, {}, {}};
-    }
-
-    if (auto ip_type = net::from_address(remote_address); ip_type > http::origin_web_ui_allowed) {
-      BOOST_LOG(info) << "Configuration API: ["sv << remote_address << "] -- denied"sv;
-      return make_auth_error(StatusCode::client_error_forbidden, "Forbidden");
-    }
-
-    // If no username configured yet, allow unauthenticated access so SPA can drive setup (except protected APIs later)
-    bool credentials_configured = !config::sunshine.username.empty();
-
-    // Only protect /api/ endpoints (except auth endpoints) for SPA model; all other paths (HTML shell, assets) are always allowed
-    bool is_api = base_path.rfind("/api/", 0) == 0;
-    bool is_auth_api = (base_path == "/api/auth/login" || base_path == "/api/auth/logout" || base_path == "/api/csrf-token");
-    if (!is_api) {
-      return {true, StatusCode::success_ok, {}, {}};  // public content served; SPA handles routing and will trigger API calls
-    }
-    if (is_auth_api) {
-      return {true, StatusCode::success_ok, {}, {}};  // login/logout endpoints public (logout will no-op if no token)
-    }
-
-    // From here on: /api/ (non-auth) endpoints must have credentials configured and valid session or bearer token
-    if (!credentials_configured) {
-      return make_auth_error(StatusCode::client_error_unauthorized, "Credentials not configured");
-    }
-
-    if (auth_header.empty()) {
-      return make_auth_error(StatusCode::client_error_unauthorized, "Unauthorized");
-    }
-
-    if (auth_header.rfind("Bearer ", 0) == 0) {
-      return check_bearer_auth(auth_header, path, method);
-    }
-
-    if (auth_header.rfind("Session ", 0) == 0) {
-      {
-        auto session_res = check_session_auth(auth_header);
-        if (!session_res.ok) {
-          return make_auth_error(StatusCode::client_error_unauthorized, "Invalid or expired session token");
-        }
-        return session_res;
-      }
-    }
-
-    if (auto scheme_end = auth_header.find(' ');
-        scheme_end != std::string::npos && boost::iequals(auth_header.substr(0, scheme_end), "Basic")) {
-      return check_basic_auth(auth_header);
-    }
-
-    // Default: unauthorized
-    return make_auth_error(StatusCode::client_error_unauthorized, "Unauthorized");
-#endif
   }
 
   AuthResult check_remote_access(const std::string &remote_address) {

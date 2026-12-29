@@ -19,32 +19,45 @@ extension VVFileChannel {
         var empty = [String]()
         var total: UInt64 = 0
         let fm = FileManager.default
+        let sent = job.checkpoint.committed
+        var seen = Set<String>()
+        var paths = Set<String>()
         var pending = [(staged, root)]
         while let (url, relative) = pending.popLast() {
             try check()
             try Self.validate(relative: relative, root: root)
-            guard files.count + empty.count + pending.count < 12_000 else { throw VVSessionError.unavailable }
+            guard seen.count < 12_000, seen.insert(relative.lowercased()).inserted else {
+                throw VVSessionError.unavailable
+            }
             let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
             guard info.isSymbolicLink != true else { throw VVSessionError.unavailable }
             if info.isDirectory == true {
                 let children = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+                guard children.count <= 12_000 - seen.count - pending.count else {
+                    throw VVSessionError.unavailable
+                }
                 if children.isEmpty { empty.append(relative) }
                 for child in children { pending.append((child, relative + "/" + child.lastPathComponent)) }
             } else {
                 guard info.isRegularFile == true, let bytes = info.fileSize, bytes >= 0 else {
                     throw VVSessionError.unavailable
                 }
+                paths.insert(relative)
+                if sent.contains(relative) { continue }
                 total = try Self.add(total, UInt64(bytes))
                 files.append(Upload(path: url, relative: relative, size: UInt64(bytes)))
             }
         }
 
+        try job.checkpoint.validate(peer: peer, base: base, files: paths, empty: Set(empty))
         job.report(done: 0, total: total)
-        for dir in empty { try mkdir(base: base, relative: dir) }
+        try VVFileBatch.run(count: empty.count, job: job) { index in
+            try mkdir(base: base, relative: empty[index])
+        }
         let folder = files.first?.relative != root
         let batch = UInt64.random(in: 1...UInt64.max)
-        var completed: UInt64 = 0
-        for (index, file) in files.enumerated() {
+        try VVFileBatch.run(count: files.count, job: job, reserveLast: true) { index in
+            let file = files[index]
             try check()
             let input = try FileHandle(forReadingFrom: file.path)
             defer { try? input.close() }
@@ -53,14 +66,14 @@ extension VVFileChannel {
                 "base_dir": base, "rel_path": file.relative, "fp_hex": fp,
                 "batch_title": folder ? root : "", "batch_id": folder ? batch : 0,
                 "batch_idx": index + 1, "batch_total": files.count,
-                "batch_done_bytes": completed, "batch_total_bytes": total
+                "batch_done_bytes": job.committedBytes, "batch_total_bytes": total
             ]
             try transfer(upload: true, spec: spec, size: file.size) { stream, meta in
                 guard var offset = meta.accepted_offset, offset <= file.size else {
                     throw VVSessionError.unavailable
                 }
                 try input.seek(toOffset: offset)
-                job.report(done: completed + offset, total: total)
+                job.advance(offset, total: total)
                 while offset < file.size {
                     try check()
                     let count = Int(min(UInt64(Self.chunk), file.size - offset))
@@ -72,14 +85,15 @@ extension VVFileChannel {
                     }
                     guard sent == Int64(data.count) else { throw VVSessionError.disconnected }
                     offset += UInt64(sent)
-                    job.report(done: completed + offset, total: total)
+                    job.advance(UInt64(sent), total: total)
                 }
                 // Commit only the private snapshot that was fingerprinted at open.
                 guard try Self.uploadFingerprint(input, size: file.size, modified: file.path) == fp else {
                     throw VVSessionError.unavailable
                 }
             }
-            completed += file.size
+            job.didCommit(file.size)
+            job.checkpoint.markCommitted(file.relative)
         }
     }
 
@@ -88,11 +102,15 @@ extension VVFileChannel {
     static func uploadFingerprint(_ input: FileHandle, size: UInt64, modified url: URL) throws -> String {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         guard let modified = attributes[.modificationDate] as? Date,
-              try input.seekToEnd() == size else { throw VVSessionError.unavailable }
+              let mtime = UInt64(exactly: max(0, modified.timeIntervalSince1970 * 1000).rounded(.down))
+        else { throw VVSessionError.unavailable }
+        return try fingerprint(input, size: size, mtime: mtime)
+    }
+
+    static func fingerprint(_ input: FileHandle, size: UInt64, mtime: UInt64) throws -> String {
+        guard try input.seekToEnd() == size else { throw VVSessionError.unavailable }
         var digest = SHA256()
         digest.update(data: Data("VSP-FP1".utf8))
-        guard let mtime = UInt64(exactly: max(0, modified.timeIntervalSince1970 * 1000).rounded(.down))
-        else { throw VVSessionError.unavailable }
         for value in [size, mtime] {
             withUnsafeBytes(of: value.littleEndian) { digest.update(bufferPointer: $0) }
         }

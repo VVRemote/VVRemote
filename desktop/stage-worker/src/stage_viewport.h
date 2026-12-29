@@ -135,6 +135,33 @@ namespace vibe::stage {
     out_y = static_cast<int32_t>(std::lround(ny * 65535.0));
   }
 
+  inline bool clip_video_rects(
+    int win_w, int win_h, uint32_t tex_w, uint32_t tex_h,
+    const ViewportRect &dst, ViewportRect &out_src, ViewportRect &out_dst
+  ) noexcept {
+    if (win_w <= 0 || win_h <= 0 || tex_w == 0U || tex_h == 0U || dst.w <= 0 || dst.h <= 0) {
+      return false;
+    }
+    const int x0 = std::max(0, dst.x);
+    const int y0 = std::max(0, dst.y);
+    const int x1 = std::min(win_w, dst.x + dst.w);
+    const int y1 = std::min(win_h, dst.y + dst.h);
+    if (x1 <= x0 || y1 <= y0) return false;
+
+    out_dst = ViewportRect {x0, y0, x1 - x0, y1 - y0};
+    const double u0 = static_cast<double>(x0 - dst.x) / static_cast<double>(dst.w);
+    const double v0 = static_cast<double>(y0 - dst.y) / static_cast<double>(dst.h);
+    const double u1 = static_cast<double>(x1 - dst.x) / static_cast<double>(dst.w);
+    const double v1 = static_cast<double>(y1 - dst.y) / static_cast<double>(dst.h);
+
+    const int sx0 = std::clamp(static_cast<int>(std::floor(u0 * static_cast<double>(tex_w))), 0, static_cast<int>(tex_w) - 1);
+    const int sy0 = std::clamp(static_cast<int>(std::floor(v0 * static_cast<double>(tex_h))), 0, static_cast<int>(tex_h) - 1);
+    const int sx1 = std::clamp(static_cast<int>(std::ceil(u1 * static_cast<double>(tex_w))), sx0 + 1, static_cast<int>(tex_w));
+    const int sy1 = std::clamp(static_cast<int>(std::ceil(v1 * static_cast<double>(tex_h))), sy0 + 1, static_cast<int>(tex_h));
+    out_src = ViewportRect {sx0, sy0, sx1 - sx0, sy1 - sy0};
+    return true;
+  }
+
   inline MinimapLayout compute_minimap_layout(
     int win_w, int win_h, const ViewportRect &dst, float dpi_scale = 1.0f
   ) noexcept {

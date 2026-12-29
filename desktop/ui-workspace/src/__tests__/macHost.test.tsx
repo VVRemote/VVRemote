@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HostAdvancedCatalogPanel } from '@/features/host/HostAdvancedCatalogPanel';
 import { HostClientsAndAppsPanel } from '@/features/host/HostClientsAndAppsPanel';
@@ -18,7 +18,7 @@ describe('Mac host', () => {
   const hostStatus = { ...initialMockBootstrap.host_status, os_family: 'macos' };
   it('requests each grant only on a click and reads changes after returning from System Settings', async () => {
     const preview = vi.fn().mockResolvedValue(undefined);
-    const autostart = vi.fn().mockResolvedValue(undefined);
+    const autostart = vi.fn().mockResolvedValue({ enabled: true, service_registered: false, user_logon_registered: true });
     const save = vi.fn().mockResolvedValue(undefined);
     useWorkbenchStore.setState({ hostStatus, captureLocalHostPreview: preview, toggleAutostart: autostart,
       commitScopedConfigPatch: save });
@@ -42,7 +42,7 @@ describe('Mac host', () => {
     await waitFor(() => expect(screen.getAllByText('已授权')).toHaveLength(2));
     expect(invoke).toHaveBeenLastCalledWith('macos_host_permissions', {request: null});
     expect(preview).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('switch', {name:'登录后自动启动'}));
+    await act(async () => { fireEvent.click(screen.getByRole('switch', {name:'登录后自动启动'})); });
     expect(autostart).toHaveBeenCalledWith(true);
     expect(save).not.toHaveBeenCalled();
   });
@@ -64,8 +64,8 @@ describe('Mac host', () => {
   });
 });
 
-it('keeps Windows startup independent of stream permissions and removes the retired controls', () => {
-  const toggleAutostart = vi.fn().mockResolvedValue(undefined);
+it('keeps Windows startup independent of stream permissions and removes the retired controls', async () => {
+  const toggleAutostart = vi.fn().mockResolvedValue({ enabled: true, service_registered: true, user_logon_registered: true });
   const save = vi.fn().mockResolvedValue(undefined);
   useWorkbenchStore.setState({
     hostStatus: {...initialMockBootstrap.host_status, os_family: 'windows'},
@@ -77,7 +77,7 @@ it('keeps Windows startup independent of stream permissions and removes the reti
   const {unmount}=render(<HostCenterView/>);
   const startup=screen.getByRole('switch',{name:'开机自启动'});
   expect(startup).not.toBeChecked();
-  fireEvent.click(startup);
+  await act(async () => { fireEvent.click(startup); });
   expect(toggleAutostart).toHaveBeenCalledWith(true);
   expect(save).not.toHaveBeenCalled();
   unmount();
