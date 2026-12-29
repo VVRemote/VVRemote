@@ -35,6 +35,7 @@
   "access.collapse": "Collapse list",
   "access.command": "Command or URI",
   "access.desktop": "Desktop capture",
+  "access.refreshingDevices": "Refreshing devices…",
   "access.deviceTotal": "Total {0} devices",
   "access.deviceTotalOne": "Total 1 device",
   "access.devices": "Authorized devices",

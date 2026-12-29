@@ -204,7 +204,7 @@ public class MeshHostDiscoveryTest {
         assertTrue(accepted);
     }
 
-    @Test public void stableOnlinePollsStillNotifyAndRevocationStillDeletes() {
+    @Test public void stableOnlinePollsStillNotifyWithoutForgettingSuspendedComputers() {
         EasyTierJNI.setForceNativeUnavailableForTest(true);
         var owner = Robolectric.buildService(ComputerManagerService.class).create();
         try {
@@ -239,13 +239,32 @@ public class MeshHostDiscoveryTest {
             publishPoll(service, card);
             assertEquals(2, writes.saves());
             assertEquals(48001, db.getComputerByUUID(card.uuid).remoteAddress.port);
+            String scale = DeviceStreamSettings.scaleKey(true);
+            DeviceStreamSettings.storage(app, card.uuid).edit().putInt(scale, 175).apply();
             assertTrue(identities.suspendRejectedPairing(card.uuid, identities.getPinnedHost(card.uuid)));
             publishPoll(service, card);
-            assertEquals(1, writes.deletes());
+            assertEquals(0, writes.deletes());
             assertEquals(2, writes.saves());
-            assertNull(db.getComputerByUUID(card.uuid));
-            assertNull(DeviceStreamSettings.storage(app, card.uuid));
+            assertNotNull(db.getComputerByUUID(card.uuid));
+            assertEquals(PairState.NOT_PAIRED, card.pairState);
+            assertNull(identities.getPinnedHost(card.uuid));
+            assertEquals(175, DeviceStreamSettings.storage(app, card.uuid).getInt(scale, 0));
             assertEquals(35, updates.get());
+            owner.destroy();
+            owner = Robolectric.buildService(ComputerManagerService.class).create();
+            var reopened = (ComputerManagerService.ComputerManagerBinder) owner.get().onBind(null);
+            ComputerDetails stored = reopened.getComputer(card.uuid);
+            assertNotNull(stored);
+            assertEquals(PairState.NOT_PAIRED, stored.pairState);
+            assertFalse(VibeHostDiscoveryBridge.isComputerPaired(app, stored));
+            assertEquals(175, DeviceStreamSettings.storage(app, card.uuid).getInt(scale, 0));
+            identities.pinHostPublicKey(card.uuid, KEY, 3);
+            stored.pairState = PairState.PAIRED;
+            reopened.upsertPairedVspComputer(stored);
+            assertEquals(175, DeviceStreamSettings.storage(app, card.uuid).getInt(scale, 0));
+            reopened.unpairVspComputer(stored);
+            assertNull(DeviceStreamSettings.storage(app, card.uuid));
+            assertNull(identities.getPinnedHost(card.uuid));
         } finally {
             owner.destroy();
             EasyTierJNI.setForceNativeUnavailableForTest(false);

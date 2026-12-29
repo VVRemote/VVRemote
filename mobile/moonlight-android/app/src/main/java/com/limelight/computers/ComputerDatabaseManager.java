@@ -54,7 +54,8 @@ public class ComputerDatabaseManager {
         try {
             computerDb = c.openOrCreateDatabase(COMPUTER_DB_NAME, 0, null);
         } catch (SQLiteException e) {
-            c.deleteDatabase(COMPUTER_DB_NAME);
+            // A transient open failure during process replacement is not proof
+            // of corruption. Never erase every saved computer on this path.
             computerDb = c.openOrCreateDatabase(COMPUTER_DB_NAME, 0, null);
         }
         initializeDb(c);
@@ -84,9 +85,16 @@ public class ComputerDatabaseManager {
         }
     }
 
+    // Only an explicit Remove/Unpair action owns the user's per-device preferences.
+    void removeDiscoveryRow(String uuid) {
+        synchronized (WRITE_LOCK) {
+            computerDb.delete(COMPUTER_TABLE_NAME, COMPUTER_UUID_COLUMN_NAME+"=?", new String[]{uuid});
+        }
+    }
+
     public void deleteComputer(ComputerDetails details) {
         synchronized (WRITE_LOCK) {
-            computerDb.delete(COMPUTER_TABLE_NAME, COMPUTER_UUID_COLUMN_NAME+"=?", new String[]{details.uuid});
+            removeDiscoveryRow(details.uuid);
             com.limelight.profiles.DeviceStreamSettings.forget(app, details.uuid);
         }
     }

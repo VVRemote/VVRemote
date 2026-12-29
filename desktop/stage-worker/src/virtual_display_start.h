@@ -61,24 +61,45 @@ namespace vibe::host_daemon {
     }
   };
 
-  // Only repair early mode drift. Deliberate game resolution changes after
-  // startup still use the normal viewport rebind and must not be fought.
+  // A late restore of the saved Windows mode is distinguishable from a
+  // different in-game size. Remember the registry mode of this virtual target
+  // once per request. Never chase arbitrary modes or loop on a failed repair.
   class VirtualModeStability {
     using Time = std::chrono::steady_clock::time_point;
     Time until_ {};
     unsigned mismatches_ = 0;
-    bool attempted_ = false;
+    int saved_w_ = 0, saved_h_ = 0;
+    bool attempted_ = false, pending_restore_ = false, repaired_restore_ = false;
   public:
     enum class Step { Accept, Verify, Repair, Failed };
-    void begin(Time now) {
+    void begin(Time now, int saved_w = 0, int saved_h = 0) {
       until_ = now + std::chrono::seconds(3);
       mismatches_ = 0;
-      attempted_ = false;
+      saved_w_ = saved_w;
+      saved_h_ = saved_h;
+      attempted_ = pending_restore_ = repaired_restore_ = false;
     }
-    Step inspect(Time now, bool matches) {
-      if (matches || (now >= until_ && !mismatches_)) {
+    bool saved_mode(const StreamViewport &live) const {
+      return saved_w_ > 0 && saved_h_ > 0 && saved_w_ == live.width && saved_h_ == live.height;
+    }
+    Step inspect(Time now, bool matches, bool saved_restore = false) {
+      if (matches) {
         mismatches_ = 0;
+        pending_restore_ = false;
         return Step::Accept;
+      }
+      if (now >= until_ && !mismatches_) {
+        if (!saved_restore || repaired_restore_) {
+          pending_restore_ = false;
+          return Step::Accept;
+        }
+        if (!pending_restore_) {
+          pending_restore_ = true;
+          return Step::Verify;
+        }
+        repaired_restore_ = true;
+        pending_restore_ = false;
+        return Step::Repair;
       }
       if (++mismatches_ == 1) return Step::Verify;
       mismatches_ = 0;
@@ -87,4 +108,5 @@ namespace vibe::host_daemon {
       return Step::Repair;
     }
   };
+
 }

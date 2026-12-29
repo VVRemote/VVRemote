@@ -293,6 +293,15 @@ namespace vibe::host_daemon {
         }
       }
     }
+    void watch_mode(std::chrono::steady_clock::time_point now, const std::wstring &device) {
+      DEVMODEW saved {};
+      saved.dmSize = sizeof(saved);
+      if (!device.empty() && EnumDisplaySettingsW(device.c_str(), ENUM_REGISTRY_SETTINGS, &saved))
+        stability.begin(now, int(saved.dmPelsWidth), int(saved.dmPelsHeight));
+      else
+        stability.begin(now);
+    }
+
     VirtualOutput observe_output() const {
       VirtualOutput out;
       StreamViewport source {};
@@ -447,7 +456,7 @@ namespace vibe::host_daemon {
               );
             }
             guard.created(now);
-            stability.begin(now);
+            watch_mode(now, name);
             next_check = now + 200ms;
             return true;
           case Step::Wait: break;
@@ -743,7 +752,7 @@ namespace vibe::host_daemon {
         area_.fit(int(w), int(h), stretch);
         const auto changed_at = std::chrono::steady_clock::now();
         driver_->guard.created(changed_at);
-        driver_->stability.begin(changed_at);
+        driver_->watch_mode(changed_at, device_);
         driver_->next_check = changed_at + std::chrono::milliseconds(200);
         return true;
       }
@@ -805,12 +814,11 @@ namespace vibe::host_daemon {
           }
         }
         if (!waiting_for_target && (state == Observation::Renamed || state == Observation::Present)) {
-          // A remembered mode can arrive after Windows has accepted the new
-          // one. Do not cache it as a successful resize or touch game modes
-          // outside the short startup/resize settling window.
+          // A driver reset can restore the registry timing well after startup.
           const bool matching = area.width == int(w) && area.height == int(h);
           using Check = VirtualModeStability::Step;
-          const auto check = driver_->stability.inspect(now, matching);
+          const bool restored = !matching && driver_->stability.saved_mode(area) && ordinary_desktop();
+          const auto check = driver_->stability.inspect(now, matching, restored);
           if (check != Check::Accept) {
             state = Observation::Reconfiguring;
             driver_->next_check = now + std::chrono::milliseconds(150);

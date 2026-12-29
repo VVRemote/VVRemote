@@ -27,6 +27,7 @@ type PendingHostAction =
 
 export function HostClientsAndAppsPanel() {
   const pairedClients = useWorkbenchStore(s => s.pairedClients);
+  const waiting = useWorkbenchStore(s => s.hostStatus?.ipc_connected === false || s.hostStatus?.clients_ready === false);
   const hostApps = useWorkbenchStore(s => s.hostApps);
   const linux = useWorkbenchStore(s => s.hostStatus?.os_family === 'linux');
   const hostMutationPending = useWorkbenchStore(s => s.hostMutationPending);
@@ -60,11 +61,12 @@ export function HostClientsAndAppsPanel() {
             <p className="text-xs text-vd-muted">{tr('access.hint')}</p>
           </div>
           <span className="font-mono text-xs text-vd-muted tabular-nums">
-            {pairedClients.length === 1 ? tr('access.deviceTotalOne') : tr('access.deviceTotal', pairedClients.length)}
+            {waiting ? tr('access.refreshingDevices')
+              : pairedClients.length === 1 ? tr('access.deviceTotalOne') : tr('access.deviceTotal', pairedClients.length)}
           </span>
         </div>
 
-        <div className="flex flex-col gap-2.5">
+        <fieldset disabled={waiting} className="flex min-w-0 flex-col gap-2.5 disabled:opacity-60">
           {pairedClients.map((client) => (
             <div
               key={client.ed25519_pubkey_hex}
@@ -75,15 +77,15 @@ export function HostClientsAndAppsPanel() {
                   aria-hidden
                   className={cn(
                     'h-2.5 w-2.5 shrink-0 rounded-full',
-                    client.currently_connected ? 'bg-vd-secondary' : 'bg-vd-muted',
+                    !waiting && client.currently_connected ? 'bg-vd-secondary' : 'bg-vd-muted',
                   )}
                 />
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <AuthorizedDeviceName device={client} />
-                    {client.currently_connected ? (
+                    {!waiting && client.currently_connected ? (
                       <span className="font-mono text-xs text-vd-secondary">{tr('access.online')}</span>
-                    ) : <span className="sr-only">{tr('access.offline')}</span>}
+                    ) : !waiting && <span className="sr-only">{tr('access.offline')}</span>}
                   </div>
                   <p className="truncate font-mono text-xs text-vd-muted tabular-nums">{tr('access.id')} {formatEd25519Fingerprint(client.ed25519_pubkey_hex)}
                   </p>
@@ -144,7 +146,7 @@ export function HostClientsAndAppsPanel() {
               </div>
             </div>
           ))}
-        </div>
+        </fieldset>
         <LiveNotice isError>{clientError ?? undefined}</LiveNotice>
       </Card>
 

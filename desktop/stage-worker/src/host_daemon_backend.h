@@ -42,6 +42,8 @@
 #include "host_media_debug.h"
 #include "host_pairing_status.h"
 #include "host_client_records.h"
+#include "host_state_snapshot.h"
+#include <thread>
 #include "host_interaction.h"
 #include "src/easytier/easytier_runtime.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
@@ -106,7 +108,8 @@ namespace vibe::host_daemon {
       std::lock_guard<std::mutex> lock(mtx_);
       apply_runtime_configuration_locked(true);
       if (session_network_owner_) (void)capable_host_gpus(true);
-      save_persisted_state_locked();
+      // Never write an unowned or unchanged startup snapshot over another host.
+      if (session_network_owner_ && state_dirty_ && !host_enabled_) save_persisted_state_locked();
     }
 
     ~LiveHostDaemonBackend() override {
@@ -115,6 +118,7 @@ namespace vibe::host_daemon {
 
     void stop_all() noexcept {
       std::lock_guard<std::mutex> lock(mtx_);
+      if (session_network_owner_) flush_state_locked();
       if (lan_beacon_handle_ != 0U) {
         vibe_lan_beacon_stop(lan_beacon_handle_);
         lan_beacon_handle_ = 0U;
@@ -139,6 +143,7 @@ namespace vibe::host_daemon {
       const bool want_owner = force_active_session_ || win_session::is_this_daemon_active_session_owner(preserve);
       std::lock_guard<std::mutex> lock(mtx_);
       if (want_owner != session_network_owner_) {
+        if (!want_owner) flush_state_locked();
         if (want_owner && !load_persisted_state()) return;
         session_network_owner_ = want_owner;
         session_owner_atomic_.store(want_owner, std::memory_order_release);
@@ -202,14 +207,12 @@ namespace vibe::host_daemon {
       if (auto rt = coord.current_runtime(); rt && !coord.is_client_connected()) {
         (void) publish_media(rt->raw_server_handle(), false);
       }
-      if (sync_clients_from_runtime_locked()) {
-        save_persisted_state_locked();
-      }
+      flush_state_locked();
     }
 
     nlohmann::json get_status() override {
       std::lock_guard<std::mutex> lock(mtx_);
-      if (sync_clients_from_runtime_locked()) save_persisted_state_locked();
+      flush_state_locked();
       auto &coord = vibe::coordinator::VspHostCoordinator::instance();
       const auto snap = coord.status();
       const auto et_snap = vibe::easytier::EasyTierHostRuntime::instance().snapshot();
@@ -267,10 +270,15 @@ namespace vibe::host_daemon {
 
     nlohmann::json set_host_enabled(bool enabled) override {
       std::lock_guard<std::mutex> lock(mtx_);
+      const bool previous = host_enabled_;
       host_enabled_ = enabled;
       config_store_["vsp_quic_enabled"] = enabled;
-      apply_runtime_configuration_locked(true);
-      save_persisted_state_locked();
+      if (!save_persisted_state_locked()) {
+        host_enabled_ = previous;
+        config_store_["vsp_quic_enabled"] = previous;
+        throw std::runtime_error("Could not persist host settings");
+      }
+      apply_runtime_configuration_locked(false);
       auto &coord = vibe::coordinator::VspHostCoordinator::instance();
       const auto snap = coord.status();
       return {
@@ -336,7 +344,7 @@ namespace vibe::host_daemon {
       const std::string &device_name
     ) override {
       std::lock_guard<std::mutex> lock(mtx_);
-      if (sync_clients_from_runtime_locked()) save_persisted_state_locked();
+      flush_state_locked();
       auto &coord = vibe::coordinator::VspHostCoordinator::instance();
       if (!coord.is_active() && host_enabled_) {
         apply_runtime_configuration_locked(true);
@@ -374,9 +382,7 @@ namespace vibe::host_daemon {
 
     std::vector<vibe::local_ipc::PairedClientRecord> list_clients() override {
       std::lock_guard<std::mutex> lock(mtx_);
-      if (sync_clients_from_runtime_locked()) {
-        save_persisted_state_locked();
-      }
+      flush_state_locked();
       return clients_;
     }
 
@@ -385,21 +391,17 @@ namespace vibe::host_daemon {
       std::lock_guard<std::mutex> lock(mtx_);
       const std::string norm = to_lower_ascii(ed25519_hex);
       const uint32_t clean_mask = permissions_mask & VSP_PERM_ALL_DEFAULT;
-      bool found = false;
-      for (auto &c : clients_) {
-        if (to_lower_ascii(c.ed25519_pubkey_hex) == norm) {
-          c.permissions_mask = clean_mask;
-          found = true;
-        }
-      }
-      if (!found) {
-        clients_.push_back(vibe::local_ipc::PairedClientRecord {
-          .ed25519_pubkey_hex = norm,
-          .display_name = ::vv::ui::authorized_device() + norm.substr(0, 8) + ")",
-          .permissions_mask = clean_mask,
-          .currently_connected = false,
-          .last_seen_unix_sec = 0,
-        });
+      // Updating a checkbox is not an enrollment path. A stale UI must
+      // never create a new grant for an already removed device.
+      auto found = std::find_if(clients_.begin(), clients_.end(), [&](const auto &c) {
+        return c.ed25519_pubkey_hex == norm;
+      });
+      if (found == clients_.end()) return false;
+      const auto previous = found->permissions_mask;
+      found->permissions_mask = clean_mask;
+      if (!save_persisted_state_locked()) {
+        found->permissions_mask = previous;
+        return false;
       }
       if (auto rt = vibe::coordinator::VspHostCoordinator::instance().current_runtime(); rt != nullptr) {
         // The legacy authorization FFI interprets 0 as the default grant.
@@ -409,7 +411,6 @@ namespace vibe::host_daemon {
           (void) rt->authorize_ed25519_key(norm, clean_mask);
         }
       }
-      save_persisted_state_locked();
       return true;
     }
 
@@ -423,13 +424,34 @@ namespace vibe::host_daemon {
           rt != nullptr && rt->raw_server_handle() != 0U) {
         (void) vibe_server_revoke_ed25519(rt->raw_server_handle(), norm.c_str());
       }
-      if (clients_.size() != before) save_persisted_state_locked();
-      return clients_.size() != before;
+      if (clients_.size() == before) return false;
+      // Never re-enable a revoked device when the file is temporarily busy.
+      if (!save_persisted_state_locked()) throw std::runtime_error("Could not persist device removal");
+      return true;
     }
 
     bool prepare_update() override {
+      std::lock_guard<std::mutex> lock(mtx_);
       const auto rt = vibe::coordinator::VspHostCoordinator::instance().current_runtime();
-      return rt && vibe_server_notify_host_updating(rt->raw_server_handle()) == 1;
+      const bool notified = rt && vibe_server_notify_host_updating(rt->raw_server_handle()) == 1;
+      return flush_state_locked() && notified;
+    }
+
+    void pump_enrollment(uint64_t handle) {
+      std::unique_lock lock(mtx_, std::try_to_lock);
+      if (!lock || !session_network_owner_) return;
+      const auto runtime = vibe::coordinator::VspHostCoordinator::instance().current_runtime();
+      if (!runtime || runtime->raw_server_handle() != handle) return;
+      (void)vibe_server_pump_enrollment(handle, this, [](
+          void *ctx, const char *key, uint32_t mask, uint64_t attempt) noexcept -> uint32_t {
+        auto &host = *static_cast<LiveHostDaemonBackend *>(ctx);
+        try {
+          return host.records_.enroll(host.clients_, key, mask, attempt,
+            [&](const AuthorizedDevices &next) { return host.write_snapshot_locked(next); });
+        } catch (...) {
+          return 0;
+        }
+      });
     }
     bool kick_active_session(const std::string & /*reason*/) override {
       std::lock_guard<std::mutex> lock(mtx_);
@@ -470,7 +492,7 @@ namespace vibe::host_daemon {
       }
       if (!updated) apps_.push_back(clean);
       sync_bootstrap_apps_locked();
-      save_persisted_state_locked();
+      if (!save_persisted_state_locked()) throw std::runtime_error("Could not persist application");
       return clean;
     }
 
@@ -483,7 +505,7 @@ namespace vibe::host_daemon {
       );
       if (apps_.size() != before) {
         sync_bootstrap_apps_locked();
-        save_persisted_state_locked();
+        if (!save_persisted_state_locked()) throw std::runtime_error("Could not persist application removal");
       }
       return apps_.size() != before;
     }
@@ -589,7 +611,7 @@ namespace vibe::host_daemon {
         auto &coord = vibe::coordinator::VspHostCoordinator::instance();
         if (!coord.is_active() && host_enabled_) apply_runtime_configuration_locked(true);
         const auto rt = coord.current_runtime();
-        if (sync_clients_from_runtime_locked()) save_persisted_state_locked();
+        flush_state_locked();
         const auto result = rt && host_enabled_ && session_network_owner_
             ? vibe_server_submit_controller_pin(rt->raw_server_handle(),pin.c_str()) : -1;
         if (result > 0) records_.pin = {uint64_t(result), client_label(params.value("device_name", std::string{}))};
@@ -602,10 +624,13 @@ namespace vibe::host_daemon {
     void init_default_config_and_apps() {
       std::string default_host_name = "VVRemote-PC";
 #if defined(_WIN32)
-      char cname[MAX_COMPUTERNAME_LENGTH + 1] = {};
+      wchar_t cname[MAX_COMPUTERNAME_LENGTH + 1] {};
       DWORD clen = MAX_COMPUTERNAME_LENGTH + 1;
-      if (GetComputerNameA(cname, &clen) && clen > 0) {
-        default_host_name.assign(cname, clen);
+      if (GetComputerNameW(cname, &clen) && clen > 0) {
+        char utf8[sizeof(cname) * 2] {};
+        const int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, cname, static_cast<int>(clen),
+                                          utf8, static_cast<int>(sizeof(utf8)), nullptr, nullptr);
+        if (n > 0) default_host_name.assign(utf8, static_cast<size_t>(n));
       }
 #else
       if (const char *hn = std::getenv("HOSTNAME"); hn != nullptr && hn[0] != '\0') {
@@ -619,103 +644,61 @@ namespace vibe::host_daemon {
     bool load_persisted_state() {
       try {
         const auto data = host_storage::read_file(state_file_);
-        if (!data) return true;
-        auto root = nlohmann::json::parse(*data);
-        if (!root.is_object()) return false;
-        if (root.contains("host_enabled") && root["host_enabled"].is_boolean()) {
-          host_enabled_ = root["host_enabled"].get<bool>();
+        if (!data) {
+          if (!persisted_host_ed25519_hex_.empty() || !clients_.empty()) return false;
+          state_dirty_ = true;
+          return true;
         }
-        if (root.contains("host_ed25519_pubkey_hex") && root["host_ed25519_pubkey_hex"].is_string()) {
-          const std::string saved_fp = to_lower_ascii(root["host_ed25519_pubkey_hex"].get<std::string>());
-          if (is_hex64(saved_fp) && !host_storage::present(pkcs8_file_)) return false;
-          if (is_hex64(saved_fp)) persisted_host_ed25519_hex_ = saved_fp;
+        auto next = HostStateSnapshot::decode(*data, config_store_, host_default_apps());
+        if ((!next.fingerprint.empty() || !next.clients.empty()) && !host_storage::present(pkcs8_file_))
+          return false;
+        if (!next.clients.empty() && next.fingerprint.empty()) return false;
+        if (next.config.contains("vsp_file_transfer_dir") && next.config["vsp_file_transfer_dir"].is_string()) {
+          const auto dir = next.config["vsp_file_transfer_dir"].get<std::string>();
+          if (!dir.empty() && to_lower_ascii(dir).find("systemprofile") == std::string::npos)
+            os_bridge_.set_download_directory(dir);
         }
-        if (root.contains("config") && root["config"].is_object()) {
-          migrate_mesh_defaults(root["config"]);
-          // Older releases wrote UPnP=true by default, before an opt-in was available.
-          if (!root["config"].contains("easytier_transport_policy"))
-            root["config"]["easytier_enable_upnp"] = false;
-          for (auto it = root["config"].begin(); it != root["config"].end(); ++it) {
-            if (it.key() != "vsp_allow_winlogon_secure_desktop" && it.key() != "download_dir" &&
-                !HostExperiments::retired(it.key())) config_store_[it.key()] = it.value();
-          }
-        }
-        if (config_store_.contains("vsp_file_transfer_dir") && config_store_["vsp_file_transfer_dir"].is_string()) {
-          const std::string custom_dl = config_store_["vsp_file_transfer_dir"].get<std::string>();
-          if (!custom_dl.empty() && to_lower_ascii(custom_dl).find("systemprofile") == std::string::npos)
-            os_bridge_.set_download_directory(custom_dl);
-        }
-        if (root.contains("clients") && root["clients"].is_array()) {
-          clients_.clear();
-          for (const auto &item : root["clients"]) {
-            const std::string fp = to_lower_ascii(item.value("ed25519_pubkey_hex", std::string {}));
-            if (is_hex64(fp)) {
-              clients_.push_back(vibe::local_ipc::PairedClientRecord {
-                .ed25519_pubkey_hex = fp,
-                .display_name = item.value("display_name", ::vv::ui::authorized_device() + fp.substr(0, 8) + ")"),
-                .permissions_mask = item.value("permissions_mask", VSP_PERM_ALL_DEFAULT) & VSP_PERM_ALL_DEFAULT,
-                .currently_connected = false,
-                .last_seen_unix_sec = item.value("last_access_unix_sec", uint64_t{0}),
-              });
-            }
-          }
-        }
-        if (root.contains("apps") && root["apps"].is_array() && !root["apps"].empty()) {
-          apps_.clear();
-          for (const auto &a : root["apps"]) {
-            apps_.push_back(vibe::local_ipc::HostAppEntry {
-              .id = a.value("id", std::string("app")),
-              .name = a.value("name", std::string("App")),
-              .cmd = a.value("cmd", std::string {}),
-              .working_dir = a.value("working_dir", std::string {}),
-              .image_path = a.value("image_path", std::string("app")),
-              .allow_virtual_display = a.value("allow_virtual_display", true),
-              .force_hdr10 = a.value("force_hdr10", false),
-            });
-          }
-        }
+        host_enabled_ = next.enabled;
+        persisted_host_ed25519_hex_ = std::move(next.fingerprint);
+        config_store_.swap(next.config);
+        clients_.swap(next.clients);
+        apps_.swap(next.apps);
+        state_dirty_ = false;
+        return true;
       } catch (...) {
         return false;
       }
-      return true;
     }
 
-    bool save_persisted_state_locked() {
+    bool write_snapshot_locked(const AuthorizedDevices &clients) noexcept {
+      // A first enable can save settings before the host identity is created.
+      // A saved grant, however, must always belong to a known host identity.
+      if (!session_network_owner_ || (!clients.empty() && persisted_host_ed25519_hex_.empty())) return false;
       try {
-        nlohmann::json cli_arr = nlohmann::json::array();
-        for (const auto &c : clients_) {
-          cli_arr.push_back({
-            {"ed25519_pubkey_hex", c.ed25519_pubkey_hex},
-            {"display_name", c.display_name},
-            {"permissions_mask", c.permissions_mask},
-            {"last_access_unix_sec", c.last_seen_unix_sec},
-          });
+        const auto json = HostStateSnapshot::encode(host_enabled_, persisted_host_ed25519_hex_,
+                                                    config_store_, clients, apps_);
+        // A reader or a file scanner may briefly hold the target against rename.
+        for (unsigned i = 0; i < 3; ++i) {
+          if (win_session::save_state(state_file_, json)) return true;
+          if (i < 2) std::this_thread::sleep_for(std::chrono::milliseconds(15U << i));
         }
-        nlohmann::json app_arr = nlohmann::json::array();
-        for (const auto &a : apps_) {
-          app_arr.push_back({
-            {"id", a.id},
-            {"name", a.name},
-            {"cmd", a.cmd},
-            {"working_dir", a.working_dir},
-            {"image_path", a.image_path},
-            {"allow_virtual_display", a.allow_virtual_display},
-            {"force_hdr10", a.force_hdr10},
-          });
-        }
-        const std::string cur_fp = vibe::coordinator::VspHostCoordinator::instance().host_ed25519_pubkey_hex();
-        if (is_hex64(cur_fp)) persisted_host_ed25519_hex_ = to_lower_ascii(cur_fp);
-        const nlohmann::json root = {
-          {"host_enabled", host_enabled_},
-          {"host_ed25519_pubkey_hex", !cur_fp.empty() ? cur_fp : persisted_host_ed25519_hex_},
-          {"config", config_store_},
-          {"clients", std::move(cli_arr)},
-          {"apps", std::move(app_arr)},
-        };
-        return win_session::save_state(state_file_, root.dump(2));
+      } catch (...) {}
+      return false;
+    }
+
+    bool save_persisted_state_locked() noexcept {
+      state_dirty_ = !write_snapshot_locked(clients_);
+      return !state_dirty_;
+    }
+
+    bool flush_state_locked() noexcept {
+      if (!session_network_owner_) return false;
+      try {
+        if (sync_clients_from_runtime_locked()) state_dirty_ = true;
       } catch (...) {
         return false;
       }
+      return !state_dirty_ || save_persisted_state_locked();
     }
 
     void sync_bootstrap_apps_locked() {
@@ -892,12 +875,13 @@ namespace vibe::host_daemon {
       coord.configure_manual_wan_endpoint(is_self_test() ? std::string{} : host_setting_text(config_store_, "vsp_external_wan_host"),
         vibe::policy::clamp_vsp_external_wan_port(config_store_.value("vsp_external_wan_port", 0)));
 
-      const bool start = rebind_quic || !coord.is_active();
+      const bool start = !coord.is_active() || (rebind_quic && coord.bound_port() != quic_port);
       if (start) {
         vibe::quic::VspServerConfig scfg {};
         scfg.bind_address = "0.0.0.0:" + std::to_string(quic_port);
         scfg.host_name = host_name;
         scfg.identity_pkcs8_path = pkcs8_file_;
+        scfg.managed_enrollment = true;
         scfg.default_target_max_bitrate_kbps = max_kbps;
         scfg.default_fps_x100 = target_fps * 100U;
         // Install only the persisted masks below. Authorizing bare keys first
@@ -916,20 +900,31 @@ namespace vibe::host_daemon {
       }
       if (auto rt = coord.current_runtime()) {
         const auto handle = rt->raw_server_handle();
-#if !defined(_WIN32)
-        if (!is_self_test() && vibe_server_enable_host_actions(handle) != 0) return false;
-#endif
-        if (!publish_media(handle, true, microphone)) return false;
+        const auto failed = [&] {
+          if (start) coord.stop();
+          return false;
+        };
         if (start) {
+          const auto live = to_lower_ascii(rt->host_ed25519_pubkey_hex());
+          if (!is_hex64(live) || (!persisted_host_ed25519_hex_.empty() && live != persisted_host_ed25519_hex_))
+            return failed();
+          if (persisted_host_ed25519_hex_.empty()) {
+            persisted_host_ed25519_hex_ = live;
+            state_dirty_ = true;
+          }
+          if (state_dirty_ && !save_persisted_state_locked()) return failed();
           for (const auto &c : clients_) {
-            if (c.permissions_mask != 0U) {
-              (void) rt->authorize_ed25519_key(c.ed25519_pubkey_hex, c.permissions_mask);
-            }
+            if (c.permissions_mask && !rt->authorize_ed25519_key(c.ed25519_pubkey_hex, c.permissions_mask))
+              return failed();
           }
         }
-      }
-      sync_bootstrap_apps_locked();
-
+#if !defined(_WIN32)
+        if (!is_self_test() && vibe_server_enable_host_actions(handle) != 0) return failed();
+#endif
+        sync_bootstrap_apps_locked();
+        // A managed server starts listening only when this publication succeeds.
+        if (!publish_media(handle, true, microphone)) return failed();
+      } else return false;
       const bool discovery_on = config_store_.value("enable_discovery", true);
       const uint16_t actual_port = coord.bound_port() != 0 ? coord.bound_port() : quic_port;
       const std::string fp = coord.host_ed25519_pubkey_hex();
@@ -971,6 +966,7 @@ namespace vibe::host_daemon {
     bool session_network_owner_ = true;
     std::atomic<bool> session_owner_atomic_ {true};
     bool host_enabled_ = true;
+    bool state_dirty_ = false;
     uint64_t lan_beacon_handle_ = 0U;
     std::string persisted_host_ed25519_hex_;
     std::function<void()> shutdown_cb_;

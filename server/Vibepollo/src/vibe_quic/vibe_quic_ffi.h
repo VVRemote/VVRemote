@@ -345,6 +345,14 @@ extern "C" {
   uint64_t vibe_server_start_desktop(
     const char *bind_addr_str, uint64_t identity_handle, const char *host_name_str, uint16_t *out_bound_port
   );
+  // Managed hosts restore exact grants before the first successful media
+  // catalog publication enables listening. A zero callback result rejects
+  // enrollment; nonzero is the subset of requested permissions saved to disk.
+  uint64_t vibe_server_start_desktop_managed(
+    const char *bind_addr_str, uint64_t identity_handle, const char *host_name_str, uint16_t *out_bound_port
+  );
+  int vibe_server_pump_enrollment(uint64_t server_handle, void *context,
+    uint32_t (*save)(void *context, const char *client_key, uint32_t requested, uint64_t attempt));
   int vibe_server_authorize_ed25519(uint64_t server_handle, const char *ed25519_line_or_hex, uint32_t permissions_mask);
   int vibe_server_clear_authorized_ed25519(uint64_t server_handle);
   int vibe_server_set_pin(uint64_t server_handle, const char *pin_str);

@@ -44,6 +44,7 @@ let networkGeneration = 0;
 let discovery: Promise<void> | undefined;
 let syncedDuringPrewarm: Set<string> | undefined;
 let bootstrapGeneration = 0;
+let nextConfigRetryAt = 0;
 let lastProbeKind: 'unchecked' | 'error' | 'time' = 'unchecked';
 
 function mayPoll(s: WorkbenchStore) {
@@ -292,7 +293,9 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
         String(data.host_diagnostics?.download_dir ?? '').trim();
       const warnings = sanitizeBootstrapWarnings(data.bootstrap_warnings);
       set((s) => {
-        const nextDirty = wasReady
+        const configAvailable = data.host_config.ipc_connected !== false;
+        const clientsAvailable = data.host_status.ipc_connected !== false && data.host_status.clients_ready !== false;
+        const nextDirty = !configAvailable ? s.dirtyConfigPatch : wasReady
           ? pruneCommittedDirtyPatch(s.dirtyConfigPatch, data.host_config)
           : {};
         const baseFleet = paintedCache ? s.fleet : data.fleet.filter((c) => !c.is_self_host);
@@ -306,10 +309,10 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
           hostStatus: data.host_status,
           ...invitationResult(s, data.host_status),
           hostDiagnostics: data.host_diagnostics ?? null,
-          hostConfig: data.host_config,
+          hostConfig: configAvailable ? data.host_config : { ...s.hostConfig, ipc_connected: false },
           dirtyConfigPatch: nextDirty,
-          pairedClients: data.paired_clients,
-          hostApps: data.host_apps,
+          pairedClients: clientsAvailable ? data.paired_clients : s.pairedClients,
+          hostApps: data.host_status.ipc_connected === false ? s.hostApps : data.host_apps,
           telemetry: data.telemetry,
           fleet: baseFleet,
           runningAppIds: paintedCache ? s.runningAppIds : data.running_app_ids ?? {},
@@ -354,7 +357,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
           ? retainSnapshot(s.stageStatus, snap.stage_status ?? s.stageStatus) : s.stageStatus;
         const patch: Partial<WorkbenchStore> = {
           hostStatus: nextHost,
-          pairedClients: s.pairedClients === before.pairedClients
+          pairedClients: s.pairedClients === before.pairedClients && nextHost?.ipc_connected !== false
+            && nextHost?.clients_ready !== false
             ? retainSnapshot(s.pairedClients, snap.paired_clients ?? s.pairedClients) : s.pairedClients,
           hostDiagnostics: retainSnapshot(s.hostDiagnostics, snap.host_diagnostics ?? s.hostDiagnostics),
           telemetry: retainSnapshot(s.telemetry, snap.telemetry ?? s.telemetry),
@@ -363,6 +367,14 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get, api) => ({
         };
         return (Object.keys(patch) as (keyof WorkbenchStore)[]).some(k => patch[k] !== s[k]) ? patch : s;
       });
+      // Recover settings once after a service restart, without treating an
+      // offline default as a new user preference.
+      const reconnected = before.hostStatus?.ipc_connected === false;
+      const needsConfig = before.hostConfig.ipc_connected === false && Date.now() >= nextConfigRetryAt;
+      if (!get().bootstrapping && snap.host_status?.ipc_connected && (reconnected || needsConfig)) {
+        nextConfigRetryAt = Date.now() + 15_000;
+        void get().bootstrap('changed');
+      }
     } catch {
       // Ignore transient background poll errors
     }

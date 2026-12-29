@@ -56,7 +56,8 @@ public final class VspDecoderOptions {
     }
 
     public static String offer(VibeMediaCapCatalog.CatalogSnapshot caps, PreferenceConfiguration prefs,
-            VibeStreamProfile requested, boolean regularSurface, Activity activity) {
+            VibeStreamProfile requested, boolean regularSurface, Activity activity,
+            List<VibeMediaCapCatalog.VideoProfileEntry> offered) {
         final Gson gson = new Gson();
         JsonObject json =
                 gson.fromJson(caps.forStandaloneAvc().forLaunch(prefs, regularSurface, requested.height > requested.width), JsonObject.class);
@@ -95,6 +96,7 @@ public final class VspDecoderOptions {
             options |= CODEC;
             if (center) options |= CENTER;
             json.add("videoProfiles", gson.toJsonTree(formats));
+            if (offered != null) offered.addAll(formats);
         }
         json.addProperty("preferredDesktopCodec", preference(prefs));
         json.addProperty("desktopOptions", options);

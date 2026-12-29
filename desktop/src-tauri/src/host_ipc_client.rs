@@ -221,7 +221,7 @@ impl HostIpcClient {
 
     #[cfg(any(feature = "desktop-shell", test))]
     pub(crate) async fn runtime_snapshot(&self, include_diagnostics: bool) -> RuntimeSnapshot {
-        let (status, mut clients, (diagnostics, telemetry)) = tokio::join!(
+        let (mut status, mut clients, (diagnostics, telemetry)) = tokio::join!(
             self.call_or_shadow("host.get_status", json!({})),
             self.call_or_shadow("host.list_clients", json!({})),
             async {
@@ -235,6 +235,12 @@ impl HostIpcClient {
                 (diag.ok(), Some(telemetry))
             }
         );
+        // An empty list is authoritative only when both live reads succeeded.
+        let available = status["ipc_connected"] == true && clients["ipc_connected"] == true
+            && clients["clients"].is_array();
+        if let Some(object) = status.as_object_mut() {
+            object.insert("clients_ready".to_owned(), json!(available));
+        }
         RuntimeSnapshot {
             status,
             clients: clients.get_mut("clients").map(Value::take).unwrap_or_else(|| json!([])),
@@ -441,6 +447,7 @@ async fn runtime_queries_skip_optional_work_and_preserve_offline_fallback() {
     assert_eq!(ipc.next_rpc_id.load(Ordering::Relaxed), 3);
     assert_eq!(basic.status["ipc_connected"], false);
     assert_eq!(basic.clients, json!([]));
+    assert_eq!(basic.status["clients_ready"], false);
     assert!(basic.diagnostics.is_none() && basic.telemetry.is_none());
     let full = ipc.runtime_snapshot(true).await;
     assert_eq!(ipc.next_rpc_id.load(Ordering::Relaxed), 7);

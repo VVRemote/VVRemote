@@ -675,6 +675,7 @@ namespace {
       }
       const auto runtime = coord.current_runtime();
       const uint64_t srv = runtime ? runtime->raw_server_handle() : 0U;
+      if (srv) backend.pump_enrollment(srv);
       const uint64_t session = srv && backend.is_session_network_owner() && coord.is_client_connected()
         ? vibe_server_active_media_session_id(srv) : 0U;
 #if defined(_WIN32)

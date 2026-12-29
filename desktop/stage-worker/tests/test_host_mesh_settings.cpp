@@ -6,6 +6,7 @@
 #include "host_lan_selection.h"
 #include "host_pairing_status.h"
 #include "host_client_records.h"
+#include "host_state_snapshot.h"
 #include "src/easytier/peer_pipe_config_ast.h"
 
 namespace {
@@ -126,13 +127,47 @@ int main() {
   using nlohmann::json;
   const uint64_t attempt = 100000000000001ULL;
   {
+    HostClientRecords pending;
+    pending.pin = {attempt, "desk tablet"};
+    AuthorizedDevices devices;
+    const std::string host(64, 'b'), key(64, 'a');
+    const json config{{"max_bitrate", 123456}, {"easytier_enabled", false}};
+    std::string saved;
+    auto save = [&](const AuthorizedDevices &candidate) {
+      saved = HostStateSnapshot::encode(true, host, config, candidate, {});
+      return true;
+    };
+    const auto reject = [](const AuthorizedDevices &) { return false; };
+    if (pending.enroll(devices, key, 3, attempt, reject) != 0 || !devices.empty() ||
+        pending.pin.id != attempt) return 121;
+    if (pending.enroll(devices, key, 3, attempt, save) != 3 || pending.pin.id || devices.size() != 1)
+      return 122;
+    const auto loaded = HostStateSnapshot::decode(saved, json::object(), {});
+    if (!loaded.enabled || loaded.fingerprint != host || loaded.clients.size() != 1 ||
+        loaded.clients.front().display_name != "desk tablet" || loaded.clients.front().permissions_mask != 3 ||
+        loaded.config.at("max_bitrate") != 123456) return 123;
+    devices = loaded.clients;
+    if (pending.enroll(devices, key, VSP_PERM_ALL_DEFAULT, attempt+1, save) != 3 ||
+        devices.front().permissions_mask != 3 || devices.size() != 1) return 124;
+    devices.front().permissions_mask = 0;
+    if (pending.enroll(devices, key, 3, attempt+2, save) || devices.front().permissions_mask) return 125;
+    auto malformed = json::parse(saved);
+    malformed["clients"].push_back(json{{"ed25519_pubkey_hex", "short"}});
+    try {
+      (void)HostStateSnapshot::decode(malformed.dump(), json::object(), {});
+      return 126;
+    } catch (const std::exception &) {}
+  }
+  {
     HostClientRecords records;
     AuthorizedDevices clients;
     const std::string key(64, 'a');
     records.invitation = {attempt, client_label("  tablet  ")};
     records.pin = {attempt + 1, "phone"};
     json row{{"ed25519_pubkey_hex",key},{"permissions_mask",3},{"pairing_id",attempt}};
-    if (!records.merge(clients,row) || clients[0].display_name != "tablet" ||
+    if (records.merge(clients,row) || !clients.empty()) return 127;
+    if (records.enroll(clients, key, 3, attempt, [](const AuthorizedDevices &) { return true; }) != 3 ||
+        clients[0].display_name != "tablet" ||
         clients[0].last_seen_unix_sec || clients[0].permissions_mask != 3) return 101;
     if (records.merge(clients,row) || !records.pin.id) return 102;
     if (records.rename(clients,key,"lost",[]{return false;}) || clients[0].display_name!="tablet") return 103;
@@ -142,6 +177,8 @@ int main() {
         clients[0].display_name!="Desk" || records.merge(clients,row)) return 105;
     row["pairing_id"]=attempt+1;
     if (!records.merge(clients,row) || clients.size()!=1 || clients[0].display_name!="phone") return 106;
+    clients.clear();
+    if (records.merge(clients,row) || !clients.empty()) return 128;
     if (records.rename(clients,std::string(64,'b'),"other",[]{return true;}) ||
         !client_label(" \t ").empty() || !client_label("invalid\nname").empty()) return 107;
   }
