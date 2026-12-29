@@ -39,6 +39,11 @@ pub struct ScaleResponse {
     pub virtual_display: bool,
     #[prost(uint32, tag = "6")]
     pub output: u32,
+    // Physical desktop pixels read from the same capture output, before scaling.
+    #[prost(uint32, tag = "7")]
+    pub width: u32,
+    #[prost(uint32, tag = "8")]
+    pub height: u32,
 }
 
 impl ScaleRequest {
@@ -49,7 +54,16 @@ impl ScaleRequest {
 }
 
 impl ScaleResponse {
-    /// Java uses one primitive return value. The upper half identifies the
+    pub fn desktop_size(&self) -> [u32; 2] {
+        let valid = 1..=u32::from(u16::MAX);
+        if self.pack() != 0 && valid.contains(&self.width) && valid.contains(&self.height) {
+            [self.width, self.height]
+        } else {
+            [0; 2]
+        }
+    }
+
+    /// The upper half of the packed scale identifies the
     /// output revision, so stale UI actions cannot modify a different monitor.
     pub fn pack(&self) -> u64 {
         if self.output == 0
@@ -146,7 +160,11 @@ pub struct VibeDisplayScaleInfo {
     pub maximum: u32,
     pub virtual_display: u32,
     pub output: u32,
+    pub width: u32,
+    pub height: u32,
 }
+
+const _: () = assert!(std::mem::size_of::<VibeDisplayScaleInfo>() == 28);
 
 type ApplyScale = unsafe extern "C" fn(*mut c_void, i32, u32, *mut VibeDisplayScaleInfo) -> i32;
 
@@ -219,6 +237,8 @@ pub unsafe extern "C" fn vibe_server_pump_display_scale(
             maximum: info.maximum,
             virtual_display: info.virtual_display != 0,
             output: info.output,
+            width: info.width,
+            height: info.height,
         });
         i32::from(applied && request.percent != 0)
     })

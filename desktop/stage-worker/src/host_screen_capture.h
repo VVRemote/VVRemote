@@ -83,6 +83,8 @@ namespace vibe::host_daemon {
 #if defined(VIBE_HAS_X11)
     void set_output_name(const std::string &output);
 #endif
+    // Rebind even when a resized virtual target keeps its device name.
+    // Invalidates borrowed textures and CPU spans from the previous output.
     void set_stream_output(const HostSessionDisplay &display);
     [[nodiscard]] StreamViewport active_capture_viewport() const noexcept;
     // Borrowed frame-arrival event for FramePacer, null for polling backends.

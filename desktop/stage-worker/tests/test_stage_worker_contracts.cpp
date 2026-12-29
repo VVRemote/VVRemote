@@ -475,6 +475,7 @@ int main() {
     VIBE_STAGE_CHECK(std::string_view(classify_p2p_abort_reason(VSP_ERR_PRIVACY_UNAVAILABLE, d_direct, "connect_failed")) == "privacy_unavailable");
     VIBE_STAGE_CHECK(std::string_view(classify_p2p_abort_reason(VSP_ERR_HOST_DISCONNECTED, d_direct, "connect_failed")) == "host_disconnected");
 
+    VIBE_STAGE_CHECK(std::string_view(classify_p2p_abort_reason(VSP_ERR_DISPLAY_UNAVAILABLE, d_direct, "presentation_failed")) == "display_unavailable");
     // Absent rendezvous falls back cleanly without p2p_startup payload.
     const auto d_empty = parse_p2p_startup_diagnostic_from_pipe_status("", false, VIBE_CONNECT_ERR_KIND_NONE);
     const auto abort_empty = build_stage_abort_json(VIBE_ERR_EINVAL, d_empty, "connect_failed");

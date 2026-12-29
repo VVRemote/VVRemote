@@ -9,6 +9,7 @@ Var VVUpdatePid
 Var VVInPlace
 Var VVInteractiveUpdate
 Var VVPreviousUserDir
+Var VVDriverNotice
 
 !macro NSIS_HOOK_PREFINISHPAGE
   LangString VVUpdateTitle 2052 "更新 VV远程"
@@ -25,6 +26,18 @@ Var VVPreviousUserDir
   LangString VVGuardFailed 1033 "The update could not be prepared safely. Setup was canceled and the current version is still running."
   LangString VVHostFailed 2052 "无法确认被控服务已恢复。请在电脑上检查 VV远程 和隐私设置，再重新连接。"
   LangString VVHostFailed 1033 "Setup could not confirm that the host is ready. Check VV Remote and its privacy settings on the computer before reconnecting."
+  LangString VVDriverInstalling 2052 "正在检查虚拟显示驱动 SudoVDA…"
+  LangString VVDriverInstalling 1033 "Checking the SudoVDA virtual display driver…"
+  LangString VVDriverReady 2052 "虚拟显示驱动 SudoVDA 已就绪。"
+  LangString VVDriverReady 1033 "The SudoVDA virtual display driver is ready."
+  LangString VVDriverAdmin 2052 "本次安装未更改虚拟显示驱动。需要安装驱动时，请以管理员身份运行安装程序。"
+  LangString VVDriverAdmin 1033 "Setup left the virtual display driver unchanged. To install the driver, run setup as an administrator."
+  LangString VVDriverRestart 2052 "请重启 Windows 以完成虚拟显示驱动 SudoVDA 的安装。"
+  LangString VVDriverRestart 1033 "Restart Windows to finish installing the SudoVDA virtual display driver."
+  LangString VVDriverInactive 2052 "虚拟显示驱动未就绪。请在设备管理器的显示适配器中检查 SudoMaker Virtual Display Adapter。"
+  LangString VVDriverInactive 1033 "The virtual display driver is unavailable. In Device Manager, check SudoMaker Virtual Display Adapter under Display adapters."
+  LangString VVDriverFailed 2052 "未能完成虚拟显示驱动 SudoVDA 的安装或验证（$0）。请重启 Windows 后以管理员身份重试。"
+  LangString VVDriverFailed 1033 "Setup could not install or verify the SudoVDA virtual display driver ($0). Restart Windows and run setup again as an administrator."
 
   Function VVDetectUpdate
     Push $0
@@ -256,13 +269,33 @@ _vd_post_hklm_ok:
   !insertmacro VV_MIGRATE_USER_SHORTCUTS
 _vd_post_reg_done:
   ; Install MIT-licensed SudoVDA virtual display adapter when elevated (64-bit PowerShell required for DISM/PnP).
-  StrCmp $2 "1" 0 _vd_skip_sudovda
-  IfFileExists "$INSTDIR\drivers\sudovda\install.ps1" 0 _vd_skip_sudovda
+  StrCpy $VVDriverNotice ""
+  ${If} $2 != "1"
+    DetailPrint "$(VVDriverAdmin)"
+    Goto _vd_skip_sudovda
+  ${EndIf}
+  DetailPrint "$(VVDriverInstalling)"
+  StrCpy $0 "2"
+  IfFileExists "$INSTDIR\drivers\sudovda\install.ps1" 0 _vd_missing_sudovda
   StrCpy $1 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
   IfFileExists "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" 0 +2
   StrCpy $1 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
-  nsExec::ExecToLog '"$1" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\drivers\sudovda\install.ps1" -InstallerBestEffort'
+  ; Render localized Unicode text here. Do not mix PowerShell and native utilities'
+  ; differently encoded output in the installer log.
+  nsExec::Exec '"$1" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\drivers\sudovda\install.ps1" -InstallerBestEffort -ReportInstallerStatus'
   Pop $0
+  ${If} $0 == "0"
+    DetailPrint "$(VVDriverReady)"
+    Goto _vd_skip_sudovda
+  ${ElseIf} $0 == "3010"
+    StrCpy $VVDriverNotice "$(VVDriverRestart)"
+  ${ElseIf} $0 == "2"
+    StrCpy $VVDriverNotice "$(VVDriverInactive)"
+  ${Else}
+_vd_missing_sudovda:
+    StrCpy $VVDriverNotice "$(VVDriverFailed)"
+  ${EndIf}
+  DetailPrint "$VVDriverNotice"
 _vd_skip_sudovda:
   ; Register Windows Firewall allow rules across Private/Public/Domain profiles (including Windows Mobile Hotspot) when elevated.
   StrCmp $2 "1" 0 _vd_skip_fw
@@ -302,6 +335,12 @@ vv_restore_failed:
   MessageBox MB_OK|MB_ICONEXCLAMATION "$(VVHostFailed)" /SD IDOK
   SetErrorLevel 1
 vv_post_done:
+  ; Never block the guard's display handoff or unattended updates on a prompt.
+  ${If} $VVDriverNotice != ""
+  ${AndIf} $PassiveMode != 1
+  ${AndIfNot} ${Silent}
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$VVDriverNotice" /SD IDOK
+  ${EndIf}
   Pop $2
   Pop $1
   Pop $0

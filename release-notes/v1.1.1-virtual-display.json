@@ -1,0 +1,32 @@
+[
+  [
+    "选择独占虚拟屏后，即使分辨率与实体屏相同，也会使用虚拟屏。调整分辨率或刷新率时会优先复用当前虚拟屏，减少切换时的闪屏。",
+    "Windows now uses the exclusive virtual display even when its resolution matches the physical monitor. It reuses the same virtual display whenever possible to reduce flicker when you change the resolution or refresh rate.",
+    "improvements",
+    "windows"
+  ],
+  [
+    "如果无法启动虚拟屏，串流会停止并提示如何处理，避免意外显示实体屏上的内容。",
+    "If the virtual display cannot start, streaming stops and explains how to retry. The physical desktop stays out of the stream.",
+    "improvements",
+    "windows"
+  ],
+  [
+    "安卓和桌面控制端的串流侧栏现在会显示 Windows 实际使用的屏幕类型和桌面分辨率。",
+    "The streaming sidebar on Android and desktop now shows the active Windows display type and desktop resolution.",
+    "improvements",
+    "general"
+  ],
+  [
+    "修复了从较低的分辨率或帧率开始串流后，无法切换到更高档位的问题。",
+    "Fixed an issue that prevented you from increasing the resolution or frame rate after starting a stream at a lower setting.",
+    "fixes",
+    "android"
+  ],
+  [
+    "修复了安装时出现乱码或跳过虚拟显示驱动的问题。驱动未就绪或需要重启时，安装程序会给出提示。",
+    "Fixed garbled text and an issue that could cause the installer to skip the virtual display driver. The installer now tells you if the driver is unavailable or a restart is needed.",
+    "fixes",
+    "windows"
+  ]
+]

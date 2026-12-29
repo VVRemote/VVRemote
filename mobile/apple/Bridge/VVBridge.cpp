@@ -276,7 +276,7 @@ int32_t vv_reconfigure_x100(uint64_t client, uint32_t width, uint32_t height, ui
 uint64_t vv_host_display_mode(uint64_t client) { return vibe_client_host_display_mode(client); }
 
 uint64_t vv_display_scale(uint64_t client, int32_t percent, uint32_t output) {
-    return vibe_client_display_scale(client, percent, output);
+    return vibe_client_display_scale(client, percent, output, nullptr);
 }
 
 int32_t vv_set_audio_output_mode(uint64_t client, uint32_t mode) {

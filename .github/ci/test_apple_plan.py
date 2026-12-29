@@ -51,6 +51,7 @@ class ApplePlanTests(unittest.TestCase):
             ".github/ci/android_sdk.sh", ".github/ci/test_workflow_plan.py", ".github/ci/test_quality.py",
             ".github/ci/quality.py", ".github/ci/quality_tokens.py", ".github/ci/test_apple_plan.py",
             ".github/ci/verify_contracts.py", ".github/ci/verify_localization.py", ".github/ci/release.py",
+            ".github/ci/preview_completion.py", ".github/ci/test_preview_completion.py",
         ]
         self.assertEqual(platforms(unrelated), ())
         self.assertEqual(platforms([*unrelated, "mobile/apple/Sources/App.swift"]), ("ipad",))

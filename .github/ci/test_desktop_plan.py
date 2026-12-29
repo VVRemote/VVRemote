@@ -26,7 +26,8 @@ class DesktopPlanTests(unittest.TestCase):
                  "mobile/apple/project.yml", "mobile/moonlight-android/app/build.gradle",
                  ".github/workflows/notify-publish.yml", ".github/workflows/publish.yml",
                  ".github/ci/preview_retention.test.cjs", ".github/ci/prune.cjs",
-                 ".github/ci/test_release.py", "release-notes/v1.1.1-example.json"]
+                 ".github/ci/test_release.py", ".github/ci/preview_completion.py",
+                 ".github/ci/test_preview_completion.py", "release-notes/v1.1.1-example.json"]
         self.assertFalse(needs_build(paths))
         for test in ("test_release.py", "prune.test.cjs", "preview_retention.test.cjs",
                      "test_desktop_plan.py", "verify_localization.py", "verify_contracts.py"):

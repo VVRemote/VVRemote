@@ -425,7 +425,8 @@ extern "C" {
   int vibe_client_stream_quality(uint64_t client);
   // Bits 48..52: lock, unsupported, overlay report known, visible, requested.
   uint64_t vibe_client_host_display_mode(uint64_t client);
-  uint64_t vibe_client_display_scale(uint64_t client, int32_t percent, uint32_t output);
+  // Optional pair of desktop pixel dimensions from this reply. Both are zero if unavailable.
+  uint64_t vibe_client_display_scale(uint64_t client, int32_t percent, uint32_t output, uint32_t *desktop_size);
   int vibe_server_push_cursor_shape(
     uint64_t server_handle, uint64_t shape_hash, uint32_t standard_kind, bool visible,
     uint32_t width, uint32_t height, int32_t hotspot_x, int32_t hotspot_y,
@@ -672,13 +673,15 @@ extern "C" {
   int vibe_client_set_audio_output_mode(uint64_t client_handle, uint32_t mode);
   int32_t vibe_client_wait_audio(uint64_t client_handle, uint32_t timeout_ms);
   struct VibeDisplayScaleInfo {
-    uint32_t current, original, maximum, virtual_display, output;
+    uint32_t current, original, maximum, virtual_display, output, width, height;
   };
-  static_assert(sizeof(VibeDisplayScaleInfo) == 20);
+  static_assert(sizeof(VibeDisplayScaleInfo) == 28);
   // The callback runs synchronously on the display owner. No pointers are retained.
   using VibeDisplayScaleFn = int32_t (*)(void *, int32_t, uint32_t, VibeDisplayScaleInfo *);
   int32_t vibe_server_pump_display_scale(uint64_t server_handle, uint64_t session_id,
                                          void *context, VibeDisplayScaleFn apply);
+  // Terminal display failure for this launch only. A superseded session returns 0.
+  int vibe_server_fail_display(uint64_t server_handle, uint64_t session_id);
   int vibe_server_kick_active_client(uint64_t server_handle);
   // Command and working directory stay on the host. A zero app ID means
   // resize only, zero dimensions mean no physical mode change. Return 1 on

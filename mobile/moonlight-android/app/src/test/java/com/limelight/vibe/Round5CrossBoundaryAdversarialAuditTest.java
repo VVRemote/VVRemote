@@ -132,7 +132,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         expectedVsp.put("nativeActiveRoute", "(long)->String");
         expectedVsp.put("nativePrewarmMesh", "(String,String)->int");
         expectedVsp.put("nativeQueryApps", "(String,long,String)->String");
-        expectedVsp.put("nativeDisplayScale", "(long,int,int)->long");
+        expectedVsp.put("nativeDisplayScale", "(long,int,int,int[])->long");
         expectedVsp.put("nativeNetworkTiming", "(long)->long");
         expectedVsp.put("nativeMediaLoss", "(long)->long");
         expectedVsp.put("nativeStreamQuality", "(long)->int");

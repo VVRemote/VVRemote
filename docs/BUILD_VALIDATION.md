@@ -35,6 +35,13 @@ bash .github/ci/apple_tablet.sh
 - 验证 iPad 局域网发现时，分别使用有、无 [Apple 多播授权](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.multicast) 的签名。广播发现和局域网唤醒需要这项授权。未获授权时，用同一子网内已配对电脑的地址验证单播刷新，初次配对可输入地址或扫码。发现结果只提供连接地址，连接时仍需核验身份。
 - 实机互测至少覆盖 Mac 控制 Windows、Windows 或 Android 控制 Mac、iPad 控制 Mac 三组。检查 Retina 黑边与四角、音频和静音恢复、键盘、滚轮、拖放及 macOS 菜单栏停止共享。Mac 被控端仅共享主实体屏。模拟器和无图形设备的构建机不能代替真机检查硬件编解码、权限、色彩和持续帧率。按[性能验收](STREAMING_PERFORMANCE.md)记录数据。
 
+## Windows 虚拟屏与驱动检查
+
+- 在 Windows PowerShell 5.1 和 PowerShell 7 运行 `server/Vibepollo/packaging/windows/test_sudovda_nsis.ps1`，覆盖安装器输出重定向、驱动清单、接口可用性、超时与重启状态。该测试不安装驱动。
+- 使用测试电脑分别验证全新安装和保留配置的覆盖安装。确认安装目录含空格和中文时，安装日志能正确显示中文与英文。检查设备管理器中的 **SudoMaker Virtual Display Adapter**，并确认能创建虚拟屏。发生安装警告时，按提示重启或修复驱动。
+- 在连接外接屏的笔记本上，分别用与主屏相同和不同的分辨率连接。独占时只允许虚拟屏输出，副屏时只采集扩展屏。切换驱动支持的显示模式后核实目标身份、桌面尺寸、显示倍率和输入坐标，断开后核对原有布局。
+- 安卓从 720p 60 FPS 启动，分别测试提高分辨率、提高帧率及恢复初始档位。侧栏中的串流目标与 Windows 实际返回的尺寸分别核对。对不可解码的组合和无法创建的虚拟屏分别验证错误提示，确认没有自动改采实体屏。
+
 ## Windows 更新验证
 
 在仓库根目录运行 `pwsh -File .github/ci/desktop_windows.ps1 -PrepareSdkOnly` 可单独准备 SDL2 和 FFmpeg，无需编译器或 Rust 静态库。脚本对缓存和下载的压缩包核对 SHA-256，解压到新目录后检查头文件、导入库和运行库。输出的 `PROVENANCE` 指向 `windows-sdk-provenance.txt`，其中记录两个归档的下载地址与摘要。Windows CI 会将这份清单和原生程序一起交给打包任务。
@@ -113,6 +120,8 @@ Windows、Linux、macOS 和 Android 的更新器读取官方仓库最近 30 个 
 | `vX.Y.Z-preview.N` | 自动发布预览版，不改变最新正式版。核对上传完成后，旧预览转回草稿，保留原有标签和文件。 |
 | `vX.Y.Z` | 重新构建。管理员在 GitHub Actions 的 **Publish signed release → Review deployments** 中确认版本、提交和更新说明，选择 **stable-release** 并批准后才会发布。 |
 
+预览版默认等所有平台就绪。若 Apple 仍在排队，可在 **Publish signed release** 手动选择同一预览标签，启用 `defer_apple` 并关闭 `dry_run`，先发布 Windows、Linux 和安卓安装包。Apple 构建成功后自动补齐同一发布页，保留原四个下载链接，重新验证六个包并更新校验清单和来源证明。补齐中断时，重跑同一标签的发布流程，保持 `defer_apple` 关闭。正式版不允许分批发布。
+
 主线和普通测试分支的构建不会发布。正式发布还会核对 GitHub 的人工批准记录。审批前后若标签或构建产物变化，将停止发布。确认需要的标签后，在 **Publish signed release → Run workflow** 输入原标签，默认仅校验。只有取消 `dry_run` 才会重新发起发布流程，正式版仍需人工批准。
 
 发布前，工作流为六个安装文件及 `SHA256SUMS.txt` 签发 GitHub 来源证明，并复验签发身份和每个文件的摘要。证明标识主线的发布工作流。发布脚本另外核对版本标签和三条平台构建的源码提交。此流程启用之前的版本没有追补证明。验证新版本的下载文件时，把下面的文件名替换为实际文件名。
@@ -121,4 +130,4 @@ Windows、Linux、macOS 和 Android 的更新器读取官方仓库最近 30 个 
 gh attestation verify ./VVRemote-setup.exe --repo VVRemote/VVRemote --signer-workflow VVRemote/VVRemote/.github/workflows/publish.yml --source-ref refs/heads/main --deny-self-hosted-runners
 ```
 
-在 `release-notes/` 下按 `vX.Y.Z-简短英文主题.json` 维护中英文更新条目，文件名主题使用小写英文字母、数字和连字符。每项依次填写中文和英文，示例见 [1.1.1 更新条目](../release-notes/v1.1.1-apple-and-desktop.json)。同版本上一份公开预览的日志会附在本次更新之后。文案只描述用户可见的变化。
+在 `release-notes/` 下按 `vX.Y.Z-简短英文主题.json` 维护中英文更新条目，文件名主题使用小写英文字母、数字和连字符。每项依次填写中文、英文、类别和平台，例如 `["修复安卓连接提示。", "Fixed connection messages on Android.", "fixes", "android"]`。类别可选 `improvements`、`fixes`、`updates`，平台可选 `general`、`desktop`、`windows`、`linux`、`macos`、`android`、`ipad`。原有双语条目仍可使用。同版本的预览日志按语言合并，分为优化、修复、更新三组，每组按平台归类，新内容排在同类条目前面，相同条目只显示一次。文案只描述用户可见的变化。

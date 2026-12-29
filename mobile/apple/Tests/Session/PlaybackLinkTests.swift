@@ -60,12 +60,13 @@ final class PlaybackLinkTests: XCTestCase {
         var link = VVPlaybackLink()
         XCTAssertFalse(link.observe(.submitted))
         XCTAssertTrue(link.observe(.wait(2, now: 3_000_000_000)))
-        for status in [Int32(-1), -410, -411] {
+        for status in [Int32(-1), -410, -411, -414] {
             XCTAssertFalse(link.observe(.wait(status, now: 10_000_000_000)))
             XCTAssertEqual(link.health, .stalled)
         }
         XCTAssertTrue(VVSessionError.connection(-1).shouldAutoReconnect)
         XCTAssertFalse(VVSessionError.connection(-410).shouldAutoReconnect)
+        XCTAssertFalse(VVSessionError.connection(-414).shouldAutoReconnect)
         XCTAssertEqual(VVSessionError.connection(-411), .hostUpdating)
     }
 }

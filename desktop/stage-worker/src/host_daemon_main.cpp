@@ -233,6 +233,17 @@ namespace {
       const auto width = backend.target_width(), height = backend.target_height();
       bool display_changed = false;
       if (!vibe::host_daemon::win_session::is_current_session_wts_active()) {
+#if defined(_WIN32)
+        if (vibe::host_daemon::needs_virtual_output(s.display_mode)) {
+          // Do not let the broker substitute a physical desktop while this
+          // session cannot validate its own target. Rebind after activation.
+          if (s.display_bound) persistent_display.revalidate_after_resume();
+          if (!persistent_display.keep_alive()) coord.restore_default_display_from_host();
+          s.display_bound = false;
+          std::this_thread::sleep_for(std::chrono::milliseconds(35));
+          continue;
+        }
+#endif
         if (!s.force_virtual) {
           if (persistent_display.is_virtual() || persistent_display.is_exclusive() ||
               !coord.should_retain_session_display()) {
@@ -261,6 +272,14 @@ namespace {
           s.force_virtual
         );
         if (!persistent_display.capture_ready() || (s.force_virtual && !persistent_display.is_exclusive())) {
+#if defined(_WIN32)
+          if (s.display_bound || s.captured.width) {
+            s.captured = {};
+            s.patch.invalidate();
+            backend.os_bridge().set_stream_viewport({});
+          }
+          if (persistent_display.virtual_failed()) (void)vibe_server_fail_display(srv, session);
+#endif
 #if defined(VIBE_HAS_X11)
           if (s.display_bound || s.captured.width) {
             s.capturer.set_output_name({});
@@ -306,9 +325,11 @@ namespace {
         const auto applied = vibe_server_pump_display_scale(srv, session, &persistent_display,
           [](void *context, int32_t percent, uint32_t output, VibeDisplayScaleInfo *reply) -> int32_t {
             vibe::host_daemon::DisplayScaleSnapshot scale {};
-            const bool ok = static_cast<vibe::host_daemon::HostSessionDisplay *>(context)
-              ->display_scale(percent, output, scale);
-            *reply = {scale.current, scale.original, scale.maximum, scale.virtual_display, scale.output};
+            auto &display = *static_cast<vibe::host_daemon::HostSessionDisplay *>(context);
+            const bool ok = display.display_scale(percent, output, scale);
+            const auto &area = display.viewport();
+            *reply = {scale.current, scale.original, scale.maximum, scale.virtual_display, scale.output,
+                      uint32_t(std::max(0, area.width)), uint32_t(std::max(0, area.height))};
             return ok ? 1 : 0;
           });
         if (applied > 0) s.need_anchor = true;

@@ -42,6 +42,7 @@ public final class VibeVideoReceiveLoop {
         default void onTransportStalled(long clientHandle) {}
         default void onTransportRecovered(long clientHandle) {}
         default void onHostDisconnected(long clientHandle) { onTransportLost(clientHandle); }
+        default void onDisplayUnavailable(long clientHandle) { onHostDisconnected(clientHandle); }
         default void onHostUpdating(long clientHandle) { onTransportLost(clientHandle); }
         void onTransportLost(long clientHandle);
     }
@@ -159,6 +160,7 @@ public final class VibeVideoReceiveLoop {
             int pulled = VibeQuicNativeBridge.popVideoFrameAdaptive(clientHandle, adaptiveBuf, meta4);
             if (pulled <= 0) {
                 if (drained == 0 && (pulled == VibeProtocolConstants.ERR_SYMBOL_UNAVAILABLE
+                        || pulled == VibeProtocolConstants.ERR_DISPLAY_UNAVAILABLE
                         || pulled == VibeProtocolConstants.ERR_HOST_DISCONNECTED
                         || pulled == VibeProtocolConstants.ERR_HOST_UPDATING)) {
                     return pulled;
@@ -213,6 +215,7 @@ public final class VibeVideoReceiveLoop {
                 break;
             }
             if (drained == VibeProtocolConstants.ERR_HOST_DISCONNECTED
+                    || drained == VibeProtocolConstants.ERR_DISPLAY_UNAVAILABLE
                     || drained == VibeProtocolConstants.ERR_HOST_UPDATING) {
                 if (running.get() && handle == this.activeClientHandle) {
                     closedReason = drained;
@@ -274,6 +277,8 @@ public final class VibeVideoReceiveLoop {
             if (l != null) {
                 if (closedReason == VibeProtocolConstants.ERR_HOST_UPDATING) {
                     l.onHostUpdating(lostHandleToNotify);
+                } else if (closedReason == VibeProtocolConstants.ERR_DISPLAY_UNAVAILABLE) {
+                    l.onDisplayUnavailable(lostHandleToNotify);
                 } else if (closedReason == VibeProtocolConstants.ERR_HOST_DISCONNECTED) {
                     l.onHostDisconnected(lostHandleToNotify);
                 } else {
