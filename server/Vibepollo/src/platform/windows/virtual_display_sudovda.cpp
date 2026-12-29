@@ -34,7 +34,6 @@
 #include <dxgi1_6.h>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <highlevelmonitorconfigurationapi.h>
 #include <icm.h>
 #include <initguid.h>
@@ -43,7 +42,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <nlohmann/json.hpp>
 #include <optional>
 #include <physicalmonitorenumerationapi.h>
 #include <setupapi.h>
@@ -67,6 +65,10 @@
 #include <ddk/d4iface.h>
 #include <ddk/d4drvif.h>
 #include <sudovda/sudovda.h>
+
+#include "virtual_display_color_profile.h"
+#include "virtual_display_config.h"
+#include "virtual_display_win32.h"
 
 #ifndef CPST_EXTENDED_DISPLAY_COLOR_MODE
   // MinGW headers may not expose the extended display color mode constant.
@@ -253,11 +255,33 @@ namespace VDISPLAY_SUDOVDA {
     std::unordered_map<std::string, render_adapter_request_t> g_render_adapter_request_provenance;
     std::unordered_map<std::string, owned_display_identity_t> g_owned_display_identities;
 
-    bool wait_for_monitor_stop(std::stop_token stop_token, std::chrono::steady_clock::duration duration);
-
-    bool is_ensure_display_client(const char *client_uid) {
-      return client_uid && std::strcmp(client_uid, "sunshine-ensure") == 0;
-    }
+    using vdisplay_win32::ActiveVirtualDisplayTracker;
+    using vdisplay_win32::DevInfoHandle;
+    using vdisplay_win32::DisplayConfigIdentity;
+    using vdisplay_win32::clear_color_profile_association;
+    using vdisplay_win32::color_profile_scope_e;
+    using vdisplay_win32::color_profile_scope_label;
+    using vdisplay_win32::default_color_profile_directory;
+    using vdisplay_win32::equals_ci;
+    using vdisplay_win32::extract_device_instance_id;
+    using vdisplay_win32::find_hdr_profile_by_selection;
+    using vdisplay_win32::guid_equal;
+    using vdisplay_win32::guid_to_uuid;
+    using vdisplay_win32::is_device_disabled;
+    using vdisplay_win32::is_ensure_display_client;
+    using vdisplay_win32::is_system_wide_profile_scope;
+    using vdisplay_win32::load_device_property_multi_sz;
+    using vdisplay_win32::load_device_property_string;
+    using vdisplay_win32::multi_sz_contains_ci;
+    using vdisplay_win32::normalize_display_name;
+    using vdisplay_win32::primary_gdi_display_name;
+    using vdisplay_win32::query_display_config_identity;
+    using vdisplay_win32::read_color_profile_association;
+    using vdisplay_win32::steady_ticks_from_time;
+    using vdisplay_win32::time_from_steady_ticks;
+    using vdisplay_win32::uuid_to_guid;
+    using vdisplay_win32::wait_for_monitor_stop;
+    using vdisplay_win32::write_color_profile_association;
 
     bool release_retained_ensure_display_for_stream(
       const char *client_uid,
@@ -304,18 +328,6 @@ namespace VDISPLAY_SUDOVDA {
         BOOST_LOG(warning) << "Failed to remove retained SudoVDA encoder-probe display before stream creation.";
       }
       return !stop_token.stop_requested();
-    }
-
-    bool guid_equal(const GUID &lhs, const GUID &rhs) {
-      return std::memcmp(&lhs, &rhs, sizeof(GUID)) == 0;
-    }
-
-    std::int64_t steady_ticks_from_time(std::chrono::steady_clock::time_point tp) {
-      return std::chrono::duration_cast<std::chrono::nanoseconds>(tp.time_since_epoch()).count();
-    }
-
-    std::chrono::steady_clock::time_point time_from_steady_ticks(std::int64_t ticks) {
-      return std::chrono::steady_clock::time_point(std::chrono::nanoseconds(ticks));
     }
 
     void note_virtual_display_teardown() {
@@ -469,184 +481,6 @@ namespace VDISPLAY_SUDOVDA {
       return responsive;
     }
 
-    bool equals_ci(std::wstring_view lhs, std::wstring_view rhs) {
-      if (lhs.size() != rhs.size()) {
-        return false;
-      }
-
-      for (size_t i = 0; i < lhs.size(); ++i) {
-        if (std::towlower(lhs[i]) != std::towlower(rhs[i])) {
-          return false;
-        }
-      }
-
-      return true;
-    }
-
-    bool multi_sz_contains_ci(const std::vector<wchar_t> &values, std::wstring_view target) {
-      if (values.empty()) {
-        return false;
-      }
-
-      const wchar_t *current = values.data();
-      while (*current != L'\0') {
-        const size_t length = std::wcslen(current);
-        if (equals_ci(std::wstring_view(current, length), target)) {
-          return true;
-        }
-        current += length + 1;
-      }
-
-      return false;
-    }
-
-    class DevInfoHandle {
-    public:
-      explicit DevInfoHandle(HDEVINFO value):
-          handle(value) {}
-
-      DevInfoHandle(const DevInfoHandle &) = delete;
-      DevInfoHandle &operator=(const DevInfoHandle &) = delete;
-
-      DevInfoHandle(DevInfoHandle &&other) noexcept:
-          handle(other.handle) {
-        other.handle = INVALID_HANDLE_VALUE;
-      }
-
-      DevInfoHandle &operator=(DevInfoHandle &&other) noexcept {
-        if (this != &other) {
-          if (handle != INVALID_HANDLE_VALUE) {
-            SetupDiDestroyDeviceInfoList(handle);
-          }
-
-          handle = other.handle;
-          other.handle = INVALID_HANDLE_VALUE;
-        }
-
-        return *this;
-      }
-
-      ~DevInfoHandle() {
-        if (handle != INVALID_HANDLE_VALUE) {
-          SetupDiDestroyDeviceInfoList(handle);
-        }
-      }
-
-      HDEVINFO get() const {
-        return handle;
-      }
-
-      bool valid() const {
-        return handle != INVALID_HANDLE_VALUE;
-      }
-
-    private:
-      HDEVINFO handle;
-    };
-
-    bool load_device_property_multi_sz(HDEVINFO info, SP_DEVINFO_DATA &data, DWORD property, std::vector<wchar_t> &buffer) {
-      buffer.clear();
-
-      DWORD reg_type = 0;
-      DWORD required = 0;
-      if (!SetupDiGetDeviceRegistryPropertyW(info, &data, property, &reg_type, nullptr, 0, &required)) {
-        const DWORD err = GetLastError();
-        if (err != ERROR_INSUFFICIENT_BUFFER) {
-          return false;
-        }
-      }
-
-      if (required == 0) {
-        return false;
-      }
-
-      buffer.resize((required / sizeof(wchar_t)) + 1);
-      if (!SetupDiGetDeviceRegistryPropertyW(
-            info,
-            &data,
-            property,
-            &reg_type,
-            reinterpret_cast<PBYTE>(buffer.data()),
-            static_cast<DWORD>(buffer.size() * sizeof(wchar_t)),
-            &required
-          )) {
-        return false;
-      }
-
-      if (reg_type != REG_MULTI_SZ) {
-        return false;
-      }
-
-      if (buffer.empty() || buffer.back() != L'\0') {
-        buffer.push_back(L'\0');
-      }
-      if (buffer.size() < 2 || buffer[buffer.size() - 2] != L'\0') {
-        buffer.push_back(L'\0');
-      }
-
-      return true;
-    }
-
-    std::optional<std::wstring> load_device_property_string(HDEVINFO info, SP_DEVINFO_DATA &data, DWORD property) {
-      DWORD reg_type = 0;
-      DWORD required = 0;
-      if (!SetupDiGetDeviceRegistryPropertyW(info, &data, property, &reg_type, nullptr, 0, &required)) {
-        const DWORD err = GetLastError();
-        if (err != ERROR_INSUFFICIENT_BUFFER) {
-          return std::nullopt;
-        }
-      }
-
-      if (required == 0) {
-        return std::nullopt;
-      }
-
-      std::vector<wchar_t> buffer((required / sizeof(wchar_t)) + 1);
-      if (!SetupDiGetDeviceRegistryPropertyW(
-            info,
-            &data,
-            property,
-            &reg_type,
-            reinterpret_cast<PBYTE>(buffer.data()),
-            static_cast<DWORD>(buffer.size() * sizeof(wchar_t)),
-            &required
-          )) {
-        return std::nullopt;
-      }
-
-      if (reg_type != REG_SZ && reg_type != REG_EXPAND_SZ) {
-        return std::nullopt;
-      }
-
-      return std::wstring(buffer.data());
-    }
-
-    std::optional<std::wstring> extract_device_instance_id(HDEVINFO info, SP_DEVINFO_DATA &data) {
-      DWORD required = 0;
-      if (!SetupDiGetDeviceInstanceIdW(info, &data, nullptr, 0, &required)) {
-        const DWORD err = GetLastError();
-        if (err != ERROR_INSUFFICIENT_BUFFER) {
-          return std::nullopt;
-        }
-      }
-
-      if (required == 0) {
-        return std::nullopt;
-      }
-
-      std::wstring buffer(required, L'\0');
-      if (!SetupDiGetDeviceInstanceIdW(info, &data, buffer.data(), required, nullptr)) {
-        return std::nullopt;
-      }
-
-      buffer.resize(std::wcslen(buffer.c_str()));
-      if (buffer.empty()) {
-        return std::nullopt;
-      }
-
-      return buffer;
-    }
-
     std::optional<std::wstring> find_sudovda_device_instance_id() {
       DevInfoHandle info(SetupDiGetClassDevsW(&GUID_DEVCLASS_DISPLAY, nullptr, nullptr, DIGCF_PRESENT));
       if (!info.valid()) {
@@ -786,37 +620,6 @@ namespace VDISPLAY_SUDOVDA {
     }
 
     /**
-     * @brief Check if a device is stuck in the disabled state (CM_PROB_DISABLED, code 22).
-     *
-     * This can happen when a previous DICS_DISABLE -> DICS_ENABLE cycle fails at the
-     * DICS_ENABLE step, leaving the device disabled with no automatic recovery.
-     */
-    bool is_device_disabled(const std::wstring &instance_id) {
-      DEVINST dev_inst = 0;
-      CONFIGRET cr = CM_Locate_DevNodeW(&dev_inst, const_cast<DEVINSTID_W>(instance_id.c_str()), CM_LOCATE_DEVNODE_NORMAL);
-      if (cr != CR_SUCCESS) {
-        // Device not found via normal lookup; try phantom because the device may be disabled and not enumerated.
-        cr = CM_Locate_DevNodeW(&dev_inst, const_cast<DEVINSTID_W>(instance_id.c_str()), CM_LOCATE_DEVNODE_PHANTOM);
-        if (cr != CR_SUCCESS) {
-          return false;
-        }
-      }
-
-      ULONG status = 0, problem = 0;
-      cr = CM_Get_DevNode_Status(&status, &problem, dev_inst, 0);
-      if (cr != CR_SUCCESS) {
-        return false;
-      }
-
-      // DN_HAS_PROBLEM with CM_PROB_DISABLED means the device is disabled
-      if ((status & DN_HAS_PROBLEM) && problem == CM_PROB_DISABLED) {
-        return true;
-      }
-
-      return false;
-    }
-
-    /**
      * @brief Attempt to re-enable a SudoVDA device that is stuck in the disabled state.
      *
      * Unlike restart_sudovda_device(), this only performs DICS_ENABLE (no disable first)
@@ -899,66 +702,9 @@ namespace VDISPLAY_SUDOVDA {
       return false;
     }
 
-    struct ActiveVirtualDisplayTracker {
-      void add(const uuid_util::uuid_t &guid) {
-        std::lock_guard<std::mutex> lg(mutex);
-        if (std::find(guids.begin(), guids.end(), guid) == guids.end()) {
-          guids.push_back(guid);
-        }
-      }
-
-      void remove(const uuid_util::uuid_t &guid) {
-        std::lock_guard<std::mutex> lg(mutex);
-        auto it = std::remove(guids.begin(), guids.end(), guid);
-        if (it != guids.end()) {
-          guids.erase(it, guids.end());
-        }
-      }
-
-      std::vector<uuid_util::uuid_t> other_than(const uuid_util::uuid_t &guid) {
-        std::lock_guard<std::mutex> lg(mutex);
-        std::vector<uuid_util::uuid_t> result;
-        result.reserve(guids.size());
-        for (const auto &entry : guids) {
-          if (!(entry == guid)) {
-            result.push_back(entry);
-          }
-        }
-        return result;
-      }
-
-      std::vector<uuid_util::uuid_t> all() {
-        std::lock_guard<std::mutex> lg(mutex);
-        return guids;
-      }
-
-      bool contains(const uuid_util::uuid_t &guid) {
-        std::lock_guard<std::mutex> lg(mutex);
-        return std::any_of(guids.begin(), guids.end(), [&](const auto &entry) {
-          return entry == guid;
-        });
-      }
-
-    private:
-      std::mutex mutex;
-      std::vector<uuid_util::uuid_t> guids;
-    };
-
     ActiveVirtualDisplayTracker &active_virtual_display_tracker() {
       static ActiveVirtualDisplayTracker tracker;
       return tracker;
-    }
-
-    uuid_util::uuid_t guid_to_uuid(const GUID &guid) {
-      uuid_util::uuid_t uuid {};
-      std::memcpy(uuid.b8, &guid, sizeof(uuid.b8));
-      return uuid;
-    }
-
-    GUID uuid_to_guid(const uuid_util::uuid_t &uuid) {
-      GUID guid {};
-      std::memcpy(&guid, uuid.b8, sizeof(guid));
-      return guid;
     }
 
     bool luid_equal(const LUID &lhs, const LUID &rhs) {
@@ -1126,229 +872,8 @@ namespace VDISPLAY_SUDOVDA {
       return !stop_token.stop_requested();
     }
 
-    bool equals_ci(const std::string &lhs, const std::string &rhs) {
-      if (lhs.size() != rhs.size()) {
-        return false;
-      }
-      for (size_t i = 0; i < lhs.size(); ++i) {
-        if (std::tolower(static_cast<unsigned char>(lhs[i])) != std::tolower(static_cast<unsigned char>(rhs[i]))) {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    std::string normalize_display_name(std::string name) {
-      auto trim = [](std::string &inout) {
-        size_t start = 0;
-        while (start < inout.size() && std::isspace(static_cast<unsigned char>(inout[start]))) {
-          ++start;
-        }
-        size_t end = inout.size();
-        while (end > start && std::isspace(static_cast<unsigned char>(inout[end - 1]))) {
-          --end;
-        }
-        if (start > 0 || end < inout.size()) {
-          inout = inout.substr(start, end - start);
-        }
-      };
-
-      trim(name);
-
-      std::string upper;
-      upper.reserve(name.size());
-      for (char ch : name) {
-        upper.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
-      }
-
-      if (upper.size() >= 4 && upper[0] == '\\' && upper[1] == '\\' && upper[2] == '.' && upper[3] == '\\') {
-        upper.erase(0, 4);
-      }
-
-      return upper;
-    }
-
-    fs::path default_color_profile_directory() {
-      wchar_t system_root[MAX_PATH] = {};
-      if (GetSystemWindowsDirectoryW(system_root, _countof(system_root)) == 0) {
-        return fs::path(L"C:\\Windows\\System32\\spool\\drivers\\color");
-      }
-      fs::path root(system_root);
-      return root / L"System32" / L"spool" / L"drivers" / L"color";
-    }
-
-    std::wstring normalize_profile_key(std::wstring value) {
-      auto trim = [](std::wstring &inout) {
-        size_t start = 0;
-        while (start < inout.size() && std::iswspace(inout[start])) {
-          ++start;
-        }
-        size_t end = inout.size();
-        while (end > start && std::iswspace(inout[end - 1])) {
-          --end;
-        }
-        if (start > 0 || end < inout.size()) {
-          inout = inout.substr(start, end - start);
-        }
-      };
-
-      trim(value);
-
-      std::wstring upper;
-      upper.reserve(value.size());
-      for (wchar_t ch : value) {
-        upper.push_back(static_cast<wchar_t>(std::towupper(ch)));
-      }
-      return upper;
-    }
-
     std::mutex g_physical_hdr_profile_restore_mutex;
     std::unordered_map<std::wstring, std::optional<std::wstring>> g_physical_hdr_profile_restore;
-
-    enum class color_profile_scope_e {
-      current_user,
-      system_wide,
-    };
-
-    const char *color_profile_scope_label(color_profile_scope_e scope) {
-      switch (scope) {
-        case color_profile_scope_e::current_user:
-          return "current_user";
-        case color_profile_scope_e::system_wide:
-          return "system_wide";
-      }
-      return "unknown";
-    }
-
-    struct scoped_reg_key_t {
-      HKEY key = nullptr;
-      bool close = false;
-
-      scoped_reg_key_t() = default;
-
-      scoped_reg_key_t(HKEY k, bool should_close):
-          key(k),
-          close(should_close) {}
-
-      scoped_reg_key_t(const scoped_reg_key_t &) = delete;
-      scoped_reg_key_t &operator=(const scoped_reg_key_t &) = delete;
-
-      scoped_reg_key_t(scoped_reg_key_t &&other) noexcept {
-        key = other.key;
-        close = other.close;
-        other.key = nullptr;
-        other.close = false;
-      }
-
-      scoped_reg_key_t &operator=(scoped_reg_key_t &&other) noexcept {
-        if (this != &other) {
-          if (close && key) {
-            RegCloseKey(key);
-          }
-          key = other.key;
-          close = other.close;
-          other.key = nullptr;
-          other.close = false;
-        }
-        return *this;
-      }
-
-      ~scoped_reg_key_t() {
-        if (close && key) {
-          RegCloseKey(key);
-        }
-      }
-    };
-
-    scoped_reg_key_t open_color_profile_registry_root(color_profile_scope_e scope, REGSAM sam_desired) {
-      if (scope == color_profile_scope_e::system_wide) {
-        return scoped_reg_key_t {HKEY_LOCAL_MACHINE, false};
-      }
-
-      HKEY key = nullptr;
-      const LSTATUS status = RegOpenCurrentUser(sam_desired, &key);
-      if (status != ERROR_SUCCESS || !key) {
-        BOOST_LOG(debug) << "HDR profile: RegOpenCurrentUser failed (status=" << status << ").";
-        return scoped_reg_key_t {};
-      }
-      return scoped_reg_key_t {key, true};
-    }
-
-    std::optional<fs::path> find_hdr_profile_by_selection(const std::string &selection_utf8) {
-      if (selection_utf8.empty()) {
-        return std::nullopt;
-      }
-
-      const auto selection_w = platf::from_utf8(selection_utf8);
-      if (selection_w.empty()) {
-        return std::nullopt;
-      }
-
-      const fs::path color_dir = default_color_profile_directory();
-
-      // Only allow selecting a filename in the system color profile directory.
-      const auto selection_name = fs::path(selection_w).filename().wstring();
-      if (selection_name.empty()) {
-        return std::nullopt;
-      }
-
-      const auto normalized = normalize_profile_key(selection_name);
-      if (normalized.empty()) {
-        return std::nullopt;
-      }
-
-      const auto has_extension = selection_name.find(L'.') != std::wstring::npos;
-      const auto make_candidates = [&]() {
-        std::vector<std::wstring> names;
-        names.push_back(selection_name);
-        if (!has_extension) {
-          names.push_back(selection_name + L".icm");
-          names.push_back(selection_name + L".icc");
-        }
-        return names;
-      };
-
-      for (const auto &name : make_candidates()) {
-        fs::path candidate = color_dir / name;
-        std::error_code ec;
-        if (fs::exists(candidate, ec) && fs::is_regular_file(candidate, ec)) {
-          return candidate;
-        }
-      }
-
-      try {
-        for (const auto &entry : fs::directory_iterator(color_dir)) {
-          std::error_code ec;
-          if (!entry.is_regular_file(ec)) {
-            continue;
-          }
-          const auto file_name = entry.path().filename().wstring();
-          if (normalize_profile_key(file_name) == normalized || normalize_profile_key(entry.path().stem().wstring()) == normalized) {
-            return entry.path();
-          }
-        }
-      } catch (...) {
-      }
-
-      return std::nullopt;
-    }
-
-    std::optional<std::wstring> primary_gdi_display_name() {
-      POINT pt {0, 0};
-      HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
-      if (!mon) {
-        return std::nullopt;
-      }
-      MONITORINFOEXW info {};
-      info.cbSize = sizeof(info);
-      if (!GetMonitorInfoW(mon, &info)) {
-        return std::nullopt;
-      }
-      if (info.szDevice[0] == L'\0') {
-        return std::nullopt;
-      }
-      return std::wstring(info.szDevice);
-    }
 
     // Forward declaration for the retrying resolver
     std::optional<std::wstring> resolve_monitor_device_path(
@@ -1361,240 +886,6 @@ namespace VDISPLAY_SUDOVDA {
     );
 
     std::optional<std::wstring> resolve_virtual_display_name_from_devices();
-
-    // Helper to compute the registry path for color profile associations from a device path
-    std::optional<std::wstring> get_color_profile_registry_path(const std::wstring &device_path) {
-      // Parse the device path to extract the instance ID
-      // Format: \\?\DISPLAY#SMKD1CE#1&28a6823a&2&UID265#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}
-      size_t first_hash = device_path.find(L'#');
-      if (first_hash == std::wstring::npos) {
-        return std::nullopt;
-      }
-      size_t second_hash = device_path.find(L'#', first_hash + 1);
-      if (second_hash == std::wstring::npos) {
-        return std::nullopt;
-      }
-      size_t third_hash = device_path.find(L'#', second_hash + 1);
-      if (third_hash == std::wstring::npos) {
-        return std::nullopt;
-      }
-
-      std::wstring device_type = device_path.substr(first_hash + 1, second_hash - first_hash - 1);
-      std::wstring instance_id = device_path.substr(second_hash + 1, third_hash - second_hash - 1);
-
-      std::wstring enum_path = L"SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\" + device_type + L"\\" + instance_id;
-      HKEY enum_key = nullptr;
-      if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, enum_path.c_str(), 0, KEY_READ, &enum_key) != ERROR_SUCCESS) {
-        return std::nullopt;
-      }
-
-      wchar_t driver_value[256] = {};
-      DWORD driver_size = sizeof(driver_value);
-      DWORD driver_type = 0;
-      LSTATUS status = RegQueryValueExW(enum_key, L"Driver", nullptr, &driver_type, reinterpret_cast<LPBYTE>(driver_value), &driver_size);
-      RegCloseKey(enum_key);
-
-      if (status != ERROR_SUCCESS || driver_type != REG_SZ) {
-        return std::nullopt;
-      }
-
-      std::wstring driver_str(driver_value);
-      size_t backslash = driver_str.rfind(L'\\');
-      if (backslash == std::wstring::npos) {
-        return std::nullopt;
-      }
-      std::wstring key_number = driver_str.substr(backslash + 1);
-
-      return L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ICM\\ProfileAssociations\\Display\\" +
-             driver_str.substr(0, backslash) + L"\\" + key_number;
-    }
-
-    // Read the current color profile from registry for a display
-    std::optional<std::wstring> read_color_profile_from_registry(const std::wstring &device_path, color_profile_scope_e scope) {
-      auto profile_path = get_color_profile_registry_path(device_path);
-      if (!profile_path) {
-        return std::nullopt;
-      }
-
-      auto root = open_color_profile_registry_root(scope, KEY_READ);
-      if (!root.key) {
-        return std::nullopt;
-      }
-
-      HKEY profile_key = nullptr;
-      const LSTATUS open_status = RegOpenKeyExW(root.key, profile_path->c_str(), 0, KEY_READ, &profile_key);
-      if (open_status != ERROR_SUCCESS) {
-        return std::nullopt;
-      }
-
-      wchar_t profile_value[512] = {};
-      DWORD profile_size = sizeof(profile_value);
-      DWORD profile_type = 0;
-      LSTATUS status = RegQueryValueExW(profile_key, L"ICMProfileAC", nullptr, &profile_type, reinterpret_cast<LPBYTE>(profile_value), &profile_size);
-      RegCloseKey(profile_key);
-
-      if (status != ERROR_SUCCESS || (profile_type != REG_MULTI_SZ && profile_type != REG_SZ)) {
-        return std::nullopt;
-      }
-
-      // REG_MULTI_SZ is null-terminated, return first string
-      if (profile_value[0] == L'\0') {
-        return std::nullopt;
-      }
-
-      return std::wstring(profile_value);
-    }
-
-    // Clear the color profile association from registry for a display
-    bool clear_color_profile_from_registry(const std::wstring &device_path, color_profile_scope_e scope) {
-      auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-      if (!borrowed_output_mutation) return false;
-      auto profile_path = get_color_profile_registry_path(device_path);
-      if (!profile_path) {
-        return false;
-      }
-
-      auto root = open_color_profile_registry_root(scope, KEY_SET_VALUE);
-      if (!root.key) {
-        return false;
-      }
-
-      HKEY profile_key = nullptr;
-      const LSTATUS open_status = RegOpenKeyExW(root.key, profile_path->c_str(), 0, KEY_SET_VALUE, &profile_key);
-      if (open_status != ERROR_SUCCESS) {
-        BOOST_LOG(debug) << "HDR profile: failed to open registry key for clearing (scope=" << color_profile_scope_label(scope)
-                         << ", status=" << open_status << ", path='" << platf::to_utf8(*profile_path) << "').";
-        return false;
-      }
-
-      // Delete the ICMProfileAC value
-      LSTATUS status = RegDeleteValueW(profile_key, L"ICMProfileAC");
-      RegCloseKey(profile_key);
-
-      if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND) {
-        BOOST_LOG(debug) << "HDR profile: failed to clear registry association (scope=" << color_profile_scope_label(scope)
-                         << ", status=" << status << ", path='" << platf::to_utf8(*profile_path) << "').";
-      }
-
-      return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND;
-    }
-
-    // Write color profile association directly to registry for a virtual display
-    bool write_color_profile_to_registry(
-      const std::wstring &device_path,
-      const std::wstring &profile_filename,
-      color_profile_scope_e scope,
-      LSTATUS *out_status = nullptr
-    ) {
-      auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-      if (!borrowed_output_mutation) return false;
-      auto profile_assoc_path = get_color_profile_registry_path(device_path);
-      if (!profile_assoc_path) {
-        if (out_status) {
-          *out_status = ERROR_PATH_NOT_FOUND;
-        }
-        return false;
-      }
-
-      auto root = open_color_profile_registry_root(scope, KEY_CREATE_SUB_KEY | KEY_SET_VALUE | KEY_QUERY_VALUE);
-      if (!root.key) {
-        if (out_status) {
-          *out_status = ERROR_ACCESS_DENIED;
-        }
-        return false;
-      }
-
-      HKEY profile_key = nullptr;
-      LSTATUS status = RegCreateKeyExW(root.key, profile_assoc_path->c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &profile_key, nullptr);
-      if (status != ERROR_SUCCESS) {
-        if (out_status) {
-          *out_status = status;
-        }
-        BOOST_LOG(debug) << "HDR profile: failed to open/create registry key (scope=" << color_profile_scope_label(scope)
-                         << ", status=" << status << ", path='" << platf::to_utf8(*profile_assoc_path) << "').";
-        return false;
-      }
-
-      // Write UsePerUserProfiles = 1
-      DWORD use_per_user = 1;
-      (void) RegSetValueExW(profile_key, L"UsePerUserProfiles", 0, REG_DWORD, reinterpret_cast<const BYTE *>(&use_per_user), sizeof(use_per_user));
-
-      // Write ICMProfileAC as REG_MULTI_SZ
-      std::vector<wchar_t> multi_sz(profile_filename.begin(), profile_filename.end());
-      multi_sz.push_back(L'\0');
-      multi_sz.push_back(L'\0');
-
-      status = RegSetValueExW(profile_key, L"ICMProfileAC", 0, REG_MULTI_SZ, reinterpret_cast<const BYTE *>(multi_sz.data()), static_cast<DWORD>(multi_sz.size() * sizeof(wchar_t)));
-      RegCloseKey(profile_key);
-
-      if (out_status) {
-        *out_status = status;
-      }
-
-      if (status != ERROR_SUCCESS) {
-        BOOST_LOG(debug) << "HDR profile: failed to write registry association (scope=" << color_profile_scope_label(scope)
-                         << ", status=" << status << ", path='" << platf::to_utf8(*profile_assoc_path) << "').";
-      }
-
-      return status == ERROR_SUCCESS;
-    }
-
-    bool is_system_wide_profile_scope(const color_profile_scope_e scope) {
-      return scope == color_profile_scope_e::system_wide;
-    }
-
-    std::optional<std::wstring> read_color_profile_association(
-      const std::wstring &device_path,
-      const color_profile_scope_e scope
-    ) {
-      if (auto profile = VDISPLAY::get_advanced_color_profile(device_path, is_system_wide_profile_scope(scope))) {
-        return profile;
-      }
-      return read_color_profile_from_registry(device_path, scope);
-    }
-
-    bool clear_color_profile_association(
-      const std::wstring &device_path,
-      const std::optional<std::wstring> &profile_name,
-      const color_profile_scope_e scope
-    ) {
-      auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-      if (!borrowed_output_mutation) return false;
-      bool api_success = false;
-      if (profile_name && !profile_name->empty()) {
-        const auto result = VDISPLAY::remove_advanced_color_profile(
-          device_path,
-          fs::path(*profile_name).filename().wstring(),
-          is_system_wide_profile_scope(scope)
-        );
-        api_success = result.success;
-        if (result.attempted && !result.success) {
-          BOOST_LOG(debug) << "HDR profile: Advanced Color disassociation failed (hr=0x"
-                           << std::hex << static_cast<unsigned long>(result.association_status) << std::dec
-                           << ", scope=" << color_profile_scope_label(scope) << ").";
-        }
-      }
-      return clear_color_profile_from_registry(device_path, scope) || api_success;
-    }
-
-    bool write_color_profile_association(
-      const std::wstring &device_path,
-      const std::wstring &profile_filename,
-      const color_profile_scope_e scope,
-      LSTATUS *out_status = nullptr
-    ) {
-      auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-      if (!borrowed_output_mutation) return false;
-      return VDISPLAY::associate_hdr_profile(
-        device_path,
-        profile_filename,
-        is_system_wide_profile_scope(scope),
-        [&](LSTATUS *status) {
-          return write_color_profile_to_registry(device_path, profile_filename, scope, status);
-        },
-        out_status
-      );
-    }
 
     void apply_hdr_profile_if_available(
       const std::optional<std::wstring> &display_name,
@@ -1992,10 +1283,6 @@ namespace VDISPLAY_SUDOVDA {
       return applied;
     }
 
-    fs::path legacy_virtual_display_cache_path() {
-      return platf::appdata() / "virtual_display_cache.json";
-    }
-
     namespace pt = boost::property_tree;
 
     bool is_virtual_display_device(const display_device::EnumeratedDevice &device) {
@@ -2043,251 +1330,12 @@ namespace VDISPLAY_SUDOVDA {
       return false;
     }
 
-    bool luid_equals(const LUID &lhs, const LUID &rhs) {
-      return lhs.LowPart == rhs.LowPart && lhs.HighPart == rhs.HighPart;
-    }
-
-    struct DisplayConfigIdentity {
-      std::optional<std::wstring> source_gdi_device_name;
-      std::optional<std::wstring> monitor_device_path;
-      std::optional<std::wstring> monitor_friendly_device_name;
-    };
-
-    std::optional<DisplayConfigIdentity> query_display_config_identity_inner(const VIRTUAL_DISPLAY_ADD_OUT &output) {
-      const UINT flags = QDC_VIRTUAL_MODE_AWARE | QDC_DATABASE_CURRENT;
-      UINT path_count = 0;
-      UINT mode_count = 0;
-      if (GetDisplayConfigBufferSizes(flags, &path_count, &mode_count) != ERROR_SUCCESS) {
-        return std::nullopt;
-      }
-
-      std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
-      std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
-      if (QueryDisplayConfig(flags, &path_count, path_count ? paths.data() : nullptr, &mode_count, mode_count ? modes.data() : nullptr, nullptr) != ERROR_SUCCESS) {
-        return std::nullopt;
-      }
-
-      for (UINT i = 0; i < path_count; ++i) {
-        const auto &path = paths[i];
-        if (!luid_equals(path.targetInfo.adapterId, output.AdapterLuid) || path.targetInfo.id != output.TargetId) {
-          continue;
-        }
-
-        DisplayConfigIdentity identity;
-
-        DISPLAYCONFIG_SOURCE_DEVICE_NAME source_name {};
-        source_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-        source_name.header.size = sizeof(source_name);
-        source_name.header.adapterId = path.sourceInfo.adapterId;
-        source_name.header.id = path.sourceInfo.id;
-        if (DisplayConfigGetDeviceInfo(&source_name.header) == ERROR_SUCCESS && source_name.viewGdiDeviceName[0] != L'\0') {
-          identity.source_gdi_device_name = std::wstring(source_name.viewGdiDeviceName);
-        }
-
-        DISPLAYCONFIG_TARGET_DEVICE_NAME target_name {};
-        target_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
-        target_name.header.size = sizeof(target_name);
-        target_name.header.adapterId = path.targetInfo.adapterId;
-        target_name.header.id = path.targetInfo.id;
-        if (DisplayConfigGetDeviceInfo(&target_name.header) == ERROR_SUCCESS) {
-          if (target_name.monitorFriendlyDeviceName[0] != L'\0') {
-            identity.monitor_friendly_device_name = std::wstring(target_name.monitorFriendlyDeviceName);
-          }
-          if (target_name.monitorDevicePath[0] != L'\0') {
-            identity.monitor_device_path = std::wstring(target_name.monitorDevicePath);
-          }
-        }
-
-        return identity;
-      }
-
-      return std::nullopt;
-    }
-
-    std::optional<DisplayConfigIdentity> query_display_config_identity(const VIRTUAL_DISPLAY_ADD_OUT &output) {
-      // Try without impersonation first (works if already in user context)
-      if (auto result = query_display_config_identity_inner(output)) {
-        return result;
-      }
-
-      // QueryDisplayConfig requires user session context when running as SYSTEM
-      HANDLE user_token = platf::retrieve_users_token(false);
-      if (!user_token) {
-        BOOST_LOG(debug) << "query_display_config_identity: unable to retrieve user token";
-        return std::nullopt;
-      }
-
-      std::optional<DisplayConfigIdentity> result;
-      const auto impersonation_ec = platf::impersonate_current_user(user_token, [&]() {
-        result = query_display_config_identity_inner(output);
-      });
-
-      CloseHandle(user_token);
-
-      if (impersonation_ec) {
-        BOOST_LOG(debug) << "query_display_config_identity: impersonation failed";
-      }
-
-      return result;
-    }
-
     std::optional<std::wstring> resolve_monitor_device_path_once(
       const std::optional<std::wstring> &display_name,
       const std::optional<std::string> &device_id,
       const std::optional<std::string> &client_name = std::nullopt
     ) {
-      std::optional<std::string> normalized_target;
-      if (display_name && !display_name->empty()) {
-        normalized_target = normalize_display_name(platf::to_utf8(*display_name));
-      }
-      std::optional<std::string> normalized_device_id;
-      if (device_id && !device_id->empty()) {
-        normalized_device_id = normalize_display_name(*device_id);
-      }
-      std::optional<std::string> normalized_client_name;
-      if (client_name && !client_name->empty()) {
-        normalized_client_name = normalize_display_name(*client_name);
-      }
-      const bool has_any_criteria = normalized_target || normalized_device_id || normalized_client_name;
-
-      // Use QDC_ALL_PATHS to include virtual displays that may not be "active" yet
-      UINT path_count = 0;
-      UINT mode_count = 0;
-      UINT flags = QDC_ALL_PATHS;
-
-      LONG buffer_result = GetDisplayConfigBufferSizes(flags, &path_count, &mode_count);
-      if (buffer_result != ERROR_SUCCESS) {
-        // Fallback to QDC_ONLY_ACTIVE_PATHS
-        flags = QDC_ONLY_ACTIVE_PATHS;
-        buffer_result = GetDisplayConfigBufferSizes(flags, &path_count, &mode_count);
-      }
-      if (buffer_result != ERROR_SUCCESS) {
-        return std::nullopt;
-      }
-
-      std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
-      std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
-      LONG qdc_result = QueryDisplayConfig(flags, &path_count, path_count ? paths.data() : nullptr, &mode_count, mode_count ? modes.data() : nullptr, nullptr);
-      if (qdc_result != ERROR_SUCCESS) {
-        return std::nullopt;
-      }
-
-      // If no identifiers are provided (e.g., physical output_name unset), default to the primary display.
-      if (!has_any_criteria) {
-        const auto read_monitor_path = [&](const DISPLAYCONFIG_PATH_INFO &path) -> std::optional<std::wstring> {
-          DISPLAYCONFIG_TARGET_DEVICE_NAME target_name {};
-          target_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
-          target_name.header.size = sizeof(target_name);
-          target_name.header.adapterId = path.targetInfo.adapterId;
-          target_name.header.id = path.targetInfo.id;
-          if (DisplayConfigGetDeviceInfo(&target_name.header) != ERROR_SUCCESS) {
-            return std::nullopt;
-          }
-          if (target_name.monitorDevicePath[0] == L'\0') {
-            return std::nullopt;
-          }
-          return std::wstring(target_name.monitorDevicePath);
-        };
-
-        const auto is_primary_path = [&](const DISPLAYCONFIG_PATH_INFO &path) -> bool {
-          if ((path.flags & DISPLAYCONFIG_PATH_ACTIVE) == 0) {
-            return false;
-          }
-          const auto source_idx = path.sourceInfo.modeInfoIdx;
-          if (source_idx == DISPLAYCONFIG_PATH_MODE_IDX_INVALID || source_idx >= mode_count) {
-            return false;
-          }
-          const auto &mode = modes[source_idx];
-          if (mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
-            return false;
-          }
-          return mode.sourceMode.position.x == 0 && mode.sourceMode.position.y == 0;
-        };
-
-        for (UINT i = 0; i < path_count; ++i) {
-          const auto &path = paths[i];
-          if (!is_primary_path(path)) {
-            continue;
-          }
-          if (auto found = read_monitor_path(path)) {
-            return found;
-          }
-        }
-
-        for (UINT i = 0; i < path_count; ++i) {
-          const auto &path = paths[i];
-          if ((path.flags & DISPLAYCONFIG_PATH_ACTIVE) == 0) {
-            continue;
-          }
-          if (auto found = read_monitor_path(path)) {
-            return found;
-          }
-        }
-
-        for (UINT i = 0; i < path_count; ++i) {
-          if (auto found = read_monitor_path(paths[i])) {
-            return found;
-          }
-        }
-
-        return std::nullopt;
-      }
-
-      for (UINT i = 0; i < path_count; ++i) {
-        const auto &path = paths[i];
-
-        DISPLAYCONFIG_TARGET_DEVICE_NAME target_name {};
-        target_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
-        target_name.header.size = sizeof(target_name);
-        target_name.header.adapterId = path.targetInfo.adapterId;
-        target_name.header.id = path.targetInfo.id;
-        if (DisplayConfigGetDeviceInfo(&target_name.header) != ERROR_SUCCESS) {
-          continue;
-        }
-
-        if (target_name.monitorDevicePath[0] == L'\0') {
-          continue;
-        }
-
-        std::optional<std::string> target_friendly;
-        if (target_name.monitorFriendlyDeviceName[0] != L'\0') {
-          target_friendly = normalize_display_name(platf::to_utf8(std::wstring(target_name.monitorFriendlyDeviceName)));
-        }
-
-        // Match by client name against monitor friendly name (virtual display uses client name as friendly name)
-        if (target_friendly && normalized_client_name && *target_friendly == *normalized_client_name) {
-          return std::wstring(target_name.monitorDevicePath);
-        }
-
-        const bool target_match =
-          (target_friendly && normalized_target && *target_friendly == *normalized_target) ||
-          (target_friendly && normalized_device_id && *target_friendly == *normalized_device_id);
-        if (target_match) {
-          return std::wstring(target_name.monitorDevicePath);
-        }
-
-        DISPLAYCONFIG_SOURCE_DEVICE_NAME source_name {};
-        source_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-        source_name.header.size = sizeof(source_name);
-        source_name.header.adapterId = path.sourceInfo.adapterId;
-        source_name.header.id = path.sourceInfo.id;
-        if (DisplayConfigGetDeviceInfo(&source_name.header) != ERROR_SUCCESS) {
-          continue;
-        }
-
-        std::optional<std::string> source_view;
-        if (source_name.viewGdiDeviceName[0] != L'\0') {
-          source_view = normalize_display_name(platf::to_utf8(std::wstring(source_name.viewGdiDeviceName)));
-        }
-        const bool source_match =
-          (source_view && normalized_target && *source_view == *normalized_target) ||
-          (source_view && normalized_device_id && *source_view == *normalized_device_id);
-        if (source_match) {
-          return std::wstring(target_name.monitorDevicePath);
-        }
-      }
-
-      return std::nullopt;
+      return vdisplay_win32::resolve_monitor_path_by_names(display_name, device_id, client_name);
     }
 
     std::optional<std::wstring> resolve_monitor_device_path(
@@ -2346,84 +1394,7 @@ namespace VDISPLAY_SUDOVDA {
     }
 
     std::optional<std::wstring> resolve_virtual_display_name_from_devices() {
-      auto devices = platf::display_helper::Coordinator::instance().enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
-      if (!devices) {
-        return std::nullopt;
-      }
-      for (const auto &device : *devices) {
-        if (!is_virtual_display_device(device)) {
-          continue;
-        }
-        if (!device.m_display_name.empty()) {
-          return platf::from_utf8(device.m_display_name);
-        }
-        if (!device.m_device_id.empty()) {
-          return platf::from_utf8(device.m_device_id);
-        }
-      }
-      return std::nullopt;
-    }
-
-    std::optional<uuid_util::uuid_t> parse_uuid_string(const std::string &value) {
-      if (value.empty()) {
-        return std::nullopt;
-      }
-      try {
-        return uuid_util::uuid_t::parse(value);
-      } catch (...) {
-        return std::nullopt;
-      }
-    }
-
-    std::optional<uuid_util::uuid_t> load_guid_from_state_locked() {
-      statefile::migrate_recent_state_keys();
-      const auto &path_str = statefile::vibeshine_state_path();
-      if (path_str.empty()) {
-        return std::nullopt;
-      }
-
-      std::lock_guard<std::mutex> lock(statefile::state_mutex());
-      const fs::path path(path_str);
-      if (!fs::exists(path)) {
-        return std::nullopt;
-      }
-
-      try {
-        pt::ptree tree;
-        pt::read_json(path.string(), tree);
-        if (auto guid_str = tree.get_optional<std::string>("root.virtual_display_guid")) {
-          if (auto parsed = parse_uuid_string(*guid_str)) {
-            return parsed;
-          }
-        }
-      } catch (...) {
-      }
-      return std::nullopt;
-    }
-
-    std::optional<uuid_util::uuid_t> load_guid_from_legacy_cache_locked() {
-      const auto path = legacy_virtual_display_cache_path();
-      if (!fs::exists(path)) {
-        return std::nullopt;
-      }
-
-      try {
-        std::ifstream stream(path, std::ios::binary);
-        if (!stream) {
-          return std::nullopt;
-        }
-        nlohmann::json json = nlohmann::json::parse(stream, nullptr, false);
-        if (!json.is_object()) {
-          return std::nullopt;
-        }
-        if (auto guid_it = json.find("guid"); guid_it != json.end() && guid_it->is_string()) {
-          if (auto parsed = parse_uuid_string(guid_it->get<std::string>())) {
-            return parsed;
-          }
-        }
-      } catch (...) {
-      }
-      return std::nullopt;
+      return vdisplay_win32::resolve_display_name(is_virtual_display_device);
     }
 
     void write_guid_to_state_locked(const uuid_util::uuid_t &uuid) {
@@ -2446,32 +1417,6 @@ namespace VDISPLAY_SUDOVDA {
         statefile::write_json_atomic(path.string(), tree);
       } catch (...) {
       }
-    }
-
-    [[maybe_unused]] uuid_util::uuid_t ensure_persistent_guid() {
-      static std::mutex guid_mutex;
-      static std::optional<uuid_util::uuid_t> cached;
-
-      std::lock_guard<std::mutex> lg(guid_mutex);
-      if (cached) {
-        return *cached;
-      }
-
-      if (auto existing = load_guid_from_state_locked()) {
-        cached = *existing;
-        return *cached;
-      }
-
-      if (auto legacy = load_guid_from_legacy_cache_locked()) {
-        cached = *legacy;
-        write_guid_to_state_locked(*legacy);
-        return *cached;
-      }
-
-      auto generated = uuid_util::uuid_t::generate();
-      cached = generated;
-      write_guid_to_state_locked(generated);
-      return *cached;
     }
 
     constexpr auto RECOVERY_STABLE_REQUIREMENT = std::chrono::seconds(2);
@@ -2572,23 +1517,6 @@ namespace VDISPLAY_SUDOVDA {
 
     bool monitor_should_abort(const RecoveryMonitorState &state, std::stop_token stop_token) {
       return stop_token.stop_requested() || (state.params.should_abort && state.params.should_abort());
-    }
-
-    bool wait_for_monitor_stop(std::stop_token stop_token, std::chrono::steady_clock::duration duration) {
-      const auto deadline = std::chrono::steady_clock::now() + std::max(duration, std::chrono::steady_clock::duration::zero());
-      while (!stop_token.stop_requested()) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= deadline) {
-          return false;
-        }
-        const auto remaining = deadline - now;
-        const auto sleep_for = std::max(
-          std::chrono::duration_cast<std::chrono::milliseconds>(remaining),
-          std::chrono::milliseconds(1)
-        );
-        std::this_thread::sleep_for(std::min(sleep_for, std::chrono::milliseconds(50)));
-      }
-      return true;
     }
 
     bool lock_recovery_operation(
@@ -3045,63 +1973,7 @@ namespace VDISPLAY_SUDOVDA {
   }
 
   void restorePhysicalHdrProfiles() {
-    auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(display_helper::borrow::helper_process().load(std::memory_order_acquire));
-    if (!borrowed_output_mutation) return ;
-    std::unordered_map<std::wstring, std::optional<std::wstring>> to_restore;
-    {
-      std::lock_guard<std::mutex> lock(g_physical_hdr_profile_restore_mutex);
-      if (g_physical_hdr_profile_restore.empty()) {
-        return;
-      }
-      to_restore.swap(g_physical_hdr_profile_restore);
-    }
-
-    std::thread([entries = std::move(to_restore)]() mutable {
-      auto borrowed_output_mutation = display_helper::borrow::native_mutation_scope_t::enter(true);
-      if (!borrowed_output_mutation) return;
-
-      auto restore_profiles = [&]() {
-        for (const auto &[monitor_path, previous] : entries) {
-          if (monitor_path.empty()) {
-            continue;
-          }
-          bool ok = false;
-          if (previous && !previous->empty()) {
-            ok = write_color_profile_association(
-              monitor_path,
-              fs::path(*previous).filename().wstring(),
-              color_profile_scope_e::current_user
-            );
-          } else {
-            const auto current = read_color_profile_association(monitor_path, color_profile_scope_e::current_user);
-            ok = clear_color_profile_association(monitor_path, current, color_profile_scope_e::current_user);
-          }
-          if (ok) {
-            BOOST_LOG(info) << "HDR profile: restored physical display color profile association for '"
-                            << platf::to_utf8(monitor_path) << "'.";
-          } else {
-            BOOST_LOG(warning) << "HDR profile: failed to restore physical display color profile association for '"
-                               << platf::to_utf8(monitor_path) << "'.";
-          }
-        }
-      };
-
-      HANDLE user_token = platf::retrieve_users_token(false);
-      if (user_token) {
-        (void) platf::impersonate_current_user(user_token, restore_profiles);
-        CloseHandle(user_token);
-        return;
-      }
-
-      DWORD session_id = 0;
-      if (!ProcessIdToSessionId(GetCurrentProcessId(), &session_id) || session_id == 0) {
-        BOOST_LOG(warning) << "HDR profile: unable to restore physical display profiles (no user token).";
-        return;
-      }
-
-      BOOST_LOG(debug) << "HDR profile: no user token; restoring physical display profiles in current user context.";
-      restore_profiles();
-    }).detach();
+    vdisplay_win32::restore_physical_hdr_profiles(g_physical_hdr_profile_restore_mutex, g_physical_hdr_profile_restore);
   }
 
   bool is_virtual_display_guid_tracked(const GUID &guid) {
@@ -3926,7 +2798,7 @@ namespace VDISPLAY_SUDOVDA {
       std::optional<DisplayConfigIdentity> display_config_identity;
       std::optional<std::wstring> added_gdi_name;
       while (!stop_token.stop_requested() && std::chrono::steady_clock::now() < deadline) {
-        if (auto current_identity = query_display_config_identity(output)) {
+        if (auto current_identity = query_display_config_identity({output.AdapterLuid, output.TargetId})) {
           display_config_identity = std::move(current_identity);
         }
 
@@ -4848,75 +3720,11 @@ namespace VDISPLAY_SUDOVDA {
   }
 
   std::optional<std::string> resolveVirtualDisplayDeviceId(const std::wstring &display_name) {
-    if (display_name.empty()) {
-      return resolveAnyVirtualDisplayDeviceId();
-    }
-
-    auto devices = platf::display_helper::Coordinator::instance().enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
-    if (!devices) {
-      return std::nullopt;
-    }
-
-    const auto utf8_name = platf::to_utf8(display_name);
-    const auto target = normalize_display_name(utf8_name);
-    if (target.empty()) {
-      return std::nullopt;
-    }
-
-    for (const auto &device : *devices) {
-      if (!is_virtual_display_device(device) || device.m_device_id.empty()) {
-        continue;
-      }
-
-      const auto device_id = normalize_display_name(device.m_device_id);
-      const auto display_name = normalize_display_name(device.m_display_name);
-      const auto friendly_name = normalize_display_name(device.m_friendly_name);
-      if (device_id == target ||
-          (!display_name.empty() && display_name == target) ||
-          (!friendly_name.empty() && friendly_name == target)) {
-        return device.m_device_id;
-      }
-    }
-
-    return std::nullopt;
+    return vdisplay_win32::resolve_device_id(display_name, is_virtual_display_device);
   }
 
   std::optional<std::string> resolveVirtualDisplayDeviceIdForClient(const std::string &client_name) {
-    if (client_name.empty()) {
-      return std::nullopt;
-    }
-
-    auto devices = platf::display_helper::Coordinator::instance().enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
-    if (!devices) {
-      return std::nullopt;
-    }
-
-    std::optional<std::string> active_match;
-    std::optional<std::string> any_match;
-    for (const auto &device : *devices) {
-      if (!is_virtual_display_device(device) || device.m_device_id.empty()) {
-        continue;
-      }
-      if (device.m_friendly_name.empty() || !equals_ci(device.m_friendly_name, client_name)) {
-        continue;
-      }
-
-      if (!any_match) {
-        any_match = device.m_device_id;
-      }
-      if (device.m_info && !device.m_display_name.empty()) {
-        active_match = device.m_device_id;
-        break;
-      }
-    }
-
-    if (active_match) {
-      return active_match;
-    }
-    if (any_match) {
-      return any_match;
-    }
-    return std::nullopt;
+    return vdisplay_win32::resolve_client_device_id(client_name, is_virtual_display_device);
   }
 
   std::optional<std::string> resolveActiveVirtualDisplayDeviceId(
@@ -4924,110 +3732,9 @@ namespace VDISPLAY_SUDOVDA {
     const std::string &client_name,
     bool allow_any_fallback
   ) {
-    BOOST_LOG(debug) << "Resolving active virtual display device_id from preferred_output='"
-                     << preferred_output_identifier << "' client_name='" << client_name << "'.";
-    auto devices = platf::display_helper::Coordinator::instance().enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
-    if (!devices) {
-      BOOST_LOG(debug) << "Resolving active virtual display device_id failed: device enumeration unavailable.";
-      return std::nullopt;
-    }
-
-    std::optional<std::string> normalized_output;
-    if (!preferred_output_identifier.empty() &&
-        !is_virtual_display_selection(preferred_output_identifier)) {
-      const auto normalized = normalize_display_name(preferred_output_identifier);
-      if (!normalized.empty()) {
-        normalized_output = normalized;
-      }
-    }
-
-    std::optional<std::string> normalized_client_name;
-    if (!client_name.empty()) {
-      const auto normalized = normalize_display_name(client_name);
-      if (!normalized.empty()) {
-        normalized_client_name = normalized;
-      }
-    }
-
-    std::optional<std::string> output_match;
-    std::optional<std::string> client_match;
-    std::optional<std::string> active_any_match;
-    std::optional<std::string> any_match;
-
-    for (const auto &device : *devices) {
-      if (!is_virtual_display_device(device) || device.m_device_id.empty()) {
-        continue;
-      }
-
-      if (!any_match) {
-        any_match = device.m_device_id;
-      }
-      if (!active_any_match && device.m_info && !device.m_display_name.empty()) {
-        active_any_match = device.m_device_id;
-      }
-
-      const auto candidate_display_name =
-        !device.m_display_name.empty() ? std::make_optional(normalize_display_name(device.m_display_name)) : std::nullopt;
-      const auto candidate_friendly_name =
-        !device.m_friendly_name.empty() ? std::make_optional(normalize_display_name(device.m_friendly_name)) : std::nullopt;
-
-      bool matches_output = false;
-      if (normalized_output) {
-        matches_output =
-          equals_ci(device.m_device_id, preferred_output_identifier) ||
-          (candidate_display_name && *candidate_display_name == *normalized_output) ||
-          (candidate_friendly_name && *candidate_friendly_name == *normalized_output);
-      }
-
-      if (matches_output) {
-        if (device.m_info && !device.m_display_name.empty()) {
-          BOOST_LOG(debug) << "Resolved active virtual display by preferred output: device_id='" << device.m_device_id << "'.";
-          return device.m_device_id;
-        }
-        if (!output_match) {
-          output_match = device.m_device_id;
-        }
-      }
-
-      bool matches_client_name = false;
-      if (normalized_client_name) {
-        matches_client_name = candidate_friendly_name && *candidate_friendly_name == *normalized_client_name;
-      }
-
-      if (matches_client_name) {
-        if (device.m_info && !device.m_display_name.empty()) {
-          BOOST_LOG(debug) << "Resolved active virtual display by client name: device_id='" << device.m_device_id << "'.";
-          return device.m_device_id;
-        }
-        if (!client_match) {
-          client_match = device.m_device_id;
-        }
-      }
-    }
-
-    if (output_match) {
-      BOOST_LOG(debug) << "Resolved inactive virtual display fallback by preferred output: device_id='" << *output_match << "'.";
-      return output_match;
-    }
-    if (client_match) {
-      BOOST_LOG(debug) << "Resolved inactive virtual display fallback by client name: device_id='" << *client_match << "'.";
-      return client_match;
-    }
-    if (!allow_any_fallback) {
-      BOOST_LOG(debug) << "No exact virtual display match found and generic fallback is disabled.";
-      return std::nullopt;
-    }
-    if (active_any_match) {
-      BOOST_LOG(debug) << "Resolved active virtual display fallback: device_id='" << *active_any_match << "'.";
-      return active_any_match;
-    }
-    if (any_match) {
-      BOOST_LOG(debug) << "Resolved inactive virtual display fallback: device_id='" << *any_match << "'.";
-      return any_match;
-    }
-    BOOST_LOG(debug) << "No virtual display device_id could be resolved for preferred_output='"
-                     << preferred_output_identifier << "' client_name='" << client_name << "'.";
-    return std::nullopt;
+    return vdisplay_win32::resolve_active_device_id(
+      preferred_output_identifier, client_name, allow_any_fallback, is_virtual_display_device, is_virtual_display_selection
+    );
   }
 
   std::optional<std::string> resolveActiveVirtualDisplayDeviceIdForStableId(
@@ -5088,33 +3795,7 @@ namespace VDISPLAY_SUDOVDA {
   }
 
   std::optional<std::string> resolveAnyVirtualDisplayDeviceId() {
-    auto devices = platf::display_helper::Coordinator::instance().enumerate_devices(display_device::DeviceEnumerationDetail::Minimal);
-    std::optional<std::string> active_match;
-    std::optional<std::string> any_match;
-
-    if (devices) {
-      for (const auto &device : *devices) {
-        if (!is_virtual_display_device(device) || device.m_device_id.empty()) {
-          continue;
-        }
-
-        if (!any_match) {
-          any_match = device.m_device_id;
-        }
-        if (device.m_info && !device.m_display_name.empty()) {
-          active_match = device.m_device_id;
-          break;
-        }
-      }
-    }
-
-    if (active_match) {
-      return active_match;
-    }
-    if (any_match) {
-      return any_match;
-    }
-    return std::nullopt;
+    return vdisplay_win32::resolve_any_device_id(is_virtual_display_device);
   }
 
   std::optional<bool> classify_virtual_display_output(const std::string &output_identifier) {

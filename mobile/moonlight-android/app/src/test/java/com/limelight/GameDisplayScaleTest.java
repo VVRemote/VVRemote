@@ -10,6 +10,7 @@ import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.shadows.ShadowMoonBridge;
 import com.limelight.profiles.ProfilesManager;
 import com.limelight.vibe.HostScaleState;
+import com.limelight.vibe.VibeProtocolConstants;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -34,6 +35,22 @@ public class GameDisplayScaleTest {
     private static HostScaleState status(int current, int original, int limit, int output, boolean virtual, boolean ok) {
         return HostScaleState.unpack(current | ((long) original << 10) | ((long) limit << 20)
                 | (virtual ? 1L << 30 : 0) | (ok ? 1L << 31 : 0) | ((long) output << 32));
+    }
+
+    @Test public void desktopSizeComesFromTheSameOutputAndRejectsPartialValues() {
+        long packed = (42L << 32) | (3L << 30) | (250L << 20) | (125L << 10) | 150L;
+        HostScaleState scale = HostScaleState.unpack(packed, 2560, 1600);
+        assertEquals(42, scale.output);
+        assertEquals(2560, scale.width);
+        assertEquals(1600, scale.height);
+        assertFalse(scale.awaitingVirtual(2560, 1600));
+        assertTrue(scale.awaitingVirtual(1920, 1080));
+        assertTrue(HostScaleState.unpack(packed & ~(1L << 30), 2560, 1600).awaitingVirtual(2560, 1600));
+        assertNull(HostScaleState.unpack(0, 2560, 1600));
+        assertEquals(0, HostScaleState.unpack(packed, 0, 720).height);
+        assertEquals(0, HostScaleState.unpack(packed, 65536, 720).width);
+        assertEquals(0, HostScaleState.unpack(packed).width);
+        assertFalse(HostScaleState.unpack(packed).awaitingVirtual(1920, 1080));
     }
 
     @Test public void supportedWindowsStepsAreDiscreteAndRespectTheCurrentMonitor() {
@@ -79,11 +96,14 @@ public class GameDisplayScaleTest {
 
     @Test public void displaySetupIsVisibleBeforeDpiConfirmationAndCanBeCancelled() {
         long hostMode = (3840L<<32) | (2160L<<16) | 12000;
-        assertFalse(GameDisplayTransition.expectsVirtual(hostMode,3840,2160,false,false,true));
-        assertTrue(GameDisplayTransition.expectsVirtual(hostMode,3840,2160,true,false,false));
-        assertTrue(GameDisplayTransition.expectsVirtual(hostMode,3840,2160,false,true,false));
-        assertFalse(GameDisplayTransition.expectsVirtual(hostMode|(1L<<49),3200,2136,false,true,true));
-        assertFalse(GameDisplayTransition.expectsVirtual(hostMode,3200,2136,false,false,false));
+        assertTrue(GameDisplayTransition.expectsVirtual(hostMode, false, false, true));
+        assertTrue(GameDisplayTransition.expectsVirtual(hostMode, true, false, false));
+        assertTrue(GameDisplayTransition.expectsVirtual(hostMode, false, true, false));
+        assertTrue(GameDisplayTransition.expectsVirtual(hostMode | VibeProtocolConstants.HOST_PRIVACY_LOCKED,
+                false, false, false));
+        assertFalse(GameDisplayTransition.expectsVirtual(hostMode | VibeProtocolConstants.HOST_PRIVACY_UNSUPPORTED,
+                true, true, true));
+        assertFalse(GameDisplayTransition.expectsVirtual(hostMode, false, false, false));
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         FrameLayout root = new FrameLayout(activity);
         activity.setContentView(root);
@@ -91,14 +111,16 @@ public class GameDisplayScaleTest {
         game.rootView = root;
         game.prefConfig = PreferenceConfiguration.readPreferences(context);
         game.prefConfig.useVirtualDisplay = true;
-        game.displayTransition.prepare(hostMode,3200,2136);
+        game.displayWidth = 3840;
+        game.displayHeight = 2160;
+        game.displayTransition.prepare(hostMode);
         assertTrue(game.displayTransition.creating());
         game.connected = true;
         game.displayTransition.begin();
         assertNotNull(root.findViewById(R.id.vibeConnectionMessage));
         game.displayTransition.confirmed(false);
         assertEquals(0,root.getChildCount());
-        game.displayTransition.prepare(hostMode,3200,2136);
+        game.displayTransition.prepare(hostMode);
         game.displayTransition.begin();
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(
                 2900, java.util.concurrent.TimeUnit.MILLISECONDS);

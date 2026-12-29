@@ -1,7 +1,6 @@
 package com.limelight.binding.video;
 
 import android.media.MediaCodec.CodecException;
-import android.os.Build;
 import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
@@ -298,7 +297,6 @@ public final class MediaCodecRecoveryCoordinator {
             }
 
             if (codecRecoveryType.get() == CR_RECOVERY_TYPE_RESET
-                    && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
                     && ops.hasActiveCodecInstance()
                     && ops.hasCachedConfiguredFormat()) {
                 try {
@@ -410,7 +408,7 @@ public final class MediaCodecRecoveryCoordinator {
         if (r.stopping || r.backgroundSuspended) {
             return false;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && e instanceof CodecException) {
+        if (e instanceof CodecException) {
             CodecException codecExc = (CodecException) e;
             if (codecExc.isTransient()) {
                 LimeLog.warning(codecExc.getDiagnosticInfo());

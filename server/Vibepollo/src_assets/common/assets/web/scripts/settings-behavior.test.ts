@@ -92,6 +92,24 @@ test('typed validation catches malformed dimensions, arrays and out-of-range val
   assert.ok(settingError(settingsFields.get('port'), 999999));
   assert.ok(settingError(settingsFields.get('keybindings'), '{}'));
   assert.equal(settingError(settingsFields.get('keybindings'), '[16, 17]'), undefined);
+  assert.ok(settingError(settingsFields.get('fec_percentage'), 1.25));
+  assert.equal(settingError(settingsFields.get('key_repeat_frequency'), 24.9), undefined);
+  assert.ok(settingError(settingsFields.get('key_repeat_frequency'), 24.99));
+});
+
+test('incomplete command drafts are rejected instead of silently dropping rows', () => {
+  const server = settingsFields.get('server_cmd');
+  const valid = { name: 'Demo', cmd: 'sample' };
+  for (const row of [{ name: 'Demo' }, { cmd: 'sample' }, { name: ' ', cmd: 'sample' }]) {
+    assert.equal(settingError(server, [valid, row]), 'ui.settings.validation.serverCommand');
+  }
+  assert.equal(settingError(server, [valid]), undefined);
+  assert.equal(settingError(server, []), undefined);
+  for (const key of ['global_prep_cmd', 'global_state_cmd']) {
+    const field = settingsFields.get(key);
+    assert.equal(settingError(field, [{ do: ' ', undo: '' }]), 'ui.settings.validation.prepCommand');
+    assert.equal(settingError(field, [{ do: 'sample' }, { undo: 'sample' }]), undefined);
+  }
 });
 
 test('network base port bounds protect every derived listener', () => {

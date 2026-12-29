@@ -87,6 +87,11 @@ namespace vibe::host_daemon {
 #endif
 
 #if defined(_WIN32)
+    bool virtual_only = false;
+    [[nodiscard]] WindowsCaptureTarget target() const noexcept {
+      return {device_name, viewport, virtual_only};
+    }
+
     Microsoft::WRL::ComPtr<ID3D11Device> d3d_dev;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3d_ctx;
     Microsoft::WRL::ComPtr<IDXGIOutputDuplication> dupl;
@@ -182,8 +187,9 @@ namespace vibe::host_daemon {
         // Never fall through to another desktop if the requested one is absent.
         for (UINT i = 0; SUCCEEDED(adapter->EnumOutputs(i, output.ReleaseAndGetAddressOf())); ++i) {
           DXGI_OUTPUT_DESC candidate {};
+          const auto &rc = candidate.DesktopCoordinates;
           if (SUCCEEDED(output->GetDesc(&candidate)) && candidate.AttachedToDesktop &&
-              device_name == candidate.DeviceName) break;
+              target().matches(candidate.DeviceName, rc.left, rc.top, rc.right, rc.bottom)) break;
           output.Reset();
         }
         if (!output) { dxgi_unavailable = true; return false; }
@@ -216,6 +222,10 @@ namespace vibe::host_daemon {
       dupl->GetDesc(&dup_desc);
       dupl_w = dup_desc.ModeDesc.Width;
       dupl_h = dup_desc.ModeDesc.Height;
+      if (!target().accepts_frame(dupl_w, dupl_h)) {
+        reset_dxgi();
+        return false;
+      }
       dupl_display_index = display_index;
       return true;
     }
@@ -223,9 +233,19 @@ namespace vibe::host_daemon {
     // Lazy CPU path for previews, GDI fallback and video drivers that don't
     // support D3D11 encoder surfaces. No CPU allocation on the GPU path.
     bool readback(ID3D11Texture2D *texture, CapturedDesktopFrame &frame) {
+      if (!texture) return false;
+      D3D11_TEXTURE2D_DESC desc {};
+      texture->GetDesc(&desc);
+      if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.Width != dupl_w || desc.Height != dupl_h)
+        return false;
+      if (staging_tex) {
+        // Shared desktop textures can change size without changing desktop.
+        D3D11_TEXTURE2D_DESC old {};
+        staging_tex->GetDesc(&old);
+        if (old.Width != desc.Width || old.Height != desc.Height || old.Format != desc.Format)
+          staging_tex.Reset();
+      }
       if (!staging_tex) {
-        D3D11_TEXTURE2D_DESC desc {};
-        texture->GetDesc(&desc);
         desc.BindFlags = 0;
         desc.MiscFlags = 0;
         desc.Usage = D3D11_USAGE_STAGING;
@@ -494,8 +514,9 @@ namespace vibe::host_daemon {
         const auto monitor = MonitorFromPoint(center, MONITOR_DEFAULTTONULL);
         MONITORINFOEXW mi {};
         mi.cbSize = sizeof(mi);
+        const auto &rc = mi.rcMonitor;
         if (!monitor || !GetMonitorInfoW(monitor, &mi) ||
-            (!device_name.empty() && device_name != mi.szDevice)) return false;
+            !target().matches(mi.szDevice, rc.left, rc.top, rc.right, rc.bottom)) return false;
         color = monitor_color(monitor);
         if (!create_device() || !wgc.open(d3d_dev.Get(), monitor, options.fps, color.hdr, options.composite_cursor)) return false;
       }
@@ -515,6 +536,7 @@ namespace vibe::host_daemon {
       struct Release { WgcCapture &source; ~Release() { source.release(); } } release {wgc};
       D3D11_TEXTURE2D_DESC desc {};
       tex->GetDesc(&desc);
+      if (!target().accepts_frame(desc.Width, desc.Height)) return false;
       if (have_snapshot && (dupl_w != desc.Width || dupl_h != desc.Height)) return false;
       dupl_w = desc.Width;
       dupl_h = desc.Height;
@@ -544,13 +566,15 @@ namespace vibe::host_daemon {
       const int w = (viewport.width ? viewport.width : GetSystemMetrics(SM_CXSCREEN)) & ~1;
       const int h = (viewport.height ? viewport.height : GetSystemMetrics(SM_CYSCREEN)) & ~1;
       if (w <= 0 || h <= 0) return false;
-      if (borrow && !device_name.empty()) {
+      if (virtual_only || (borrow && !device_name.empty())) {
         // BitBlt uses global desktop coordinates. A stale virtual rectangle
         // may now point to a gap or a different monitor after a display switch.
         MONITORINFOEXW mi {};
         mi.cbSize = sizeof(mi);
         const auto monitor = MonitorFromPoint({viewport.x, viewport.y}, MONITOR_DEFAULTTONULL);
-        if (!monitor || !GetMonitorInfoW(monitor, &mi) || device_name != mi.szDevice ||
+        const auto &rc = mi.rcMonitor;
+        if (!monitor || !GetMonitorInfoW(monitor, &mi) ||
+            !target().matches(mi.szDevice, rc.left, rc.top, rc.right, rc.bottom) ||
             mi.rcMonitor.left != viewport.x || mi.rcMonitor.top != viewport.y ||
             mi.rcMonitor.right - viewport.x < w || mi.rcMonitor.bottom - viewport.y < h) {
           out_frame.gdi_bgra = {};
@@ -634,12 +658,14 @@ namespace vibe::host_daemon {
     const uint64_t t0 = now_steady_us();
     bool ok = false;
 #if defined(_WIN32)
+    if (!impl_->target().valid()) return false;
     out_frame.gpu_bgra = nullptr;
     out_frame.gdi_bgra = {};
     ok = impl_->capture_dxgi(display_index, out_frame, false, 16);
     if (!ok) {
       ok = impl_->capture_win32_gdi(out_frame);
     }
+    if (!ok && impl_->virtual_only) return false;
 #elif defined(__APPLE__)
     ok = !display_index && AppleScreenCapture::preview(out_frame);
     if (!ok) return false;
@@ -669,7 +695,9 @@ namespace vibe::host_daemon {
     impl_ = std::make_unique<Impl>();
     impl_->viewport = display.viewport();
     impl_->device_name = display.device();
-#if defined(__APPLE__)
+#if defined(_WIN32)
+    impl_->virtual_only = display.is_virtual();
+#elif defined(__APPLE__)
     impl_->display_id = display.mac_display_id();
 #elif defined(VIBE_HAS_X11)
     impl_->x11.bind(display.output_name(), display.viewport());
@@ -750,6 +778,7 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     auto &c = *impl_;
     const auto start = now_steady_us();
+    if (!c.target().valid()) return false;
     bool direct = false;
     const auto state = Impl::current_desktop(&direct);
     c.direct_desktop = direct;
@@ -793,7 +822,7 @@ namespace vibe::host_daemon {
     }
     if (!ok && state == DesktopState::System) {
       ok = c.winlogon.capture(
-        c.device_name, display_index, c.viewport, options.composite_cursor,
+        c.target(), display_index, options.composite_cursor,
         c.d3d_dev, c.d3d_ctx, out,
         [&](ID3D11Texture2D *tex, const D3D11_TEXTURE2D_DESC &desc, const StreamViewport &, bool pointer_only) {
           if (c.have_snapshot && (c.dupl_w != desc.Width || c.dupl_h != desc.Height)) { c.have_snapshot = false; c.pending_reset = true; }
@@ -867,6 +896,7 @@ namespace vibe::host_daemon {
 
   bool HostScreenCapturer::can_publish(const CapturedDesktopFrame &frame, bool allow_system) const {
 #if defined(_WIN32)
+    if (!impl_->target().accepts_frame(frame.width, frame.height)) return false;
     const auto state = Impl::current_desktop();
     return frame.system_desktop ? (allow_system && state == DesktopState::System)
                                 : state == DesktopState::Ordinary;

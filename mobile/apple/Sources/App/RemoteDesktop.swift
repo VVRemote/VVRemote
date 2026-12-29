@@ -41,6 +41,14 @@ struct RemoteDesktop: View {
         _options = StateObject(wrappedValue: VVDeviceOptions(device.id))
     }
     @State private var hardwareMouse = false
+    @State private var gamepadMotion = false
+
+    private var controllerState: VVControllerState {
+        VVControllerState(active: surfaceActive, client: connection.live?.client, relativeMouse: relativeMouse,
+                          preferences: VVGamepadPreferences(enabled: options.value(.gamepad, true),
+                                                            vibration: options.value(.gamepadVibration, true),
+                                                            motion: gamepadMotion))
+    }
 
     @State private var controls = false
     @State private var keyboard = false
@@ -65,7 +73,8 @@ struct RemoteDesktop: View {
                 active: surfaceActive, viewportState: options.viewport,
                 editingViewport: editingViewport && !connection.observing && scenePhase == .active,
                 commitViewport: { options.saveViewport($0) }, localCursor: options.value(.cursor, true),
-                virtualMouse: options.value(.virtualMouse, false) && !keyDeck && !keyboard && !(hardwareMouse && relativeMouse)
+                virtualMouse: options.value(.virtualMouse, false) && !keyDeck && !keyboard && !(hardwareMouse && relativeMouse),
+                onControllerFocus: { [weak manager = connection.controllers] in manager?.setWindowFocus($0) }
             )
             .ignoresSafeArea()
 
@@ -149,14 +158,16 @@ struct RemoteDesktop: View {
         }
         .onDisappear { if !showFiles && !showExperiments && adjust == nil && !connection.observing { connection.end() } }
         .onReceive(connection.controllers.$hasHardwareMouse) { hardwareMouse = $0 }
-        .onChange(of: surfaceActive) {
-            connection.controllers.updateState(active: surfaceActive, relativeMouse: relativeMouse)
-            if !surfaceActive { keyboard = false; keyDeck = false }
+        .onChange(of: controllerState) { previous, next in
+            var current = next
+            if !next.preferences.enabled || previous.client != next.client {
+                gamepadMotion = false
+                current.preferences.motion = false
+            }
+            connection.controllers.updateState(current)
+            if !next.active { keyboard = false; keyDeck = false }
         }
         .onChange(of: showHUD) { if !showHUD { connection.setNetworkDebug(false) } }
-        .onChange(of: relativeMouse) {
-            connection.controllers.updateState(active: surfaceActive, relativeMouse: relativeMouse)
-        }
         .onChange(of: scenePhase) {
             connection.session.setObservation(scenePhase != .active || connection.observing)
             if scenePhase != .active { controls = false; keyboard = false; editingViewport = false }
@@ -179,8 +190,7 @@ struct RemoteDesktop: View {
             }.vvAppEnvironment(store)
         }
         .sheet(isPresented: $showExperiments) {
-            ExperimentsSheet(session: connection.session,
-                             supportedMask: connection.capabilities.supportedExperimentsMask, options: options)
+            ExperimentsSheet(session: connection.session, metricsStore: connection.metricsStore, options: options)
                 .vvAppEnvironment(store)
         }
     }
@@ -372,6 +382,7 @@ struct RemoteDesktop: View {
             .disabled(hardwareMouse && relativeMouse)
         if trackpad { Text("stream.trackpadHelp").font(.footnote).foregroundStyle(.secondary) }
         if hardwareMouse { Toggle("stream.relativeMouse", isOn: options.binding(.relative, false)) }
+        VVLiveGamepadOptions(options: options, manager: connection.controllers, motion: $gamepadMotion)
         Toggle("settings.localCursor", isOn: Binding(get: { options.value(.cursor, true) }, set: { enabled in
             connection.apply {
                 guard await connection.session.setCursorEnabled(enabled) else { return false }

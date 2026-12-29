@@ -80,23 +80,31 @@ public final class GameDisplayScale {
         changed();
         Thread task = new Thread(() -> {
             long result = 0;
+            int[] desktopSize = new int[2];
             try {
                 if (VibeQuicNativeBridge.isNativeLoaded())
-                    result = VibeQuicNativeBridge.nativeDisplayScale(handle, percent, output);
+                    result = VibeQuicNativeBridge.nativeDisplayScale(handle, percent, output, desktopSize);
             } catch (UnsatisfiedLinkError unavailable) {
                 // A missing runtime is reported by the panel without touching the saved value.
             }
-            HostScaleState reply = HostScaleState.unpack(result);
+            HostScaleState reply = HostScaleState.unpack(result, desktopSize[0], desktopSize[1]);
             game.runOnUiThread(() -> {
                 if (operation != revision) return;
                 busy = false;
                 if (!available() || handle != game.getVibeSessionCoordinator().getActiveVspClientHandle()) return;
+                // A mode change can outlast the first query. Use the existing bounded
+                // retry window before accepting or restoring DPI on the previous output.
+                if (percent == HostScaleState.QUERY && retries > 0 && (reply == null
+                        || (state == null && game.prefConfig != null
+                        && game.getVibeSessionCoordinator().isPrivacyAvailable()
+                        && (game.prefConfig.useVirtualDisplay || game.prefConfig.virtualDisplayAsSecondary
+                                || game.isVspHostPrivacyScreenEnabled())
+                        && reply.awaitingVirtual(game.displayWidth, game.displayHeight)))) {
+                    scheduleQuery(420, retries - 1);
+                    return;
+                }
                 state = reply;
                 if (percent == HostScaleState.QUERY) {
-                    if (reply == null && retries > 0) {
-                        scheduleQuery(420, retries - 1);
-                        return;
-                    }
                     if (reply != null) game.displayTransition.confirmed(reply.virtual);
                     if (reply != null && reply.output != restoredOutput) {
                         restoredOutput = reply.output;

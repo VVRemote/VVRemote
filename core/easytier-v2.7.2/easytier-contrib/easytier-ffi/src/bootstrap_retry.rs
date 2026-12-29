@@ -179,7 +179,7 @@ mod tests {
             tunnel::websocket::WsTunnelListener,
         };
         use easytier_core::socket::SocketListener;
-        use std::sync::{Arc, RwLock};
+        use std::sync::Arc;
 
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -224,7 +224,9 @@ mod tests {
             let second = make_seed();
             second.start().await.unwrap();
             client.start().await.unwrap();
-            let cache = Arc::new(RwLock::new(Arc::default()));
+            let cache = Arc::new(arc_swap::ArcSwap::from_pointee(
+                crate::pipe_topology::TopologyCache::default(),
+            ));
             let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
             let watch = tokio::spawn(run_topology_and_event_loop(TopologyLoopArgs {
                 inst_name: cfg.instance_name,
@@ -249,7 +251,7 @@ mod tests {
                     .await
                     .unwrap();
                 loop {
-                    let state = cache.read().unwrap().clone();
+                    let state = cache.load_full();
                     if state.route_sync_pending && state.bootstrap_rtt_us > 0 {
                         assert!(state.bootstrap_connected && state.ordered.is_empty());
                         assert!(state.ip_to_peer.is_empty());
@@ -263,7 +265,7 @@ mod tests {
                     .await
                     .unwrap();
                 loop {
-                    let state = cache.read().unwrap().clone();
+                    let state = cache.load_full();
                     if state.bootstrap_connected
                         && !state.route_sync_pending
                         && state.bootstrap_rtt_us > 0

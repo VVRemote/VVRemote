@@ -70,8 +70,8 @@ public class RouteContinuityTest {
         } finally { handover.stop(); worker.shutdownNow(); }
     }
 
-    @Test public void maintenanceAndKickHaveDifferentCallbacks() throws Exception {
-        for (int code : new int[]{-410, -411}) {
+    @Test public void maintenanceKickAndDisplayFailuresHaveDifferentCallbacks() throws Exception {
+        for (int code : new int[]{-410, -411, -414}) {
             VibeVideoReceiveLoop loop = new VibeVideoReceiveLoop();
             CountDownLatch done = new CountDownLatch(1);
             AtomicInteger reason = new AtomicInteger();
@@ -79,6 +79,7 @@ public class RouteContinuityTest {
                 public void onTransportLost(long h) { done.countDown(); }
                 public void onHostDisconnected(long h) { reason.set(-410); done.countDown(); }
                 public void onHostUpdating(long h) { reason.set(-411); done.countDown(); }
+                public void onDisplayUnavailable(long h) { reason.set(-414); done.countDown(); }
             });
             try {
                 VibeQuicNativeBridge.setPopVideoFrameInterceptorForTest((h, buf, meta) -> code);

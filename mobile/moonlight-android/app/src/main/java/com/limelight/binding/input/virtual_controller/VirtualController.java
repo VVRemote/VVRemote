@@ -17,6 +17,7 @@ import com.limelight.LimeLog;
 import com.limelight.R;
 import com.limelight.binding.input.ControllerHandler;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.utils.VibratorCompat;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -98,7 +99,7 @@ public class VirtualController {
         this.handler = new Handler(Looper.getMainLooper());
         reloadRenderPreferences();
 
-        this.vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+        this.vibrator = VibratorCompat.systemVibrator(context);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             defaultVibrationEffect = VibrationEffect.createOneShot(10, VibrationEffect.DEFAULT_AMPLITUDE);
         } else {
@@ -337,13 +338,11 @@ public class VirtualController {
             long nowElapsed = SystemClock.elapsedRealtime();
             if (vibrationDuration > 0 || (nowElapsed - lastVibrateElapsedMs) >= 45L) {
                 lastVibrateElapsedMs = nowElapsed;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    VibrationEffect effect = (vibrationDuration == 0)
-                            ? defaultVibrationEffect
-                            : VibrationEffect.createOneShot(vibrationDuration, vibrationAmplitude);
-                    vibrator.vibrate(effect);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && vibrationDuration == 0) {
+                    vibrator.vibrate(defaultVibrationEffect);
                 } else {
-                    vibrator.vibrate(vibrationDuration == 0 ? 10 : vibrationDuration);
+                    VibratorCompat.pulse(vibrator, vibrationDuration == 0 ? 10 : vibrationDuration,
+                            vibrationAmplitude);
                 }
             }
         }

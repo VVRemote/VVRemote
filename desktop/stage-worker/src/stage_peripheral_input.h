@@ -1,5 +1,6 @@
 #pragma once
 #if defined(VIBE_WITH_VSP_QUIC_FFI) && defined(VIBE_HAS_SDL2)
+#include "stage_gamepad_feedback.h"
 #include "stage_preferences.h"
 #include "vsp_stream_transport.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
@@ -14,11 +15,16 @@ namespace vibe::stage {
   // Preserve slot identities across hotplug and SDL's 64-bit touch identifiers.
   class StagePeripheralInput {
     struct Finger { SDL_TouchID touch {}; SDL_FingerID id {}; bool held = false; };
-    struct Pad { SDL_GameController *device = nullptr; SDL_JoystickID id = -1; bool active = false; };
+    struct Pad {
+      SDL_GameController *device = nullptr;
+      SDL_JoystickID id = -1;
+      StageGamepadFeedback feedback;
+      bool used = false, send_failed = false;
+    };
     std::array<Finger, VSP_MAX_TOUCH_CONTACTS_PER_FRAME> fingers_ {};
     std::array<Pad, 4> pads_ {};
     uint32_t touch_seq_ = 0, pad_seq_ = 0;
-    bool focus_ = true;
+    bool focus_ = true, motion_ = false;
     static constexpr std::array<uint16_t, 15> masks {
       0x1000,0x2000,0x4000,0x8000,0x0020,0x0400,0x0010,0x0040,
       0x0080,0x0100,0x0200,0x0001,0x0002,0x0004,0x0008
@@ -35,31 +41,73 @@ namespace vibe::stage {
       for (auto &p : pads_) if (!p.device) {
         auto *device = SDL_GameControllerOpen(index);
         if (!device) break;
+        const auto id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(device));
+        if (id < 0 || std::any_of(pads_.begin(), pads_.end(), [id](const Pad &s) { return s.id == id; })) {
+          SDL_GameControllerClose(device);
+          break;
+        }
         p.device = device;
-        p.id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(device));
+        p.id = id;
+        p.feedback.connected(StageGamepadDevice::supported(device));
         break;
       }
     }
-    void sync(VspStreamTransport &transport, Pad &p, bool neutral, const SDL_Event *event = nullptr) {
-      if (!p.device || (neutral && !p.active)) return;
+    StageGamepadDevice endpoint(VspStreamTransport &transport, Pad &p) {
+      return {p.device, transport.raw_client_handle(), static_cast<uint8_t>(&p - pads_.data())};
+    }
+    void close_pad(Pad &p) {
+      if (p.device) SDL_GameControllerClose(p.device);
+      p = {};
+      if (motion_status() == Motion::Unsupported) motion_ = false;
+    }
+    void unplug(VspStreamTransport &transport, const StageGamepadDevice &device) {
+      if (device.offer(VSP_GAMEPAD_REMOVED))
+        (void)transport.send_gamepad_state(device.slot, ++pad_seq_, 0, 0, 0, 0, 0, 0, 0);
+    }
+    void release(VspStreamTransport &transport, Pad &p, bool remove = false) {
+      if (!p.device || !p.used || (!remove && !p.feedback.bound() && !p.send_failed)) return;
+      const auto device = endpoint(transport, p);
+      if (remove) unplug(transport, device);
+      else if (device.client) {
+        if (p.send_failed) p.feedback.bind(device, motion_);
+        (void)transport.send_gamepad_state(device.slot, ++pad_seq_, 0, 0, 0, 0, 0, 0, 0);
+      }
+      p.feedback.suspend(device);
+      p.send_failed = false;
+      if (remove) p.used = false;
+      if (p.feedback.close_required()) {
+        if (!remove) unplug(transport, device);
+        close_pad(p);
+      }
+    }
+    void sync(VspStreamTransport &transport, Pad &p, const SDL_Event *event = nullptr) {
+      const auto device = endpoint(transport, p);
+      if (!device.client) return;
+      p.feedback.bind(device, motion_);
       uint32_t buttons = 0;
-      if (!neutral) {
+      if (event) {
         for (int i = 0; i < int(masks.size()); ++i)
           if (SDL_GameControllerGetButton(p.device, SDL_GameControllerButton(i))) buttons |= masks[i];
-        if (event && event->type != SDL_CONTROLLERAXISMOTION && event->cbutton.button < masks.size()) {
+        if (event->type != SDL_CONTROLLERAXISMOTION && event->cbutton.button < masks.size()) {
           const auto bit = masks[event->cbutton.button];
           if (event->type == SDL_CONTROLLERBUTTONDOWN) buttons |= bit;
           else buttons &= ~uint32_t(bit);
         }
       }
       auto axis = [&](SDL_GameControllerAxis key) -> int16_t {
-        return neutral ? 0 : SDL_GameControllerGetAxis(p.device, key);
+        return event ? SDL_GameControllerGetAxis(p.device, key) : 0;
       };
       auto lt = trigger(axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT)), rt = trigger(axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
       auto lx = axis(SDL_CONTROLLER_AXIS_LEFTX), ly = invert(axis(SDL_CONTROLLER_AXIS_LEFTY));
       auto rx = axis(SDL_CONTROLLER_AXIS_RIGHTX), ry = invert(axis(SDL_CONTROLLER_AXIS_RIGHTY));
-      (void)transport.send_gamepad_state(static_cast<uint8_t>(&p - pads_.data()), ++pad_seq_, buttons, lt, rt, lx, ly, rx, ry);
-      p.active = !neutral && (buttons || lt || rt || lx || ly || rx || ry);
+      p.send_failed = transport.send_gamepad_state(device.slot, ++pad_seq_, buttons, lt, rt, lx, ly, rx, ry) != 0;
+      if (!p.send_failed) p.used = true;
+      else {
+        // Do not retry on each idle iteration. A real input event can resume
+        // delivery, and focus loss must still release a previously used pad.
+        p.feedback.suspend(device);
+        if (p.feedback.close_required()) release(transport, p, true);
+      }
     }
   public:
     static constexpr uint8_t trigger(int axis) { return uint8_t((std::clamp(axis,0,32767)*255 + 16383)/32767); }
@@ -82,12 +130,62 @@ namespace vibe::stage {
         touch(transport.raw_client_handle(),cancel);
         fingers_ = {};
       }
-      for (auto &pad : pads_) sync(transport, pad, true);
+      for (auto &pad : pads_) release(transport, pad);
+    }
+    using Motion = StageGamepadFeedback::Motion;
+    Motion motion_status() const {
+      auto status = Motion::Unsupported;
+      for (const auto &p : pads_) if (p.device) status = std::max(status, p.feedback.motion_status());
+      return status;
+    }
+    bool motion_requested() const { return motion_; }
+    void request_motion(bool enable) { motion_ = enable && motion_status() != Motion::Unsupported; }
+    void disable_gamepads(VspStreamTransport &transport) {
+      motion_ = false;
+      for (auto &p : pads_) release(transport, p, true);
     }
     void close(VspStreamTransport &transport) {
+      disable_gamepads(transport);
       cancel(transport);
       for (auto &pad : pads_) if (pad.device) SDL_GameControllerClose(pad.device);
       pads_ = {};
+    }
+    // Process device lifetime even when an overlay consumes all user input.
+    bool gamepad_device(VspStreamTransport &transport, const SDL_Event &event) {
+      if (event.type == SDL_CONTROLLERDEVICEADDED) { add(event.cdevice.which); return true; }
+      if (event.type != SDL_CONTROLLERDEVICEREMOVED && event.type != SDL_CONTROLLERDEVICEREMAPPED) return false;
+      for (auto &p : pads_) if (p.device && p.id == event.cdevice.which) {
+        const bool removed = event.type == SDL_CONTROLLERDEVICEREMOVED;
+        release(transport, p, removed);
+        if (removed) close_pad(p);
+        else if (p.device) p.feedback.connected(StageGamepadDevice::supported(p.device));
+      }
+      if (motion_status() == Motion::Unsupported) motion_ = false;
+      return true;
+    }
+    void pump_gamepads(VspStreamTransport &transport, SDL_Window *window, bool allowed) {
+      if (std::none_of(pads_.begin(), pads_.end(), [](const Pad &p) { return p.used; })) return;
+      const auto handle = transport.raw_client_handle();
+      const bool focused = allowed && handle && focus_ && SDL_GetKeyboardFocus() == window &&
+          !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN));
+      bool rumble = false;
+      for (auto &p : pads_) if (p.used) {
+        if (!focused) { release(transport, p); continue; }
+        if (p.send_failed) continue;
+        if (!p.feedback.bound()) sync(transport, p);
+        if (!p.device || !p.feedback.bound()) continue;
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        p.feedback.pump(endpoint(transport, p), std::chrono::duration_cast<std::chrono::microseconds>(now).count());
+        if (p.feedback.close_required()) { release(transport, p, true); continue; }
+        rumble |= p.feedback.can_rumble();
+      }
+      if (!rumble) return;
+      VibeCGamepadRumble command {};
+      for (int i = 0; i < 16 && vibe_client_pop_gamepad_rumble(handle, &command) == 1; ++i) {
+        if (command.controller_id >= pads_.size()) continue;
+        auto &p = pads_[command.controller_id];
+        if (p.device && p.used) p.feedback.play(endpoint(transport, p), command);
+      }
     }
     bool on_event(VspStreamTransport &transport, const StagePreferences &prefs, const SDL_Event &event,
                   int w, int h, SDL_Rect dst, bool allowed) {
@@ -95,18 +193,24 @@ namespace vibe::stage {
         if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) { focus_ = false; cancel(transport); }
         if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) focus_ = true;
       }
-      if (event.type == SDL_CONTROLLERDEVICEADDED) { add(event.cdevice.which); return true; }
-      if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
-        for (auto &p : pads_) if (p.device && p.id == event.cdevice.which) {
-          sync(transport,p,true); SDL_GameControllerClose(p.device); p = {};
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+      if (event.type == SDL_CONTROLLERSENSORUPDATE) {
+        const auto &e = event.csensor;
+        if (!allowed || !focus_ || !prefs.gamepad_input || !motion_) return true;
+        for (auto &p : pads_) if (p.device && p.id == e.which) {
+          if (e.sensor == SDL_SENSOR_ACCEL) p.feedback.sample(VSP_GAMEPAD_ACCEL, e.data);
+          if (e.sensor == SDL_SENSOR_GYRO) p.feedback.sample(VSP_GAMEPAD_GYRO, e.data);
         }
         return true;
       }
+#endif
       if (event.type == SDL_CONTROLLERAXISMOTION || event.type == SDL_CONTROLLERBUTTONUP ||
           event.type == SDL_CONTROLLERBUTTONDOWN) {
         auto which = event.type == SDL_CONTROLLERAXISMOTION ? event.caxis.which : event.cbutton.which;
-        for (auto &p : pads_) if (p.device && p.id == which)
-          sync(transport,p, !allowed || !focus_ || !prefs.gamepad_input, &event);
+        for (auto &p : pads_) if (p.device && p.id == which) {
+          if (allowed && focus_ && prefs.gamepad_input) sync(transport,p,&event);
+          else release(transport,p);
+        }
         return true;
       }
       if ((event.type == SDL_MOUSEMOTION && event.motion.which == SDL_TOUCH_MOUSEID) ||

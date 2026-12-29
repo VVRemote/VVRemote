@@ -46,7 +46,6 @@ import com.limelight.preferences.GlPreferences;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.preferences.StreamPrefContract;
 import com.limelight.ui.sidebar.FloatingBallController;
-import com.limelight.utils.Dialog;
 import com.limelight.utils.PanZoomHandler;
 import com.limelight.utils.VibeProgressDialog;
 import com.limelight.utils.UiHelper;
@@ -158,8 +157,8 @@ final class GameSessionBootstrapHelper {
             }
             StreamErrorFormatter.FormattedError failure = StreamErrorFormatter.formatNonRecoverableError(
                     game, R.string.conn_error_title, R.string.vv_no_h264, "decoder=avc_unsupported");
-            Dialog.displayRecoveryDialog(game, failure.title, failure.summary, failure.diagnostics,
-                    null, () -> { if (!game.isFinishing()) game.finish(); });
+            game.lifecycleHelper.releaseAllWifiLocks();
+            game.lifecycleHelper.showRecoveryDialog(failure);
             return false;
         }
 
@@ -433,6 +432,7 @@ final class GameSessionBootstrapHelper {
         int targetDisplayId = currentDisplay != null ? currentDisplay.getDisplayId() : Display.DEFAULT_DISPLAY;
         game.vibeSessionCoordinator = new VibeSessionCoordinator(
                 game, prefConfig, game.displayWidth, game.displayHeight, targetDisplayId);
+        if (game.conn == null) game.controllerHandler.attachGamepads(game.vibeSessionCoordinator);
         game.vibeSessionCoordinator.setOnSecurityPinRejectedListener(() -> game.runOnUiThread(() -> {
             if (game.sessionTornDown || game.isFinishing() || game.isDestroyed()) return;
             game.explicitExitRequested = true;

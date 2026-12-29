@@ -40,7 +40,7 @@ pub type VibeCSpsVuiLowLatencyParams = SpsVuiLowLatencyParams;
 const _: () = assert!(std::mem::size_of::<VibeCSpsVuiLowLatencyParams>() == 8);
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VibeCIdleGateDecision {
     pub phase: u8,
     pub should_encode_frame: u8,
@@ -366,7 +366,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
     ffi_catch!(0, || {
         LAST_CONNECT_SECURITY_REJECTED.with(|c| c.set(false));
         LAST_CONNECT_SELF_LOOPBACK_REJECTED.with(|c| c.set(false));
-        LAST_CONNECT_ERROR_KIND.with(|c| c.set(CONNECT_ERR_KIND_NONE));
+        set_last_connect_error_kind(CONNECT_ERR_KIND_NONE);
         let Some(target) = cstr_to_string(server_addr_str) else {
             return 0;
         };
@@ -380,7 +380,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         };
         if cid.ed25519_pubkey == ed_pub {
             LAST_CONNECT_SELF_LOOPBACK_REJECTED.with(|c| c.set(true));
-            LAST_CONNECT_ERROR_KIND.with(|c| c.set(CONNECT_ERR_KIND_SELF_LOOPBACK));
+            set_last_connect_error_kind(CONNECT_ERR_KIND_SELF_LOOPBACK);
             return CONNECT_ERR_SELF_LOOPBACK as u64;
         }
         let mut request_virtual_display = false;
@@ -395,6 +395,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         let mut want_mic = false;
         let mut local_cursor = true;
         let mut want_hdr = true;
+        let mut want_yuv444 = false;
         let mut allow_single_session_relay = false;
         let mut lan_tier = RouteTierOverride::default();
         let mut p2p_tier = RouteTierOverride::default();
@@ -405,7 +406,8 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
                 if let Ok(options) = serde_json::from_str::<serde_json::Value>(&raw) {
                     local_cursor = options["preferLocalCursorChannel"].as_bool().unwrap_or(true);
                     want_mic = options["requestMicUplink"].as_bool().unwrap_or(false);
-                    want_hdr = options["requestHdr10"].as_bool().unwrap_or(true);
+                    want_yuv444 = options["requestYuv444"].as_bool() == Some(true);
+                    want_hdr = options["requestHdr10"].as_bool().unwrap_or(!want_yuv444);
                     allow_single_session_relay = options["allowSingleSessionRelay"].as_bool().unwrap_or(false);
                     lan_tier = RouteTierOverride::parse(&options["lanProfile"]);
                     p2p_tier = RouteTierOverride::parse(&options["p2pProfile"]);
@@ -442,6 +444,11 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             }
             _ => MediaCapabilityCatalog::default_desktop_host_catalog(),
         };
+        // Do not reinterpret a hardware profile or a cached extension as
+        // consent. Explicit HDR takes precedence even on an SDR-only host.
+        crate::desktop_media::yuv444::set_request(
+            &mut catalog, want_yuv444 && !want_hdr && matches!(preferred, 0 | CODEC_H264),
+        );
         if privacy_screen || privacy_curtain {
             let bits = u8::from(privacy_curtain || privacy_screen)
                 | (u8::from(privacy_screen) << 1);
@@ -550,13 +557,19 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             if follow_size && (320..=4096).contains(&w) && (240..=4096).contains(&h) {
                 req.width = w & !1;
                 req.height = h & !1;
-                // Keep the display policy for live edits. The host mirrors at
-                // matching sizes unless the user explicitly requested a second screen.
+                // Matching dimensions do not change the requested display mode.
             }
             if follow_rate && (1500..=24_000).contains(&rate) {
                 req.fps_x100 = rate;
             }
-            let launch = client.start_session(&req).await?;
+            // A failed display open can close QUIC before StartSessionResponse arrives.
+            let launch = client.start_session(&req).await.map_err(|error| {
+                if client.terminal_close_code() == Some(crate::protocol::VSP_ERR_DISPLAY_UNAVAILABLE) {
+                    crate::host_actions::MODE_UNSUPPORTED.to_string()
+                } else {
+                    error
+                }
+            })?;
             if !launch.accepted {
                 client.close();
                 return Err(launch.error_message);
@@ -569,7 +582,7 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
         }) {
             Ok(pair) => pair,
             Err(err) => {
-                LAST_CONNECT_ERROR_KIND.with(|c| c.set(classify_connect_error_kind(&err)));
+                set_last_connect_error_kind(classify_connect_error_kind(&err));
                 if err == crate::protocol::PRIVACY_UNAVAILABLE {
                     return crate::protocol::VSP_ERR_PRIVACY_UNAVAILABLE as u64;
                 }
@@ -615,4 +628,42 @@ pub fn attach_tunnel_to_server_handle(
     }
     crate::peer_rendezvous::install(&srv.state);
     true
+}
+
+#[test]
+fn idle_gate_basic_call_matches_healthy_capture() {
+    let basic = vibe_idle_gate_create(120_000);
+    let mut direct = DesktopIdleGate::new(120_000);
+    assert_eq!(vibe_idle_gate_notify_emitted(basic, 10, 1), 0);
+    direct.notify_frame_emitted(10, true);
+    for (now, dirty, repair) in [(1, 1, 0), (200_000, 0, 0), (400_000, 0, 1)] {
+        let mut a = VibeCIdleGateDecision::default();
+        unsafe {
+            assert_eq!(vibe_idle_gate_step(basic, now, dirty, 10_000, 1, 10, repair, 1, 3, &mut a), 0);
+        }
+        let out = direct.step(IdleGateTickInput {
+            now_us: now,
+            dirty_rect_count: dirty,
+            srtt_us: 10_000,
+            client_has_decoded: true,
+            client_last_decoded_frame_id: 10,
+            loss_repair_requested: repair != 0,
+            acked_ltr_slot: Some(3),
+            capture_health: DesktopCaptureHealth::Healthy,
+        });
+        let b = VibeCIdleGateDecision {
+            phase: out.phase as u8,
+            should_encode_frame: u8::from(out.should_encode_frame),
+            wakeup_from_deep_sleep: u8::from(out.wakeup_from_deep_sleep),
+            force_ltr_repair_pto: u8::from(out.force_ltr_repair_pto),
+            has_pto_ref_ltr_slot: u8::from(out.pto_ref_ltr_slot.is_some()),
+            pto_ref_ltr_slot: out.pto_ref_ltr_slot.unwrap_or(0),
+            force_intra_fallback: u8::from(out.force_intra_fallback),
+            min_parity_shards: out.min_parity_shards,
+            anchor_still_frame_id: out.anchor_still_frame_id.unwrap_or(0),
+            latest_emitted_frame_id: out.latest_emitted_frame_id.unwrap_or(0),
+        };
+        assert_eq!(a, b);
+    }
+    vibe_idle_gate_destroy(basic);
 }

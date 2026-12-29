@@ -99,6 +99,7 @@ public class StreamSettings extends AppCompatActivity {
         );
         cardsHelper.attach();
         if (pc == null) {
+            VibeMotionHelper.bindTabBack(this);
             VibeMotionHelper.animateTabArrival(this, R.id.vibeNavTabSettings,
                     findViewById(R.id.vibeStreamSettingsContainer));
         }
@@ -127,7 +128,7 @@ public class StreamSettings extends AppCompatActivity {
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
         if (item.getItemId() == android.R.id.home) {
-            onBackPressed();
+            getOnBackPressedDispatcher().onBackPressed();
             return true;
         }
         return super.onOptionsItemSelected(item);
@@ -177,11 +178,4 @@ public class StreamSettings extends AppCompatActivity {
         }
     }
 
-    @Override
-    public void onBackPressed() {
-        finish();
-        if (com.limelight.profiles.DeviceStreamSettings.deviceId(this) == null) {
-            VibeMotionHelper.applyTabFinishTransition(this);
-        }
-    }
 }

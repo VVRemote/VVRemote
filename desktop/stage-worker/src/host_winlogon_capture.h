@@ -9,6 +9,7 @@
 #include "host_screen_capture.h"
 
 #if defined(_WIN32)
+  #include "host_capture_target.h"
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
   #endif
@@ -45,9 +46,8 @@ namespace vibe::host_daemon {
     }
 
     bool capture(
-      const std::wstring &preferred_device_name,
+      const WindowsCaptureTarget &target,
       uint32_t display_index,
-      const StreamViewport &fallback_viewport,
       bool composite_cursor,
       Microsoft::WRL::ComPtr<ID3D11Device> &d3d_dev,
       Microsoft::WRL::ComPtr<ID3D11DeviceContext> &d3d_ctx,
@@ -57,14 +57,14 @@ namespace vibe::host_daemon {
 
   private:
     bool ensure_target_and_device(
-      const std::wstring &preferred_device_name,
+      const WindowsCaptureTarget &target,
       uint32_t display_index,
-      const StreamViewport &fallback_viewport,
       Microsoft::WRL::ComPtr<ID3D11Device> &d3d_dev,
       Microsoft::WRL::ComPtr<ID3D11DeviceContext> &d3d_ctx
     ) noexcept;
 
     bool target_resolved_ = false;
+    Microsoft::WRL::ComPtr<IDXGIFactory1> target_factory_;
     bool cross_session_auto_target_ = false;
     int8_t last_session_wts_active_ = -1;
     LUID target_luid_ {};

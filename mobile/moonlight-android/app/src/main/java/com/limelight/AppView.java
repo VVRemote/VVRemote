@@ -7,7 +7,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 import com.limelight.computers.ComputerManagerListener;
 import com.limelight.computers.ComputerManagerService;
@@ -23,9 +22,9 @@ import com.limelight.utils.CacheHelper;
 import com.limelight.utils.Dialog;
 import com.limelight.utils.ServerHelper;
 import com.limelight.utils.ShortcutHelper;
-import com.limelight.utils.VibeProgressDialog;
 import com.limelight.utils.SafeServiceBinder;
 import com.limelight.utils.UiHelper;
+import com.limelight.vibe.VibeEd25519IdentityManager;
 import com.limelight.vibe.VibeHostDiscoveryBridge;
 
 import android.app.Activity;
@@ -34,7 +33,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
-import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -63,10 +61,13 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
 
     private ComputerDetails computer;
     private ComputerManagerService.ApplistPoller poller;
-    private VibeProgressDialog blockingLoadSpinner;
-    private String lastRawApplist;
+    static final long LOAD_TIMEOUT_MS = 8_000L;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable deadline = this::endLoading;
+    private boolean loading;
+    private int binding;
+    private volatile String lastRawApplist;
     private int lastRunningAppId;
-    private boolean suspendGridUpdates;
     private boolean inForeground;
     private boolean showHiddenApps;
     private HashSet<Integer> hiddenAppIds = new HashSet<>();
@@ -90,76 +91,64 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
     public final static String NEW_PAIR_EXTRA = "NewPair";
     public final static String SHOW_HIDDEN_APPS_EXTRA = "ShowHiddenApps";
 
-    private volatile ComputerManagerService.ComputerManagerBinder managerBinder;
+    private ComputerManagerService.ComputerManagerBinder managerBinder;
     private ComputerManagerListener activeComputerListener;
     private final SafeServiceBinder<ComputerManagerService.ComputerManagerBinder> serviceBinder =
-            new SafeServiceBinder<>(
-                    ComputerManagerService.ComputerManagerBinder.class,
-                    "AppView->ComputerManagerService",
+            new SafeServiceBinder<>(ComputerManagerService.ComputerManagerBinder.class, "AppView",
                     new SafeServiceBinder.Listener<ComputerManagerService.ComputerManagerBinder>() {
-                        @Override
-                        public void onConnected(final ComputerManagerService.ComputerManagerBinder localBinder) {
-                            new Thread() {
-                                @Override
-                                public void run() {
-                                    localBinder.waitForReady();
-                                    if (!serviceBinder.isBindRequested()) {
-                                        return;
-                                    }
-
-                                    computer = localBinder.getComputer(uuidString);
-                                    if (computer == null) {
-                                        finish();
-                                        return;
-                                    }
-
-                                    shortcutHelper.createAppViewShortcut(computer, true, getIntent().getBooleanExtra(NEW_PAIR_EXTRA, false));
-                                    shortcutHelper.reportComputerShortcutUsed(computer);
-
-                                    try {
-                                        prefConfig = com.limelight.profiles.DeviceStreamSettings.read(AppView.this, uuidString);
-                                        appGridAdapter = new AppGridAdapter(AppView.this,
-                                                prefConfig,
-                                                computer, localBinder.getUniqueId(),
-                                                showHiddenApps);
-                                    } catch (Exception e) {
-                                        e.printStackTrace();
-                                        finish();
-                                        return;
-                                    }
-
-                                    appGridAdapter.updateHiddenApps(hiddenAppIds, true);
-                                    managerBinder = localBinder;
-
-                                    populateAppGridWithCache();
-                                    startComputerUpdates();
-                                    runOnUiThread(() -> bindHostRouteSubtitle(computer));
-
-                                    runOnUiThread(new Runnable() {
-                                        @Override
-                                        public void run() {
-                                            if (isFinishing() || isChangingConfigurations()) {
-                                                return;
-                                            }
-                                            try {
-                                                getFragmentManager().beginTransaction()
-                                                        .replace(R.id.appFragmentContainer, new AdapterFragment())
-                                                        .commitAllowingStateLoss();
-                                            } catch (IllegalStateException e) {
-                                                e.printStackTrace();
-                                            }
-                                        }
-                                    });
-                                }
-                            }.start();
-                        }
-
-                        @Override
-                        public void onDisconnected() {
+                        @Override public void onConnected(ComputerManagerService.ComputerManagerBinder binder) {
+                            int generation = ++binding;
+                            stopComputerUpdates();
                             managerBinder = null;
+                            new Thread(() -> {
+                                binder.waitForReady();
+                                if (serviceBinder.getBinder() != binder) return;
+                                ComputerDetails host = binder.getComputer(uuidString);
+                                String cached = readCache();
+                                List<NvApp> apps = parseApps(cached);
+                                ui.post(() -> {
+                                    if (generation != binding || serviceBinder.getBinder() != binder
+                                            || isFinishing() || isDestroyed()) return;
+                                    attachComputer(binder, host, cached, apps);
+                                });
+                            }, "AppView-Ready").start();
                         }
-                    }
-            );
+
+                        @Override public void onDisconnected() {
+                            binding++;
+                            stopComputerUpdates();
+                            managerBinder = null;
+                            endLoading();
+                        }
+                    });
+
+    private void attachComputer(ComputerManagerService.ComputerManagerBinder binder,
+                                ComputerDetails host, String cached, List<NvApp> apps) {
+        if (host == null || !uuidString.equals(host.uuid)) {
+            endLoading();
+            return;
+        }
+        computer = host;
+        if (rejectUnpaired(host)) return;
+        managerBinder = binder;
+        lastRawApplist = null;
+        lastRunningAppId = host.runningGameId;
+        appGridAdapter = new AppGridAdapter(this, prefConfig, host, binder.getUniqueId(), showHiddenApps);
+        appGridAdapter.updateHiddenApps(hiddenAppIds, true);
+        TextView search = findViewById(R.id.vibeAppSearchInput);
+        appGridAdapter.setSearchQuery(search.getText().toString());
+        if (VibeHostDiscoveryBridge.isComputerPaired(this, host)) {
+            if (host.name != null && !host.name.isEmpty()) {
+                shortcutHelper.createAppViewShortcut(host, true, getIntent().getBooleanExtra(NEW_PAIR_EXTRA, false));
+                shortcutHelper.reportComputerShortcutUsed(host);
+            }
+            if (apps != null) applyCatalog(cached, apps, host);
+        }
+        bindHostRouteSubtitle(host);
+        getFragmentManager().beginTransaction().replace(R.id.appFragmentContainer, new AdapterFragment())
+                .commitAllowingStateLoss();
+        startComputerUpdates();
+    }
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
@@ -185,100 +174,73 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
     }
 
     private void startComputerUpdates() {
-        if (managerBinder == null || !inForeground) {
-            return;
-        }
-
+        if (!inForeground || managerBinder == null || activeComputerListener != null || isFinishing()) return;
         activeComputerListener = new ComputerManagerListener() {
-            @Override
-            public void notifyComputerUpdated(final ComputerDetails details) {
-                if (suspendGridUpdates) {
-                    return;
-                }
-
-                if (details.uuid == null || !details.uuid.equalsIgnoreCase(uuidString)) {
-                    return;
-                }
-
-                if (details.state == ComputerDetails.State.OFFLINE) {
-                    AppView.this.runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            Toast.makeText(AppView.this, R.string.lost_connection, Toast.LENGTH_SHORT).show();
-                            finish();
-                        }
-                    });
-                    return;
-                }
-
-                if (details.state == ComputerDetails.State.ONLINE && details.pairState != PairingManager.PairState.PAIRED) {
-                    AppView.this.runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            shortcutHelper.disableComputerShortcut(details,
-                                    getResources().getString(R.string.scut_not_paired));
-                            Toast.makeText(AppView.this, R.string.scut_not_paired, Toast.LENGTH_SHORT).show();
-                            finish();
-                        }
-                    });
-                    return;
-                }
-
-                AppView.this.runOnUiThread(() -> bindHostRouteSubtitle(details));
-
-                if (details.rawAppList == null || details.rawAppList.equals(lastRawApplist)) {
-                    if (details.runningGameId != lastRunningAppId) {
+            @Override public void notifyComputerUpdated(ComputerDetails details) {
+                if (!uuidString.equals(details.uuid)) return;
+                String xml = details.rawAppList;
+                List<NvApp> apps = xml == null || xml.equals(lastRawApplist) ? null : parseApps(xml);
+                runOnUiThread(() -> {
+                    if (this != activeComputerListener || isFinishing() || rejectUnpaired(details)) return;
+                    bindHostRouteSubtitle(details);
+                    if (details.state == ComputerDetails.State.OFFLINE) {
+                        endLoading();
+                        return;
+                    }
+                    if (details.state != ComputerDetails.State.ONLINE
+                            || details.pairState != PairingManager.PairState.PAIRED) {
+                        showStatus();
+                        return;
+                    }
+                    if (xml != null && !xml.equals(lastRawApplist)) {
+                        if (apps != null) applyCatalog(xml, apps, details);
+                        else endLoading();
+                        return;
+                    } else if (details.runningGameId != lastRunningAppId) {
                         lastRunningAppId = details.runningGameId;
                         updateUiWithServerinfo(details);
                     }
-                    return;
-                }
-
-                lastRunningAppId = details.runningGameId;
-                lastRawApplist = details.rawAppList;
-
-                try {
-                    updateUiWithAppList(NvHTTP.getAppListByReader(new StringReader(details.rawAppList)));
-                    updateUiWithServerinfo(details);
-
-                    if (blockingLoadSpinner != null) {
-                        blockingLoadSpinner.dismiss();
-                        blockingLoadSpinner = null;
-                    }
-                } catch (XmlPullParserException | IOException e) {
-                    e.printStackTrace();
-                }
+                    if (xml != null) endLoading();
+                    else showStatus();
+                });
             }
         };
+        ComputerManagerService.ApplistPoller current = managerBinder.createAppListPoller(computer);
+        poller = current;
+        current.setOnFailure(() -> ui.post(() -> {
+            if (poller == current && !isFinishing() && !rejectUnpaired(computer)) endLoading();
+        }));
         managerBinder.startPolling(activeComputerListener);
-
-        if (poller == null) {
-            poller = managerBinder.createAppListPoller(computer);
-        }
-        poller.start();
+        if (!isFinishing() && poller == current) current.start();
     }
 
     private void stopComputerUpdates() {
         if (poller != null) {
+            poller.setOnFailure(null);
             poller.stop();
+            poller = null;
         }
+        ComputerManagerListener previous = activeComputerListener;
+        activeComputerListener = null;
+        // A null listener would unsubscribe other screens sharing the service.
+        if (managerBinder != null && previous != null) managerBinder.stopPolling(previous);
+        if (appGridAdapter != null) appGridAdapter.cancelQueuedOperations();
+    }
 
-        if (managerBinder != null) {
-            ComputerManagerListener old = activeComputerListener;
-            activeComputerListener = null;
-            managerBinder.stopPolling(old);
-        }
-
-        if (appGridAdapter != null) {
-            appGridAdapter.cancelQueuedOperations();
-        }
+    private boolean rejectUnpaired(ComputerDetails host) {
+        if (!VibeEd25519IdentityManager.requiresPairing(this, uuidString)
+                && !(host.state == ComputerDetails.State.ONLINE
+                && host.pairState == PairingManager.PairState.NOT_PAIRED)) return false;
+        PairingRecovery.enforce(this, host);
+        shortcutHelper.disableComputerShortcut(host, getString(R.string.scut_not_paired));
+        Toast.makeText(this, R.string.vv_pair_again, Toast.LENGTH_LONG).show();
+        finish();
+        return true;
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
-        inForeground = true;
 
         shortcutHelper = new ShortcutHelper(this);
 
@@ -295,10 +257,18 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
 
         showHiddenApps = getIntent().getBooleanExtra(SHOW_HIDDEN_APPS_EXTRA, false);
         uuidString = getIntent().getStringExtra(UUID_EXTRA);
+        if (uuidString == null || uuidString.isEmpty()) {
+            finish();
+            return;
+        }
 
         SharedPreferences hiddenAppsPrefs = getSharedPreferences(HIDDEN_APPS_PREF_FILENAME, MODE_PRIVATE);
         for (String hiddenAppIdStr : hiddenAppsPrefs.getStringSet(uuidString, new HashSet<String>())) {
-            hiddenAppIds.add(Integer.parseInt(hiddenAppIdStr));
+            try {
+                hiddenAppIds.add(Integer.parseInt(hiddenAppIdStr));
+            } catch (NumberFormatException invalid) {
+                LimeLog.warning("Ignoring invalid hidden application ID");
+            }
         }
 
         String computerName = getIntent().getStringExtra(NAME_EXTRA);
@@ -308,7 +278,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         label.setText(computerName);
         TextView hostSubtitle = findViewById(R.id.vibeAppHostSubtitle);
         if (hostSubtitle != null) {
-            hostSubtitle.setText(R.string.vibe_pc_status_online_paired);
+            hostSubtitle.setText(R.string.vibe_pc_status_probing);
         }
         android.widget.EditText searchInput = findViewById(R.id.vibeAppSearchInput);
         if (searchInput != null) {
@@ -320,6 +290,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                 public void onTextChanged(CharSequence s, int start, int before, int count) {
                     if (appGridAdapter != null) {
                         appGridAdapter.setSearchQuery(s != null ? s.toString() : "");
+                        showStatus();
                     }
                 }
 
@@ -330,8 +301,12 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
 
         this.prefConfig = com.limelight.profiles.DeviceStreamSettings.read(this, getIntent().getStringExtra(UUID_EXTRA));
 
-        serviceBinder.bind(this, new Intent(this, ComputerManagerService.class),
-                Service.BIND_AUTO_CREATE);
+        findViewById(R.id.vvAppListRetry).setOnClickListener(v -> retry());
+        findViewById(R.id.vvAppListDesktop).setOnClickListener(v -> {
+            if (computer != null && rejectUnpaired(computer)) return;
+            if (desktopAvailable()) startApp(new NvApp("Desktop", "desktop-main", 1, true), prefConfig.useVirtualDisplay);
+            else endLoading();
+        });
     }
 
     private void updateHiddenApps(boolean hideImmediately) {
@@ -349,36 +324,117 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         appGridAdapter.updateHiddenApps(hiddenAppIds, hideImmediately);
     }
 
-    private void populateAppGridWithCache() {
+    private String readCache() {
         try {
-            lastRawApplist = CacheHelper.readInputStreamToString(CacheHelper.openCacheFileForInput(getCacheDir(), "applist", uuidString));
-            List<NvApp> applist = NvHTTP.getAppListByReader(new StringReader(lastRawApplist));
-            updateUiWithAppList(applist);
-            LimeLog.info("Loaded applist from cache");
-        } catch (IOException | XmlPullParserException e) {
-            if (lastRawApplist != null) {
-                LimeLog.warning("Saved applist corrupted: " + lastRawApplist);
-                e.printStackTrace();
-            }
-            LimeLog.info("Loading applist from the network");
-            loadAppsBlocking();
+            return CacheHelper.readInputStreamToString(
+                    CacheHelper.openCacheFileForInput(getCacheDir(), "applist", uuidString));
+        } catch (IOException unavailable) {
+            return null;
         }
     }
 
-    private void loadAppsBlocking() {
-        blockingLoadSpinner = VibeProgressDialog.show(this, getResources().getString(R.string.applist_refresh_title),
-                getResources().getString(R.string.applist_refresh_msg), true);
+    private static List<NvApp> parseApps(String xml) {
+        if (xml == null) return null;
+        try {
+            return NvHTTP.getAppListByReader(new StringReader(xml));
+        } catch (IOException | XmlPullParserException | NumberFormatException invalid) {
+            return null;
+        }
+    }
+
+    private void applyCatalog(String xml, List<NvApp> apps, ComputerDetails details) {
+        lastRawApplist = xml;
+        lastRunningAppId = details.runningGameId;
+        updateUiWithAppList(apps);
+        updateUiWithServerinfo(details);
+        endLoading();
+    }
+
+    private void retry() {
+        beginLoading();
+        if (managerBinder == null) {
+            serviceBinder.unbind(this);
+            bindServiceForApps();
+        } else if (poller != null) {
+            poller.start();
+        }
+    }
+
+    private void bindServiceForApps() {
+        if (!serviceBinder.bind(this, new Intent(this, ComputerManagerService.class),
+                Service.BIND_AUTO_CREATE)) endLoading();
+    }
+
+    private void beginLoading() {
+        loading = true;
+        ui.removeCallbacks(deadline);
+        ui.postDelayed(deadline, LOAD_TIMEOUT_MS);
+        showStatus();
+    }
+
+    private void endLoading() {
+        loading = false;
+        ui.removeCallbacks(deadline);
+        showStatus();
+    }
+
+    private boolean hostReady() {
+        return managerBinder != null && computer != null && uuidString.equals(computer.uuid)
+                && computer.state == ComputerDetails.State.ONLINE && computer.activeAddress != null
+                && computer.pairState == PairingManager.PairState.PAIRED
+                && !VibeEd25519IdentityManager.requiresPairing(this, uuidString);
+    }
+
+    private boolean desktopAvailable() {
+        if (!hostReady() || lastRawApplist != null || !VibeHostDiscoveryBridge.isVspNativeOnlyComputer(computer)
+                || (!showHiddenApps && hiddenAppIds.contains(1))) return false;
+        var address = computer.activeAddress;
+        var pin = new VibeEd25519IdentityManager(this)
+                .findPinnedHostForSession(address.address, address.port, uuidString);
+        return pin != null && uuidString.equals(VibeHostDiscoveryBridge.deriveUuidFromEd25519Hex(pin.serverPubKeyHex));
+    }
+
+    private void showStatus() {
+        if (!inForeground || isFinishing()) return;
+        int message = 0;
+        boolean retry = false;
+        if (!hostReady() || lastRawApplist == null) {
+            message = loading ? R.string.vv_apps_loading : R.string.vv_apps_unavailable;
+            retry = !loading;
+        } else if (appGridAdapter.getCount() == 0) {
+            if (appGridAdapter.getAllAppsSnapshot().isEmpty()) {
+                message = loading ? R.string.vv_apps_loading : R.string.vv_apps_empty;
+                retry = !loading;
+            } else {
+                TextView search = findViewById(R.id.vibeAppSearchInput);
+                message = search.getText().toString().trim().isEmpty()
+                        ? R.string.vv_apps_hidden : R.string.vv_apps_filtered;
+            }
+        }
+        findViewById(R.id.vvAppListStatus).setVisibility(message == 0 ? View.GONE : View.VISIBLE);
+        if (message != 0) this.<TextView>findViewById(R.id.vvAppListMessage).setText(message);
+        findViewById(R.id.vvAppListRetry).setVisibility(retry ? View.VISIBLE : View.GONE);
+        findViewById(R.id.vvAppListDesktop).setVisibility(retry && desktopAvailable() ? View.VISIBLE : View.GONE);
+    }
+
+    private void startApp(NvApp app, boolean withVirtualDisplay) {
+        if (!inForeground || isFinishing() || (computer != null && rejectUnpaired(computer))) return;
+        if (!hostReady()) {
+            endLoading();
+            return;
+        }
+        ServerHelper.doStart(this, app, computer, managerBinder, withVirtualDisplay);
     }
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
-
-        VibeProgressDialog.dismissFor(this);
-        Dialog.closeDialogs(this);
-
+        binding++;
+        stopComputerUpdates();
         serviceBinder.unbind(this);
         managerBinder = null;
+        ui.removeCallbacksAndMessages(null);
+        Dialog.closeDialogs(this);
+        super.onDestroy();
     }
 
     @Override
@@ -397,9 +453,11 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                 appGridAdapter.updateLayoutWithPreferences(this, prefConfig);
             }
         }
+        if (isFinishing()) return;
         inForeground = true;
-        startComputerUpdates();
-
+        beginLoading();
+        if (managerBinder == null) bindServiceForApps();
+        else startComputerUpdates();
     }
 
     @Override
@@ -407,6 +465,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         super.onPause();
 
         inForeground = false;
+        ui.removeCallbacks(deadline);
         stopComputerUpdates();
     }
 
@@ -432,6 +491,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         super.onCreateContextMenu(menu, v, menuInfo);
 
         AdapterContextMenuInfo info = (AdapterContextMenuInfo) menuInfo;
+        if (!currentItem(info)) return;
         AppObject selectedApp = (AppObject) appGridAdapter.getItem(info.position);
 
         menu.setHeaderTitle(selectedApp.app.getAppName());
@@ -476,78 +536,45 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         menu.add(Menu.NONE, EXPORT_LAUNCHER_FILE_ID, 6, getResources().getString(R.string.applist_menu_export_launcher));
     }
 
-    @Override
-    public void onContextMenuClosed(Menu menu) {
+    private boolean currentItem(AdapterContextMenuInfo info) {
+        return info != null && appGridAdapter != null && info.position >= 0
+                && info.position < appGridAdapter.getCount() && appGridAdapter.getItemId(info.position) == info.id;
     }
 
     @Override
     public boolean onContextItemSelected(MenuItem item) {
         AdapterContextMenuInfo info = (AdapterContextMenuInfo) item.getMenuInfo();
+        if (!currentItem(info)) return super.onContextItemSelected(item);
         final AppObject app = (AppObject) appGridAdapter.getItem(info.position);
         int itemId = item.getItemId();
         switch (itemId) {
             case START_WITH_QUIT:
-            case START_WITH_QUIT_VDISPLAY: {
-                boolean withVDiaplay = itemId == START_WITH_QUIT_VDISPLAY;
-                if (withVDiaplay && !VibeHostDiscoveryBridge.isVirtualDisplayReady(computer)) {
-                    UiHelper.displayVdisplayConfirmationDialog(
-                        AppView.this,
-                        computer,
-                        () -> UiHelper.displayQuitConfirmationDialog(this, new Runnable() {
-                            @Override
-                            public void run() {
-                                ServerHelper.doStart(AppView.this, app.app, computer, managerBinder, true);
-                            }
-                        }, null),
-                        null
-                    );
-                } else {
-                    UiHelper.displayQuitConfirmationDialog(this, new Runnable() {
-                        @Override
-                        public void run() {
-                            ServerHelper.doStart(AppView.this, app.app, computer, managerBinder, withVDiaplay);
-                        }
-                    }, null);
-                }
-                return true;
-            }
-
+            case START_WITH_QUIT_VDISPLAY:
             case START_OR_RESUME_ID:
             case START_WITH_VDISPLAY: {
-                boolean withVDiaplay = itemId == START_WITH_VDISPLAY;
-                if (withVDiaplay && !VibeHostDiscoveryBridge.isVirtualDisplayReady(computer)) {
-                    UiHelper.displayVdisplayConfirmationDialog(
-                            AppView.this,
-                            computer,
-                            () -> ServerHelper.doStart(AppView.this, app.app, computer, managerBinder, true),
-                            null
-                    );
+                boolean withVirtual = itemId == START_WITH_VDISPLAY || itemId == START_WITH_QUIT_VDISPLAY;
+                boolean confirmQuit = itemId == START_WITH_QUIT || itemId == START_WITH_QUIT_VDISPLAY;
+                Runnable start = () -> startApp(app.app, withVirtual);
+                Runnable proceed = confirmQuit ? () -> UiHelper.displayQuitConfirmationDialog(this, start, null) : start;
+                if (withVirtual && !VibeHostDiscoveryBridge.isVirtualDisplayReady(computer)) {
+                    UiHelper.displayVdisplayConfirmationDialog(this, computer, proceed, null);
                 } else {
-                    ServerHelper.doStart(AppView.this, app.app, computer, managerBinder, withVDiaplay);
+                    proceed.run();
                 }
                 return true;
             }
 
             case QUIT_ID: {
-                UiHelper.displayQuitConfirmationDialog(this, new Runnable() {
-                    @Override
-                    public void run() {
-                        suspendGridUpdates = true;
-                        ServerHelper.doQuit(AppView.this, computer,
-                                app.app, managerBinder, new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        suspendGridUpdates = false;
-                                        if (poller != null) {
-                                            poller.pollNow();
-                                        }
-                                    }
-                                });
-                    }
+                UiHelper.displayQuitConfirmationDialog(this, () -> {
+                    if (!inForeground || isFinishing() || rejectUnpaired(computer)
+                            || lastRunningAppId != app.app.getAppId()) return;
+                    ComputerManagerService.ApplistPoller current = poller;
+                    ServerHelper.doQuit(this, computer, app.app, managerBinder, () -> {
+                        if (current != null && current == poller) current.pollNow();
+                    });
                 }, null);
                 return true;
             }
-
             case VIEW_DETAILS_ID: {
                 Dialog.displayDialog(AppView.this, getResources().getString(R.string.title_details), app.app.toString(), false);
                 return true;
@@ -595,87 +622,40 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         }
     }
 
-    private void updateUiWithServerinfo(final ComputerDetails details) {
-        AppView.this.runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                if (appGridAdapter == null) {
-                    return;
-                }
-                boolean updated = false;
-                for (int i = 0; i < appGridAdapter.getCount(); i++) {
-                    AppObject existingApp = (AppObject) appGridAdapter.getItem(i);
-                    if (existingApp.isRunning && existingApp.app.getAppId() == details.runningGameId) {
-                        return;
-                    }
-                    else if (existingApp.app.getAppId() == details.runningGameId) {
-                        existingApp.isRunning = true;
-                        updated = true;
-                    }
-                    else if (existingApp.isRunning) {
-                        existingApp.isRunning = false;
-                        updated = true;
-                    }
-                }
-
-                if (updated) {
-                    appGridAdapter.notifyDataSetChanged();
-                }
+    private void updateUiWithServerinfo(ComputerDetails details) {
+        boolean updated = false;
+        for (AppObject app : appGridAdapter.getAllAppsSnapshot()) {
+            boolean running = app.app.getAppId() == details.runningGameId;
+            if (app.isRunning != running) {
+                app.isRunning = running;
+                updated = true;
             }
-        });
+        }
+        if (updated) appGridAdapter.notifyDataSetChanged();
     }
 
-    private void updateUiWithAppList(final List<NvApp> appList) {
-        AppView.this.runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                if (appGridAdapter == null) {
-                    return;
-                }
-                List<AppObject> currentAll = appGridAdapter.getAllAppsSnapshot();
-                Map<Integer, AppObject> existingById = new HashMap<>(currentAll.size() * 2 + 1);
-                for (AppObject existing : currentAll) {
-                    existingById.put(existing.app.getAppId(), existing);
-                }
-
-                List<AppObject> reconciled = new ArrayList<>(appList.size());
-                List<AppObject> newlyAdded = new ArrayList<>();
-                boolean updated = false;
-
-                for (NvApp incoming : appList) {
-                    AppObject existing = existingById.remove(incoming.getAppId());
-                    if (existing != null) {
-                        if (!Objects.equals(existing.app.getAppName(), incoming.getAppName())) {
-                            existing.app.setAppName(incoming.getAppName());
-                            updated = true;
-                        }
-                        if (existing.app.getAppIndex() != incoming.getAppIndex()) {
-                            existing.app.setAppIndex(incoming.getAppIndex());
-                            updated = true;
-                        }
-                        reconciled.add(existing);
-                    } else {
-                        AppObject added = new AppObject(incoming);
-                        reconciled.add(added);
-                        newlyAdded.add(added);
-                        shortcutHelper.enableAppShortcut(computer, incoming);
-                        updated = true;
-                    }
-                }
-
-                for (AppObject removed : existingById.values()) {
-                    shortcutHelper.disableAppShortcut(computer, removed.app, getString(R.string.app_removed_from_pc));
-                    updated = true;
-                }
-
-                if (updated) {
-                    appGridAdapter.syncApps(reconciled, newlyAdded);
-                    appGridAdapter.notifyDataSetChanged();
-                }
+    private void updateUiWithAppList(List<NvApp> appList) {
+        Map<Integer, AppObject> previous = new HashMap<>();
+        for (AppObject app : appGridAdapter.getAllAppsSnapshot()) {
+            previous.put(app.app.getAppId(), app);
+        }
+        List<AppObject> apps = new ArrayList<>(appList.size());
+        List<AppObject> added = new ArrayList<>();
+        for (NvApp incoming : appList) {
+            AppObject existing = previous.remove(incoming.getAppId());
+            AppObject app = new AppObject(incoming);
+            apps.add(app);
+            if (existing == null) {
+                added.add(app);
+                shortcutHelper.enableAppShortcut(computer, incoming);
             }
-        });
+        }
+        for (AppObject removed : previous.values()) {
+            shortcutHelper.disableAppShortcut(computer, removed.app, getString(R.string.app_removed_from_pc));
+        }
+        appGridAdapter.syncApps(apps, added);
+        appGridAdapter.notifyDataSetChanged();
     }
-
     @Override
     public int getAdapterFragmentLayoutId() {
         PreferenceConfiguration effective = uuidString != null
@@ -700,11 +680,11 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                         UiHelper.displayVdisplayConfirmationDialog(
                                 AppView.this,
                                 computer,
-                                () -> ServerHelper.doStart(AppView.this, app.app, computer, managerBinder, true),
+                                () -> startApp(app.app, true),
                                 null
                         );
                     } else {
-                        ServerHelper.doStart(AppView.this, app.app, computer, managerBinder, prefConfig.useVirtualDisplay);
+                        startApp(app.app, prefConfig.useVirtualDisplay);
                     }
                 }
             }

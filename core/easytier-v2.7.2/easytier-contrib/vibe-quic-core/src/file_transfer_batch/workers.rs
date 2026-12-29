@@ -49,12 +49,89 @@ impl<'a> BatchProgress<'a> {
         status
     }
 
+    // All workers are polled by run_bounded on the same task. After the first
+    // error, it polls every remaining worker again, even if QUIC never wakes
+    // a pending read. Do not race filesystem futures against cancellation.
+    pub(super) async fn network<T>(
+        &self,
+        operation: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        let mut operation = std::pin::pin!(operation);
+        poll_fn(|cx| {
+            if self.stopped() != 0 {
+                Poll::Ready(Err(TRANSFER_CANCELLED.into()))
+            } else {
+                operation.as_mut().poll(cx)
+            }
+        })
+        .await
+    }
+
+    pub(super) fn cancel(&self) {
+        // Preserve an earlier pause or a sibling's failure during drain.
+        let _ = self
+            .stop
+            .compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    pub(super) fn stopped(&self) -> i32 {
+        self.stop.load(Ordering::Relaxed)
+    }
+
     pub(super) fn check(&self, total: u64) -> Result<(), String> {
         if self.report(total) == 0 {
             Ok(())
         } else {
             Err(TRANSFER_CANCELLED.into())
         }
+    }
+}
+
+// Each stream accounts for the logical offset it has already reported.
+// A failed attempt can be rolled back without changing the UI high-water mark.
+pub(crate) struct UploadProgress<'a> {
+    batch: &'a BatchProgress<'a>,
+    total: u64,
+    sent: u64,
+}
+
+impl<'a> UploadProgress<'a> {
+    pub(super) fn new(batch: &'a BatchProgress<'a>, total: u64) -> Self {
+        Self {
+            batch,
+            total,
+            sent: 0,
+        }
+    }
+
+    pub(super) fn rollback(self) {
+        self.batch.rollback(self.sent);
+    }
+
+    pub(crate) fn report(&mut self, offset: u64) -> i32 {
+        self.batch.add(offset.saturating_sub(self.sent));
+        self.sent = offset;
+        self.batch.report(self.total)
+    }
+
+    pub(crate) fn stopped(&self) -> i32 {
+        self.batch.stopped()
+    }
+
+    pub(crate) async fn write_chunk(
+        &self,
+        write: impl Future<Output = Result<(), String>>,
+    ) -> Result<(), String> {
+        let mut write = std::pin::pin!(write);
+        let result = self.batch.network(&mut write).await;
+        if self.stopped() == 0 {
+            return result;
+        }
+        // A frame may already be partially written. Finish this exact write
+        // before sending ABORT or FIN. On timeout the caller drops the stream.
+        tokio::time::timeout(std::time::Duration::from_secs(1), write)
+            .await
+            .map_err(|_| "upload write timed out during cancellation".to_owned())?
     }
 }
 
@@ -133,6 +210,37 @@ mod tests {
             assert_eq!(batch.report(100), stop);
             assert_eq!(batch.check(100).unwrap_err(), TRANSFER_CANCELLED);
         }
+    }
+
+    #[tokio::test]
+    async fn stalled_upload_writes_drain_without_losing_the_first_error() {
+        let batch = BatchProgress::new(&|_, _| 0);
+        let polls = Cell::new(0);
+        let (tracker, counter) = (&batch, &polls);
+        let work = run_bounded(0..3, &batch, |index| async move {
+            match index {
+                0 => {
+                    let progress = UploadProgress::new(tracker, 64);
+                    progress
+                        .write_chunk(poll_fn(|_| {
+                            counter.set(counter.get() + 1);
+                            Poll::Pending
+                        }))
+                        .await
+                }
+                1 => {
+                    tracker
+                        .network(std::future::pending::<Result<(), String>>())
+                        .await
+                }
+                _ => Err("original failure".to_owned()),
+            }
+        });
+        let result = tokio::time::timeout(std::time::Duration::from_secs(3), work)
+            .await
+            .expect("a stuck frame must not prevent the rest of the batch from draining");
+        assert!(polls.get() >= 2);
+        assert_eq!(result.unwrap_err(), "original failure");
     }
 
     #[test]

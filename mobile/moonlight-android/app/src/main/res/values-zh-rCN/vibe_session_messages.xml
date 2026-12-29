@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="vibe_creating_virtual_display">正在创建虚拟屏…</string>
+    <string name="vibe_creating_virtual_display">正在准备虚拟屏…</string>
     <string name="vibe_status_first_frame">正在等待首帧…</string>
     <string name="vibe_privacy_recovery_action">关闭隐私屏和幕布…</string>
     <string name="vibe_privacy_recovery_title">关闭隐私屏和隐私幕布？</string>

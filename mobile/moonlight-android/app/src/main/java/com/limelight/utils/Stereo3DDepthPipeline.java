@@ -366,7 +366,7 @@ final class Stereo3DDepthPipeline {
         TfLiteCascadeBundle bundle = new TfLiteCascadeBundle();
         Interpreter.Options options = new Interpreter.Options();
         try {
-            GpuDelegate.Options gpuOptions = new GpuDelegate.Options();
+            GpuDelegateFactory.Options gpuOptions = new GpuDelegateFactory.Options();
             gpuOptions.setQuantizedModelsAllowed(true);
             gpuOptions.setPrecisionLossAllowed(true);
             gpuOptions.setInferencePreference(GpuDelegateFactory.Options.INFERENCE_PREFERENCE_SUSTAINED_SPEED);

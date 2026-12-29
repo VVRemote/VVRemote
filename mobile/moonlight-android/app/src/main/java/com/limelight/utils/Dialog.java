@@ -5,7 +5,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
-import android.os.Build;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -62,10 +61,7 @@ public class Dialog implements Runnable {
     }
 
     private static boolean isActivityDead(Activity activity) {
-        if (activity == null || activity.isFinishing()) {
-            return true;
-        }
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed();
+        return activity == null || activity.isFinishing() || activity.isDestroyed();
     }
 
     private static void safeDismiss(AlertDialog dialog) {
@@ -217,14 +213,7 @@ public class Dialog implements Runnable {
                         });
             }
             alert.setButton(AlertDialog.BUTTON_NEUTRAL,
-                    activity.getResources().getText(R.string.help),
-                    (dialog, which) -> {
-                        dismissTracked();
-                        if (runOnDismiss != null) {
-                            runOnDismiss.run();
-                        }
-                        HelpLauncher.launchTroubleshooting(activity);
-                    });
+                    activity.getResources().getText(R.string.help), (DialogInterface.OnClickListener) null);
         } else {
             alert = com.limelight.utils.VibeDialogs.builder(activity).create();
             alert.setTitle(title);
@@ -254,6 +243,11 @@ public class Dialog implements Runnable {
         alert.setOnShowListener(new DialogInterface.OnShowListener() {
             @Override
             public void onShow(DialogInterface dialog) {
+                // AlertDialog's standard button handler always dismisses the dialog.
+                if (recoveryMode) {
+                    alert.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(
+                            v -> HelpLauncher.launchTroubleshooting(activity));
+                }
                 Button button = alert.getButton(AlertDialog.BUTTON_POSITIVE);
                 if (button != null) {
                     button.setFocusable(true);

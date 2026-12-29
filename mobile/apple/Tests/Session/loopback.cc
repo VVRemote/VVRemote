@@ -288,10 +288,39 @@ int main() {
     vv_touch(client, 4, 0, VSP_TOUCH_PHASE_UP, .25f, .75f);
 
     // Gamepad state and "VM" 164-byte G.711 mu-law mic uplink (480 samples = 0x01E0 LE).
+    constexpr uint8_t features = VSP_GAMEPAD_RUMBLE | VSP_GAMEPAD_ACCEL | VSP_GAMEPAD_GYRO;
+    CHECK(vv_gamepad_capabilities(client, 1, features) == 0);
     CHECK(vv_gamepad(client, 1, 1, 0x1000, 64, 192, -1200, 3400, 0, 0) == 0);
     VibeCServerGamepadEvent pad{};
     CHECK(eventually([&] { return vibe_server_pop_gamepad_event(server, &pad) == 1; }));
     CHECK(pad.controller_id == 1 && pad.button_flags == 0x1000 && pad.lt == 64 && pad.rt == 192);
+    CHECK(pad.reserved == features && vv_gamepad_allowed(client, 1) == 0);
+    CHECK(vv_gamepad_motion(client, 1, VSP_GAMEPAD_MOTION_ACCEL, 10000, 0.f, 9.8f, 0.f) != 0);
+    CHECK(vibe_server_set_gamepad_capabilities(server, session, 1, features) == 0);
+    CHECK(eventually([&] { return vv_gamepad_allowed(client, 1) == features; }));
+    CHECK(vv_gamepad_allowed(client, 0) == 0);
+    VibeCGamepadMotion motion{};
+    for (const auto kind : {VSP_GAMEPAD_MOTION_ACCEL, VSP_GAMEPAD_MOTION_GYRO}) {
+        CHECK(vv_gamepad_motion(client, 1, kind, 20000, -1.5f, 2.25f, 0.5f) == 0);
+        CHECK(eventually([&] { return vibe_server_pop_gamepad_motion(server, session, &motion) == 1; }));
+        CHECK(motion.controller_id == 1 && motion.kind == kind && motion.timestamp_us == 20000);
+        CHECK(motion.x == -1.5f && motion.y == 2.25f && motion.z == 0.5f);
+    }
+    VVGamepadRumble rumble{};
+    CHECK(vibe_server_send_gamepad_rumble(server, session, 1, 0xFE12, 0xBCDE, 400) == 0);
+    CHECK(eventually([&] { return vv_gamepad_rumble(client, &rumble) == 1; }));
+    CHECK(rumble.controller_id == 1 && rumble.low == 0xFE12 && rumble.high == 0xBCDE);
+    CHECK(rumble.duration_ms > 0 && rumble.duration_ms <= 400);
+    CHECK(vibe_server_send_gamepad_rumble(server, session, 1, 0, 0, 0) == 0);
+    CHECK(eventually([&] { return vv_gamepad_rumble(client, &rumble) == 1; }));
+    CHECK(rumble.low == 0 && rumble.high == 0 && rumble.duration_ms == 0);
+    CHECK(vv_gamepad_capabilities(client, 1, 0) == 0);
+    CHECK(vv_gamepad_allowed(client, 1) == 0);
+    CHECK(vv_gamepad_motion(client, 1, VSP_GAMEPAD_MOTION_GYRO, 30000, 0.f, 0.f, 0.f) != 0);
+    CHECK(vv_gamepad_capabilities(client, 1, VSP_GAMEPAD_REMOVED) == 0);
+    CHECK(vv_gamepad(client, 1, 2, 0, 0, 0, 0, 0, 0, 0) == 0);
+    CHECK(eventually([&] { return vibe_server_pop_gamepad_event(server, &pad) == 1; }));
+    CHECK(pad.controller_id == 1 && pad.reserved == VSP_GAMEPAD_REMOVED && pad.button_flags == 0);
 
     CHECK(vv_mic_active(client) == 1);
     uint8_t vm[164]{};

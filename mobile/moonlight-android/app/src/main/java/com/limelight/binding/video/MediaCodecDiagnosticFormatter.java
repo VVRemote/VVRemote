@@ -82,7 +82,7 @@ final class MediaCodecDiagnosticFormatter {
             sb.append("Frame pacing mode: ").append(r.prefs.framePacing).append(DELIMITER);
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && originalException instanceof CodecException) {
+        if (originalException instanceof CodecException) {
             CodecException ce = (CodecException) originalException;
             sb.append("Diagnostic Info: ").append(ce.getDiagnosticInfo()).append(DELIMITER);
             sb.append("Recoverable: ").append(ce.isRecoverable()).append(DELIMITER);
@@ -104,7 +104,7 @@ final class MediaCodecDiagnosticFormatter {
             int width,
             int height
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP || decoder == null) {
+        if (decoder == null) {
             return;
         }
         try {

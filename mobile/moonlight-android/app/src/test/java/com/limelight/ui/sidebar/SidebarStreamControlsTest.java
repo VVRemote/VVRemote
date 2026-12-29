@@ -3,8 +3,15 @@ package com.limelight.ui.sidebar;
 import static org.junit.Assert.*;
 
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.util.Size;
+import android.view.View;
 import android.view.WindowInsets;
+import android.view.accessibility.AccessibilityNodeInfo;
+
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import androidx.test.core.app.ApplicationProvider;
 
 import com.limelight.utils.UiHelper;
 import com.limelight.vibe.VibeProtocolConstants;
@@ -18,6 +25,50 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33)
 public class SidebarStreamControlsTest {
+    private View parentWithInsets(WindowInsets insets) {
+        View parent = new View(ApplicationProvider.getApplicationContext()) {
+            @Override public WindowInsets getRootWindowInsets() { return insets; }
+        };
+        parent.layout(0, 0, 1000, 800);
+        return parent;
+    }
+
+    @Test @Config(sdk = 28)
+    public void legacySystemInsetsKeepTheKeyboardAndDockedEdgeClear() {
+        WindowInsets insets = new WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.systemBars(), androidx.core.graphics.Insets.of(64, 100, 0, 270))
+                .build().toWindowInsets();
+        assertNotNull(insets);
+        View parent = parentWithInsets(insets);
+        assertTrue(FloatingBallInsetHelper.hasVisibleSystemBarOnDockedEdge(parent, false));
+        assertFalse(FloatingBallInsetHelper.hasVisibleSystemBarOnDockedEdge(parent, true));
+        assertEquals(new Rect(70, 106, 994, 524), FloatingBallInsetHelper.computeSafeOrbBounds(parent, 40, 6, false));
+        assertArrayEquals(new int[]{64, 100, 0, 270}, SidebarVspControlsHelper.extractSafeSystemAndCutoutInsets(insets));
+    }
+
+    @Test public void floatingBallAvoidsImeButDockingDoesNotShiftForASideCutout() {
+        WindowInsets insets = new WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 260))
+                .setInsetsIgnoringVisibility(WindowInsets.Type.displayCutout(), Insets.of(78, 112, 0, 0))
+                .build();
+        View parent = parentWithInsets(insets);
+        assertFalse(FloatingBallInsetHelper.hasVisibleSystemBarOnDockedEdge(parent, false));
+        assertEquals(new Rect(0, 118, 1000, 534), FloatingBallInsetHelper.computeSafeOrbBounds(parent, 40, 6, true));
+        assertArrayEquals(new int[]{78, 112, 0, 0}, SidebarVspControlsHelper.extractSafeSystemAndCutoutInsets(insets));
+    }
+
+    @Test public void switchReportsBothCheckedStatesToAccessibility() {
+        PillSwitchView toggle = new PillSwitchView(ApplicationProvider.getApplicationContext());
+        for (boolean checked : new boolean[]{true, false}) {
+            toggle.setChecked(checked, false);
+            AccessibilityNodeInfo node = new AccessibilityNodeInfo();
+            toggle.onInitializeAccessibilityNodeInfo(node);
+            assertEquals("android.widget.Switch", node.getClassName());
+            assertTrue(node.isCheckable());
+            assertEquals(checked, AccessibilityNodeInfoCompat.wrap(node).isChecked());
+        }
+    }
+
     @Test public void homeGestureAndSideNavigationStayClearEvenWhenHidden() {
         WindowInsets gestures = new WindowInsets.Builder()
                 .setInsets(WindowInsets.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, 44))

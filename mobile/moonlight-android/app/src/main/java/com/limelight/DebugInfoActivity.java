@@ -2,10 +2,8 @@ package com.limelight;
 
 import android.content.DialogInterface;
 import android.hardware.Sensor;
-import android.media.AudioAttributes;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -24,6 +22,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.limelight.diagnostics.DiagnosticDialogHelper;
 import com.limelight.utils.DeviceUtils;
 import com.limelight.utils.UiHelper;
+import com.limelight.utils.VibratorCompat;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -53,7 +52,7 @@ public class DebugInfoActivity extends AppCompatActivity implements View.OnClick
         bt_vibrator = findViewById(R.id.bt_vibrator);
         bt_vibrator_value = findViewById(R.id.bt_vibrator_value);
 
-        vibrator = (Vibrator) this.getSystemService(VIBRATOR_SERVICE);
+        vibrator = VibratorCompat.systemVibrator(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         String kernelVersion = System.getProperty("os.version");
@@ -127,10 +126,10 @@ public class DebugInfoActivity extends AppCompatActivity implements View.OnClick
                     dialog.dismiss();
                     switch (which) {
                         case 0:
-                            vibrator.vibrate(1000);
+                            VibratorCompat.pulse(vibrator, 1000);
                             break;
                         case 1:
-                            rumble(vibrator);
+                            VibratorCompat.continuousTest(vibrator, simulatedAmplitude);
                             break;
                     }
                 }
@@ -154,8 +153,8 @@ public class DebugInfoActivity extends AppCompatActivity implements View.OnClick
                     if (which < 0 || which >= ids.size()) {
                         return;
                     }
-                    final InputDevice targetDev = ids.get(which);
-                    if (targetDev != null && targetDev.getVibrator().hasVibrator()) {
+                    final Vibrator target = VibratorCompat.inputVibrator(ids.get(which));
+                    if (target != null && target.hasVibrator()) {
                         String[] titles = new String[]{getString(R.string.debug_info_simple_vibration), getString(R.string.debug_info_continuous_hd_vibration)};
                         showTrackedDialog(com.limelight.utils.VibeDialogs.builder(DebugInfoActivity.this).setItems(titles, new DialogInterface.OnClickListener() {
                             @Override
@@ -163,12 +162,12 @@ public class DebugInfoActivity extends AppCompatActivity implements View.OnClick
                                 dialog.dismiss();
                                 switch (which2) {
                                     case 0:
-                                        targetDev.getVibrator().vibrate(1000);
+                                        VibratorCompat.pulse(target, 1000);
                                         break;
                                     case 1:
                                         cancleRumble();
-                                        vibratorOnline = targetDev.getVibrator();
-                                        rumble(vibratorOnline);
+                                        vibratorOnline = target;
+                                        VibratorCompat.continuousTest(target, simulatedAmplitude);
                                         break;
                                 }
                             }
@@ -236,23 +235,6 @@ public class DebugInfoActivity extends AppCompatActivity implements View.OnClick
         return container;
     }
 
-    private void rumble(Vibrator vibrator) {
-        if (vibrator == null) {
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createWaveform(new long[]{1000}, new int[]{simulatedAmplitude}, 0));
-        } else {
-            long pwmPeriod = 20;
-            long onTime = (long) ((simulatedAmplitude / 255.0) * pwmPeriod);
-            long offTime = pwmPeriod - onTime;
-            AudioAttributes audioAttributes = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_GAME)
-                    .build();
-            vibrator.vibrate(new long[]{0, onTime, offTime}, 0, audioAttributes);
-        }
-    }
-
     @Override
     protected void onDestroy() {
         dismissActiveDialog();
@@ -300,8 +282,9 @@ public class DebugInfoActivity extends AppCompatActivity implements View.OnClick
                       .append("\t    [")
                       .append(String.format(Locale.US, "%04x_%04x", dev.getVendorId(), dev.getProductId()))
                       .append("]\n");
+                    Vibrator motor = VibratorCompat.inputVibrator(dev);
                     sb.append(getString(R.string.debug_info_vibration))
-                      .append(dev.getVibrator().hasVibrator()
+                      .append(motor != null && motor.hasVibrator()
                               ? getString(R.string.debug_info_supported)
                               : getString(R.string.debug_info_not_supported))
                       .append('\n');

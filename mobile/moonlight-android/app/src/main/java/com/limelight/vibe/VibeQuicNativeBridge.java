@@ -500,8 +500,8 @@ public final class VibeQuicNativeBridge {
     public static native boolean nativeMicUplinkActive(long clientHandle);
     public static native long nativePerformancePlan(long clientHandle);
     public static native int nativePatchPresented(long clientHandle, int base, int serial);
-    /** Read (0), restore (-1), or set Windows DPI on the identified active output. */
-    public static native long nativeDisplayScale(long clientHandle, int percent, int output);
+    /** Read (0), restore (-1), or set DPI. desktopSize receives [width, height] in host pixels or [0, 0]. */
+    public static native long nativeDisplayScale(long clientHandle, int percent, int output, int[] desktopSize);
     /** UTF-8, with null for failure or cancellation and an empty array for an acknowledgement. */
     public static native byte[] nativeClipboard(long clientHandle, int action, byte[] text);
 
@@ -559,6 +559,13 @@ public final class VibeQuicNativeBridge {
     public static native int nativeSendControllerSnapshot(
             long clientHandle, int controller, int seq, int buttons, int lt, int rt,
             short lx, short ly, short rx, short ry);
+
+    public static native int nativeSetGamepadCapabilities(long handle, int controller, int flags);
+    public static native int nativeAllowedGamepadCapabilities(long handle, int controller);
+    public static native int nativeSendGamepadMotion(long handle, int controller, int type,
+            long timestampUs, float x, float y, float z);
+    /** -1 on error, 0 when empty. Otherwise bit 56 is set, then slot, duration, high and low. */
+    public static native long nativePopGamepadRumble(long handle);
 
     public static native int nativeSendPointerKeyAndWheel(
             long clientHandle, int trackId, int seq, int xOrDx, int yOrDy, int pointerModeFlags,

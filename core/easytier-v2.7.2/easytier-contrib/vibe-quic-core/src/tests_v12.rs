@@ -760,23 +760,42 @@ fn two_controllers_observe_the_same_lock_and_host_kick_is_terminal() {
             h
         };
         let first = open(a);
+        let previous = crate::ffi::vibe_server_active_media_session_id(server);
+        assert_ne!(previous, 0);
         assert_eq!(crate::ffi::vibe_client_request_video_repair(first), 0);
         assert_eq!(crate::ffi::vibe_client_request_video_repair(0), -1);
         assert_eq!(crate::ffi::vibe_client_set_privacy_screen(first, true, false), 0);
         let second = open(b);
         assert_ne!(crate::ffi::vibe_client_host_display_mode(second) & (1 << 48), 0);
         assert_eq!(wait_terminal(first), crate::protocol::VSP_ERR_HOST_DISCONNECTED);
-        assert_eq!(crate::ffi::vibe_client_set_privacy_screen(second, false, false), 0);
+        let current = crate::ffi::vibe_server_active_media_session_id(server);
+        assert_ne!(previous, current);
+        // A failed creation may finish after the next owner has attached.
+        for invalid in [0, previous] {
+            assert_eq!(crate::ffi::vibe_server_fail_display(server, invalid), 0);
+            assert_eq!(crate::ffi::vibe_server_active_media_session_id(server), current);
+        }
+        assert_eq!(crate::ffi::vibe_server_fail_display(server, current), 1);
+        assert_eq!(crate::ffi::vibe_server_fail_display(server, current), 0);
+        assert_eq!(crate::ffi::vibe_server_is_privacy_screen_locked(server), 1);
+        assert_eq!(wait_terminal(second), crate::protocol::VSP_ERR_DISPLAY_UNAVAILABLE);
+        use std::ptr::null_mut;
+        assert_eq!(crate::ffi::vibe_client_pop_video_frame(
+            second, null_mut(), null_mut(), null_mut(), null_mut(), null_mut(), 0,
+        ), crate::protocol::VSP_ERR_DISPLAY_UNAVAILABLE as isize);
+        let restored = open(b);
+        assert_ne!(crate::ffi::vibe_client_host_display_mode(restored) & (1 << 48), 0);
+        assert_eq!(crate::ffi::vibe_client_set_privacy_screen(restored, false, false), 0);
         let session = crate::ffi::vibe_server_active_media_session_id(server);
         assert_eq!(crate::ffi::vibe_server_display_mode(server, session), 3);
         assert_eq!(crate::ffi::vibe_server_kick_active_client(server), 1);
-        assert_eq!(wait_terminal(second), crate::protocol::VSP_ERR_HOST_DISCONNECTED);
+        assert_eq!(wait_terminal(restored), crate::protocol::VSP_ERR_HOST_DISCONNECTED);
         assert_eq!(crate::ffi::vibe_server_active_media_session_id(server), 0);
         let updating = open(a);
         assert_eq!(crate::ffi::vibe_server_notify_host_updating(server), 1);
         assert_eq!(wait_terminal(updating), crate::protocol::VSP_ERR_HOST_UPDATING);
         assert_eq!(crate::ffi::vibe_server_active_media_session_id(server), 0);
-        for h in [first, second, updating] { crate::ffi::vibe_client_drop_abrupt(h); }
+        for h in [first, second, restored, updating] { crate::ffi::vibe_client_drop_abrupt(h); }
         vibe_server_stop(server);
         for h in [a,b,host] { vibe_identity_destroy(h); }
         for k in [a_key,b_key,host_key] { crate::vibe_free_string(k); }

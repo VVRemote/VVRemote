@@ -8,6 +8,7 @@ namespace vibe::host_daemon {
     using Time = std::chrono::steady_clock::time_point;
     Time since_ {};
     Time settled_ {};
+    Time unavailable_ {};
     unsigned misses_ = 0;
     bool suspended_ = false;
 
@@ -16,10 +17,19 @@ namespace vibe::host_daemon {
     enum class Action { Keep, Rebind, Wait, Recreate };
 
     bool suspended() const noexcept { return suspended_; }
+    bool expired(Observation state, Time now, bool ordinary) noexcept {
+      if (!ordinary || state != Observation::Reconfiguring) {
+        unavailable_ = {};
+        return false;
+      }
+      if (unavailable_ == Time{}) unavailable_ = now;
+      return now - unavailable_ >= std::chrono::seconds(5);
+    }
     void created(Time now) noexcept { settled_ = now + std::chrono::seconds(3); }
     void revalidate(Time now) noexcept {
       suspended_ = true;
       misses_ = 0;
+      unavailable_ = {};
       created(now);
     }
     Action observe(Observation state, Time now) noexcept {

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { apiGet } from '@/api/client';
 import { AppButton, InlineAlert } from '@/components/ui';
 import { useSystemStore } from '@/stores/system';
 import type { ChangelogEntry } from '@/utils/changelog';
@@ -30,9 +29,8 @@ async function check(forced = false): Promise<void> {
   controller = new AbortController();
   const timeout = setTimeout(() => controller?.abort(), 15000);
   try {
-    const config = await apiGet<Record<string, unknown>>('/api/config', {
-      signal: controller.signal,
-    });
+    const config = await system.readShellConfig();
+    if (stopped || controller.signal.aborted) return;
     const interval = Number(config.update_check_interval ?? 86400);
     nextCheck = Number.isFinite(interval) && interval >= 0 ? interval * 1000 : 86400000;
     if (nextCheck === 0 && !forced) {

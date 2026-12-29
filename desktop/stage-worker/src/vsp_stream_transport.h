@@ -12,6 +12,7 @@
 #include "stage_p2p_diagnostics.h"
 #include "stage_preferences.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -73,6 +74,7 @@ namespace vibe::stage {
     bool target_supports_vsp1 = true;
     std::string easytier_pipe_json;
     StagePreferences preferences;
+    bool session_control = false;  // Local workbench pipe only.
 
     void set_monitor(DisplayPixels pixels) {
       monitor = pixels.stream_size();
@@ -139,10 +141,13 @@ namespace vibe::stage {
       std::span<const uint8_t> raw_wire_frame
     );
 
+    static constexpr int VideoRepairNeeded = 2;
+
     /**
      * @brief Polls one reassembled video access unit from `vibe_client_pop_video_frame` into the reusable
      *        padded buffer. Feedback follows the actual decoder output PTS.
-     * @return 1 if ingested, 0 if idle, negative on failure.
+     * @return VideoRepairNeeded on a rejected picture, 1 if ingested, 0 if idle,
+     *         negative for transport or terminal local errors.
      */
     [[nodiscard]] int pump_live_video_and_telemetry_once();
 
@@ -236,6 +241,17 @@ namespace vibe::stage {
       return -1;
     }
 
+    /// Rate-limited path handover notification on link stall (2s cooldown).
+    [[nodiscard]] int notify_path_handover_if_due() noexcept {
+      const auto now = std::chrono::steady_clock::now();
+      if (last_handover_at_ != std::chrono::steady_clock::time_point {} &&
+          now - last_handover_at_ < std::chrono::seconds(2)) {
+        return 0;
+      }
+      last_handover_at_ = now;
+      return notify_path_handover(++handover_generation_, ++handover_epoch_);
+    }
+
     /// Sends graceful `VSP_NOTICE_CLIENT_TEARDOWN (5)` and releases client handles.
     void teardown() noexcept;
 
@@ -323,6 +339,9 @@ namespace vibe::stage {
     HdrMetadataSink hdr_sink_;
     ConnectProgressCallback progress_cb_;
     P2pStartupDiagnostic last_p2p_diagnostic_ {};
+    uint64_t handover_generation_ = 0;
+    uint32_t handover_epoch_ = 0;
+    std::chrono::steady_clock::time_point last_handover_at_ {};
 
     void teardown_impl(bool abrupt) noexcept;
   };

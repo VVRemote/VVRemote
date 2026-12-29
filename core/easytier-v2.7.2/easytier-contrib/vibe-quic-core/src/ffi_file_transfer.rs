@@ -534,6 +534,7 @@ pub unsafe extern "C" fn vibe_file_transfer_io(
                 else {
                     return FFI_ERR_GENERIC;
                 };
+                pacing.wait_for_file_budget(len).await;
                 pacing.notify_bulk_stream_activity(len);
                 let msg = FileTransferMessage {
                     transfer_id: *transfer_id,

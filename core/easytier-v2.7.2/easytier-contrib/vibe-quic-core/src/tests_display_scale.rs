@@ -36,9 +36,21 @@ unsafe extern "C" fn scale(
             maximum: 200,
             output: 42,
             virtual_display: 1,
+            width: 2560,
+            height: 1600,
         };
     }
     applied as i32
+}
+
+#[test]
+fn display_size_unavailable_clears_the_callers_buffer() {
+    let mut desktop = [1920u32, 1080];
+    unsafe {
+        assert_eq!(crate::ffi::vibe_client_display_scale(0, 0, 0, desktop.as_mut_ptr()), 0);
+        assert_eq!(crate::ffi::vibe_client_display_scale(0, 0, 0, std::ptr::null_mut()), 0);
+    }
+    assert_eq!(desktop, [0, 0]);
 }
 
 #[tokio::test]
@@ -101,6 +113,15 @@ async fn display_scale_only_the_live_owner_can_change_a_matching_monitor() {
         assert_eq!(response.applied, applied);
         assert_eq!(response.current, current);
         assert_eq!(response.output, 42);
+        // The stream is 1280x720, the captured desktop is not.
+        assert_eq!(response.desktop_size(), [2560, 1600]);
+        let mut invalid = response.clone();
+        for (w, h) in [(0, 0), (1280, 0), (0, 720), (65536, 1600), (3840, u32::MAX)] {
+            invalid.width = w;
+            invalid.height = h;
+            assert_eq!(invalid.desktop_size(), [0, 0]);
+            assert_eq!(invalid.pack(), response.pack());
+        }
         assert_eq!(response.pack() >> 32, 42);
         assert_eq!((response.pack() >> 10) & 1023, 150);
         assert_eq!((response.pack() >> 20) & 1023, 200);

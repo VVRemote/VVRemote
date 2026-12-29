@@ -14,12 +14,12 @@ extension VVRemoteFileLocation {
 
 /// Freeze the selected destination before confirmation. Two selected paths
 /// with the same leaf would silently replace each other on the host.
-struct VVUploadSelection {
+struct VVUploadSelection: Equatable {
     let sources: [URL]
     let destination: String
 
     init?(_ urls: [URL], destination: String) {
-        guard !urls.isEmpty, !destination.isEmpty, !destination.utf8.contains(0) else { return nil }
+        guard !urls.isEmpty, urls.count <= 12_000, !destination.isEmpty, !destination.utf8.contains(0) else { return nil }
         var names = Set<String>()
         for url in urls {
             let leaf = url.lastPathComponent

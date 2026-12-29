@@ -112,17 +112,12 @@ struct VVDesktopPatch {
 
     let regions: [Region]
     let moves: [Move]
-    let bytes: Data
-    let base: UInt32
-    let serial: UInt32
-    let deadline: VVDesktopDeadline
 
     static func isNewer(_ serial: UInt32, than previous: UInt32) -> Bool {
         Int32(bitPattern: serial &- previous) > 0
     }
 
-    init?(_ data: UnsafeRawBufferPointer, base: UInt32, serial: UInt32, layout: VVDesktopLayout,
-          started: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+    init?(_ data: UnsafeRawBufferPointer, serial: UInt32, layout: VVDesktopLayout) {
         guard layout.valid, !layout.centered, (12...Self.capacity).contains(data.count),
               data.count % 4 == 0, serial == 0 || layout.flags & 64 != 0 else { return nil }
         func word(_ i: Int) -> Int { Int(data[i]) | Int(data[i + 1]) << 8 }
@@ -153,6 +148,7 @@ struct VVDesktopPatch {
         }
 
         var records = [Region]()
+        records.reserveCapacity(rectangles)
         var offset = descriptorEnd
         for index in 0..<rectangles {
             let i = batch ? 12 + 12 * index : 0
@@ -166,6 +162,7 @@ struct VVDesktopPatch {
         guard offset == data.count else { return nil }
 
         var shifts = [Move]()
+        shifts.reserveCapacity(copies)
         for index in 0..<copies {
             let i = 12 + 12 * rectangles + 16 * index
             guard let src = bounds(i), let dst = bounds(i + 8),
@@ -179,10 +176,5 @@ struct VVDesktopPatch {
         }
         self.regions = records
         self.moves = shifts
-        self.base = base
-        self.serial = serial
-        self.deadline = VVDesktopDeadline(fpsX100: layout.fpsX100, start: started)
-        // The receive scratch is reused immediately, including while VT is still decoding the base.
-        bytes = Data(data)
     }
 }

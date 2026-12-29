@@ -199,10 +199,8 @@ namespace vibe::stage {
       }
 #endif
 
-      auto catalog = nlohmann::json::parse(desktop_media_catalog(cfg.width, cfg.height, cfg.enable_hdr10));
-      const auto local = cfg.monitor.valid() ? cfg.monitor : DisplayPixels{cfg.width, cfg.height};
-      cfg.preferences.apply(catalog, cfg.enable_hdr10, cfg.enable_duplex_mic, local.width, local.height);
-      const auto caps = catalog.dump();
+      const auto caps = desktop_session_catalog(cfg.preferences, cfg.width, cfg.height,
+        cfg.enable_hdr10, cfg.enable_duplex_mic, cfg.monitor).dump();
       emit_progress("quic_handshake");
       client_handle_ = vibe_client_connect_and_launch_with_catalog(
         cfg.target_endpoint.c_str(), identity_handle_, cfg.pinned_server_ed25519_hex.c_str(),
@@ -298,9 +296,7 @@ namespace vibe::stage {
     // decoder's matching output PTS, never the return code of this call.
     if (!packet_sink_) return VIBE_ERR_EINVAL;
     const int sink_rc = packet_sink_(view);
-    if (sink_rc == 0) {
-      ++zero_copy_frames_submitted_;
-    }
+    if (sink_rc == 0) ++zero_copy_frames_submitted_;
     return sink_rc;
   }
 
@@ -337,7 +333,10 @@ namespace vibe::stage {
       track_id, frame_id, frame_flags, ltr_slot,
       std::span<const uint8_t>(arena, static_cast<std::size_t>(popped))
     );
-    return rc < 0 ? rc : 1;
+    if (rc >= 0) return 1;
+    // A decoder rejection after a successful pop is not a QUIC close.
+    (void)vibe_client_video_stage(client_handle_, track_id, frame_id, 3, 0);
+    return rc == VIBE_ERR_EINVAL || rc == VIBE_ERR_ENOSPC ? rc : VideoRepairNeeded;
 #else
     return 0;
 #endif
@@ -464,8 +463,7 @@ namespace vibe::stage {
       ReconnectAttemptOutcome out {0U, 0U, req_kbps, req_w, req_h, req_fps, VIBE_ERR_EINVAL, {}};
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
       if (id_handle == 0U || target_ep.empty() || pinned_hex.empty()) return out;
-      auto catalog = nlohmann::json::parse(desktop_media_catalog(req_w, req_h, req_hdr));
-      live_prefs.apply(catalog, req_hdr, req_mic, monitor.width, monitor.height);
+      auto catalog = desktop_session_catalog(live_prefs, req_w, req_h, req_hdr, req_mic, monitor);
       if (allow_relay) catalog["allowSingleSessionRelay"] = true;
       const auto caps = catalog.dump();
       const uint64_t h = vibe_client_connect_and_launch_with_catalog(

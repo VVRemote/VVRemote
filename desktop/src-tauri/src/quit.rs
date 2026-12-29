@@ -53,7 +53,11 @@ pub mod commands {
     pub fn ask(app: &AppHandle) -> Result<u32, String> {
         let state = app.state::<AppDaemonState>();
         if state.win_gate.is_explicit_quit_requested() { return Ok(0); }
-        let token = state.exit_requests.ask(app.get_webview_window(LOBBY_WINDOW_LABEL).is_none());
+        // An upload can keep a hidden workbench alive. Cancelling exit
+        // must restore tray mode in that case too.
+        let from_tray = app.get_webview_window(LOBBY_WINDOW_LABEL)
+            .is_none_or(|window| matches!(window.is_visible(), Ok(false)));
+        let token = state.exit_requests.ask(from_tray);
         if let Err(error) = open_or_focus_lobby_webview(app) {
             state.exit_requests.clear();
             return Err(error);

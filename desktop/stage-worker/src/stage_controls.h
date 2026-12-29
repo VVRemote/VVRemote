@@ -30,7 +30,7 @@ namespace vibe::stage {
     StageDebugLog debug_log_;
     bool probe_started_ = false, started_ = false, debug_ = false, debug_pending_ = false, clipboard_pending_ = false;
     std::future<bool> debugging_;
-    std::future<uint64_t> scaling_;
+    std::future<StageScale> scaling_;
     std::future<int64_t> experiments_;
     uint64_t host_mode_ = 0, frames_ = 0, requested_plan_ = 0;
     StageScaleSession scale_;

@@ -15,6 +15,7 @@ import {
 
 export interface StageLaunchTarget {
   cancelling?: boolean;
+  sessionId?: string;
   deviceId: string;
   displayName: string;
   pinnedEd25519Hex: string;
@@ -38,6 +39,7 @@ export interface DeviceSubViewState {
 
 export type TierResolutionChoice = 'lan' | StreamPresetState['resolution'];
 export type TierFpsChoice = -1 | 0 | 30 | 60 | 90 | 120 | 144 | 165 | 240;
+export type ViewportModeChoice = 'auto' | 'fit' | 'actual' | 'stretch' | 'custom';
 
 export interface StreamPresetState {
   resolution: '3840x2160' | '2560x1440' | '1920x1080' | '1280x720' | 'native' | 'host';
@@ -54,7 +56,7 @@ export interface StreamPresetState {
   audioOutputMode: 'controller' | 'host' | 'both';
   asSecondary: boolean;
   stretchToFit: boolean;
-  viewportMode: 'auto' | 'fit' | 'actual' | 'stretch' | 'custom';
+  viewportMode: ViewportModeChoice;
   viewportZoomPercent: number;
   renderCursor: boolean;
   directTouch: boolean;
@@ -67,6 +69,7 @@ export interface StreamPresetState {
   virtualScale: number;
   physicalScale: number;
   enableHdr10: boolean;
+  requestYuv444: boolean;
   enableDuplexMic: boolean;
   autoSyncClipboard: boolean;
   dragDropTransfer: boolean;
@@ -110,7 +113,6 @@ export interface WorkbenchStore {
   dirtyConfigPatch: Record<string, unknown>;
   hostMutationPending: Record<string, boolean>;
   hostMutationError: string | null;
-  clearHostMutationError: () => void;
   pairedClients: PairedClientRecord[];
   hostApps: HostAppEntry[];
   telemetry: Record<string, number>;
@@ -122,7 +124,10 @@ export interface WorkbenchStore {
   lastProbeLabel: string;
   natDiagnostics: NatDiagnosticsReport | null;
   stageStatus: StageSupervisorStatus | null;
-  launchingSession: StageLaunchTarget | null;
+  keepWorkbenchOpen: boolean;
+  pendingLaunches: StageLaunchTarget[];
+  stageCommandError: DisplayError | null;
+  savingKeepWorkbenchOpen: boolean;
   lastFailedLaunch: StageLaunchTarget | null;
   autostartStatus: AutostartStatus | null;
   hostAudioDriver: HostAudioDriverStatus | null;
@@ -135,7 +140,7 @@ export interface WorkbenchStore {
   deviceOverrides: Record<string, DeviceSetting[]>;
   deviceCapabilities: Record<string, number>;
   settingsTarget: string | null;
-  settingsError: DisplayError | null;
+  settingsError: (DisplayError & { hostKey?: string | null }) | null;
   editControllerSettings: (hostKey: string | null) => void;
   shortcutPreview: string | null;
   customAppsByHost: Record<string, CustomRemoteAppEntry[]>;
@@ -149,21 +154,22 @@ export interface WorkbenchStore {
   setTheme: (theme: ThemeChoice) => void;
   setUiScale: (scale: UiScalePreset) => void;
   hydratePreferences: () => void;
-  updateStreamPreset: (patch: Partial<Pick<StreamPresetState, DeviceSetting | 'downloadDir'>>) => void;
-  resetStreamPresetDefaults: (fields?: DeviceSetting[]) => void;
+  updateStreamPreset: (patch: Partial<Pick<StreamPresetState, DeviceSetting>>, hostKey?: string | null) => void;
+  resetStreamPresetDefaults: (fields?: DeviceSetting[], hostKey?: string | null) => void;
+  saveDownloadDirectory: (path: string) => Promise<DisplayError | null>;
   bootstrap: (reason?: 'changed') => Promise<void>;
   dismissBootstrapWarnings: () => void;
   clearBootstrapError: () => void;
   pollHostRuntimeState: (reason?: 'changed') => Promise<void>;
   ensureLocalHostDaemon: () => Promise<boolean>;
-  toggleAutostart: (enabled: boolean) => Promise<void>;
+  toggleAutostart: (enabled: boolean) => Promise<AutostartStatus>;
   installHostVirtualAudioDriver: (confirmed: boolean) => Promise<HostAudioDriverInstallResult>;
   captureLocalHostPreview: () => Promise<string | null>;
   toggleHostMasterSwitch: (enabled: boolean) => Promise<void>;
   stageConfigField: (key: string, value: unknown) => void;
   resetDirtyConfig: () => void;
   commitConfigPatch: () => Promise<void>;
-  commitScopedConfigPatch: (patch: Record<string, unknown>) => Promise<void>;
+  commitScopedConfigPatch: (patch: Record<string, unknown>, errorScope?: 'shared' | 'local') => Promise<void>;
   armCpacePairing: (highEntropyQr?: boolean) => Promise<void>;
   submitControllerPin: (pin: string) => Promise<HostPinSubmitResult>;
   renameClient: (ed25519Hex: string, name: string) => Promise<boolean>;
@@ -176,44 +182,27 @@ export interface WorkbenchStore {
   deleteHostApp: (id: string) => Promise<void>;
   recoverVirtualDisplay: (mode?: string) => Promise<void>;
   validateBootstrapUris: (rawUris: string) => Promise<EasyTierUriValidationReport>;
-  registerRemoteHost: (
-    displayName: string,
-    endpoint: string,
-    ed25519PubkeyHex: string,
-  ) => Promise<FleetDeviceCard>;
+  registerRemoteHost: (displayName: string, endpoint: string, ed25519PubkeyHex: string) => Promise<FleetDeviceCard>;
   removeRemoteHost: (deviceId: string) => Promise<void>;
   pairRemoteDevice: (
-    deviceId: string,
-    endpoint: string,
-    pinCode: string,
-    onProgress?: (progress: MeshJoinProgress) => void,
+    deviceId: string, endpoint: string, pinCode: string, onProgress?: (progress: MeshJoinProgress) => void,
   ) => Promise<PairRemoteHostResult>;
   probeMeshNodes: (deviceId?: string) => Promise<MeshProbeResponse>;
-  pickTransferDirectory: (
-    currentDir: string,
-  ) => Promise<{ ok: boolean; cancelled: boolean; path: string }>;
+  pickTransferDirectory: (currentDir: string) => Promise<{ ok: boolean; cancelled: boolean; path: string }>;
   pickTransferFiles: () => Promise<PickedFileEntry[]>;
   saveDeviceWolMac: (deviceId: string, macAddress: string) => Promise<void>;
   sendRemoteUtf8Text: (endpoint: string, text: string, pinnedHex?: string) => Promise<RemoteTextResult>;
   queueRemoteFileTransfer: (
-    endpoint: string,
-    fileName: string,
-    sizeLabel: string,
-    sourcePath?: string,
-    pinnedHex?: string,
+    deviceId: string, fileName: string, sourcePath: string, pinnedEd25519Hex: string, transferId: string,
   ) => Promise<FileTransferDispatchResult>;
-  pushRemoteClipboard: (
-    endpoint: string,
-    text: string,
-    pinnedHex?: string,
-  ) => Promise<ClipboardSyncResult>;
-  pullRemoteClipboard: (
-    endpoint: string,
-    pinnedHex?: string,
-  ) => Promise<ClipboardSyncResult>;
+  pushRemoteClipboard: (endpoint: string, text: string, pinnedHex?: string) => Promise<ClipboardSyncResult>;
+  pullRemoteClipboard: (endpoint: string, pinnedHex?: string) => Promise<ClipboardSyncResult>;
   addCustomRemoteApp: (deviceId: string, pinnedEd25519Hex: string, title: string, cmd: string) => Promise<void>;
   connectToRemoteDevice: (device: FleetDeviceCard, appId?: number) => Promise<void>;
-  cancelStageLaunch: () => Promise<void>;
+  setKeepWorkbenchOpen: (keep: boolean) => Promise<void>;
+  focusStageSession: (sessionId: string) => Promise<void>;
+  disconnectStageSession: (sessionId: string) => Promise<void>;
+  cancelStageLaunch: (target: StageLaunchTarget) => Promise<void>;
   retryLastStageLaunch: () => Promise<void>;
   buildShortcutCommand: (device: FleetDeviceCard, appId?: number) => Promise<void>;
   sendWakeOnLan: (macAddress: string) => Promise<WakeOnLanDispatchResult>;
@@ -248,6 +237,7 @@ export const DEFAULT_STREAM_PRESET: StreamPresetState = {
   virtualScale: 0,
   physicalScale: 0,
   enableHdr10: false,
+  requestYuv444: false,
   enableDuplexMic: false,
   autoSyncClipboard: true,
   dragDropTransfer: true,
@@ -341,7 +331,7 @@ export function buildStageRequest(
     fps_x100: (effFps || 60) * 100,
     target_max_bitrate_kbps: effBr,
     display_index: 0,
-    enable_hdr10: preset.enableHdr10 && hdrCapable,
+    enable_hdr10: preset.enableHdr10 && hdrCapable && preset.codec !== 'h264',
     enable_duplex_mic: preset.enableDuplexMic,
     target_supports_vsp1: true,
   };
