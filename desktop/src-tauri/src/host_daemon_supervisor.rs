@@ -120,7 +120,7 @@ impl HostDaemonSupervisor {
     }
 
     #[cfg(windows)]
-    fn request_windows_service() -> bool {
+    fn request_windows_service() -> Option<bool> {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let query = Command::new("sc.exe")
@@ -130,11 +130,11 @@ impl HostDaemonSupervisor {
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .ok();
-        let Some(out) = query else {
-            return false;
-        };
+        let Some(out) = query else { return Some(false); };
         if !out.status.success() {
-            return false;
+            // Only ERROR_SERVICE_DOES_NOT_EXIST permits a standalone host.
+            // A pending/restarting service still owns the machine store.
+            return (out.status.code() != Some(1060)).then_some(false);
         }
         let text = String::from_utf8_lossy(&out.stdout);
         if !text.contains("RUNNING") && !text.contains("START_PENDING") {
@@ -146,23 +146,24 @@ impl HostDaemonSupervisor {
                 .creation_flags(CREATE_NO_WINDOW)
                 .status();
         }
-        true
+        Some(true)
     }
 
     #[cfg(windows)]
-    async fn try_start_via_windows_service(ipc: &HostIpcClient) -> bool {
-        if !tokio::task::spawn_blocking(Self::request_windows_service).await.unwrap_or(false) {
-            return false;
+    async fn try_start_via_windows_service(ipc: &HostIpcClient) -> Option<bool> {
+        let requested = tokio::task::spawn_blocking(Self::request_windows_service).await.unwrap_or(Some(false))?;
+        if !requested {
+            return Some(false);
         }
         for _ in 0..24 {
             tokio::time::sleep(Duration::from_millis(45)).await;
             if let Ok(resp) = ipc.call_raw_ipc("host.ping", json!({})).await
                 && Self::is_up_to_date_ping(&resp)
             {
-                return true;
+                return Some(true);
             }
         }
-        false
+        Some(false)
     }
 
     async fn start_internal(&self, ipc: &HostIpcClient, bypass_cooldown: bool) -> bool {
@@ -189,11 +190,13 @@ impl HostDaemonSupervisor {
         }
 
         #[cfg(windows)]
-        if !self.is_owned_child_alive() && Self::try_start_via_windows_service(ipc).await {
-            if let Ok(mut ts) = self.last_failed_spawn.lock() {
+        if !self.is_owned_child_alive()
+            && let Some(ready) = Self::try_start_via_windows_service(ipc).await
+        {
+            if ready && let Ok(mut ts) = self.last_failed_spawn.lock() {
                 *ts = None;
             }
-            return true;
+            return ready;
         }
 
         if !self.is_owned_child_alive() {

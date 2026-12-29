@@ -13,6 +13,30 @@ import com.limelight.nvstream.jni.MoonBridge;
 public final class VibeVideoPlan {
     private volatile long packed;
     private volatile long clientHandle;
+    private volatile java.util.List<VibeMediaCapCatalog.VideoProfileEntry> offered = java.util.Collections.emptyList();
+
+    synchronized void bindLaunch(long handle, VibeStreamProfile profile,
+            java.util.List<VibeMediaCapCatalog.VideoProfileEntry> formats) {
+        bind(handle, profile);
+        offered = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(formats));
+    }
+
+    // Reconfiguration must use the same size/rate tuples sent to the host.
+    // A second decoder for this MIME may support higher rates but isn't the one in this session.
+    public int rateLimit(int width, int height) {
+        return rateLimit(offered, codec(), width, height);
+    }
+
+    static int rateLimit(java.util.List<VibeMediaCapCatalog.VideoProfileEntry> profiles,
+                         int codec, int width, int height) {
+        if (profiles.isEmpty()) return 24000;
+        int best = 0;
+        for (VibeMediaCapCatalog.VideoProfileEntry p : profiles) {
+            if (p.codec == codec && p.maxWidth >= width && p.maxHeight >= height)
+                best = Math.max(best, p.maxFpsX100);
+        }
+        return best;
+    }
     private VspGpuPresenter presenter;
     private VibeAnnexBFrameSplitter activeParser;
     private MediaCodecDecoderRenderer activeRenderer;
@@ -45,6 +69,7 @@ public final class VibeVideoPlan {
     boolean enabled(int mask) { return (packed & mask) != 0; }
 
     boolean canResize(VibeStreamProfile next) {
+        if (next.fpsX100 > rateLimit(next.width, next.height)) return false;
         return !enabled(VspDecoderOptions.CODEC | VspDecoderOptions.CENTER)
                 || VspDecoderOptions.supports(codec(), coded(next.width), coded(next.height), next.fpsX100);
     }

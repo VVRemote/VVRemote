@@ -35,6 +35,7 @@
   "access.collapse": "收起列表",
   "access.command": "启动命令或 URI",
   "access.desktop": "原生桌面采集",
+  "access.refreshingDevices": "正在刷新设备…",
   "access.deviceTotal": "共 {0} 台设备",
   "access.deviceTotalOne": "共 1 台设备",
   "access.devices": "已授权设备",

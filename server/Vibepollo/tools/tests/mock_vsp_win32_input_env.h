@@ -199,6 +199,9 @@ extern "C" {
   inline uint64_t vibe_server_start_desktop(const char *addr, uint64_t identity, const char *host, uint16_t *port) {
     return vibe_server_start(addr, identity, host, port);
   }
+  inline uint64_t vibe_server_start_desktop_managed(const char *addr, uint64_t identity, const char *host, uint16_t *port) {
+    return vibe_server_start_desktop(addr, identity, host, port);
+  }
   inline void vibe_server_stop(uint64_t) {}
   inline int vibe_server_wait_host_pump(uint64_t, uint32_t) { return -1; }
   inline void vibe_server_wake_host_pump(uint64_t) {}

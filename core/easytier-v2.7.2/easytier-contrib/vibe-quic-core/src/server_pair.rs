@@ -72,6 +72,9 @@ impl VibeQuicServer {
     }
 
     pub fn revoke_ed25519_pubkey(&self, pubkey: &[u8; 32]) {
+        if let Some(queue) = &self.state.enrollment {
+            queue.invalidate();
+        }
         self.state.authorized_ed25519.remove(pubkey);
         self.state.device_activity.remove(pubkey);
         self.state.revoke_mic(pubkey);
@@ -157,6 +160,9 @@ impl VibeQuicServer {
     }
 
     pub fn clear_authorized_ed25519_pubkeys(&self) {
+        if let Some(queue) = &self.state.enrollment {
+            queue.invalidate();
+        }
         self.state.authorized_ed25519.clear();
         self.state.device_activity.clear();
         if let Some(client) = self.state.active_connection.read().unwrap().as_ref() {
@@ -273,6 +279,7 @@ impl VibeQuicServer {
             }
             Ok(PairingFlightGuard(slot))
         }
+        let revision = state.enrollment.as_ref().map_or(0, |queue| queue.revision());
         let mut exchange = acquire(&state.pairing_in_flight, &conn)?;
 
         let (mut send, mut recv) = conn.accept_bi().await.map_err(|e| e.to_string())?;
@@ -516,29 +523,38 @@ impl VibeQuicServer {
         } else {
             req.requested_permissions & PERM_ALL_DEFAULT
         };
-        state.authorized_ed25519.insert(
-            client_ed25519,
-            DeviceGrant {
-                permissions_mask: perms,
-            },
-        );
         let pairing_id = attempt.as_ref().map_or(invitation_id, |request| request.id());
-        state.device_activity.entry(client_ed25519).or_default().pairing_id = pairing_id;
+        let enrollment = crate::desktop_enrollment::Enrollment {
+            key: client_ed25519,
+            permissions: perms,
+            attempt: pairing_id,
+            revision,
+            invitation: invitation_id,
+            route: derive_exporter_pair_punch_secret(&ekm),
+        };
+        let perms = crate::desktop_enrollment::submit(&state, &conn, enrollment).await;
+        if perms == 0 {
+            if is_high_entropy_token {
+                state.invitation.write().unwrap().finish(invitation_id, Phase::Failed);
+                let open = state.active_pin.read().is_ok_and(|p| p.is_some())
+                    || state.invitation.read().is_ok_and(|slot| slot.active());
+                state.hybrid_socket.set_prflx_pairing_window_open(open);
+            }
+            let rejected = PairComplete {
+                paired: false,
+                server_mac: Vec::new(),
+                granted_permissions: 0,
+                error_message: "host-enrollment-not-saved".to_string(),
+            };
+            finish_rejection(&mut send, &rejected).await?;
+            return Err("host enrollment not saved".into());
+        }
         if is_high_entropy_token {
             state.invitation.write().unwrap().finish(invitation_id, Phase::Paired);
         }
         let still_open = state.active_pin.read().is_ok_and(|g| g.is_some())
             || state.invitation.read().is_ok_and(|slot| slot.active());
         state.hybrid_socket.set_prflx_pairing_window_open(still_open);
-        state.hybrid_socket.register_prflx_paired_secret(
-            client_ed25519,
-            derive_exporter_pair_punch_secret(&ekm),
-        );
-        if let Some(static_sec) = state.identity.derive_static_pair_punch_secret(&client_ed25519) {
-            state
-                .hybrid_socket
-                .register_prflx_paired_secret(client_ed25519, static_sec);
-        }
         let ok_resp = PairComplete {
             paired: true,
             server_mac: server_mac.to_vec(),

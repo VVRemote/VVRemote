@@ -26,6 +26,7 @@ pub use crate::display_scale::{VibeDisplayScaleInfo, vibe_server_pump_display_sc
 pub use crate::host_actions::{vibe_server_enable_host_actions, vibe_server_pump_host_action};
 pub use crate::ffi_analytics::*;
 pub use crate::ffi_desktop_ext::*;
+pub use crate::desktop_enrollment::vibe_server_pump_enrollment;
 pub use crate::desktop_media::vibe_server_set_desktop_media_capabilities;
 pub use crate::ffi_patch::*;
 pub use crate::experiment_control::{
@@ -44,6 +45,7 @@ pub use crate::{
     vibe_server_authorize_ed25519, vibe_server_clear_authorized_ed25519,
     vibe_server_is_wire_observability_enabled, vibe_server_publish_presence,
     vibe_server_set_observability, vibe_server_set_pin, vibe_server_start, vibe_server_start_desktop,
+    vibe_server_start_desktop_managed,
     vibe_server_stop,
 };
 
