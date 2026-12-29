@@ -1,0 +1,20 @@
+[
+  [
+    "改进多显卡电脑的串流表现。创建虚拟屏时优先使用支持当前编码格式的显卡，并根据实际连接的显示器选择采集设备。",
+    "Improved streaming on PCs with multiple GPUs. Virtual displays now prefer a GPU that supports the selected codec, and capture follows the GPU driving the display.",
+    "improvements",
+    "windows"
+  ],
+  [
+    "修复局部画面更新后，部分电脑可能反复刷新整帧，导致文字模糊或画面闪烁的问题。",
+    "Fixed an issue that could cause blurry text or flicker after small changes on the desktop.",
+    "fixes",
+    "windows"
+  ],
+  [
+    "虚拟显示驱动短暂离线时会暂停采集并尝试恢复，减少反复创建虚拟屏的情况。",
+    "Streaming now pauses capture and attempts to recover when the virtual display driver briefly goes offline, reducing repeated display creation.",
+    "improvements",
+    "windows"
+  ]
+]

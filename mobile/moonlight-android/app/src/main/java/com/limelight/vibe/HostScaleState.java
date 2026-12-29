@@ -35,9 +35,11 @@ public final class HostScaleState {
                 && result.supports(result.maximum) ? result : null;
     }
 
-    public boolean awaitingVirtual(int targetWidth, int targetHeight) {
-        return !virtual || (width > 0 && targetWidth > 0 && targetHeight > 0
-                && (width != targetWidth || height != targetHeight));
+    // A physical monitor can legitimately be scaled to a different stream
+    // size. A virtual monitor must confirm the requested desktop in pixels.
+    public boolean matchesOutput(boolean expectVirtual, int targetWidth, int targetHeight) {
+        return applied && virtual == expectVirtual && (!virtual
+                || (width > 0 && height > 0 && width == targetWidth && height == targetHeight));
     }
 
     public int[] options() {

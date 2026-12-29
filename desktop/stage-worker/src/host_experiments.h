@@ -15,6 +15,8 @@ namespace vibe::host_daemon {
     bool hdr10_capable_ = false;
 
   public:
+    const auto &render_adapters() const noexcept { return support_.render_adapters; }
+
     struct Offer {
       uint32_t options = 0;
       uint32_t software_codecs = 0;
@@ -60,7 +62,7 @@ namespace vibe::host_daemon {
       if (!direct) hardware = 0;
       options = xp::codec_auto;
 #elif defined(_WIN32)
-      hardware = (direct ? hardware : 0) | support_.cpu_input_codecs;
+      if (!settings.adapter_luid) hardware = (direct ? hardware : 0) | support_.cpu_input_codecs;
       options = xp::multi_rect | xp::move_rect | xp::detail_refine;
       if (direct && support_.codecs) {
         constexpr uint32_t transforms = xp::parallel_damage | xp::frame_reuse | xp::fused_color | xp::fixed_center;
@@ -73,11 +75,12 @@ namespace vibe::host_daemon {
       options = xp::codec_auto;
       if (x11_damage) options |= xp::multi_rect | xp::detail_refine;
 #endif
-      const auto available = (hardware | support_.software_codecs) & mask;
+      const auto soft = settings.adapter_luid ? 0u : support_.software_codecs;
+      const auto available = (hardware | soft) & mask;
       if (!host_codec_allowed(config, "hevc_mode")) mask &= ~2u;
       if (!host_codec_allowed(config, "av1_mode")) mask &= ~4u;
       hardware &= mask;
-      const uint32_t software = support_.software_codecs & mask;
+      const uint32_t software = soft & mask;
       if (!(hardware | software)) {
         hdr10_capable_ = false;
         return {0, 0, available};
@@ -96,7 +99,7 @@ namespace vibe::host_daemon {
       Avc444Support avc444 {};
 #if defined(_WIN32) || defined(__linux__)
       avc444.software = (software & 1u) && support_.avc444.software;
-      avc444.nvenc = (hardware & 1u) && support_.avc444.nvenc;
+      avc444.nvenc = !settings.adapter_luid && (hardware & 1u) && support_.avc444.nvenc;
 #endif
       return {options | (hardware << 16) | (hdr10_mask << 20), software, available, avc444};
     }

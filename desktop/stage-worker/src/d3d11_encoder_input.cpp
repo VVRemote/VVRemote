@@ -3,6 +3,7 @@
 #include "host_session_display.h"
 
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
+#include <bit>
 extern "C" {
   #include <libavcodec/avcodec.h>
   #include <libavutil/hwcontext.h>
@@ -33,6 +34,11 @@ namespace vibe::host_daemon {
     width_ = desc.Width;
     height_ = desc.Height;
     src->GetDevice(&device_);
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> owner;
+    DXGI_ADAPTER_DESC adapter {};
+    if (SUCCEEDED(device_.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&owner)) &&
+        SUCCEEDED(owner->GetDesc(&adapter))) adapter_luid_ = std::bit_cast<uint64_t>(adapter.AdapterLuid);
     hdr10_ = hdr10;
     spatial_ = spatial && !hdr10;
     if (hdr10_) {

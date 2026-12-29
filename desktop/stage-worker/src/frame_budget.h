@@ -97,6 +97,7 @@ namespace vibe::video {
     struct EncodeHistory {
       FrameDeadline::Time last_delta {};
       uint32_t samples = 0, encode_us = 0, peak_work_us = 0, repair_us = 0;
+      uint32_t late_delta_us = 0;
       bool deferred = false, repairing = false;
 
       bool recent(FrameDeadline::Time now) const noexcept {
@@ -119,6 +120,18 @@ namespace vibe::video {
       for (auto tier : tiers) if (tier > fps) next_fps_ = std::min(next_fps_, tier);
       near_next_limit_ = 0;
       consecutive_misses_ = window_misses_ = window_frames_ = tight_frames_ = stable_frames_ = peak_work_ = 0;
+    }
+
+    void account(FrameDeadline frame, uint32_t work, bool admitted) noexcept {
+      metrics_.last_work_us = work;
+      metrics_.last_budget_us = static_cast<uint32_t>(frame.allowance().count());
+      if (admitted) {
+        ++metrics_.admitted;
+        metrics_.peak_accepted_permille = std::max(
+          metrics_.peak_accepted_permille, (work * frame.fps + 999U) / 1000U);
+      } else {
+        ++metrics_.missed;
+      }
     }
 
   public:
@@ -173,6 +186,14 @@ namespace vibe::video {
 
     void skip_idle() noexcept { ++metrics_.idle_skipped; }
 
+    // A patch bypasses the encoder. Charge its cost, but do not let cheap
+    // rectangles consume the first P-frame probe or erase video misses.
+    void observe_patch(FrameDeadline frame, FrameDeadline::Time finish) noexcept {
+      if (!frame.admits(finish)) return observe(frame, finish);
+      motion_headroom_ = 0;
+      account(frame, frame.elapsed_us(finish), true);
+    }
+
     // Only defer a predictive frame before it changes the codec's references.
     // The latest snapshot stays pending. Even a static final edit gets a retry.
     [[nodiscard]] bool defer_delta(FrameDeadline frame, FrameDeadline::Time now) noexcept {
@@ -189,9 +210,19 @@ namespace vibe::video {
       const bool delta = !frame.recovery && !key;
       observe(frame, finish, delta && sent && moving);
       video_.deferred = false;
-      if (!anchor_key_) return;
       const auto work = frame.elapsed_us(finish);
       if (frame.recovery) {
+        // A late P followed by a slow, delivered IDR can indicate a switch
+        // to a slower path, including CPU input. Probe the next P at the
+        // faster of the two measured rates only for a twofold slowdown.
+        if (sent && video_.late_delta_us) {
+          const auto rate = safe_rate(std::min(video_.late_delta_us, work));
+          video_.late_delta_us = 0;
+          if (rate * 2 <= metrics_.active_fps) {
+            set_rate(rate);
+            probing_ = true;
+          }
+        }
         // An actual miss still sets the next retry rate in observe(). Learn
         // the cost of real repairs, excluding startup and display switches.
         if (video_.repairing) {
@@ -202,6 +233,8 @@ namespace vibe::video {
       }
       if (!delta) return;
       if (!video_.recent(frame.start)) video_ = {};
+      video_.late_delta_us = !sent && !frame.admits(finish) ? work : 0;
+      if (!anchor_key_) return;
       if (!sent) {
         // A late P frame must be discarded. Give the next IDR 50% more
         // work than recent deltas, and respect slower measured warm IDRs.
@@ -229,16 +262,8 @@ namespace vibe::video {
       if (!motion || frame.recovery || frame.start - last_motion_sample_ > 80ms)
         motion_headroom_ = 0;
       if (motion) last_motion_sample_ = frame.start;
-      metrics_.last_work_us = work;
-      metrics_.last_budget_us = static_cast<uint32_t>(frame.allowance().count());
       const bool admitted = frame.admits(finish);
-      if (admitted) {
-        ++metrics_.admitted;
-        metrics_.peak_accepted_permille = std::max(
-          metrics_.peak_accepted_permille, (work * frame.fps + 999U) / 1000U);
-      } else {
-        ++metrics_.missed;
-      }
+      account(frame, work, admitted);
       // Cold driver setup and explicit recovery both use the same strict
       // gate. Their costs predict the next IDR, not the cost of every delta.
       if (frame.recovery) {

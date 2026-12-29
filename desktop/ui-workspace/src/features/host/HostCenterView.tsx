@@ -7,6 +7,7 @@ import {
 import { Badge, Button, Card, Input, LiveNotice, Switch } from '@/components/ui/Primitives';
 import { HostClientsAndAppsPanel } from '@/features/host/HostClientsAndAppsPanel';
 import { HostFilePushCard } from '@/features/host/HostFilePushCard';
+import { HostDebugExport } from '@/features/host/HostDebugExport';
 import { HostVirtualAudioDriverCard } from '@/features/host/HostVirtualAudioDriverCard';
 import { MacHostPermissions } from './MacHostPermissions';
 import { VSP_PERM_CLIPBOARD, VSP_PERM_FILE, VSP_PERM_INPUT } from '@/generated/vspConstants';
@@ -210,6 +211,7 @@ export function HostCenterView() {
           </div>
         )}
         <HostFilePushCard />
+        <HostDebugExport embedded />
       </Card>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
