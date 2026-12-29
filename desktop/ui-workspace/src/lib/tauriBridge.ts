@@ -2,10 +2,10 @@ import {
   DEFAULT_EASYTIER_LISTENER_PORT,
   SUPPORTED_EASYTIER_PIPE_SCHEMES,
 } from '@/generated/vspConstants';
-import type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName } from '@/lib/tauriCommandArgs';
+import type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName, HostDebugCaptureStatus } from '@/lib/tauriCommandArgs';
 import type { UiErrorPayload } from '@/lib/uiErrors';
 
-export type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName };
+export type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName, HostDebugCaptureStatus };
 export type { UiErrorPayload };
 
 export type FleetRouteBadge =

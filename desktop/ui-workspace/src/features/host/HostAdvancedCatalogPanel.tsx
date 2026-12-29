@@ -21,8 +21,10 @@ export function HostAdvancedCatalogPanel() {
   const offline = useWorkbenchStore(s => s.hostStatus?.ipc_connected === false) || hostConfig.ipc_connected === false;
   const savingConfig = useWorkbenchStore(s => Boolean(s.hostMutationPending.saveConfig));
   const { stageConfigField, resetDirtyConfig, commitConfigPatch, ensureLocalHostDaemon } = useWorkbenchStore.getState();
+  const gpu = dirtyConfigPatch.render_gpu ?? hostConfig.render_gpu;
   const catalog = useMemo(
-    () => getVibepolloDesktopSettingsCatalog(hostConfig, platform), [hostConfig, platform, locale],
+    () => getVibepolloDesktopSettingsCatalog({ ...hostConfig, render_gpu: gpu }, platform),
+    [hostConfig, gpu, platform, locale],
   );
   const [selectedCategory, setActiveCatId] = useState<DesktopSettingCategory['id']>('display');
   const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0]?.id;
@@ -86,6 +88,18 @@ export function HostAdvancedCatalogPanel() {
     stageConfigField(field.key, num);
   };
 
+  const changeSelection = (field: DesktopSettingField, next: string) => {
+    const option = field.options?.find(item => item.value === next);
+    if (field.disabled || !option || option.disabled) return;
+    if (field.key === 'render_gpu') {
+      const encoder = String(effectiveValue('encoder') ?? 'auto');
+      if (encoder !== 'auto' && !option.encoders?.includes(encoder)) stageConfigField('encoder', 'auto');
+    } else if (field.key === 'encoder' && next !== 'auto' && field.requiresAutoGpu) {
+      stageConfigField('render_gpu', 'auto');
+    }
+    stageConfigField(field.key, next);
+  };
+
   const renderControl = (field: DesktopSettingField) => {
     const val = effectiveValue(field.key);
     const hint = `${id}-hint-${field.key}`;
@@ -110,7 +124,8 @@ export function HostAdvancedCatalogPanel() {
             className="w-full sm:w-auto sm:min-w-64 sm:max-w-sm"
             value={String(val ?? field.options?.[0]?.value ?? '')}
             options={field.options ?? []}
-            onChange={(next) => stageConfigField(field.key, next)}
+            disabled={field.disabled}
+            onChange={(next) => changeSelection(field, next)}
           />
         );
       case 'number': {
@@ -292,7 +307,9 @@ export function HostAdvancedCatalogPanel() {
                       </div>
                       <p id={`${id}-hint-${field.key}`} className="mt-0.5 text-xs text-vd-muted">{field.description}</p>
                     </div>
-                    <div className="shrink-0 w-full sm:w-auto">{renderControl(field)}</div>
+                    <div className={cn('shrink-0 w-full sm:w-auto', field.disabled && 'opacity-60')}>
+                      {renderControl(field)}
+                    </div>
                   </div>
                 );
               })}

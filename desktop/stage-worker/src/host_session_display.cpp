@@ -16,6 +16,7 @@
 #include <objbase.h>
 #include "host_win_session.h"
 #include "virtual_display_path.h"
+#include "win_render_adapter.h"
 #include "src/platform/windows/win32_display_recovery.h"
 #else
 #include "host_unix_display.h"
@@ -254,6 +255,9 @@ namespace vibe::host_daemon {
     HANDLE handle = INVALID_HANDLE_VALUE;
     GUID guid {};
     Target target {};
+    uint64_t selected_adapter = 0, failures = 0;
+    enum class RenderStatus : unsigned { Default, Accepted, Rejected, InUseOrUnknown, SystemPreference, Unsupported };
+    RenderStatus render_status = RenderStatus::Default;
     bool added = false;
     bool isolated = false;
     bool inherited_layout = false;
@@ -264,8 +268,10 @@ namespace vibe::host_daemon {
 
     bool control(DWORD op, void *in = nullptr, DWORD in_size = 0, void *out = nullptr, DWORD out_size = 0) {
       DWORD received = 0;
-      return DeviceIoControl(handle, CTL_CODE(FILE_DEVICE_UNKNOWN, op, METHOD_BUFFERED, FILE_ANY_ACCESS),
-                             in, in_size, out, out_size, &received, nullptr) && received >= out_size;
+      const bool ok = DeviceIoControl(handle, CTL_CODE(FILE_DEVICE_UNKNOWN, op, METHOD_BUFFERED, FILE_ANY_ACCESS),
+                                      in, in_size, out, out_size, &received, nullptr) && received >= out_size;
+      if (!ok && op == 0x888) ++failures;
+      return ok;
     }
     ~Driver() {
       if (added) control(0x801, &guid, sizeof(guid));
@@ -320,19 +326,7 @@ namespace vibe::host_daemon {
         [] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); });
     }
 
-    bool create(uint32_t w, uint32_t h, uint32_t fps, bool exclusive, bool require_private,
-                std::wstring &name, StreamViewport &area, const std::function<bool()> &still_active,
-                const std::array<uint8_t, 16> *preferred_guid) {
-      if (exclusive && !inherited_layout) {
-        if (original.snapshot() &&
-            platf::display_recovery::has_non_virtual_target(original.paths.data(), original.paths.size())) {
-          platf::display_recovery::save_physical_topology(original.paths, original.modes);
-        } else {
-          original.paths.clear();
-          original.modes.clear();
-          (void) platf::display_recovery::load_physical_topology(original.paths, original.modes);
-        }
-      }
+    bool open() {
       ULONG n = 0;
       GUID iface = interface_id;
       if (CM_Get_Device_Interface_List_SizeW(&n, &iface, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS ||
@@ -345,13 +339,28 @@ namespace vibe::host_daemon {
         if (candidate == INVALID_HANDLE_VALUE) continue;
         handle = candidate;
         BYTE version[4] {};
-        if (control(0x8ff, nullptr, 0, version, sizeof(version)) && version[0] == 0 && version[1] >= 2) {
-          break;
-        }
+        if (control(0x8ff, nullptr, 0, version, sizeof(version)) &&
+            version[0] == 0 && version[1] >= 2 && control(0x888)) return true;
         CloseHandle(handle);
         handle = INVALID_HANDLE_VALUE;
       }
-      if (handle == INVALID_HANDLE_VALUE) return false;
+      return false;
+    }
+
+    bool create(uint32_t w, uint32_t h, uint32_t fps, bool exclusive, bool require_private,
+                std::wstring &name, StreamViewport &area, const std::function<bool()> &still_active,
+                const std::array<uint8_t, 16> *preferred_guid, uint64_t render_id) {
+      if (exclusive && !inherited_layout) {
+        if (original.snapshot() &&
+            platf::display_recovery::has_non_virtual_target(original.paths.data(), original.paths.size())) {
+          platf::display_recovery::save_physical_topology(original.paths, original.modes);
+        } else {
+          original.paths.clear();
+          original.modes.clear();
+          (void) platf::display_recovery::load_physical_topology(original.paths, original.modes);
+        }
+      }
+      if (handle == INVALID_HANDLE_VALUE && !open()) return false;
       if (preferred_guid != nullptr) {
         std::memcpy(&guid, preferred_guid->data(), sizeof(GUID));
       } else if (FAILED(CoCreateGuid(&guid))) {
@@ -366,6 +375,24 @@ namespace vibe::host_daemon {
         return (!still_active || still_active()) && win_session::is_current_session_wts_active();
       };
       if (!active()) return false;
+      if (render_id) {
+        Topology live;
+        if (windows_build_number() < 18362) render_status = RenderStatus::Unsupported;
+        else if (render_adapter::configured_by_user()) render_status = RenderStatus::SystemPreference;
+        else if (!live.snapshot() || !render_adapter::can_set(render_id, false, live.paths, render_adapter::physical))
+          render_status = RenderStatus::InUseOrUnknown;
+        else {
+          if (!active()) return false;
+          // SudoVDA 0.2 IOCTL_SET_RENDER_ADAPTER is an optional preference.
+          // The capture path independently verifies the OS-selected output.
+          auto luid = std::bit_cast<LUID>(render_id);
+          if (control(0x802, &luid, sizeof(luid))) {
+            selected_adapter = render_id;
+            render_status = RenderStatus::Accepted;
+          } else render_status = RenderStatus::Rejected;
+        }
+        if (!active()) return false;
+      }
       added = control(0x800, &params, sizeof(params), &target, sizeof(target));
       if (!added && preferred_guid != nullptr && active()) {
         (void) control(0x801, &guid, sizeof(guid));
@@ -384,7 +411,7 @@ namespace vibe::host_daemon {
       if (exclusive) inherited_layout = true;
       while (Clock::now() < deadline && active()) {
         if (Clock::now() >= next_check) {
-          control(0x888);
+          if (!control(0x888)) return false;
           next_check = Clock::now() + 400ms;
         }
         if (startup.isolation_due(Clock::now(), exclusive)) {
@@ -409,7 +436,7 @@ namespace vibe::host_daemon {
             });
             break;
           case Step::Ready:
-            if (!active()) return false;
+            if (!active() || !control(0x888)) return false;
             name = std::move(live.name);
             area = live.area;
             isolated = exclusive;
@@ -473,6 +500,15 @@ namespace vibe::host_daemon {
   }
 
   bool HostSessionDisplay::is_virtual() const { return driver_ != nullptr; }
+#if defined(_WIN32)
+  uint64_t HostSessionDisplay::selected_adapter() const noexcept { return driver_ ? driver_->selected_adapter : 0; }
+  unsigned HostSessionDisplay::render_request_status() const noexcept {
+    return driver_ ? static_cast<unsigned>(driver_->render_status) : 0;
+  }
+  uint64_t HostSessionDisplay::driver_failures() const noexcept {
+    return previous_failures_ + (driver_ ? driver_->failures : 0);
+  }
+#endif
 
 #if !defined(_WIN32)
   void HostSessionDisplay::set_output_name(const std::string &name) {
@@ -548,7 +584,11 @@ namespace vibe::host_daemon {
     const auto now = std::chrono::steady_clock::now();
     if (driver_ && now >= driver_->next_check) {
       driver_->next_check = now + std::chrono::milliseconds(500);
-      (void) driver_->control(0x888);
+      if (!driver_->control(0x888)) {
+        // Unavailable hardware must not be treated as a local privacy unlock.
+        driver_->guard.observe(VirtualDisplayGuard::Observation::DriverOffline, now);
+        return true;
+      }
       if (!win_session::is_current_session_wts_active()) {
         return true;
       }
@@ -584,6 +624,9 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     mode_pending_ = false;
     retry_virtual_after_ = {};
+    recovery_ = {};
+    previous_failures_ = 0;
+    recreates_ = 0;
 #else
     output_id_ = 0;
     resolved_output_.clear();
@@ -674,13 +717,14 @@ namespace vibe::host_daemon {
       if (fps == requested_fps_ && std::chrono::steady_clock::now() < retry_virtual_after_) return false;
       same_output = false;
     }
+    std::unique_ptr<Driver> replacement;
     bool waiting_for_target = false;
     if (driver_ && requested_mode_ == requested && virtual_request && valid_mode &&
         (!same_output || fps != requested_fps_)) {
       // Reuse the same lease, monitor, scale restore point and physical
       // topology. A switch between extended and exclusive needs a new layout.
       VirtualOutput current;
-      const auto result = driver_->guard.suspended() ? ModeChange::Wait
+      const auto result = driver_->guard.suspended() || !driver_->control(0x888) ? ModeChange::Wait
         : driver_->change_mode(w, h, fps, current, still_active);
       if (result == ModeChange::Cancelled) {
         mode_pending_ = true;
@@ -721,16 +765,19 @@ namespace vibe::host_daemon {
       const auto now = std::chrono::steady_clock::now();
       if (driver_ && now >= driver_->next_check) {
         driver_->next_check = now + std::chrono::milliseconds(500);
-        driver_->control(0x888);
+        const bool responsive = driver_->control(0x888);
         if (!win_session::is_current_session_wts_active()) {
-          return refit;
+          driver_->guard.revalidate(now);
+          return false;
         }
         bool absent = false, sole = false, cloned = false;
         StreamViewport observed {};
-        auto name = display_name(driver_->target, &absent, &sole, &cloned, &observed);
+        auto name = responsive ? display_name(driver_->target, &absent, &sole, &cloned, &observed)
+                               : std::wstring {};
         using Observation = VirtualDisplayGuard::Observation;
         using Action = VirtualDisplayGuard::Action;
-        auto state = absent ? Observation::Absent : Observation::Reconfiguring;
+        auto state = !responsive ? Observation::DriverOffline :
+                     absent ? Observation::Absent : Observation::Reconfiguring;
         auto area = area_;
         if (!name.empty()) {
           const int monitors = driver_->isolated ? GetSystemMetrics(SM_CMONITORS) : 1;
@@ -802,7 +849,20 @@ namespace vibe::host_daemon {
             area_ = area;
             area_.fit(int(w),int(h),stretch);
             return true;
-          case Action::Recreate: break;
+          case Action::Recreate:
+            if (!ordinary_desktop() || (still_active && !still_active())) return false;
+            // Keep the original topology and privacy lease until the driver
+            // is accepting commands again. Probe without adding any monitor.
+            switch (recovery_.attempt(now)) {
+              case VirtualDisplayRecovery::Decision::Wait: return false;
+              case VirtualDisplayRecovery::Decision::Failed:
+                virtual_failed_ = true;
+                return false;
+              case VirtualDisplayRecovery::Decision::Probe: break;
+            }
+            replacement = std::make_unique<Driver>();
+            if (!replacement->open()) return false;
+            break;
         }
       } else
 #endif
@@ -819,14 +879,17 @@ namespace vibe::host_daemon {
     virtual_failed_ = false;
     scale_.reset();
     physical_.reset();
-    std::unique_ptr<Driver> replacement;
     if (driver_ && driver_->isolated && requested == DisplayMode::Exclusive && valid_mode) {
       // The new driver instance inherits the disconnect restore point. Do
       // not explicitly turn the physical screens on between virtual modes.
-      replacement = std::make_unique<Driver>();
+      if (!replacement) replacement = std::make_unique<Driver>();
       replacement->original = std::move(driver_->original);
       replacement->inherited_layout = true;
       driver_->isolated = driver_->inherited_layout = false;
+    }
+    if (driver_) {
+      previous_failures_ += driver_->failures;
+      if (virtual_request) ++recreates_;
     }
     driver_.reset();
     device_.clear();
@@ -849,7 +912,7 @@ namespace vibe::host_daemon {
       StreamViewport virtual_area {};
       std::wstring name;
       if (driver->create(w, h, fps, mode == DisplayMode::Exclusive, force_virtual,
-                         name, virtual_area, still_active, preferred_guid)) {
+                         name, virtual_area, still_active, preferred_guid, render_adapter_)) {
         device_ = name;
         area_ = virtual_area;
         driver_ = std::move(driver);

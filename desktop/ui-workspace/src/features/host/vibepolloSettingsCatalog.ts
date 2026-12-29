@@ -19,7 +19,9 @@ export interface DesktopSettingField {
   allowZero?: boolean;
   monospace?: boolean;
   highRisk?: boolean;
-  options?: Array<{ value: string; label: string }>;
+  disabled?: boolean;
+  requiresAutoGpu?: boolean;
+  options?: Array<{ value: string; label: string; disabled?: boolean; encoders?: string[]; codecMask?: number }>;
 }
 
 export interface DesktopSettingGroup {
@@ -69,6 +71,13 @@ function desktopFields(): DesktopSettingCategory[] {
         title: tr('encoder.codecs'),
         subtitle: tr('encoder.hint'),
         fields: [
+          {
+            key: 'render_gpu',
+            label: tr('encoder.renderGpu'),
+            description: tr('encoder.renderGpuHint'),
+            kind: 'select',
+            keywords: tr('encoder.renderGpuKeywords'),
+          },
           {
             key: 'encoder',
             label: tr('encoder.hardware'),
@@ -196,6 +205,43 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string') : [];
 }
 
+const windowsHardware = new Set(['nvenc', 'qsv', 'amd']);
+
+function gpuOptions(devices: unknown, selected: unknown, vendors: string[]) {
+  const cards = new Map<string, { name: string; encoders: string[]; codecMask: number }>();
+  if (Array.isArray(devices)) {
+    for (const card of devices) {
+      if (typeof card?.id !== 'string' || !card.id.trim() || card.id === 'auto' ||
+          typeof card.name !== 'string' || !card.name.trim()) continue;
+      const encoders = strings(card.encoders).filter(v => windowsHardware.has(v));
+      const mask = card.codec_mask;
+      const codecMask = Number.isInteger(mask) && mask > 0 && mask <= 0xffffffff ? mask & 7 : 0;
+      const slot = typeof card.slot === 'string' ? card.slot.trim() : '';
+      const name = slot ? `${card.name.trim()} · ${slot}` : card.name.trim();
+      cards.set(card.id, { name, encoders, codecMask });
+    }
+  }
+  const options: NonNullable<DesktopSettingField['options']> = [
+    { value: 'auto', label: tr('encoder.auto'), encoders: vendors },
+  ];
+  if (typeof selected === 'string' && selected && selected !== 'auto' && !cards.has(selected)) {
+    options.push({value: selected, label: tr('encoder.renderGpuUnavailable'), disabled: true});
+  }
+  const totals = new Map<string, number>();
+  const indices = new Map<string, number>();
+  for (const { name } of cards.values()) totals.set(name, (totals.get(name) ?? 0) + 1);
+  for (const [value, { name, encoders, codecMask }] of cards) {
+    const index = (indices.get(name) ?? 0) + 1;
+    indices.set(name, index);
+    const title = totals.get(name) === 1 ? name : `${name} · ${index}`;
+    const formats = ['H.264', 'HEVC', 'AV1'].filter((_, i) => codecMask & (1 << i));
+    const disabled = !encoders.length || !codecMask;
+    const label = disabled ? tr('encoder.optionUnavailable', title) : `${title} · ${formats.join(' / ')}`;
+    options.push({ value, label, disabled, encoders, codecMask });
+  }
+  return options;
+}
+
 export function getVibepolloDesktopSettingsCatalog(
   config: Record<string, unknown> = {},
   platform?: string,
@@ -205,6 +251,10 @@ export function getVibepolloDesktopSettingsCatalog(
   const fallback = !platform || platform === 'windows' ? [...legacyKeys, ...legacyWindowsKeys] : legacyKeys;
   const allowed = new Set(Array.isArray(support?.keys) ? strings(support.keys) : fallback);
   const vendors = strings(support?.encoders);
+  const windows = platform === 'windows' || (!platform && allowed.has('render_gpu'));
+  const gpus = windows && allowed.has('render_gpu') ? gpuOptions(support?.gpus, config.render_gpu, vendors) : [];
+  const selectedGpu = gpus.find(gpu => gpu.value === config.render_gpu && !gpu.disabled);
+  const encoders = selectedGpu?.encoders ?? vendors;
   const outputs = strings(support?.outputs);
   const selected = String(config.output_name ?? '');
   return desktopFields().map(category => ({
@@ -213,7 +263,19 @@ export function getVibepolloDesktopSettingsCatalog(
       ...group,
       fields: group.fields.filter(field => allowed.has(field.key)).map(field => {
         if (field.key === 'encoder') {
-          return {...field, options: field.options?.filter(opt => opt.value === 'auto' || vendors.includes(opt.value))};
+          if (!windows) {
+            return {...field, options: field.options?.filter(opt => opt.value === 'auto' || vendors.includes(opt.value))};
+          }
+          const options = field.options?.filter(opt => opt.value !== 'vaapi').map(opt =>
+            opt.value === 'auto' || encoders.includes(opt.value) ? opt :
+              { ...opt, disabled: true, label: tr('encoder.optionUnavailable', opt.label) });
+          const requiresAutoGpu = !!config.render_gpu && !selectedGpu && allowed.has('render_gpu');
+          return { ...field, options, requiresAutoGpu, description: tr(requiresAutoGpu ? 'encoder.fallbackHint' : 'encoder.windowsHint') };
+        }
+        if (field.key === 'render_gpu') return { ...field, options: gpus };
+        const format = field.key === 'av1_mode' ? 4 : field.key === 'hevc_mode' ? 2 : 0;
+        if (format && selectedGpu?.codecMask && !(selectedGpu.codecMask & format)) {
+          return { ...field, disabled: true, description: tr('encoder.formatUnavailable') };
         }
         if (field.key === 'output_name') {
           const options = [{value: '', label: tr('capture.primary')}];
