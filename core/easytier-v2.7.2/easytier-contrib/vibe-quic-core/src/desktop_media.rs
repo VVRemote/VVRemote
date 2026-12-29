@@ -2,8 +2,8 @@
 //! A controller preference can prioritize a probed format, never create one.
 
 use crate::media_caps::{
-    AUDIO_LAYOUT_STEREO_2_0, AudioCapabilityCatalog, CHROMA_420, CODEC_AV1, CODEC_H264, CODEC_HEVC,
-    DownlinkAudioCap, MediaCapabilityCatalog, NegotiatedAudioFormat, PRIMARIES_BT709,
+    AUDIO_LAYOUT_STEREO_2_0, AudioCapabilityCatalog, CHROMA_420, CHROMA_444, CODEC_AV1, CODEC_H264,
+    CODEC_HEVC, DownlinkAudioCap, MediaCapabilityCatalog, NegotiatedAudioFormat, PRIMARIES_BT709,
     TRANSFER_BT709_SDR, UplinkMicCap, VideoFormatProfile,
 };
 use crate::performance_options as opt;
@@ -17,6 +17,15 @@ use std::sync::atomic::Ordering;
 // Generic hosts used by the protocol tests can supply their own HDR/LTR catalog.
 pub(crate) const DESKTOP: u32 = 1 << 14;
 const CODECS: u32 = 7;
+// Both native masks use bit 8 relative to the start of the codec bits.
+// This probe is independent of the 4:2:0 AVC backend and of experiments.
+const AVC_444: u32 = 1 << 8;
+const HARDWARE_AVC_444: u32 = AVC_444 << 16;
+
+pub(crate) mod yuv444;
+
+#[cfg(test)]
+mod tests_yuv444;
 
 pub(crate) fn catalog(
     hardware: u32,
@@ -52,6 +61,7 @@ pub(crate) fn catalog(
 
 /// Atomically replace the probe result, including an explicit empty result.
 /// The caller supplies hardware bits in options 16..18, software bits in 0..2.
+/// Bit 24 in options / bit 8 in software_codecs adds the AVC 4:4:4 profile.
 /// Zero frame duration means no downlink. The microphone is an independent sink.
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_server_set_desktop_media_capabilities(
@@ -65,8 +75,8 @@ pub extern "C" fn vibe_server_set_desktop_media_capabilities(
         let Some(server) = get_server(handle) else {
             return -1;
         };
-        if options & !0x700ff != 0
-            || software_codecs & !CODECS != 0
+        if options & !(0x700ff | HARDWARE_AVC_444) != 0
+            || software_codecs & !(CODECS | AVC_444) != 0
             || uplink_mic > 1
             || !matches!(
                 downlink_frame_us,
@@ -76,7 +86,24 @@ pub extern "C" fn vibe_server_set_desktop_media_capabilities(
             return -1;
         }
         let hardware = (options >> 16) & CODECS;
-        let available = hardware | software_codecs;
+        let available = hardware | (software_codecs & CODECS);
+        let mut media = catalog(
+            hardware,
+            software_codecs & CODECS,
+            downlink_frame_us,
+            uplink_mic != 0,
+        );
+        if options & HARDWARE_AVC_444 != 0 || software_codecs & AVC_444 != 0 {
+            if available & 1 == 0 {
+                return -1;
+            }
+            media.video_profiles.push(VideoFormatProfile {
+                chroma_subsampling: CHROMA_444,
+                hw_accelerated: options & HARDWARE_AVC_444 != 0,
+                ..opt::profile(CODEC_H264)
+            });
+        }
+        let options = options & !HARDWARE_AVC_444;
         let options = if available == 0 {
             0
         } else if hardware == 0 {
@@ -89,12 +116,7 @@ pub extern "C" fn vibe_server_set_desktop_media_capabilities(
         caps.video_codecs_mask = available;
         caps.hdr10_capable = false;
         caps.ltr_frame_repair_capable = false;
-        caps.media_catalog = Some(catalog(
-            hardware,
-            software_codecs,
-            downlink_frame_us,
-            uplink_mic != 0,
-        ));
+        caps.media_catalog = Some(media);
         for app in &mut boot.apps {
             app.hdr_supported = false;
         }
@@ -121,6 +143,7 @@ pub extern "C" fn vibe_server_set_desktop_media_capabilities(
 pub(crate) fn supports(
     catalog: &MediaCapabilityCatalog,
     codec: u32,
+    chroma: u32,
     width: u32,
     height: u32,
     fps_x100: u32,
@@ -128,7 +151,7 @@ pub(crate) fn supports(
     catalog.video_profiles.iter().any(|p| {
         p.codec == codec
             && p.bit_depth == 8
-            && p.chroma_subsampling == CHROMA_420
+            && p.chroma_subsampling == chroma
             && p.color_transfers.contains(&TRANSFER_BT709_SDR)
             && p.color_primaries.contains(&PRIMARIES_BT709)
             && p.max_width >= width
@@ -147,6 +170,11 @@ pub(crate) fn constrain_resize(
     let boot = state.bootstrap.read().unwrap();
     let host = state.performance_options.load(Ordering::Acquire);
     let active_codec = ((plan >> 8) & 255) as u32;
+    let chroma = if plan & opt::YUV444 != 0 {
+        CHROMA_444
+    } else {
+        CHROMA_420
+    };
     let codec = if host & DESKTOP != 0 {
         let keep = |value, active| if value == 0 { active } else { value };
         let w = keep(req.width, boot.active_width);
@@ -156,14 +184,14 @@ pub(crate) fn constrain_resize(
             .capabilities
             .media_catalog
             .as_ref()
-            .is_some_and(|cat| supports(cat, active_codec, w, h, fps));
+            .is_some_and(|cat| supports(cat, active_codec, chroma, w, h, fps));
         // The experiment owner takes the offer lock before reading bootstrap.
         drop(boot);
         if !permitted
             || !state.streaming_client().is_some_and(|client| {
                 client
                     .experiments
-                    .supports_desktop_format(active_codec, w, h, fps)
+                    .supports_desktop_format(active_codec, chroma, w, h, fps)
             })
         {
             return false;
@@ -179,8 +207,21 @@ pub(crate) fn constrain_resize(
     req.codec = codec;
     req.enable_hdr10 = false;
     req.bit_depth = 8;
-    req.chroma_subsampling = CHROMA_420;
+    req.chroma_subsampling = chroma;
     true
+}
+
+/// Only a fresh session may select a new chroma mode. In-session encoder
+/// restarts use the original mode, including after a 4:2:0 fallback.
+pub(crate) fn launch_format(
+    caps: &HostCapabilities,
+    policy: u32,
+    req: &StartSessionRequest,
+) -> Option<(u32, u32, bool)> {
+    if yuv444::available(caps, req) {
+        return Some((CODEC_H264, CHROMA_444, false));
+    }
+    choose(caps, policy, req).map(|(codec, accelerated)| (codec, CHROMA_420, accelerated))
 }
 
 /// The hardware policy is unchanged. Software codecs can service an explicit
@@ -195,12 +236,12 @@ pub(crate) fn choose(
     let compatible = |codec: u32| {
         (CODEC_H264..=CODEC_AV1).contains(&codec)
             && caps.video_codecs_mask & (1 << (codec - 1)) != 0
-            && supports(host, codec, req.width, req.height, req.fps_x100)
+            && supports(host, codec, CHROMA_420, req.width, req.height, req.fps_x100)
             && peer
                 .filter(|cat| !cat.video_profiles.is_empty())
                 .map_or_else(
                     || codec == CODEC_H264 || codec == req.codec,
-                    |cat| supports(cat, codec, req.width, req.height, req.fps_x100),
+                    |cat| supports(cat, codec, CHROMA_420, req.width, req.height, req.fps_x100),
                 )
     };
     if let Some(codec) = opt::choose_codec(policy, req).filter(|codec| compatible(*codec)) {

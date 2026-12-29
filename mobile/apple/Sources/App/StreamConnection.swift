@@ -180,6 +180,7 @@ struct StreamCapabilities: Equatable {
                     guard let self, !self.ended else { return }
                     self.linkHealth = next
                     if case .reconnecting = next {
+                        self.controllers.suspend()
                         self.live = nil
                         self.relayClient = nil
                         self.status = .waiting

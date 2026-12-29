@@ -10,8 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -25,6 +23,7 @@
   #include "../platform/windows/host_state_files.h"
 #elif defined(__unix__) || defined(__APPLE__)
   #include <dlfcn.h>
+  #include "../platform/posix/host_state_files.h"
 #endif
 
 #if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__)) && \
@@ -61,26 +60,18 @@ namespace vibe::quic {
 #if defined(_WIN32)
         if (!host_storage::protect_existing_file(path, host_storage::Permissions(host_storage::user_sid())))
           return false;
+#endif
         auto data = host_storage::read_file(path);
         if (!data) return true;
         raw = std::move(*data);
         std::transform(raw.begin(), raw.end(), raw.begin(), [](unsigned char c) {
           return static_cast<char>(std::tolower(c));
         });
-#else
-        std::ifstream ifs(path, std::ios::in | std::ios::binary);
-        if (!ifs) return true;
-        raw.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
-#endif
         raw.erase(
           std::remove_if(raw.begin(), raw.end(), [](unsigned char c) { return std::isspace(c) != 0; }),
           raw.end()
         );
-#if defined(_WIN32)
         return !raw.empty();
-#else
-        return true;
-#endif
       } catch (...) {
         return false;
       }
@@ -93,34 +84,8 @@ namespace vibe::quic {
           std::error_code ec;
           std::filesystem::create_directories(target.parent_path(), ec);
         }
-#if defined(_WIN32)
-        // CREATE_NEW semantics at publication too. A concurrent first launch
-        // or a failed load must never replace a persisted host identity.
+        // Publish only if absent, including when two daemons start together.
         return host_storage::write_atomic(target, pkcs8_hex + '\n', false);
-#else
-        const std::filesystem::path tmp = target.string() + ".tmp";
-        {
-          std::ofstream ofs(tmp, std::ios::out | std::ios::trunc | std::ios::binary);
-          if (!ofs) return false;
-          ofs << pkcs8_hex << '\n';
-          ofs.flush();
-          if (!ofs) return false;
-        }
-        std::error_code ec;
-        std::filesystem::permissions(
-          tmp,
-          std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-          std::filesystem::perm_options::replace,
-          ec
-        );
-        std::filesystem::rename(tmp, target, ec);
-        if (ec) {
-          std::filesystem::remove(target, ec);
-          ec.clear();
-          std::filesystem::rename(tmp, target, ec);
-        }
-        return !ec;
-#endif
       } catch (...) {
         return false;
       }

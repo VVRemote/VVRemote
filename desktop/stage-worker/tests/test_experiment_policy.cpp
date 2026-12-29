@@ -1,4 +1,5 @@
 #include "host_experiments.h"
+#include "win_render_adapter.h"
 #include "stream_telemetry.h"
 #include <chrono>
 #include <iostream>
@@ -17,6 +18,51 @@ namespace xp = video::experiment;
     }                                                                                                      \
   } while (false)
 int main() {
+#if defined(_WIN32)
+  {
+    namespace gpu = host_daemon::render_adapter;
+    // A high performance adapter may drive no desktop yet, or support
+    // only some codecs. Never substitute a different encoder for a track.
+    constexpr uint64_t first = 0x100000051ULL, second = 0x200000051ULL;
+    const std::vector<gpu::Candidate> devices {{{},first}, {{},second}, {{},3}};
+    Support mixed;
+    uint32_t calls = 0;
+    gpu::choose(mixed, devices, [&](const gpu::Candidate &d, uint32_t wanted) {
+      ++calls;
+      if (d.id == first && wanted == 7) return Support {3, xp::parallel_damage | xp::frame_reuse};
+      if (d.id == second && wanted == 4) return Support {7, xp::parallel_damage};
+      return Support {};
+    });
+    CHECK(calls == 2 && mixed.codecs == 7 && mixed.transforms == xp::parallel_damage);
+    CHECK(mixed.render_adapters[0] == first && mixed.render_adapters[1] == first &&
+          mixed.render_adapters[2] == second);
+    Support single, fallback;
+    gpu::choose(single, {devices.front()}, [](auto &, auto) { return Support {7}; });
+    CHECK(single.codecs == 7 && !single.render_adapters[0] && !single.render_adapters[2]);
+    gpu::choose(fallback, devices, [&](const gpu::Candidate &d, uint32_t) {
+      return d.id == second ? Support {2} : Support {};
+    });
+    CHECK(fallback.codecs == 2 && !fallback.render_adapters[0] && fallback.render_adapters[1] == second);
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(1);
+    auto &p = paths.front();
+    p.flags = DISPLAYCONFIG_PATH_ACTIVE;
+    p.targetInfo.targetAvailable = TRUE;
+    p.targetInfo.outputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI;
+    p.targetInfo.adapterId = std::bit_cast<LUID>(second);
+    const auto physical = [](LUID id) { return id.HighPart == 1 || id.HighPart == 2; };
+    CHECK(gpu::can_set(first,false,paths,physical));
+    CHECK(!gpu::can_set(first,true,paths,physical));
+    CHECK(!gpu::can_set(0,false,paths,physical) && !gpu::can_set(3,false,paths,physical));
+    CHECK(!gpu::can_set(first,false,{},physical));
+    auto other = p;
+    other.targetInfo.adapterId.HighPart = 3; // An indirect driver can also report HDMI.
+    paths.push_back(other);
+    CHECK(!gpu::can_set(first,false,paths,physical));
+    paths.back().targetInfo.adapterId.HighPart = 2;
+    paths.back().targetInfo.outputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL;
+    CHECK(!gpu::can_set(first,false,paths,physical));
+  }
+#endif
   nlohmann::json config = {{"host_mode", "preserved"}};
   HostExperiments policy;
   HostEncoderSettings automatic;
@@ -77,6 +123,23 @@ int main() {
   const auto returned = policy.offer(config, automatic, true, true, hardware);
   CHECK(returned.video_codecs() == 3 && returned.hardware_codecs() == 3 && probes == 4);
   CHECK(policy.offer(config, automatic, true, true, hardware).options == returned.options && probes == 4);
+  HostExperiments full_chroma;
+  const auto chroma_offer = full_chroma.offer(config, automatic, false, true, [](const auto &) {
+    return Support {1u, 0u, 1u, 1u, {true, true}};
+  });
+  CHECK(chroma_offer.video_codecs() == 1u && chroma_offer.available_codecs == 1u);
+#if defined(_WIN32) || defined(__linux__)
+  CHECK(chroma_offer.wire_software() == 257u);
+  CHECK(chroma_offer.wire_options() == (chroma_offer.options | (1u << 24)));
+#else
+  CHECK(chroma_offer.wire_software() == 1u && chroma_offer.wire_options() == chroma_offer.options);
+#endif
+  const auto no_capture = full_chroma.offer(config, automatic, true, false, hardware);
+  CHECK(!no_capture.wire_options() && !no_capture.wire_software());
+  const auto no_avc = full_chroma.offer(config, automatic, true, true, [](const auto &) {
+    return Support {2u, 0u, 2u, 2u, {true, true}};
+  });
+  CHECK(no_avc.wire_options() == no_avc.options && no_avc.wire_software() == 2u);
 #if defined(_WIN32)
   CHECK((explicit_vendor.options & 255) == (7u | xp::fixed_center));
   HostExperiments partial;

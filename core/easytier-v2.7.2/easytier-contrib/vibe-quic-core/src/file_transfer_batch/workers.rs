@@ -67,6 +67,13 @@ impl<'a> BatchProgress<'a> {
         .await
     }
 
+    pub(super) fn cancel(&self) {
+        // Preserve an earlier pause or a sibling's failure during drain.
+        let _ = self
+            .stop
+            .compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
     pub(super) fn stopped(&self) -> i32 {
         self.stop.load(Ordering::Relaxed)
     }

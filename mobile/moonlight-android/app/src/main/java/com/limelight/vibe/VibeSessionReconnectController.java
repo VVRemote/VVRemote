@@ -54,6 +54,9 @@ final class VibeSessionReconnectController {
                 VibeSessionReconnectController.this.onTransportStalled(coord, h);
             }
             @Override public void onTransportRecovered(long h) { onRecovered(coord, h); }
+            @Override public void onDisplayUnavailable(long h) {
+                endHostSession(coord, h, test.getAsBoolean(), R.string.vibe_display_unavailable);
+            }
             @Override public void onHostDisconnected(long h) {
                 VibeSessionReconnectController.this.onHostDisconnected(coord, h, test.getAsBoolean());
             }
@@ -150,6 +153,11 @@ final class VibeSessionReconnectController {
             long closedHandle,
             boolean skipUninterceptedNative
     ) {
+        endHostSession(coord, closedHandle, skipUninterceptedNative, R.string.vibe_host_ended_session);
+    }
+
+    private void endHostSession(VibeSessionCoordinator coord, long closedHandle,
+                                boolean skipUninterceptedNative, int message) {
         if (coord.isClosed() || closedHandle <= 0L) {
             return;
         }
@@ -159,10 +167,11 @@ final class VibeSessionReconnectController {
         // A late close from a superseded handle cannot cancel the new connection.
         cancel();
         VibeQuicNativeBridge.dropSessionAbrupt(closedHandle, skipUninterceptedNative);
-        LimeLog.info("VSP/1.2 remote host explicitly disconnected session");
+        boolean displayFailed = message == R.string.vibe_display_unavailable;
+        LimeLog.info(displayFailed ? "VSP/1.2 host display unavailable" : "VSP/1.2 remote host explicitly disconnected session");
         activity.runOnUiThread(() -> {
-            if (!activity.isFinishing()) {
-                Toast.makeText(activity, R.string.vibe_host_ended_session, Toast.LENGTH_SHORT).show();
+            if (!activity.isFinishing() && coord.getActiveVspClientHandle() == 0) {
+                Toast.makeText(activity, message, displayFailed ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
             }
         });
         Runnable listener = onHostDisconnectedListener;

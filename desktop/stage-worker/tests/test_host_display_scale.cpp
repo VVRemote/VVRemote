@@ -1,10 +1,155 @@
 #include "host_display_scale.h"
+#include "virtual_mode_change.h"
+#include "virtual_display_start.h"
+#include "virtual_display_path.h"
 #include "host_cursor.h"
 #include <cstdio>
 #include <climits>
 using namespace vibe::host_daemon;
 
+static bool virtual_startup() {
+  using namespace std::chrono_literals;
+  const auto t = std::chrono::steady_clock::now();
+  using Step = VirtualDisplayStart::Step;
+  using Isolation = VirtualDisplayStart::Isolation;
+  VirtualDisplayStart state;
+  VirtualOutput live {};
+  const auto next = [&](int ms) {
+    return state.inspect(t + ms * 1ms, true, live, 2560, 1600, 120);
+  };
+  // A late driver still gets an immediate attempt on first publication, even
+  // if its GDI name is unknown. Only real configuration failures back off.
+  for (int ms = 0; ms < 2700; ms += 25) {
+    if (!state.isolation_due(t + ms * 1ms, true)) return false;
+    state.isolation_result(t + ms * 1ms, Isolation::Unavailable);
+  }
+  if (!state.isolation_due(t+2700ms,true)) return false;
+  state.isolation_result(t+2700ms,Isolation::Rejected);
+  // A laptop, an external display and a new virtual target that cannot
+  // reach its full size until the other paths have been detached.
+  live = {L"virtual", {1920,0,1280,720}, 60, false, false, 3};
+  if (next(2750) != Step::Wait || state.isolation_due(t+2750ms,true) ||
+      !state.isolation_due(t+2800ms,true)) return false;
+  state.isolation_result(t+2800ms,Isolation::Applied);
+  live.cloned = true;
+  if (next(2825) != Step::Wait || state.isolation_due(t+2825ms,true) ||
+      !state.isolation_due(t+3000ms,true)) return false;
+  state.isolation_result(t+3000ms,Isolation::AlreadySole);
+  live = {L"virtual", {0,0,1280,720}, 60, true, false, 1};
+  if (next(3080) != Step::SetMode || next(3105) != Step::Wait ||
+      state.isolation_due(t+3105ms,true)) return false;
+  live.area = {0,0,2560,1600};
+  live.hz = 120;
+  if (next(3130) != Step::Wait) return false;
+  live.name = L"renamed";
+  if (next(3180) != Step::Wait || next(3230) != Step::Ready) return false;
+  VirtualDisplayStart failing;
+  for (int i=0; i<6; ++i) {
+    if (!failing.isolation_due(t+i*600ms,true)) return false;
+    failing.isolation_result(t+i*600ms,Isolation::Rejected);
+  }
+  if (failing.isolation_due(t+3900ms,true)) return false;
+  VirtualDisplayStart secondary;
+  if (secondary.isolation_due(t,false) ||
+      secondary.inspect(t,false,{},2560,1600,120) != Step::Wait ||
+      secondary.inspect(t,false,live,2560,1600,120) != Step::Wait) return false;
+  live.area.x = 1920;
+  live.sole = false;
+  live.monitors = 2;
+  if (secondary.inspect(t+100ms,false,live,2560,1600,120) != Step::Wait ||
+      secondary.inspect(t+150ms,false,live,2560,1600,120) != Step::Ready) return false;
+
+  VirtualModeStability stable;
+  using Check = VirtualModeStability::Step;
+  stable.begin(t);
+  if (stable.inspect(t+250ms,false) != Check::Verify || stable.inspect(t+400ms,true) != Check::Accept ||
+      stable.inspect(t+900ms,false) != Check::Verify || stable.inspect(t+1050ms,false) != Check::Repair ||
+      stable.inspect(t+1200ms,true) != Check::Accept || stable.inspect(t+2s,false) != Check::Verify ||
+      stable.inspect(t+2200ms,false) != Check::Failed) return false;
+  stable.begin(t+3s);
+  if (stable.inspect(t+7s,false) != Check::Accept) return false;
+#if defined(_WIN32)
+  VirtualTarget target {{4,5},7};
+  DISPLAYCONFIG_MODE_INFO source {};
+  DISPLAYCONFIG_PATH_INFO path {};
+  path.sourceInfo.id = 11;
+  path.sourceInfo.adapterId = target.adapter;
+  path.targetInfo.adapterId = target.adapter;
+  path.targetInfo.id = target.id;
+  if (prepare_exclusive_path(path,source,target,2560,1600,120)) return false;
+  path.targetInfo.targetAvailable = TRUE;
+  path.targetInfo.adapterId.HighPart++;
+  if (prepare_exclusive_path(path,source,target,2560,1600,120)) return false;
+  path.targetInfo.adapterId = target.adapter;
+  if (!prepare_exclusive_path(path,source,target,2560,1600,120) ||
+      path.flags != DISPLAYCONFIG_PATH_ACTIVE || path.sourceInfo.modeInfoIdx != 0 ||
+      path.targetInfo.modeInfoIdx != DISPLAYCONFIG_PATH_MODE_IDX_INVALID ||
+      source.id != 11 || source.sourceMode.width != 2560 || source.sourceMode.height != 1600 ||
+      source.sourceMode.position.x || source.sourceMode.position.y ||
+      path.targetInfo.refreshRate.Numerator != 120) return false;
+#endif
+  return true;
+}
+
+// Fake only the CCD boundary. Exercise the same preflight, commit and
+// readback ordering as the native capture loop without touching a monitor.
+static bool virtual_modes() {
+  for (bool exclusive : {true, false}) {
+    VirtualOutput live {L"vdd", {exclusive ? 0 : 1920, 0, 1280, 720}, 60, exclusive, false, exclusive ? 1 : 2};
+    VirtualOutput result;
+    int tests = 0, writes = 0, pauses = 0;
+    bool allow = true, rename = false, cancel = false, no_commit = false;
+    auto run = [&](uint32_t width, uint32_t height, uint32_t hz) {
+      auto change = [&](const std::wstring &name, bool test, uint32_t frequency) {
+        if (name != live.name) return false;
+        if (test) {
+          ++tests;
+          if (rename) live.name = L"rebound";
+          if (cancel) allow = false;
+          return width != 998 && (width != 1600 || frequency == 0);
+        }
+        ++writes;
+        if (!no_commit) {
+          live.area.width = int(width);
+          live.area.height = int(height);
+          live.hz = frequency ? frequency - 1 : 60;
+        }
+        return true;
+      };
+      return switch_virtual_mode(exclusive, width, height, hz, result, [&]{return live;},
+                                 change, [&]{return allow;}, [&]{++pauses;});
+    };
+    if (run(1280,720,60) != ModeChange::Applied || writes || tests) return false;
+    if (run(2560,1600,120) != ModeChange::Applied || writes != 1 || result.area.height != 1600) return false;
+    for (int i=0; i<30; ++i) {
+      const auto w = i % 2 ? 2560 : 1280, h = i % 2 ? 1600 : 720;
+      if (run(w,h,120) != ModeChange::Applied || !result.matches(w,h,120)) return false;
+      if (run(w,h,120) != ModeChange::Applied || writes != i+2) return false;
+    }
+    if (run(2560,1600,144) != ModeChange::Applied || writes != 32) return false;
+    live.cloned = true;
+    if (run(1280,720,60) != ModeChange::Wait || tests != 32) return false;
+    live.cloned = false;
+    live.sole = !exclusive;
+    if (run(1280,720,60) != ModeChange::Wait || writes != 32) return false;
+    live.sole = exclusive;
+    rename = true;
+    if (run(1280,720,60) != ModeChange::Wait || writes != 32) return false;
+    rename = false;
+    if (run(998,720,60) != ModeChange::Recreate || writes != 32) return false;
+    if (run(1600,900,120) != ModeChange::Applied || result.hz != 60 || writes != 33) return false;
+    if (run(1600,900,120) != ModeChange::Recreate || writes != 33) return false;
+    no_commit = true;
+    if (run(1280,720,60) != ModeChange::Recreate || !pauses || writes != 34) return false;
+    cancel = true;
+    if (run(1280,720,60) != ModeChange::Cancelled || writes != 34) return false;
+  }
+  return true;
+}
+
 int main() {
+  if (!virtual_startup()) return 98;
+  if (!virtual_modes()) return 97;
   // Recovery may restore the old percentage only on the same, unmodified
   // physical target. A recycled GDI name or virtual output cannot confirm it.
   using Action = ScaleRecovery::Action;
@@ -54,6 +199,15 @@ int main() {
   // Below the driver's minimum size: exercise a failed private output without
   // creating a virtual display, changing a mode or touching the active scale.
   HostSessionDisplay display;
+  // Never turn a failed ordinary virtual request into a successful mirror.
+  for (auto intent : {DisplayMode::Exclusive, DisplayMode::Extend}) {
+    for (bool stretch : {false, true}) {
+      display.configure(intent, 160, 90, 60, stretch);
+      if (display.capture_ready() || display.is_virtual() || display.display_scale(0, 0, state)) return 95;
+      if (display.viewport().width || display.viewport().height) return 96;
+    }
+    display.release();
+  }
   for (bool stretch : {false, true}) {
     display.configure(DisplayMode::Exclusive, 160, 90, 60, stretch, {}, true);
     if (display.capture_ready() || display.is_exclusive() || display.is_virtual()) return 91;

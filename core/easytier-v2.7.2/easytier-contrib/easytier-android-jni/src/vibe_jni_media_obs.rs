@@ -148,7 +148,8 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativePopVid
         };
         let Some(frame) = next else {
             if let Some(code @ (vibe_quic_core::protocol::VSP_ERR_HOST_DISCONNECTED |
-                               vibe_quic_core::protocol::VSP_ERR_HOST_UPDATING)) = client.terminal_close_code() {
+                               vibe_quic_core::protocol::VSP_ERR_HOST_UPDATING |
+                               vibe_quic_core::protocol::VSP_ERR_DISPLAY_UNAVAILABLE)) = client.terminal_close_code() {
                 return code;
             }
             // Negative tracks are reserved to the JNI boundary. VDP1 data

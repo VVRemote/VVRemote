@@ -137,6 +137,7 @@ impl VibeQuicClient {
     ) -> Result<StartSessionResponse, String> {
         let mut experiments = self.experiments.lock().await;
         self.microphone.begin(0);
+        self.gamepads.lock().unwrap().begin(0);
         self.pointer.clear();
         // The proxy exit can look like a direct LAN endpoint to the host.
         // Never negotiate direct desktop updates for this route.
@@ -178,6 +179,9 @@ impl VibeQuicClient {
             resp.performance_flags & !((crate::performance_options::LOCAL | peer) & requested) != 0 {
             return Err("unadvertised video option".into());
         }
+        if !crate::desktop_media::yuv444::valid_launch(req, &resp) {
+            return Err("unadvertised desktop chroma format".into());
+        }
         if resp.performance_flags & crate::performance_options::CENTER != 0 &&
             (!crate::performance_options::center_allowed(peer,peer,req) || resp.desktop_patches ||
              resp.performance_flags & crate::performance_options::PATCH_MODES != 0) {
@@ -193,12 +197,11 @@ impl VibeQuicClient {
         if resp.accepted { self.configure_video_queue(req.fps_x100); }
         let session = if resp.accepted && req.app_id != 0 { resp.session_id } else { 0 };
         self.ime_writes.begin(session);
+        self.gamepads.lock().unwrap().begin(session);
         self.network_debug.begin(session);
         self.timing.enable(resp.accepted && req.enable_wire_observability);
         self.performance_plan.store(if resp.accepted {
-            let plan = crate::performance_options::plan(resp.performance_flags, resp.negotiated_codec,
-                                                         req.width, req.height);
-            crate::performance_options::with_capabilities(plan, resp.experiment_capabilities)
+            crate::desktop_media::yuv444::launch_plan(&resp, req.width, req.height)
         } else { 0 }, std::sync::atomic::Ordering::Release);
         self.privacy.begin(session, resp.accepted && resp.privacy_screen_active);
         self.microphone.begin(if req.request_mic_uplink &&
@@ -234,8 +237,11 @@ impl VibeQuicClient {
             req,
         ).await?;
         if resp.applied {
+            let old = self.performance_plan.load(Ordering::Acquire);
+            if !crate::desktop_media::yuv444::valid_resize(old, &resp) {
+                return Err("unexpected desktop chroma change".into());
+            }
             self.configure_video_queue(resp.active_fps_x100);
-            let old=self.performance_plan.load(std::sync::atomic::Ordering::Acquire);
             let updated = crate::performance_options::plan(
                 old as u32, resp.active_codec, resp.active_width, resp.active_height);
             self.performance_plan.store(updated | (old & !crate::performance_options::MEDIA_BITS),
@@ -384,6 +390,7 @@ impl VibeQuicClient {
     /// and posting the privacy dismissal. Bound this for native and Rust callers alike.
     pub async fn send_graceful_teardown(&self) -> Result<(), String> {
         self.pointer.clear();
+        self.gamepads.lock().unwrap().begin(0);
         tokio::time::timeout(std::time::Duration::from_millis(100), self.request_teardown())
             .await
             .map_err(|_| "timed out waiting for the host to disconnect".to_string())?
@@ -491,14 +498,7 @@ impl VibeQuicClient {
     }
 
     pub async fn send_file_transfer_msg(&self, msg: &FileTransferMessage) -> Result<(), String> {
-        if msg.chunk_bytes.len() >= 4096 && !self.pacing_handle.is_desktop_idle() {
-            for _ in 0..4 {
-                if !self.pacing_handle.is_video_uni_cwnd_elevated() {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(4)).await;
-            }
-        }
+        self.pacing_handle.wait_for_file_budget(msg.chunk_bytes.len()).await;
         self.pacing_handle
             .notify_bulk_stream_activity(msg.chunk_bytes.len());
         let lane_idx = (msg.transfer_id as usize) % Self::FILE_TRANSFER_POOL_LANES;
@@ -613,6 +613,7 @@ impl VibeQuicClient {
 
     pub fn close(&self) {
         self.pointer.clear();
+        self.gamepads.lock().unwrap().begin(0);
         self.connection.close(VarInt::from_u32(0), b"client-close");
         self.video_ready.notify();
         self.audio_ready.notify();

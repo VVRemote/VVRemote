@@ -125,7 +125,7 @@ namespace {
         if (s.transport.active_width()!=event.width || s.transport.active_height()!=event.height) return 63;
         if (native || pass) {
           if (event.width!=2560 || event.height!=1440 || display!=host_daemon::DisplayMode::Exclusive) return 64;
-        } else if (event.width!=3840 || event.height!=2160 || display!=host_daemon::DisplayMode::Mirror) return 65;
+        } else if (event.width!=3840 || event.height!=2160 || display!=host_daemon::DisplayMode::Exclusive) return 65;
       }
       VibeCReconfigureEvent extra {};
       if (vibe_server_pop_reconfigure_event(s.server,&extra)>0) return 72;
@@ -163,7 +163,8 @@ namespace {
         ++m.writes;
         m.current=uint32_t(value);
       } else ++m.queries;
-      *state={m.current,125,250,1,m.output};
+      // First response after switching still describes the previous desktop.
+      *state={m.current,125,250,1,m.output, m.queries==3 ? 1280u : 2560u, m.queries==3 ? 720u : 1440u};
       return 1;
     };
     VibeCE2eDiagnostic diag{};
@@ -184,10 +185,10 @@ namespace {
     mock.current=175; // The user changed the scale in Windows.
     if (!poll(2,1) || mock.current!=175) return 83;
     controls.output_changed();
-    if (!poll(3,1) || mock.current!=175) return 84;
+    if (!poll(4,1) || mock.current!=175) return 84;
     ++mock.output;
     controls.output_changed();
-    if (!poll(4,2) || mock.current!=150) return 85;
+    if (!poll(5,2) || mock.current!=150) return 85;
     return 0;
   }
 
@@ -386,7 +387,32 @@ namespace {
     output.clear_patch();
     std::printf("QUIC full frame + VDP1 + two regions + scroll + confirmed detail, native D3D11=%d, decoded frames=%llu\n",
       int(output.native()), static_cast<unsigned long long>(s.decoder.frames_decoded()));
-    return output.has_patch() || s.decoder.frames_decoded() != 1 ? 12 : 0;
+    if (output.has_patch() || s.decoder.frames_decoded() != 1) return 12;
+
+    // A broken prediction and its replacement travel over the same live
+    // connection. Only a real transport failure should reach reconnect.
+    const auto pump = [&] {
+      for (int i = 0; i < 100; ++i) {
+        (void)vibe_client_wait_video(cli, 10);
+        const int result = s.transport.pump_live_video_and_telemetry_once();
+        if (result) return result;
+      }
+      return 0;
+    };
+    const uint8_t damaged[8] {};
+    if (vibe_server_send_video_frame_packetized(s.server, 0, 2, 0, 0, damaged, sizeof(damaged)) <= 0 ||
+        pump() != stage::VspStreamTransport::VideoRepairNeeded || s.decoder.has_new_frame()) return 32;
+    if (vibe_client_video_stage(cli, 0, 2, 1, 1) >= 0 || vibe_client_request_video_repair(cli) != 0) return 33;
+    if (vibe_server_send_video_frame_packetized(s.server, 0, 3, VSP_VIDEO_FLAG_KEYFRAME,
+        0, au.annex_b_bytes.data(), au.annex_b_bytes.size()) <= 0 || pump() != 1) return 34;
+    if (!s.decoder.has_new_frame() || s.decoder.consume_latest_surface().frame_id != 3 ||
+        s.transport.raw_client_handle() != cli || vibe_server_active_media_session_id(s.server) != session) return 35;
+    s.transport.drop_client_for_reconnect();
+    if (vibe_client_wait_video(cli, 0) >= 0) return 36;
+    const auto retry = s.transport.start_async_reconnect(s.cfg, s.cfg.preferences).get();
+    if (!retry.client_handle || retry.client_handle == cli) return 37;
+    s.transport.adopt_reconnected_client(retry);
+    return 0;
   }
 }
 

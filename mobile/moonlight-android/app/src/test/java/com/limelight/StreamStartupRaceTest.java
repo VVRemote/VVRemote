@@ -1,6 +1,7 @@
 package com.limelight;
 
 import android.app.Activity;
+import android.app.Notification;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.ContextWrapper;
@@ -94,6 +95,22 @@ public class StreamStartupRaceTest {
             ShadowLooper.idleMainLooper();
             assertTrue(StreamKeepAliveService.isForegroundActive());
             assertFalse(shadowOf(service.get()).isStoppedBySelf());
+            Notification notice = shadowOf(service.get()).getLastForegroundNotification();
+            assertEquals("stream_keep_alive", notice.getChannelId());
+            assertEquals(Notification.CATEGORY_SERVICE, notice.category);
+            assertEquals(Notification.VISIBILITY_PUBLIC, notice.visibility);
+            assertTrue((notice.flags & Notification.FLAG_ONGOING_EVENT) != 0);
+            assertEquals("Second", notice.extras.getCharSequence(Notification.EXTRA_TITLE));
+            Intent resume = shadowOf(notice.contentIntent).getSavedIntent();
+            assertEquals(Game.class.getName(), resume.getComponent().getClassName());
+            int resumeFlags = Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT;
+            assertEquals(resumeFlags, resume.getFlags() & resumeFlags);
+            assertEquals(2, notice.actions.length);
+            assertEquals(ctx.getString(R.string.stream_keepalive_action_unmute), notice.actions[0].title);
+            assertEquals(StreamKeepAliveService.ACTION_TOGGLE_MUTE,
+                    shadowOf(notice.actions[0].actionIntent).getSavedIntent().getAction());
+            assertEquals(StreamKeepAliveService.ACTION_DISCONNECT,
+                    shadowOf(notice.actions[1].actionIntent).getSavedIntent().getAction());
             StreamKeepAliveService.stop(ctx);
             ShadowLooper.idleMainLooper();
             assertEquals(2, shadowOf(service.get()).getStopSelfResultId());

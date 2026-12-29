@@ -596,16 +596,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
         directPcmBuffer.position(0);
         directPcmBuffer.limit(bytesDecoded);
         try {
-            int writtenBytes;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                writtenBytes = current.write(directPcmBuffer, bytesDecoded, AudioTrack.WRITE_NON_BLOCKING);
-            } else {
-                short[] tmp = new short[bytesDecoded / 2];
-                directShortView.position(0);
-                directShortView.get(tmp, 0, tmp.length);
-                int res = current.write(tmp, 0, tmp.length);
-                writtenBytes = res >= 0 ? (res * 2) : res;
-            }
+            int writtenBytes = current.write(directPcmBuffer, bytesDecoded, AudioTrack.WRITE_NON_BLOCKING);
             if (writtenBytes > 0) {
                 int actualFrames = writtenBytes / bytesPerSampleFrame;
                 if (actualFrames > 0) {

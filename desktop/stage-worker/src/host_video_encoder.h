@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -50,6 +51,9 @@ namespace vibe::host_daemon {
       uint32_t software_codecs = 0;
       // Hardware encoders that have also passed the CPU upload path.
       uint32_t cpu_input_codecs = 0;
+      Avc444Support avc444 {};
+      // Per-codec verified D3D11 adapter hints. Never persist or transmit LUIDs.
+      std::array<uint64_t, 3> render_adapters {};
     };
     [[nodiscard]] static HardwareSupport probe_support(const HostEncoderSettings &settings = {});
     // Compiled choices for local preferences only. An installed codec does
@@ -68,6 +72,7 @@ namespace vibe::host_daemon {
 
     // A Linux VAAPI upload still consumes BGRA from the CPU capturer.
     [[nodiscard]] bool uses_gpu_input() const noexcept;
+    [[nodiscard]] uint64_t adapter_luid() const noexcept;
     [[nodiscard]] bool is_hardware_encoder() const noexcept;
     [[nodiscard]] bool is_open() const noexcept;
     [[nodiscard]] std::string active_encoder_name() const;

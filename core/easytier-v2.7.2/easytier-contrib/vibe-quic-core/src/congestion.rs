@@ -50,6 +50,18 @@ pub enum KeepAliveTier {
 
 pub struct ActiveUniVideoCwndGuard {
     pacing: Arc<SharedGccPacingHandle>,
+    lease_until_ns: u64,
+}
+
+impl ActiveUniVideoCwndGuard {
+    // During a write the guard itself elevates CWND. Only FIN commits the
+    // remaining serialization time. Dropping an unfinished write must not
+    // clear an overlapping frame's lease or extend it past its own deadline.
+    pub(crate) fn finished(self) -> ActiveUniVideoTailAckGuard {
+        self.pacing.video_uni_cwnd_lease_until_ns
+            .fetch_max(self.lease_until_ns, Ordering::AcqRel);
+        self.pacing.enter_video_uni_tail_ack()
+    }
 }
 
 impl Drop for ActiveUniVideoCwndGuard {
@@ -89,6 +101,8 @@ pub struct SharedGccPacingHandle {
     window_start_ns: AtomicU64,
     window_accum_bytes: AtomicU64,
     bulk_active_until_ns: AtomicU64,
+    file_backoff_until_ns: AtomicU64,
+    next_file_chunk: tokio::sync::Mutex<Option<tokio::time::Instant>>,
     migration_epoch_gen: AtomicU64,
     migration_clamp_active: AtomicBool,
     migration_path_validated: AtomicBool,
@@ -117,6 +131,8 @@ impl SharedGccPacingHandle {
             window_start_ns: AtomicU64::new(0),
             window_accum_bytes: AtomicU64::new(0),
             bulk_active_until_ns: AtomicU64::new(0),
+            file_backoff_until_ns: AtomicU64::new(0),
+            next_file_chunk: tokio::sync::Mutex::new(None),
             migration_epoch_gen: AtomicU64::new(0),
             migration_clamp_active: AtomicBool::new(false),
             migration_path_validated: AtomicBool::new(false),
@@ -168,6 +184,9 @@ impl SharedGccPacingHandle {
     #[inline]
     pub fn note_transport_congestion_event(&self) {
         self.transport_congestion_events.fetch_add(1, Ordering::AcqRel);
+        self.file_backoff_until_ns.fetch_max(
+            self.now_ns().saturating_add(BULK_HEADROOM_LEASE_NS), Ordering::Release,
+        );
         self.scream_pacing_slack_x100.store(
             VspScreamPacingPolicy::TIGHT_OVERUSE_OR_CLAMP_SLACK_X100,
             Ordering::Release,
@@ -182,7 +201,14 @@ impl SharedGccPacingHandle {
     #[inline]
     pub fn enter_video_uni_stream(self: &Arc<Self>) -> ActiveUniVideoCwndGuard {
         self.active_video_uni_streams.fetch_add(1, Ordering::AcqRel);
-        ActiveUniVideoCwndGuard { pacing: self.clone() }
+        ActiveUniVideoCwndGuard { pacing: self.clone(), lease_until_ns: 0 }
+    }
+
+    #[inline]
+    pub(crate) fn enter_video_write(self: &Arc<Self>, bytes: usize) -> ActiveUniVideoCwndGuard {
+        let mut guard = self.enter_video_uni_stream();
+        guard.lease_until_ns = self.serialization_deadline(bytes);
+        guard
     }
 
     #[inline]
@@ -202,17 +228,17 @@ impl SharedGccPacingHandle {
     }
 
     #[inline]
-    pub fn arm_video_uni_serialization_lease(&self, wire_bytes: usize) {
+    fn serialization_deadline(&self, wire_bytes: usize) -> u64 {
         let eff_kbps = self.effective_paced_ceiling_kbps().max(2_000);
         let ser_ns = ((wire_bytes as u64).saturating_mul(8_000_000) / eff_kbps)
             .clamp(2_000_000, 180_000_000);
-        self.video_uni_cwnd_lease_until_ns
-            .fetch_max(self.now_ns().saturating_add(ser_ns), Ordering::AcqRel);
+        self.now_ns().saturating_add(ser_ns)
     }
 
     #[inline]
-    pub fn clear_video_uni_serialization_lease(&self) {
-        self.video_uni_cwnd_lease_until_ns.store(0, Ordering::Release);
+    pub fn arm_video_uni_serialization_lease(&self, wire_bytes: usize) {
+        self.video_uni_cwnd_lease_until_ns
+            .fetch_max(self.serialization_deadline(wire_bytes), Ordering::AcqRel);
     }
 
     #[inline]
@@ -296,6 +322,62 @@ impl SharedGccPacingHandle {
     pub fn is_bulk_stream_active(&self) -> bool {
         let until = self.bulk_active_until_ns.load(Ordering::Acquire);
         until != 0 && self.now_ns() <= until
+    }
+
+    fn residual_kbps(target: u64, video: u64) -> u64 {
+        target.saturating_sub(video).max((target * 12 / 100).max(1_000))
+    }
+
+    // Never borrow the temporary IDR window for a file. A sender without
+    // outgoing video still backs off briefly on local QUIC loss/ECN.
+    fn file_budget_kbps(&self) -> Option<u64> {
+        let target = self.recommended_kbps();
+        let video = self.effective_video_kbps();
+        if self.is_migration_clamp_active() {
+            return Some(Self::residual_kbps(target.min(MIGRATION_UNVALIDATED_CAP_KBPS), target));
+        }
+        if self.is_video_uni_cwnd_elevated() || self.is_video_uni_tail_ack_pending()
+            || self.now_ns() <= self.file_backoff_until_ns.load(Ordering::Acquire)
+            || (video > 0 && self.pacing_burst_slack_x100()
+                <= VspScreamPacingPolicy::TIGHT_OVERUSE_OR_CLAMP_SLACK_X100)
+        {
+            return Some(Self::residual_kbps(target, target));
+        }
+        (video > 0).then(|| Self::residual_kbps(target, video))
+    }
+
+    // The path CWND includes media. Enforce the residual separately, once
+    // across all file workers. Only the timer is serialized, never QUIC I/O.
+    pub(crate) async fn wait_for_file_budget(&self, mut bytes: usize) {
+        use tokio::time::{Instant, sleep_until};
+
+        // Let the existing frame encoder reject oversized payloads immediately.
+        if bytes > crate::protocol::MAX_CONTROL_FRAME_BYTES {
+            return;
+        }
+        let yield_until = Instant::now() + Duration::from_millis(16);
+        while bytes > 0 {
+            let mut next = self.next_file_chunk.lock().await;
+            loop {
+                let Some(kbps) = self.file_budget_kbps() else {
+                    *next = None;
+                    return;
+                };
+                let now = Instant::now();
+                if let Some(due) = *next && due > now {
+                    sleep_until(due.min(now + Duration::from_millis(50))).await;
+                    continue;
+                }
+                if now < yield_until && self.is_video_uni_cwnd_elevated() {
+                    sleep_until(yield_until.min(now + Duration::from_millis(4))).await;
+                    continue;
+                }
+                let n = bytes.min(crate::file_transfer::FILE_CHUNK_BYTES);
+                *next = Some(now + Duration::from_nanos((n as u64 * 8_000_000).div_ceil(kbps)));
+                bytes -= n;
+                break;
+            }
+        }
     }
 
     #[inline]
@@ -449,9 +531,7 @@ impl SharedGccPacingHandle {
         let raw_cwnd = if video_kbps == 0 {
             (gcc_kbps.saturating_mul(eff_rtt_us) * 2) / 8_000 + 64 * 1024
         } else {
-            let residual_kbps = gcc_kbps
-                .saturating_sub(video_kbps)
-                .max((gcc_kbps * 12 / 100).max(1_000));
+            let residual_kbps = Self::residual_kbps(gcc_kbps, video_kbps);
             (residual_kbps.saturating_mul(eff_rtt_us) * 115 / 100) / 8_000 + 32 * 1024
         };
         raw_cwnd.clamp(MIN_CWND_BYTES, MAX_CWND_BYTES)

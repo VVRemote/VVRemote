@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
@@ -153,7 +154,8 @@ public class StreamRecoveryFlowTest {
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
         ShadowLooper.idleMainLooper();
 
-        assertTrue(closed.get());
+        assertFalse("Help must leave the recovery choice open", closed.get());
+        assertTrue(dialog.isShowing());
         Intent started = Shadows.shadowOf(activity).getNextStartedActivity();
         assertNotNull("Help button should start documentation intent", started);
         assertNotNull(started.getData());
@@ -161,6 +163,10 @@ public class StreamRecoveryFlowTest {
         assertTrue("Help URL must point to VVRemote docs, got: " + launchedUrl,
                 launchedUrl.startsWith("https://github.com/VVRemote/VVRemote/"));
         assertFalse("Help URL must not point to moonlight-docs", launchedUrl.contains("moonlight-docs"));
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertTrue(closed.get());
+        assertFalse(dialog.isShowing());
     }
 
     @Test
@@ -241,7 +247,7 @@ public class StreamRecoveryFlowTest {
     }
 
     @Test
-    public void foregroundReconnectCancelsSecondScreenFinishRunnable() {
+    public void externalDisplayWaitsForTheUserToChooseReconnect() {
         Intent intent = new Intent()
                 .putExtra(Game.EXTRA_HOST, "192.168.1.50")
                 .putExtra(Game.EXTRA_PORT, 47989)
@@ -255,12 +261,88 @@ public class StreamRecoveryFlowTest {
 
         AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
         assertNotNull(dialog);
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-
-        // Advance past the 2000ms second-screen finish delay; game must NOT finish because Reconnect cancelled it.
+        // Reading the error may take longer than the old two-second deadline.
         ShadowLooper.idleMainLooper(3000, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertFalse(game.isFinishing());
+        assertTrue(dialog.isShowing());
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
         assertTrue(game.recreateCalled);
-        assertFalse("Reconnect must cancel finishSecondScreenRunnable", game.isFinishing());
+        assertFalse(game.isFinishing());
+    }
+
+    @Test
+    public void visibleFailureSurvivesBackgroundingWithoutKeepingAStreamAlive() {
+        TestGameActivity game = createMinimalGameActivity(new Intent().putExtra(Game.EXTRA_APP_ID, 1));
+        game.prefConfig.keepStreamInBackground = false;
+        game.connectionTerminated(MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC);
+        ShadowLooper.idleMainLooper();
+        AlertDialog failure = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertTrue(failure.isShowing());
+        failure.findViewById(R.id.streamRecoveryDetailsToggle).performClick();
+
+        game.controlFacade.handleOnPause();
+        game.controlFacade.handleOnStop();
+        assertFalse(game.isFinishing());
+        assertFalse(game.sessionTornDown);
+        assertFalse(game.shouldKeepStreamInBackground());
+        assertFalse(StreamResume.ownsSession(game));
+        game.controlFacade.handleOnStart();
+        game.controlFacade.handleOnResume();
+        ShadowLooper.idleMainLooper();
+
+        assertSame(failure, ShadowDialog.getLatestDialog());
+        assertTrue(failure.isShowing());
+        assertEquals(View.VISIBLE, failure.findViewById(R.id.streamRecoveryDetailsContainer).getVisibility());
+        failure.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertTrue(game.isFinishing());
+        assertFalse(game.recreateCalled);
+    }
+
+    @Test
+    public void helpRoundTripKeepsTheOriginalReconnectAction() {
+        TestGameActivity game = createMinimalGameActivity(new Intent().putExtra(Game.EXTRA_APP_ID, 1));
+        game.prefConfig.keepStreamInBackground = true;
+        game.prefConfig.enableFullExDisplay = true;
+        game.lifecycleHelper.handleStageFailed("control", 0, -408);
+        ShadowLooper.idleMainLooper();
+        AlertDialog failure = (AlertDialog) ShadowDialog.getLatestDialog();
+        failure.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNotNull(Shadows.shadowOf(game).getNextStartedActivity());
+        assertFalse(game.isFinishing());
+        game.controlFacade.handleOnPause();
+        game.controlFacade.handleOnStop();
+        ShadowLooper.idleMainLooper(5, java.util.concurrent.TimeUnit.SECONDS);
+        game.controlFacade.handleOnStart();
+        game.controlFacade.handleOnResume();
+        ShadowLooper.idleMainLooper();
+        assertFalse(game.isFinishing());
+        assertSame(failure, ShadowDialog.getLatestDialog());
+        assertTrue(failure.isShowing());
+        failure.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertTrue(game.recreateCalled);
+        assertFalse(failure.isShowing());
+        assertFalse(game.isFinishing());
+    }
+
+    @Test
+    public void explicitDisconnectDismissesAStoppedRecoveryWindow() {
+        TestGameActivity game = createMinimalGameActivity(new Intent().putExtra(Game.EXTRA_APP_ID, 1));
+        game.lifecycleHelper.handleStageFailed("control", 0, -408);
+        ShadowLooper.idleMainLooper();
+        AlertDialog failure = (AlertDialog) ShadowDialog.getLatestDialog();
+        game.controlFacade.handleOnStop();
+        assertFalse(game.isFinishing());
+        game.disconnect();
+        ShadowLooper.idleMainLooper();
+        assertTrue(game.isFinishing());
+        assertTrue(game.sessionTornDown);
+        assertFalse(failure.isShowing());
+        assertFalse(game.lifecycleHelper.hasPendingBackgroundFailure());
+        assertFalse(game.recreateCalled);
     }
 
     @Test

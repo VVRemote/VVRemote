@@ -3,7 +3,8 @@ import { configBoolean } from '@/utils/settings';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
-import { ApiError, apiDelete, apiGet, apiPost } from '@/api/client';
+import { apiDelete, apiGet, apiPost } from '@/api/client';
+import { requestFailure } from '@/services/requestFailure';
 import {
   AppButton,
   ConfirmDialog,
@@ -504,14 +505,18 @@ async function confirmStop(): Promise<void> {
   try {
     if (session.protocol === 'rtsp') {
       const response = await apiPost<MutationResponse>('/api/apps/close', {});
-      if (response.status !== true) throw new Error(t('ui.sessions.error.stop_rtsp_rejected'));
+      if (response.status !== true) {
+        error.value = t('ui.sessions.error.stop_rtsp_rejected');
+        return;
+      }
       notice.value = t('ui.sessions.notice.stop_rtsp');
     } else {
       const response = await apiDelete<MutationResponse>(
         `/api/webrtc/sessions/${encodeURIComponent(session.id)}`,
       );
       if (response.status !== true) {
-        throw new Error(response.error || t('ui.sessions.error.webrtc_not_found'));
+        error.value = t('ui.sessions.error.webrtc_not_found');
+        return;
       }
       notice.value = t('ui.sessions.notice.stop_webrtc');
     }
@@ -520,12 +525,7 @@ async function confirmStop(): Promise<void> {
     pendingStop.value = null;
     await refresh(true);
   } catch (cause) {
-    error.value =
-      cause instanceof ApiError
-        ? t('ui.sessions.error.action')
-        : cause instanceof Error
-          ? cause.message
-          : t('ui.sessions.error.action');
+    error.value = requestFailure(cause, t('ui.sessions.error.action'));
   } finally {
     stoppingSessionKey.value = '';
   }

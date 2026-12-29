@@ -10,16 +10,23 @@
 #include <string>
 #include <vector>
 #include "host_display_scale.h"
+#if defined(_WIN32)
+#include "virtual_display_guard.h"
+#endif
 
 namespace vibe::host_daemon {
   enum class DisplayMode : int { Mirror = 0, Extend = 1, Exclusive = 2, ResizePhysical = 3 };
 
+  constexpr bool needs_virtual_output(DisplayMode mode) noexcept {
+    return mode == DisplayMode::Extend || mode == DisplayMode::Exclusive;
+  }
+
   constexpr DisplayMode choose_display_mode(DisplayMode requested, int physical_w, int physical_h,
                                             int stream_w, int stream_h, bool force_virtual = false) noexcept {
     if (force_virtual) return DisplayMode::Exclusive;
-    if (requested == DisplayMode::Extend) return requested;
+    if (needs_virtual_output(requested)) return requested;
     if (physical_w == stream_w && physical_h == stream_h) return DisplayMode::Mirror;
-    if (requested == DisplayMode::Exclusive || requested == DisplayMode::ResizePhysical) return requested;
+    if (requested == DisplayMode::ResizePhysical) return requested;
     return DisplayMode::Mirror;
   }
 
@@ -128,6 +135,14 @@ namespace vibe::host_daemon {
     bool is_virtual() const;
     bool is_exclusive() const;
     bool capture_ready() const;
+    bool virtual_failed() const noexcept { return virtual_failed_; }
+#if defined(_WIN32)
+    void set_render_adapter(uint64_t id) noexcept { render_adapter_ = id; }
+    uint64_t selected_adapter() const noexcept;
+    unsigned render_request_status() const noexcept;
+    uint64_t driver_failures() const noexcept;
+    uint32_t recreates() const noexcept { return recreates_; }
+#endif
 #if defined(__APPLE__)
     uint32_t mac_display_id() const noexcept { return mac_display_id_; }
 #endif
@@ -151,8 +166,14 @@ namespace vibe::host_daemon {
     DisplayMode requested_mode_ = DisplayMode::Mirror;
     bool stretch_ = false;
     bool force_virtual_ = false;
+    bool virtual_failed_ = false;
 #if defined(_WIN32)
-    std::chrono::steady_clock::time_point retry_private_after_ {};
+    std::chrono::steady_clock::time_point retry_virtual_after_ {};
+    VirtualDisplayRecovery recovery_;
+    uint64_t render_adapter_ = 0;
+    uint64_t previous_failures_ = 0;
+    uint32_t recreates_ = 0;
+    bool mode_pending_ = false;
 #else
     std::chrono::steady_clock::time_point display_refresh_at_ {};
     std::string selected_output_, resolved_output_;

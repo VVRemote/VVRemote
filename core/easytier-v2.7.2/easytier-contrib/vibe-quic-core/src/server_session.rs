@@ -19,6 +19,12 @@ use crate::protocol::{
 };
 use crate::server::{VibeQuicServer, VibeServerState};
 
+enum HostDisconnect {
+    Kick,
+    Update,
+    DisplayUnavailable(u64),
+}
+
 impl VibeQuicServer {
     pub(crate) fn process_start_session(
         state: &VibeServerState,
@@ -37,7 +43,7 @@ impl VibeQuicServer {
         let requested_hdr = req.enable_hdr10;
         let desktop = host & desktop_media::DESKTOP != 0;
         let (host_cat, accelerated) = if desktop {
-            let Some((codec, accelerated)) = desktop_media::choose(&caps, policy, &req) else {
+            let Some((codec, chroma, accelerated)) = desktop_media::launch_format(&caps, policy, &req) else {
                 return StartSessionResponse {
                     error_message: "no shared desktop video format".into(),
                     ..Default::default()
@@ -46,7 +52,7 @@ impl VibeQuicServer {
             req.codec = codec;
             req.enable_hdr10 = false;
             let mut catalog = caps.media_catalog.unwrap();
-            catalog.video_profiles.retain(|p| p.codec == codec);
+            catalog.video_profiles.retain(|p| p.codec == codec && p.chroma_subsampling == chroma);
             (catalog, accelerated)
         } else {
             let chosen = crate::performance_options::choose_codec(policy, &req);
@@ -182,8 +188,12 @@ impl VibeQuicServer {
             applist_etag: state.bootstrap.read().unwrap().applist_etag.clone(),
         });
         let peer = crate::performance_options::offered(req.client_media_catalog.as_ref());
+        // The full-chroma path uses the unmodified desktop. Do not negotiate
+        // texture optimizations or a VDP1 overlay against a different base.
+        let full_chroma = desktop && neg_video.chroma_subsampling == crate::media_caps::CHROMA_444;
+        let policy = if full_chroma { 0 } else { policy };
         let center = !requested_hdr && crate::performance_options::center_allowed(policy,peer,&req);
-        let desktop_patches = !center && req.app_id != 0 && !req.enable_hdr10 &&
+        let desktop_patches = !full_chroma && !center && req.app_id != 0 && !req.enable_hdr10 &&
             crate::server_patch::negotiate(state, conn, req.client_media_catalog.as_ref(), policy & peer);
         let mut performance_flags = crate::performance_options::negotiate(policy, peer, desktop_patches);
         if accelerated { performance_flags |= crate::performance_options::CODEC; }
@@ -441,16 +451,30 @@ impl VibeQuicServer {
     }
 
     pub fn kick_active_client(&self) -> bool {
-        self.disconnect_host_session(false)
+        self.disconnect_host_session(HostDisconnect::Kick)
     }
 
     pub fn notify_host_updating(&self) -> bool {
-        self.disconnect_host_session(true)
+        self.disconnect_host_session(HostDisconnect::Update)
     }
 
-    fn disconnect_host_session(&self, updating: bool) -> bool {
+    pub(crate) fn fail_display(&self, session: u64) -> bool {
+        self.disconnect_host_session(HostDisconnect::DisplayUnavailable(session))
+    }
+
+    fn disconnect_host_session(&self, reason: HostDisconnect) -> bool {
         let mut active = self.state.active_connection.write().unwrap();
-        if updating {
+        // Match under the same lock used to publish a new controller or launch.
+        // A monitor operation can outlive the media session which requested it.
+        if let HostDisconnect::DisplayUnavailable(session) = reason
+            && (session == 0 || active.as_ref().is_none_or(|client| {
+                client.media_session_id.load(Ordering::Acquire) != session
+                    || client.conn.close_reason().is_some()
+            }))
+        {
+            return false;
+        }
+        if matches!(reason, HostDisconnect::Update) {
             // Keep a reconnect from attaching to the outgoing process. If an
             // install is aborted, the current daemon can accept sessions again.
             let now = self.state.boot_mono.elapsed().as_micros() as u64;
@@ -470,18 +494,16 @@ impl VibeQuicServer {
             {
                 self.state.hybrid_socket.release_peer_lock(pid);
             }
-            self.state.push_privacy_curtain_event(0);
-            if updating {
-                client.conn.close(
-                    quinn::VarInt::from_u32(crate::protocol::QUIC_CLOSE_HOST_UPDATING),
-                    b"host-updating",
-                );
-            } else {
-                client.conn.close(
-                    quinn::VarInt::from_u32(crate::protocol::QUIC_CLOSE_HOST_DISCONNECTED),
-                    b"host-kicked-session",
-                );
-            }
+            let keep_cover = matches!(reason, HostDisconnect::DisplayUnavailable(_))
+                && self.state.privacy_screen_locked.load(Ordering::Acquire);
+            self.state.push_privacy_curtain_event(u8::from(keep_cover));
+            let (code, detail): (u32, &[u8]) = match reason {
+                HostDisconnect::Update => (crate::protocol::QUIC_CLOSE_HOST_UPDATING, b"host-updating"),
+                HostDisconnect::Kick => (crate::protocol::QUIC_CLOSE_HOST_DISCONNECTED, b"host-kicked-session"),
+                HostDisconnect::DisplayUnavailable(_) =>
+                    (crate::protocol::QUIC_CLOSE_DISPLAY_UNAVAILABLE, b"display-unavailable"),
+            };
+            client.conn.close(quinn::VarInt::from_u32(code), detail);
             return true;
         }
         false

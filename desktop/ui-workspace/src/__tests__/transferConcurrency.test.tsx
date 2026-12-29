@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tr } from '@/i18n';
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { DeviceTransferView } from '@/features/controller/ScreenWallAndToolsView';
 import { BoundedTaskQueue, MAX_CONCURRENT_FILE_UPLOADS } from '@/features/controller/transferQueue';
 import { CONTROLLER_NATIVE_DROP_EVENT } from '@/features/host/useDesktopFileDropRouter';
@@ -41,8 +42,11 @@ describe('multi-file upload bounded concurrency', () => {
   const originalStore = useWorkbenchStore.getState();
 
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
-    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    clearMocks();
+    Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+    Reflect.deleteProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__');
     useWorkbenchStore.setState({
       fleet: originalStore.fleet,
       deviceSubView: originalStore.deviceSubView,
@@ -120,7 +124,7 @@ describe('multi-file upload bounded concurrency', () => {
   }
 
   it('bounds handlePickAndSendFiles to MAX_CONCURRENT_FILE_UPLOADS while enqueueing all items', async () => {
-    (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    mockIPC(() => {}, { shouldMockEvents: true });
     const picked: PickedFileEntry[] = Array.from({ length: 12 }, (_, i) => ({
       path: `/tmp/picked_${i}.bin`,
       file_name: `picked_${i}.bin`,
@@ -160,7 +164,7 @@ describe('multi-file upload bounded concurrency', () => {
   });
 
   it('bounds onNativeDrop batches to MAX_CONCURRENT_FILE_UPLOADS instead of unbounded fan-out', async () => {
-    (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    mockIPC(() => {}, { shouldMockEvents: true });
     const tracker = setupTransferMocks();
     const dropPaths = Array.from({ length: 20 }, (_, i) => `/tmp/native_drop_${i}.dat`);
     const takeSpy = vi.spyOn(dropRouter, 'takeNativeDrop')

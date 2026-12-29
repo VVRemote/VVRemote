@@ -8,7 +8,7 @@
 
 namespace vibe::stage::panel {
   enum class Icon { Controls, Signal, Keys, Keyboard, Desktop, Windows, Sound, Mute,
-                    Expand, Restore, Fit, Stretch, Theme, Close, Disconnect };
+                    Expand, Restore, Fit, Stretch, Screenshot, Record, Theme, Close, Disconnect };
 
   // Single-color strokes in the same ImGui draw list as the image. No font
   // icons, extra textures, or second window on the video path.
@@ -83,6 +83,15 @@ namespace vibe::stage::panel {
         }
         break;
       case Icon::Theme: draw_theme_glyph(dl,mode,center,side*.86f,ink); break;
+      case Icon::Screenshot:
+        rect(2,6,22,20);
+        stroke({at(7,6),at(9,3),at(15,3),at(17,6)});
+        dl.AddCircle(at(12,13),3.2f*s,ink,16,w);
+        break;
+      case Icon::Record:
+        dl.AddCircle(at(12,12),8.5f*s,ink,20,w);
+        dl.AddCircleFilled(at(12,12),4.2f*s,ink,16);
+        break;
       case Icon::Close: line(6,6,18,18); line(18,6,6,18); break;
       case Icon::Disconnect:
         stroke({at(11,3),at(3,3),at(3,21),at(11,21)});

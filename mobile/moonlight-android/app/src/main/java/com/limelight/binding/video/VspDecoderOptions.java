@@ -1,9 +1,12 @@
 package com.limelight.binding.video;
 
+import android.app.Activity;
+import android.util.Size;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.os.Build;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.preferences.LocalDisplayOptions;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.preferences.StreamPrefContract;
 import com.limelight.vibe.VibeMediaCapCatalog;
@@ -53,13 +56,15 @@ public final class VspDecoderOptions {
     }
 
     public static String offer(VibeMediaCapCatalog.CatalogSnapshot caps, PreferenceConfiguration prefs,
-            VibeStreamProfile requested, boolean regularSurface) {
+            VibeStreamProfile requested, boolean regularSurface, Activity activity) {
         final Gson gson = new Gson();
         JsonObject json =
                 gson.fromJson(caps.forStandaloneAvc().forLaunch(prefs, regularSurface, requested.height > requested.width), JsonObject.class);
         int options = regularSurface ? REGIONS | DETAIL : 0;
         if (regularSurface && Build.VERSION.SDK_INT >= 23) options |= MOVES;
         List<VibeMediaCapCatalog.VideoProfileEntry> formats = new ArrayList<>();
+        List<Size> sizes = VspResizeProfiles.sizes(requested,
+                new LocalDisplayOptions(activity).landscape, prefs.routeProfile);
         boolean hasAvc = false;
         boolean center = regularSurface && Build.VERSION.SDK_INT >= 23
                 && Math.max(requested.width, requested.height) >= 1280
@@ -72,15 +77,19 @@ public final class VspDecoderOptions {
             if (id == 1) hasAvc = true;
             if (center && find(id, VspFixedCenter.coded(w), VspFixedCenter.coded(h), requested.fpsX100) == null)
                 center = false;
+            // Extend only the decoder selected for the launch mode. Do not
+            // turn an unsupported launch codec into a candidate via a larger mode.
             boolean low = false;
+            MediaCodecInfo.VideoCapabilities video = null;
             try {
+                MediaCodecInfo.CodecCapabilities supported = info.getCapabilitiesForType(MIME[id]);
+                video = supported.getVideoCapabilities();
                 low = Build.VERSION.SDK_INT >= 30
-                        && info.getCapabilitiesForType(MIME[id]).isFeatureSupported(
-                                MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency);
-            } catch (RuntimeException ignored) {
+                        && supported.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency);
+            } catch (RuntimeException unavailable) {
+                // find() already validated the launch combination.
             }
-            formats.add(new VibeMediaCapCatalog.VideoProfileEntry(id, 8, VibeMediaCapCatalog.CHROMA_420,
-                    VibeMediaCapCatalog.TRANSFER_SDR_BT709, w, h, requested.fpsX100, true, low));
+            VspResizeProfiles.append(formats, id, requested, low, sizes, VspResizeProfiles.limits(video));
         }
         if (hasAvc) {
             options |= CODEC;

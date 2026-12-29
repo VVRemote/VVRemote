@@ -3,7 +3,7 @@ package com.limelight;
 import com.limelight.utils.VibeConnectionStatus;
 import com.limelight.vibe.VibeQuicNativeBridge;
 import com.limelight.vibe.VibeSessionCoordinator;
-import com.limelight.vibe.VibeStreamProfile;
+import com.limelight.vibe.VibeProtocolConstants;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -22,25 +22,22 @@ final class GameDisplayTransition {
 
     GameDisplayTransition(Game game) { this.game = game; }
 
-    static boolean expectsVirtual(long mode, int width, int height, boolean privacy,
-                                  boolean secondary, boolean virtual) {
-        if ((mode & (1L << 49)) != 0) return false;
-        if (privacy || secondary || (mode & (1L << 48)) != 0) return true;
-        return virtual && (width != ((mode >>> 32) & 65535) || height != ((mode >>> 16) & 65535));
+    static boolean expectsVirtual(long mode, boolean privacy, boolean secondary, boolean virtual) {
+        return (mode & VibeProtocolConstants.HOST_PRIVACY_UNSUPPORTED) == 0 &&
+                (privacy || secondary || virtual || (mode & VibeProtocolConstants.HOST_PRIVACY_LOCKED) != 0);
     }
 
     void prepare(VibeSessionCoordinator session) {
         long handle = session.getActiveVspClientHandle();
         long mode = handle > 0 && VibeQuicNativeBridge.isNativeLoaded()
                 ? VibeQuicNativeBridge.nativeHostDisplayMode(handle) : 0;
-        VibeStreamProfile profile = session.getStreamProfile();
-        prepare(mode, profile.width, profile.height);
+        prepare(mode);
     }
 
-    void prepare(long mode, int width, int height) {
+    void prepare(long mode) {
         clear();
         prepared = true;
-        expected = game.prefConfig != null && !game.isInputOnly && expectsVirtual(mode, width, height,
+        expected = game.prefConfig != null && !game.isInputOnly && expectsVirtual(mode,
                 game.isVspHostPrivacyScreenEnabled(), game.prefConfig.virtualDisplayAsSecondary,
                 game.prefConfig.useVirtualDisplay);
         if (game.connectionProgress != null) {

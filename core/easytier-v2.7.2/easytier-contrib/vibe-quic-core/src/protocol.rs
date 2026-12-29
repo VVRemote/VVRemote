@@ -53,6 +53,8 @@ pub const QUIC_CLOSE_HOST_UPDATING: u32 = 411;
 pub const VSP_ERR_HOST_UPDATING: i32 = -411;
 pub const VSP_ERR_PRIVACY_UNAVAILABLE: i32 = -412;
 pub const VSP_ERR_APP_UNAVAILABLE: i32 = -413;
+/// The display owner failed after accepting a session. This is not a transient link loss.
+pub const QUIC_CLOSE_DISPLAY_UNAVAILABLE: u32 = 414;
 pub const VSP_ERR_DISPLAY_UNAVAILABLE: i32 = -414;
 pub(crate) const PRIVACY_UNAVAILABLE: &str = "host cannot provide the requested privacy mode";
 
@@ -194,6 +196,8 @@ pub const DGRAM_TIMING_PROBE: u8 = 0x08;
 pub const DGRAM_PATH_MIGRATION_PROBE: u8 = 0x09;
 /// Receiver queued the latest cumulative desktop update for presentation.
 pub const DGRAM_DESKTOP_PRESENTED: u8 = 0x0a;
+pub const DGRAM_GAMEPAD_MOTION: u8 = 0x0b;
+pub const DGRAM_GAMEPAD_RUMBLE: u8 = 0x0c;
 
 // VideoShardHeader.flags bitmask
 pub const VIDEO_FLAG_KEYFRAME: u8 = 0x01;
@@ -223,6 +227,7 @@ pub const NOTICE_HOST_FILE_OFFER: u32 = 8;
 pub const NOTICE_HOST_PRIVACY_STATE: u32 = 9;
 /// Host to client only. extra_payload is the revoked media session ID (u64 LE).
 pub const NOTICE_HOST_MIC_STOPPED: u32 = 10;
+pub const NOTICE_HOST_GAMEPAD_CAPABILITIES: u32 = 11;
 
 pub const PRIV_BLOCK_WINLOGON_SECURE_DESKTOP: u8 = 1;
 pub const PRIV_BLOCK_UIPI_ELEVATED_FOREGROUND: u8 = 2;

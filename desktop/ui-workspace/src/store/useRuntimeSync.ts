@@ -95,9 +95,9 @@ export function useRuntimeSync() {
       const unSync = await listen<string>('vvremote://sync', (ev) => {
         if (disposed) return;
         const st = useWorkbenchStore.getState();
-        if (!st.ready) return;
+        if (!st.ready && !st.bootstrapping) return;
         if (ev.payload === 'bootstrap' || ev.payload === 'language') {
-          void st.bootstrap();
+          void st.bootstrap('changed');
         } else if (ev.payload === 'host_error') {
           useWorkbenchStore.setState({ hostMutationError: tr('host.serviceStopped') });
           if (visible()) void st.pollHostRuntimeState('changed');

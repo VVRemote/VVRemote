@@ -181,6 +181,14 @@ int main() {
   using O = Guard::Observation;
   using A = Guard::Action;
   const auto start = std::chrono::steady_clock::now();
+  Guard uncertain;
+  CHECK(!uncertain.expired(O::Reconfiguring, start, true));
+  CHECK(!uncertain.expired(O::Reconfiguring, start+4900ms, true));
+  CHECK(!uncertain.expired(O::Reconfiguring, start+7s, false)); // secure desktop
+  CHECK(!uncertain.expired(O::Reconfiguring, start+12s, true));
+  CHECK(uncertain.expired(O::Reconfiguring, start+17s, true));
+  CHECK(!uncertain.expired(O::Present, start+18s, true));
+  CHECK(!uncertain.expired(O::Reconfiguring, start+19s, true));
   Guard launching;
   launching.created(start);
   for (int i=1;i<=5;++i) CHECK(launching.observe(O::Absent,start+i*500ms)==A::Wait);
@@ -217,23 +225,64 @@ int main() {
   CHECK(privacy.observe(O::Present,start+13s) == A::Rebind);
   CHECK(!privacy.suspended());
 
+  // A failed watchdog ping invalidates a stale CCD name. A transient loss
+  // must allow one rebind after the driver and output have both recovered.
+  Guard offline;
+  offline.created(start);
+  CHECK(offline.observe(O::DriverOffline, start+4s) == A::Wait);
+  CHECK(offline.suspended());
+  CHECK(offline.observe(O::Unavailable, start+4500ms) == A::Wait);
+  CHECK(offline.observe(O::Renamed, start+5s) == A::Rebind);
+  CHECK(!offline.suspended());
+  for (int i=0; i<3; ++i) CHECK(offline.observe(O::DriverOffline,start+6s+i*500ms)==A::Wait);
+  CHECK(offline.observe(O::DriverOffline,start+7500ms)==A::Recreate);
+  CHECK(offline.suspended());
+
+  // Replacement probes share a per-lease budget even across device resets.
+  host_daemon::VirtualDisplayRecovery recovery;
+  using Probe = host_daemon::VirtualDisplayRecovery::Decision;
+  CHECK(recovery.attempt(start)==Probe::Probe);
+  CHECK(recovery.attempt(start+499ms)==Probe::Wait);
+  CHECK(recovery.attempt(start+500ms)==Probe::Probe);
+  CHECK(recovery.attempt(start+1499ms)==Probe::Wait);
+  CHECK(recovery.attempt(start+1500ms)==Probe::Probe);
+  CHECK(recovery.attempt(start+3499ms)==Probe::Wait);
+  CHECK(recovery.attempt(start+3500ms)==Probe::Failed);
+  CHECK(recovery.attempt(start+30s)==Probe::Failed);
+  CHECK(recovery.attempt(start+31500ms)==Probe::Probe);
+  recovery = {};
+  CHECK(recovery.attempt(start+31600ms)==Probe::Probe);
+
   using Stage = stage::StageDisplayTransition;
   Stage status;
   stage::StagePreferences prefs;
   constexpr uint64_t mode = (3840ULL<<32) | (2160ULL<<16) | 12000;
-  prefs.display="virtual";
-  status.start(mode,prefs,3840,2160);
+  prefs.display = "mirror";
+  status.start(mode, prefs);
   CHECK(status.phase(start)==Stage::Off);
-  status.start(mode,prefs,3200,2136);
+  prefs.secondary = true;
+  status.start(mode, prefs);
+  CHECK(status.phase(start)==Stage::Creating);
+  prefs.secondary = false;
+  prefs.display = "physical";
+  status.start(mode, prefs);
+  CHECK(status.phase(start)==Stage::Off);
+  status.start(mode | VSP_HOST_PRIVACY_LOCKED, prefs);
+  CHECK(status.phase(start)==Stage::Creating);
+  prefs.display = "virtual";
+  prefs.resolution = "3840x2160";
+  status.start(mode, prefs);
   CHECK(status.phase(start)==Stage::Creating);
   status.presented(start);
   CHECK(status.phase(start+2s)==Stage::Switching);
   CHECK(status.phase(start+2800ms)==Stage::Off);
+  prefs.display = "mirror";
   prefs.privacy_screen = true;
-  status.start(mode,prefs,3840,2160);
+  status.start(mode, prefs);
+  CHECK(status.phase(start)==Stage::Creating);
   for (int i=0;i<4;i++) status.presented(start+10ms*i);
   CHECK(status.phase(start+400ms)==Stage::Off);
-  status.start(mode|(1ULL<<49),prefs,3200,2136);
+  status.start(mode | VSP_HOST_PRIVACY_UNSUPPORTED, prefs);
   CHECK(status.phase(start)==Stage::Off);
   std::puts("Cursor footprints, transparent edges, 5000 transient display changes and startup phases passed");
 }

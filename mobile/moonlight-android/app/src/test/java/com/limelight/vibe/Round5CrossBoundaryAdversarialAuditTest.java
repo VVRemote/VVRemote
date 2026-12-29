@@ -116,7 +116,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
     @Test
     public void testAllNativeJniMethodDescriptorsAndWireConstantsMatchLiveRustAndCpp() {
         Map<String, String> vspNatives = collectNativeSignatures(VibeQuicNativeBridge.class);
-        assertEquals("VibeQuicNativeBridge must declare exactly 55 native exports", 55, vspNatives.size());
+        assertEquals("VibeQuicNativeBridge must declare exactly 59 native exports", 59, vspNatives.size());
 
         Map<String, String> expectedVsp = new HashMap<>();
         expectedVsp.put("nativeLoadOrGenerateEd25519Identity", "(String,String)->String");
@@ -132,7 +132,7 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         expectedVsp.put("nativeActiveRoute", "(long)->String");
         expectedVsp.put("nativePrewarmMesh", "(String,String)->int");
         expectedVsp.put("nativeQueryApps", "(String,long,String)->String");
-        expectedVsp.put("nativeDisplayScale", "(long,int,int)->long");
+        expectedVsp.put("nativeDisplayScale", "(long,int,int,int[])->long");
         expectedVsp.put("nativeNetworkTiming", "(long)->long");
         expectedVsp.put("nativeMediaLoss", "(long)->long");
         expectedVsp.put("nativeStreamQuality", "(long)->int");
@@ -169,6 +169,10 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         expectedVsp.put("nativeFileTransferEnd", "(long,boolean,boolean)->String");
         expectedVsp.put("nativePopHostFileOfferJson", "(long)->String");
         expectedVsp.put("nativeSendControllerSnapshot", "(long,int,int,int,int,int,short,short,short,short)->int");
+        expectedVsp.put("nativeSetGamepadCapabilities", "(long,int,int)->int");
+        expectedVsp.put("nativeAllowedGamepadCapabilities", "(long,int)->int");
+        expectedVsp.put("nativeSendGamepadMotion", "(long,int,int,long,float,float,float)->int");
+        expectedVsp.put("nativePopGamepadRumble", "(long)->long");
         expectedVsp.put("nativeSendPointerKeyAndWheel", "(long,int,int,int,int,int,int,int,int,boolean,boolean,int,int)->int");
         expectedVsp.put("nativeSendTouchFrame", "(long,int,int,long,int,byte[])->int");
         expectedVsp.put("nativeSendKeyAllUpSync", "(long,int,int)->int");
@@ -196,6 +200,9 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         assertEquals(-403L, VibeProtocolConstants.CONNECT_ERR_SECURITY_PIN_REJECTED);
         assertEquals(-409L, VibeProtocolConstants.CONNECT_ERR_SELF_LOOPBACK);
         assertEquals(7, VibeProtocolConstants.NOTICE_SET_PRIVACY_CURTAIN);
+        assertEquals(11, VibeProtocolConstants.NOTICE_HOST_GAMEPAD_CAPABILITIES);
+        assertEquals(0x0B, VibeProtocolConstants.DGRAM_GAMEPAD_MOTION);
+        assertEquals(0x0C, VibeProtocolConstants.DGRAM_GAMEPAD_RUMBLE);
         assertEquals(0x10, VibeProtocolConstants.MIC_FLAG_CODEC_G711_VM);
         assertEquals(1L << 63, VibeProtocolConstants.NETWORK_HINT_CELLULAR_OR_METERED);
         assertEquals(1, VibeProtocolConstants.CURSOR_KIND_ARROW);
@@ -205,6 +212,19 @@ public class Round5CrossBoundaryAdversarialAuditTest {
         assertEquals(0x0020, VibeProtocolConstants.STUN_ATTR_XOR_MAPPED_ADDRESS);
         assertEquals(0x8028, VibeProtocolConstants.STUN_ATTR_FINGERPRINT);
         assertEquals(0x5354554E, VibeProtocolConstants.STUN_FINGERPRINT_XOR);
+    }
+
+    @Test
+    public void gamepadNativeMethodsRejectMissingSessionsAndTruncation() {
+        for (long handle : new long[]{0, 0x7FFF_1000L}) {
+            assertEquals(-1, VibeQuicNativeBridge.nativeSetGamepadCapabilities(handle, 15, 7));
+            assertEquals(-1, VibeQuicNativeBridge.nativeSetGamepadCapabilities(handle, 256, 8));
+            assertEquals(-1, VibeQuicNativeBridge.nativeAllowedGamepadCapabilities(handle, 15));
+            assertEquals(-1, VibeQuicNativeBridge.nativeSendGamepadMotion(handle, 15, 2,
+                    0x1_0000_0000L, -0.25f, 1.0f, 2.25f));
+            assertEquals(-1, VibeQuicNativeBridge.nativeSendGamepadMotion(handle, 1, 1, 1, 0, Float.NaN, 0));
+            assertEquals(-1L, VibeQuicNativeBridge.nativePopGamepadRumble(handle));
+        }
     }
 
     @Test

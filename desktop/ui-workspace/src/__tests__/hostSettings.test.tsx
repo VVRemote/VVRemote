@@ -36,7 +36,12 @@ describe('Host settings from the local service', () => {
     }
     search('encoder');
     const encoder = screen.getByRole('combobox', {name: tr('encoder.hardware')});
-    expect(within(encoder).getAllByRole('option').map(o => o.getAttribute('value'))).toEqual(['auto', 'nvenc', 'sw']);
+    expect(within(encoder).getAllByRole('option').map(o => o.getAttribute('value')))
+      .toEqual(['auto', 'nvenc', 'qsv', 'amd', 'sw']);
+    expect(within(encoder).getByRole('option', { name: 'NVIDIA NVENC' })).toBeEnabled();
+    expect(within(encoder).getByRole('option', { name: tr('encoder.optionUnavailable', 'Intel QuickSync (QSV)') })).toBeDisabled();
+    expect(within(encoder).getByRole('option', { name: tr('encoder.optionUnavailable', 'AMD AMF') })).toBeDisabled();
+    expect(within(encoder).getByRole('option', { name: tr('encoder.software') })).toBeEnabled();
     fireEvent.change(encoder, {target: {value: 'sw'}});
     expect(useWorkbenchStore.getState().dirtyConfigPatch).toEqual({encoder: 'sw'});
   });
@@ -66,6 +71,134 @@ describe('Host settings from the local service', () => {
     expect(field('capture')).toBeUndefined();
     expect(field('hevc_mode')).toBeUndefined();
     expect(field('max_bitrate')?.max).toBe(250000);
+  });
+
+  const iris = { id: 'a', name: 'Iris', encoders: ['qsv'], codec_mask: 3 };
+  const discrete = { id: 'b', name: 'GeForce', encoders: ['nvenc'], codec_mask: 7 };
+  const cards = {
+    keys: ['encoder', 'render_gpu'], encoders: ['nvenc', 'sw'],
+    gpus: [iris, discrete, { ...discrete, id: 'c' }],
+  };
+  const gpuControl = () => screen.getByRole('combobox', { name: tr('encoder.renderGpu') });
+  const encoderControl = () => screen.getByRole('combobox', { name: tr('encoder.hardware') });
+  const showVideo = (hostConfig: Record<string, unknown>) => {
+    useWorkbenchStore.setState({ hostStatus: windows, hostConfig, dirtyConfigPatch: {},
+      pollHostRuntimeState: vi.fn(), refreshControllerNetwork: vi.fn() });
+    render(<HostAdvancedCatalogPanel />);
+  };
+
+  it('distinguishes identical GPU names by ID and keeps a compatible encoder on save', async () => {
+    const hostConfig = { encoder: 'nvenc', render_gpu: 'auto', vv_host_settings: cards };
+    const invoke = vi.spyOn(bridge, 'invokeDesktopCommand').mockResolvedValue({ ...hostConfig, render_gpu: 'c' });
+    showVideo(hostConfig);
+    search('GeForce');
+    const gpu = gpuControl();
+    expect(gpu).toHaveValue('auto');
+    expect(gpu).toHaveAccessibleDescription(tr('encoder.renderGpuHint'));
+    const options = within(gpu).getAllByRole('option');
+    expect(options.map(o => o.getAttribute('value'))).toEqual(['auto', 'a', 'b', 'c']);
+    expect(options[1]).toHaveTextContent('Iris · H.264 / HEVC');
+    expect(options[1]).not.toHaveTextContent('AV1');
+    expect(options[2]).toHaveTextContent('GeForce · 1 · H.264 / HEVC / AV1');
+    expect(options[3]).toHaveTextContent('GeForce · 2 · H.264 / HEVC / AV1');
+    fireEvent.change(gpu, { target: { value: 'c' } });
+    fireEvent.click(screen.getByRole('button', { name: tr('advanced.save') }));
+    await waitFor(() => expect(useWorkbenchStore.getState().dirtyConfigPatch).toEqual({}));
+    expect(invoke).toHaveBeenCalledWith('host_save_config', { patch: { render_gpu: 'c' } });
+    expect(gpuControl()).toHaveValue('c');
+    expect(useWorkbenchStore.getState().hostConfig.encoder).toBe('nvenc');
+  });
+
+  it('updates encoder choices immediately and saves or undoes an incompatible pair together', async () => {
+    const hostConfig = { encoder: 'nvenc', render_gpu: 'auto', vv_host_settings: cards };
+    const patch = { render_gpu: 'a', encoder: 'auto' };
+    const invoke = vi.spyOn(bridge, 'invokeDesktopCommand').mockResolvedValue({ ...hostConfig, ...patch });
+    showVideo(hostConfig);
+    const pickIris = () => fireEvent.change(gpuControl(), { target: { value: 'a' } });
+    pickIris();
+    expect(encoderControl()).toHaveValue('auto');
+    expect(useWorkbenchStore.getState().dirtyConfigPatch).toEqual(patch);
+    const encoder = within(encoderControl());
+    expect(encoder.getByRole('option', { name: 'Intel QuickSync (QSV)' })).toBeEnabled();
+    expect(encoder.getByRole('option', { name: tr('encoder.optionUnavailable', 'NVIDIA NVENC') })).toBeDisabled();
+    expect(encoder.getByRole('option', { name: tr('encoder.optionUnavailable', tr('encoder.software')) })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: tr('advanced.undo') }));
+    expect(useWorkbenchStore.getState().dirtyConfigPatch).toEqual({});
+    expect(gpuControl()).toHaveValue('auto');
+    expect(encoderControl()).toHaveValue('nvenc');
+    expect(within(encoderControl()).getByRole('option', { name: tr('encoder.software') })).toBeEnabled();
+    pickIris();
+    fireEvent.click(screen.getByRole('button', { name: tr('advanced.save') }));
+    await waitFor(() => expect(useWorkbenchStore.getState().dirtyConfigPatch).toEqual({}));
+    expect(invoke).toHaveBeenCalledWith('host_save_config', { patch });
+  });
+
+  it('uses the PCI slot to distinguish matching cards independently of enumeration order', () => {
+    const gpus = [{ ...discrete, id: 'gpu-2', slot: 'PCI 05:00.0' }, { ...discrete, slot: 'PCI 01:00.0' }];
+    showVideo({ render_gpu: 'auto', encoder: 'sw', vv_host_settings: { ...cards, gpus } });
+    const gpu = gpuControl();
+    expect(within(gpu).getByRole('option', { name: /GeForce · PCI 05:00.0/ })).toBeEnabled();
+    expect(within(gpu).getByRole('option', { name: /GeForce · PCI 01:00.0/ })).toBeEnabled();
+    fireEvent.change(gpu, { target: { value: 'gpu-2' } });
+    expect(gpu).toHaveValue('gpu-2');
+    expect(gpu.title).toContain('PCI 05:00.0');
+    expect(encoderControl()).toHaveValue('auto');
+    expect(useWorkbenchStore.getState().dirtyConfigPatch).toEqual({ render_gpu: 'gpu-2', encoder: 'auto' });
+  });
+
+  it('disables GPUs without a working hardware encoder or supported codec', () => {
+    const gpus = [iris, { ...discrete, id: 'd', name: 'No codecs', codec_mask: 0 },
+      { ...discrete, id: 'e', name: 'No encoder', encoders: [] }];
+    showVideo({ encoder: 'auto', render_gpu: 'auto', vv_host_settings: { ...cards, gpus } });
+    const gpu = within(gpuControl());
+    expect(gpu.getByRole('option', { name: /Iris/ })).toBeEnabled();
+    for (const name of ['No codecs', 'No encoder']) {
+      expect(gpu.getByRole('option', { name: tr('encoder.optionUnavailable', name) })).toBeDisabled();
+    }
+  });
+
+  it('hides unsupported GPU settings and preserves an unplugged card until the user picks automatic', () => {
+    const gpus = [iris, iris, null, { ...iris, id: 'auto', name: 'hidden' }];
+    expect(fields({ vv_host_settings: { keys: ['capture'], gpus } }, 'windows').map(f => f.key))
+      .not.toContain('render_gpu');
+    showVideo({ render_gpu: 'missing', vv_host_settings: { keys: ['render_gpu'], gpus } });
+    const gpu = gpuControl();
+    expect(gpu).toHaveValue('missing');
+    expect(within(gpu).getAllByRole('option')).toHaveLength(3);
+    expect(within(gpu).getByRole('option', { name: tr('encoder.renderGpuUnavailable') })).toBeDisabled();
+    expect(useWorkbenchStore.getState().dirtyConfigPatch).toEqual({});
+    fireEvent.change(gpu, { target: { value: 'auto' } });
+    expect(useWorkbenchStore.getState().dirtyConfigPatch).toEqual({ render_gpu: 'auto' });
+  });
+
+  it.each(['sw', 'nvenc'])('resets an unplugged GPU to automatic when choosing %s', vendor => {
+    showVideo({ render_gpu: 'missing', encoder: 'auto', vv_host_settings: cards });
+    expect(gpuControl()).toHaveValue('missing');
+    expect(within(encoderControl()).getByRole('option', { name: tr('encoder.software') })).toBeEnabled();
+    fireEvent.change(encoderControl(), { target: { value: vendor } });
+    expect(gpuControl()).toHaveValue('auto');
+    expect(useWorkbenchStore.getState().dirtyConfigPatch).toEqual({ render_gpu: 'auto', encoder: vendor });
+  });
+
+  it('respects the per-card codec mask without overwriting saved codec switches', () => {
+    const full = { ...cards, keys: [...cards.keys, 'hevc_mode', 'av1_mode'] };
+    showVideo({ render_gpu: 'auto', encoder: 'sw', hevc_mode: '1', av1_mode: '0', vv_host_settings: full });
+    const hevc = screen.getByRole('combobox', { name: tr('encoder.hevc') });
+    const av1 = screen.getByRole('combobox', { name: tr('encoder.av1') });
+    fireEvent.change(gpuControl(), { target: { value: 'a' } });
+    expect(encoderControl()).toHaveValue('auto');
+    expect(hevc).toBeEnabled();
+    expect(hevc).toHaveValue('1');
+    expect(av1).toBeDisabled();
+    expect(av1).toHaveAccessibleDescription(tr('encoder.formatUnavailable'));
+    fireEvent.change(encoderControl(), { target: { value: 'nvenc' } });
+    expect(useWorkbenchStore.getState().dirtyConfigPatch).toEqual({ render_gpu: 'a', encoder: 'auto' });
+    fireEvent.change(gpuControl(), { target: { value: 'b' } });
+    expect(av1).toBeEnabled();
+    expect(av1).toHaveValue('0');
+    expect(hevc).toHaveValue('1');
+    fireEvent.change(gpuControl(), { target: { value: 'auto' } });
+    expect(within(encoderControl()).getByRole('option', { name: tr('encoder.software') })).toBeEnabled();
   });
 
   it('limits older hosts to existing controls and never invents options for an empty report', () => {

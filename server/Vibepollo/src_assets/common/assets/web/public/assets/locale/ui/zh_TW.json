@@ -1,0 +1,70 @@
+{
+  "ui": {
+    "app": {
+      "connecting": "正在連線至主機…",
+      "skip_to_content": "跳到主要內容"
+    },
+    "auth": {
+      "credentials_required": "請輸入使用者名稱和密碼。",
+      "forbidden": "您沒有執行這項操作的權限。",
+      "invalid_credentials": "使用者名稱或密碼不正確，請檢查後再試一次。",
+      "invalid_response": "主機傳回的資料格式異常，請再試一次。",
+      "login_description": "登入以管理這台 Vibepollo 主機。",
+      "logout_failed": "主機未能確認登出。離開裝置前，請再次登出。",
+      "retry_action": "已恢復登入狀態，請再次執行這項操作。",
+      "security_note": "此頁面由主機直接提供。登入資料只會傳送至這台主機。",
+      "service_unavailable": "主機暫時無法提供服務，請稍後再試。",
+      "session_expired": "登入已過期，請重新登入。",
+      "too_many_requests": "嘗試次數過多，請稍後再試。",
+      "verification_failed": "主機未能驗證這項要求，請再試一次。",
+      "setup_description": "建立管理員帳號，管理串流設定和已配對的裝置。"
+    },
+    "common": {
+      "confirm": "確認",
+      "working": "處理中…"
+    },
+    "nav": {
+      "api_tokens": "API 權杖",
+      "browser_stream": "瀏覽器串流",
+      "devices": "裝置管理",
+      "integrations": "平台整合",
+      "library": "應用程式庫",
+      "logs": "即時記錄",
+      "maintenance": "系統維護",
+      "overview": "總覽",
+      "stats": "效能統計",
+      "settings": "系統設定"
+    },
+    "shell": {
+      "appearance": "外觀",
+      "brand_overview": "Vibepollo 總覽",
+      "change_theme": "目前主題為{theme}，按一下即可切換",
+      "close_navigation": "關閉導覽選單",
+      "collapse_navigation": "收合側邊欄",
+      "expand_navigation": "展開側邊欄",
+      "host_status": "主機狀態",
+      "open_navigation": "開啟導覽選單",
+      "primary_navigation": "主要導覽",
+      "refresh_host_status": "重新整理主機狀態",
+      "theme": "主題為{theme}",
+      "theme_auto": "跟隨系統",
+      "theme_dark": "深色模式",
+      "theme_light": "淺色模式",
+      "workspace": "工作區",
+      "monitor": "監控與診斷",
+      "manage": "系統與安全性",
+      "host_console": "主機控制台",
+      "classic_interface": "切換至傳統介面",
+      "language": "介面語言"
+    },
+    "status": {
+      "needs_attention": "需要注意",
+      "ready": "服務已就緒",
+      "streaming": "串流中"
+    },
+    "system": {
+      "host_status_unavailable": "目前無法取得主機狀態。",
+      "unreachable": "無法連線至 Vibepollo 主機。"
+    }
+  }
+}

@@ -239,6 +239,13 @@ public final class StreamRouteProfile {
         return VibeHostDiscoveryBridge.isStrictPhysicalLanHost(bare) ? TIER_LAN : TIER_P2P;
     }
 
+    // The current dimensions may reflect rotation or an external display. Follow
+    // flags are preference state and can change even when the dimensions don't.
+    private VibeStreamProfile lanFallback(VibeStreamProfile current) {
+        return new VibeStreamProfile(current.width, current.height, current.fpsX100, current.bitrateKbps,
+                FOLLOW_HOST.equals(lanResolution), FOLLOW_HOST.equals(lanFps));
+    }
+
     @NonNull
     public VibeStreamProfile forLaunch(
             @Nullable Context context,
@@ -247,7 +254,7 @@ public final class StreamRouteProfile {
     ) {
         int tier = classifyTier(context, null, canonicalEndpoint);
         if (tier == TIER_LAN && !hasAnyIndependentOverride(TIER_P2P) && !hasAnyIndependentOverride(TIER_RELAY)) {
-            return current;
+            return lanFallback(current);
         }
         return resolveProfileForTier(tier, current.height > current.width);
     }
@@ -262,7 +269,7 @@ public final class StreamRouteProfile {
         int tier = classifyTier(context, handle, null);
         VibeStreamProfile base = (tier == TIER_LAN && !hasAnyIndependentOverride(TIER_P2P)
                 && !hasAnyIndependentOverride(TIER_RELAY))
-                ? fallback
+                ? lanFallback(fallback)
                 : resolveProfileForTier(tier, fallback.height > fallback.width);
         return base.resolveHostMode(hostMode, base.followResolution, base.followFrameRate);
     }

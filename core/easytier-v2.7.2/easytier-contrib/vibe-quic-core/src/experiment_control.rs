@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use prost::Message;
 use tokio::sync::oneshot;
 
-use crate::media_caps::{CODEC_AV1, CODEC_H264};
+use crate::media_caps::{CHROMA_420, CHROMA_444, CODEC_AV1, CODEC_H264};
 use crate::performance_options as opt;
 use crate::protocol::{PERM_LAUNCH, StartSessionRequest, StartSessionResponse};
 use crate::server::{ServerClient, VibeServerState};
@@ -92,9 +92,23 @@ impl Offer {
         if !(CODEC_H264..=CODEC_AV1).contains(&codec) || w == 0 || h == 0 {
             return None;
         }
+        if current & opt::YUV444 != 0 {
+            // Neither an experiment restart nor a probe update may silently
+            // replace the decoder profile in a running full-chroma session.
+            let supports = |cat| crate::desktop_media::supports(
+                cat, CODEC_H264, CHROMA_444, w, h, boot.active_fps_x100,
+            );
+            if host & crate::desktop_media::DESKTOP == 0
+                || !boot.capabilities.media_catalog.as_ref().is_some_and(supports)
+                || !catalog.is_some_and(supports)
+            {
+                return None;
+            }
+            return Some((publish(0, CODEC_H264, w, h) | opt::YUV444, false));
+        }
         if requests & opt::RESTART == 0 {
             if host & crate::desktop_media::DESKTOP != 0 && !boot.capabilities.media_catalog.as_ref()
-                .is_some_and(|cat| crate::desktop_media::supports(cat, codec, w, h, boot.active_fps_x100))
+                .is_some_and(|cat| crate::desktop_media::supports(cat, codec, CHROMA_420, w, h, boot.active_fps_x100))
             {
                 return None;
             }
@@ -129,7 +143,7 @@ impl Offer {
             flags |= opt::CODEC;
         }
         if next != codec
-            && !catalog.is_some_and(|c| crate::desktop_media::supports(c, next, w, h, req.fps_x100))
+            && !catalog.is_some_and(|c| crate::desktop_media::supports(c, next, CHROMA_420, w, h, req.fps_x100))
         {
             return None;
         }
@@ -150,11 +164,15 @@ pub(crate) struct HostExperiments {
 }
 
 impl HostExperiments {
-    pub(crate) fn supports_desktop_format(&self, codec: u32, w: u32, h: u32, fps: u32) -> bool {
+    pub(crate) fn supports_desktop_format(
+        &self, codec: u32, chroma: u32, w: u32, h: u32, fps: u32,
+    ) -> bool {
         let offer = self.offer.lock().unwrap();
-        offer.request.client_media_catalog.as_ref().is_none_or(|cat| {
-            cat.video_profiles.is_empty() || crate::desktop_media::supports(cat, codec, w, h, fps)
-        })
+        offer.request.client_media_catalog.as_ref()
+            .filter(|cat| !cat.video_profiles.is_empty())
+            .map_or(chroma == CHROMA_420, |cat| {
+                crate::desktop_media::supports(cat, codec, chroma, w, h, fps)
+            })
     }
 
     pub(crate) fn begin(&self, mut offer: Offer, response: &StartSessionResponse) {

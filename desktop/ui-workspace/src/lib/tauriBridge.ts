@@ -2,10 +2,10 @@ import {
   DEFAULT_EASYTIER_LISTENER_PORT,
   SUPPORTED_EASYTIER_PIPE_SCHEMES,
 } from '@/generated/vspConstants';
-import type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName } from '@/lib/tauriCommandArgs';
+import type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName, HostDebugCaptureStatus } from '@/lib/tauriCommandArgs';
 import type { UiErrorPayload } from '@/lib/uiErrors';
 
-export type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName };
+export type { DesktopCommandArgs, DesktopCommandCall, DesktopCommandName, HostDebugCaptureStatus };
 export type { UiErrorPayload };
 
 export type FleetRouteBadge =
@@ -102,7 +102,7 @@ export interface PickedFileEntry {
 
 export interface FileTransferDispatchResult {
   ok: boolean;
-  transfer_id?: string | number;
+  transfer_id?: string; cancelled?: boolean;
   file_name: string;
   bytes_sent?: number;
   size_label?: string;
@@ -236,12 +236,18 @@ export interface WakeOnLanDispatchResult {
   message: string;
 }
 
+export interface StageSessionEntry {
+  session_id: string; host_pubkey_hex: string; target_endpoint: string;
+  app_id: number; pid: number | null; phase: StageSupervisorStatus['phase'];
+}
+
 export interface P2pStartupDiagnostic {
   outcome: number; race_us: number; stun_us?: number | null; mapped_rpc_us?: number | null;
   mapping_source?: number | null; remote_candidates?: number | null; handshake_us?: number | null;
   strict_p2p_only?: boolean; connect_error_kind?: number;
 }
 export interface StageSupervisorStatus {
+  revision?: number;
   phase: 'idle' | 'handshaking' | 'streaming_zero_webview' | 'exited_cleanly' | 'security_pin_rejected' | 'self_loopback_blocked' | 'failed';
   active_worker_pid: number | null;
   last_exit_code: number;
@@ -249,6 +255,8 @@ export interface StageSupervisorStatus {
   pairing_target?: FleetDeviceCard | null;
   retry_target?: [string, number] | null;
   webview_destroyed_for_zero_ram: boolean;
+  active_sessions?: StageSessionEntry[];
+  keep_workbench_open?: boolean;
   progress?: { phase: string; elapsed_ms: number } | null;
   abort_reason?: string | null;
   p2p_startup?: P2pStartupDiagnostic | null;
@@ -279,6 +287,7 @@ export type SavedControllerProfile = Omit<import('@/store/workbenchTypes').Strea
 
 export interface WorkbenchBootstrapPayload {
   controller_profiles?: {
+    keep_workbench_open?: boolean;
     defaults: SavedControllerProfile;
     devices: Record<string, SavedControllerProfile>;
     overrides?: Record<string, import('@/store/workbenchTypes').DeviceSetting[]>;

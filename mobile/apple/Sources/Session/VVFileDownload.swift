@@ -46,6 +46,14 @@ struct VVDownloadManifest: Decodable {
 }
 
 extension VVFileMeta {
+    // For a full-size cached part, validate the bytes before asking for
+    // EOF only. VSP-FP1 covers every byte of a small directory member.
+    func matchesCache(_ part: URL, size: UInt64) -> Bool {
+        guard let mtime_ms, let fp_hex, let input = try? FileHandle(forReadingFrom: part) else { return false }
+        defer { try? input.close() }
+        return (try? VVFileChannel.fingerprint(input, size: size, mtime: mtime_ms)) == fp_hex
+    }
+
     func checkedOffset(size: UInt64, requested: UInt64, fingerprint: String) throws -> UInt64 {
         guard total_bytes == size, let fp = fp_hex, VVEnrollment.validKey(fp),
               let offset = effective_offset, offset <= size,
@@ -56,6 +64,13 @@ extension VVFileMeta {
 }
 
 extension VVFileChannel {
+    // Single files and larger resumable parts keep an explicit durability
+    // barrier. Tiny members of a multi-file selection are private cache files
+    // until the entire directory is checked, closed and published together.
+    static func requiresSync(size: UInt64, fileCount: Int) -> Bool {
+        fileCount <= 1 || size > UInt64(chunk)
+    }
+
     func download(_ item: VVRemoteFileItem, to selected: URL?) throws -> URL {
         try check()
         var walk: Data?
@@ -87,13 +102,14 @@ extension VVFileChannel {
         try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { if job.discarding { try? fm.removeItem(at: scratch) } }
         job.report(done: 0, total: manifest.total_bytes)
-        var done: UInt64 = 0
-        var complete = [(URL, String)]()
-        for file in manifest.files {
+        let parts = try manifest.files.map { file in
             try check()
-            let part = try receive(file, scratch: scratch, done: done, total: manifest.total_bytes)
-            complete.append((part, file.rel))
-            done += file.size
+            return scratch.appendingPathComponent(Self.hex(SHA256.hash(data: Data(file.rel.utf8))) + ".part")
+        }
+        try VVFileBatch.run(count: manifest.files.count, job: job) { index in
+            try check()
+            try receive(manifest.files[index], part: parts[index], fileCount: manifest.files.count,
+                        total: manifest.total_bytes)
         }
         try check()
         // Publish the complete selection together. Do not merge existing directories
@@ -117,9 +133,9 @@ extension VVFileChannel {
             try fm.createDirectory(at: stage.appendingPathComponent(dir, isDirectory: true),
                                    withIntermediateDirectories: true)
         }
-        for (part, rel) in complete {
+        for (part, file) in zip(parts, manifest.files) {
             try check()
-            let local = stage.appendingPathComponent(rel)
+            let local = stage.appendingPathComponent(file.rel)
             try fm.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.moveItem(at: part, to: local)
             staged.append((part, local))
@@ -131,19 +147,18 @@ extension VVFileChannel {
         return saved
     }
 
-    private func receive(_ file: VVDownloadManifest.Entry, scratch: URL, done: UInt64, total: UInt64) throws -> URL {
+    private func receive(_ file: VVDownloadManifest.Entry, part: URL, fileCount: Int, total: UInt64) throws {
         let fm = FileManager.default
-        let key = Self.hex(SHA256.hash(data: Data(file.rel.utf8)))
-        let part = scratch.appendingPathComponent(key + ".part")
-        let record = scratch.appendingPathComponent(key + ".json")
+        let record = part.deletingPathExtension().appendingPathExtension("json")
         var resume: UInt64 = 0
         var fingerprint = ""
         if let attrs = try? fm.attributesOfItem(atPath: part.path) {
             guard attrs[.type] as? FileAttributeType == .typeRegular else { throw VVSessionError.unavailable }
-            if let bytes = (attrs[.size] as? NSNumber)?.uint64Value, bytes <= file.size,
+            if let bytes = (attrs[.size] as? NSNumber)?.uint64Value, bytes > 0, bytes <= file.size,
                let data = try? Data(contentsOf: record),
                let previous = try? JSONDecoder().decode(VVFileMeta.self, from: data),
-               previous.total_bytes == file.size, let fp = previous.fp_hex, VVEnrollment.validKey(fp) {
+               previous.total_bytes == file.size, let fp = previous.fp_hex, VVEnrollment.validKey(fp),
+               bytes < file.size || previous.matchesCache(part, size: file.size) {
                 resume = bytes
                 fingerprint = fp
             }
@@ -151,31 +166,50 @@ extension VVFileChannel {
         let spec: [String: Any] = ["path": file.path, "resume_offset": resume]
         try transfer(upload: false, spec: spec, size: file.size, fingerprint: fingerprint) { stream, meta in
             var offset = try meta.checkedOffset(size: file.size, requested: resume, fingerprint: fingerprint)
+            if offset > 0, offset == file.size {
+                // Still require this stream's verified EOF. Reusing the cached
+                // file doesn't need a truncate, metadata rewrite or disk flush.
+                var byte: UInt8 = 0
+                guard vv_file_io(stream, &byte, 1) == 0 else { throw VVSessionError.unavailable }
+                job.advance(offset, total: total)
+                return
+            }
             if offset == 0, !fm.createFile(atPath: part.path, contents: nil) { throw VVSessionError.unavailable }
             let output = try FileHandle(forWritingTo: part)
-            defer { try? output.close() }
+            var closed = false
+            defer { if !closed { try? output.close() } }
             try output.truncate(atOffset: offset)
             try output.seek(toOffset: offset)
-            try JSONEncoder().encode(meta).write(to: record, options: .atomic)
-            job.report(done: done + offset, total: total)
-            var buffer = Data(count: Self.chunk)
-            while true {
+            if offset == 0 { try JSONEncoder().encode(meta).write(to: record, options: .atomic) }
+            job.advance(offset, total: total)
+            var buffer = Data(count: Int(min(file.size - offset, UInt64(Self.chunk))))
+            while offset < file.size {
                 try check()
                 let count = buffer.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
                     vv_file_io(stream, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
                 }
-                guard count >= 0, count <= Int64(buffer.count), UInt64(count) <= file.size - offset else {
+                guard count > 0, count <= Int64(buffer.count), UInt64(count) <= file.size - offset else {
                     throw VVSessionError.unavailable
                 }
-                if count == 0 { break }
                 try output.write(contentsOf: buffer.prefix(Int(count)))
                 offset += UInt64(count)
-                job.report(done: done + offset, total: total)
+                job.advance(UInt64(count), total: total)
             }
-            guard offset == file.size else { throw VVSessionError.unavailable }
-            try output.synchronize()
+            // Close and, when required, sync the final bytes before honouring
+            // a pause at 100%. A later retry may only need to verify EOF.
+            do {
+                if Self.requiresSync(size: file.size, fileCount: fileCount) { try output.synchronize() }
+                try output.close()
+                closed = true
+            } catch {
+                // A failed final write cannot be trusted as an EOF-only retry.
+                try? fm.removeItem(at: record)
+                throw error
+            }
+            try check()
+            var byte: UInt8 = 0
+            guard vv_file_io(stream, &byte, 1) == 0 else { throw VVSessionError.unavailable }
         }
-        return part
     }
 
     static func publish(_ source: URL, to directory: URL, folder: Bool) throws -> URL {

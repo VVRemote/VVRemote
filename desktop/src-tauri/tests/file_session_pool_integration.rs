@@ -11,7 +11,6 @@ use tokio::net::UdpSocket;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use vibe_desktop_lib::AppDaemonState;
-use vibe_desktop_lib::controller_net::upload_file_to_remote_host;
 use vibe_desktop_lib::file_session_pool::FileSessionPool;
 use vibe_desktop_lib::fleet_discovery::{FleetDeviceCard, FleetRouteBadge};
 use vibe_desktop_lib::host_daemon_supervisor::HostDaemonSupervisor;
@@ -27,6 +26,26 @@ use vibe_quic_core::file_transfer::{
     StandaloneFileSession, client_list_dir_json, upload_local_path_resumable,
 };
 use vibe_quic_core::protocol::PERM_ALL_DEFAULT;
+
+async fn upload_file_to_remote_host(
+    endpoint: &str,
+    pin: &str,
+    path: &str,
+    identity: &VibeIdentity,
+    pool: &FileSessionPool,
+) -> Result<serde_json::Value, vibe_desktop_lib::ui_error::UiErrorPayload> {
+    let (_tx, cancel) = tokio::sync::watch::channel(false);
+    vibe_desktop_lib::controller_net::upload_file_to_remote_host(
+        endpoint,
+        pin,
+        path,
+        identity,
+        pool,
+        cancel,
+        &|_, _| {},
+    )
+    .await
+}
 
 fn make_temp_dir(label: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -70,7 +89,7 @@ fn build_test_state(
         exit_requests: Default::default(),
         host_ipc: HostIpcClient::new("/nonexistent/test/ctrl.sock"),
         host_daemon_sup: HostDaemonSupervisor::new(),
-        stage_sup: StageSupervisor::with_store(store.clone()),
+        stage_sup: Arc::new(StageSupervisor::with_store(store.clone())),
         store,
         network: Arc::new(NetworkSettings::open(config_dir.to_path_buf())),
         cached_nat: Arc::new(Mutex::new(None)),
@@ -98,6 +117,141 @@ fn paired_card(device_id: &str, endpoint: &str, pubkey_hex: &str) -> FleetDevice
         connectable: true,
         apps: vec![],
     }
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workbench_upload_progress_cancel_and_authority_share_one_file_session() {
+    use vibe_desktop_lib::controller_files::{cancel_remote_file_transfer, upload_for_state};
+    let tmp = make_temp_dir("workbench-upload");
+    let host_recv = tmp.join("received");
+    let src = tmp.join("tree");
+    fs::create_dir_all(&host_recv).unwrap();
+    fs::create_dir_all(src.join("sub/empty")).unwrap();
+    let payload = vec![0x42; 1024 * 1024 + 53];
+    let file = src.join("sub/data.bin");
+    fs::write(&file, &payload).unwrap();
+    fs::write(src.join("a.txt"), b"one").unwrap();
+
+    let state = build_test_state(&tmp.join("config"), &tmp, FileSessionPool::default());
+    let identity = VibeIdentity::generate("file-host").unwrap();
+    let pin = identity.ed25519_pubkey_hex();
+    let server =
+        VibeQuicServer::bind("127.0.0.1:0".parse().unwrap(), identity, test_bootstrap()).unwrap();
+    server.authorize_ed25519_pubkey(
+        state.store.controller_identity().ed25519_pubkey,
+        PERM_ALL_DEFAULT,
+    );
+    server.set_file_transfer_dir(Some(host_recv.clone()));
+    let device = "upload-peer";
+    state
+        .store
+        .save_verified_host(paired_card(device, &server.local_addr().to_string(), &pin));
+
+    // No matching pin means no connection, even if the ID now resolves.
+    let path = file.to_string_lossy();
+    let mismatch = upload_for_state(
+        &state,
+        device,
+        "upload-1",
+        &"00".repeat(32),
+        &path,
+        "data.bin",
+        &|_, _| unreachable!(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(mismatch["error"]["code"], "transfer.pairFirst");
+    assert_eq!(state.file_sessions.connect_count(), 0);
+
+    // Cancel in a progress callback after the first real write. The returned
+    // result must reflect the host's acknowledgement, not just a local flag.
+    let stopped = upload_for_state(
+        &state,
+        device,
+        "upload-1",
+        &pin,
+        &path,
+        "data.bin",
+        &|done, total| {
+            assert_eq!(total, payload.len() as u64);
+            if done > 0 {
+                assert!(done < total);
+                assert!(!cancel_remote_file_transfer(
+                    "other".into(),
+                    "upload-1".into()
+                ));
+                assert!(cancel_remote_file_transfer(
+                    device.into(),
+                    "upload-1".into()
+                ));
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(stopped["transfer_id"], "upload-1");
+    assert_eq!(stopped["cancelled"], true);
+    assert!(!cancel_remote_file_transfer(
+        device.into(),
+        "upload-1".into()
+    ));
+    assert_eq!(fs::read_dir(&host_recv).unwrap().count(), 0);
+
+    // A cancelled transfer must not close the pooled session. The next
+    // folder reports the aggregate size and retains its empty subdirectory.
+    let samples = Mutex::new(Vec::new());
+    let reply = upload_for_state(
+        &state,
+        device,
+        "upload-tree",
+        &pin,
+        &src.to_string_lossy(),
+        "tree",
+        &|done, total| samples.lock().unwrap().push((done, total)),
+    )
+    .await
+    .unwrap();
+    let total = payload.len() as u64 + 3;
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["transfer_id"], "upload-tree");
+    assert_eq!(reply["bytes_sent"], total);
+    let samples = samples.into_inner().unwrap();
+    assert!(samples.iter().all(|&(_, size)| size == total));
+    assert!(samples.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+    assert!(samples.iter().any(|&(done, _)| done > 0 && done < total));
+    assert_eq!(samples.last(), Some(&(total, total)));
+    assert_eq!(
+        fs::read(host_recv.join("tree/sub/data.bin")).unwrap(),
+        payload
+    );
+    assert_eq!(fs::read(host_recv.join("tree/a.txt")).unwrap(), b"one");
+    assert!(host_recv.join("tree/sub/empty").is_dir());
+
+    // A denial racing a queued upload is an error, not a cancellation.
+    server.authorize_ed25519_pubkey(
+        state.store.controller_identity().ed25519_pubkey,
+        PERM_ALL_DEFAULT & !vibe_quic_core::protocol::PERM_FILE,
+    );
+    let rejected = upload_for_state(
+        &state,
+        device,
+        "upload-denied",
+        &pin,
+        &path,
+        "data.bin",
+        &|_, _| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(rejected["ok"], false);
+    assert_eq!(rejected["error"]["code"], "transfer.failed");
+    assert!(rejected.get("cancelled").is_none());
+    assert!(!host_recv.join("data.bin").exists());
+    assert_eq!(state.file_sessions.connect_count(), 1);
+    state.file_sessions.close_all();
+    server.shutdown();
+    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[cfg(feature = "desktop-shell")]

@@ -4,6 +4,10 @@ import test from 'node:test';
 
 import { getConfigSelectOptions } from '../configs/configSelectOptions.ts';
 import { getConfigSelectOptions as getLegacyConfigSelectOptions } from '../../web-legacy/configs/configSelectOptions.ts';
+import { getConfigFieldDefinition } from '../configs/configFieldSchema.ts';
+import { getConfigFieldDefinition as getClassicField } from '../../web-legacy/configs/configFieldSchema.ts';
+import { parseBundledReleaseNote } from '../utils/changelog.ts';
+import { parseBundledReleaseNote as parseClassicNote } from '../../web-legacy/utils/changelog.ts';
 import {
   matchesPlatform,
   settingsFields,
@@ -28,10 +32,40 @@ import {
   serializeCommandRows,
 } from '../utils/v2Parity.ts';
 
+test('both entrypoints share option labels and release note parsing', () => {
+  assert.equal(getLegacyConfigSelectOptions, getConfigSelectOptions);
+  assert.equal(parseClassicNote, parseBundledReleaseNote);
+  const note = parseClassicNote('v1.2.3.md', '# 版本说明\n## 显示\n- 适配屏幕');
+  assert.equal(note?.tag, '1.2.3');
+  assert.deepEqual(note?.sections[0]?.bullets, ['适配屏幕']);
+});
+
+test('classic retains numeric inference and respects explicit editors for virtual screens', () => {
+  const context = { t: (key: string) => key, platform: 'windows' };
+  const key = 'virtual_display_max_clients';
+  assert.deepEqual(getClassicField(key, context), {
+    kind: 'number',
+    min: 1,
+    max: 8,
+    step: 1,
+    precision: 0,
+    placeholder: '4',
+  });
+  const explicit = { ...context, kind: 'select' as const, options: [{ label: 'One', value: 1 }] };
+  assert.deepEqual(getClassicField(key, explicit), getConfigFieldDefinition(key, explicit));
+  assert.deepEqual(getClassicField('port', context), getConfigFieldDefinition('port', context));
+});
+
 test('AMD speed default agrees across backend, settings UI and legacy fallbacks', () => {
   assert.equal(settingsDefaults.amd_quality, 'speed');
+  const quality = settingsFields.get('amd_quality');
+  assert.ok(quality);
+  assert.ok(
+    optionsForPlatform(quality, 'windows').some(
+      (option) => option.value === settingsDefaults.amd_quality,
+    ),
+  );
   for (const path of [
-    '../config.html',
     '../../web-legacy/config.html',
     '../../web-legacy/stores/config.ts',
   ]) {

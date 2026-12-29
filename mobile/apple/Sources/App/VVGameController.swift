@@ -26,18 +26,35 @@ enum VVGamepadSlots {
     }
 }
 
+struct VVControllerState: Equatable {
+    var active = false
+    var client: UInt64?
+    var relativeMouse = false
+    var preferences = VVGamepadPreferences()
+
+    func canCapture(windowFocused: Bool, currentClient: UInt64?) -> Bool {
+        active && windowFocused && client != nil && client == currentClient
+    }
+}
+
 /// Bridges up to 4 hardware gamepads (`GCExtendedGamepad`) and opt-in relative FPS hardware mouse (`GCMouse`)
 /// to an active `VVSession`.
 @MainActor
 final class VVGameControllerManager: ObservableObject {
     @Published private(set) var connectedGamepads = 0
+    @Published private(set) var available: VVGamepadFeatures = []
+    @Published private(set) var lastMotionGrant: VVGamepadFeatures = []
     @Published private(set) var hasHardwareMouse = false
 
     private weak var session: VVSession?
+    private var state = VVControllerState()
+    private var windowFocused = false
     private var streamActive = false
     private var relativeMouseCapture = false
     private var observers: [NSObjectProtocol] = []
     private var slots: [ObjectIdentifier: UInt8] = [:]
+    private var padsBySlot: [UInt8: VVGamepadAttachment] = [:]
+    private var grants: [UInt8: VVGamepadFeatures] = [:]
     private var mouseButtons: UInt32 = 0
     private var mouseGeneration = 0
     private var gamepadGeneration = 0
@@ -72,22 +89,38 @@ final class VVGameControllerManager: ObservableObject {
         rebindMice()
     }
 
-    func updateState(active: Bool, relativeMouse: Bool) {
+    func setWindowFocus(_ focused: Bool) {
+        guard windowFocused != focused else { return }
+        windowFocused = focused
+        updateState(state)
+    }
+
+    func suspend() {
+        var next = state
+        next.active = false
+        updateState(next)
+    }
+
+    func updateState(_ next: VVControllerState) {
         guard session != nil else { return }
+        let active = next.canCapture(windowFocused: windowFocused, currentClient: session?.activeClient)
         let wasActive = streamActive
-        if wasActive && (!active || !relativeMouse) { releaseMouse() }
+        let changed = next.client != state.client || next.preferences != state.preferences
+        if changed { grants.removeAll(); lastMotionGrant = [] }
+        state = next
+        if wasActive && (!active || !next.relativeMouse) { releaseMouse() }
         streamActive = active
-        relativeMouseCapture = relativeMouse
-        if wasActive != active { rebindControllers() }
+        relativeMouseCapture = next.relativeMouse
+        if wasActive != active || changed { rebindControllers() }
         rebindMice()
     }
 
     func unbind() {
         for obs in observers { NotificationCenter.default.removeObserver(obs) }
         observers.removeAll()
-        for controller in GCController.controllers() {
-            controller.extendedGamepad?.valueChangedHandler = nil
-        }
+        for pad in padsBySlot.values { pad.stop(removed: true) }
+        padsBySlot.removeAll()
+        grants.removeAll()
         for mouse in GCMouse.mice() {
             if let input = mouse.mouseInput { Self.clearMouseHandlers(input) }
         }
@@ -98,6 +131,7 @@ final class VVGameControllerManager: ObservableObject {
         mouseButtons = 0
         session = nil
         streamActive = false
+        state = VVControllerState()
     }
 
     private static func clearMouseHandlers(_ input: GCMouseInput) {
@@ -112,22 +146,39 @@ final class VVGameControllerManager: ObservableObject {
     }
 
     private func rebindControllers() {
-        let pads = GCController.controllers().filter { $0.extendedGamepad != nil }
+        let pads = GCController.controllers().filter { !$0.isSnapshot && $0.extendedGamepad != nil }
         gamepadGeneration &+= 1
         let generation = gamepadGeneration
-        connectedGamepads = min(4, pads.count)
+        if connectedGamepads != min(4, pads.count) { connectedGamepads = min(4, pads.count) }
         let preferred = pads.map { Int($0.playerIndex.rawValue) }
         let assigned = VVGamepadSlots.assign(preferredIndices: preferred)
-        let previous = slots
-        slots.removeAll()
+        var next: [ObjectIdentifier: UInt8] = [:]
+        var features: VVGamepadFeatures = []
+        for (index, controller) in pads.enumerated() {
+            guard let slot = assigned[index] else { continue }
+            next[ObjectIdentifier(controller)] = slot
+            features.formUnion(VVGamepadAttachment.available(controller))
+        }
+        if available != features { available = features }
+        let input = session?.stream?.input
+        for (id, slot) in slots {
+            let removed = !state.preferences.enabled || next[id] != slot
+            let binding = padsBySlot[slot]
+            if removed || !streamActive || binding?.input !== input {
+                if let old = padsBySlot.removeValue(forKey: slot) {
+                    old.stop(removed: removed)
+                } else if removed {
+                    input?.configureGamepad(slot: slot, channel: nil, removed: true)
+                }
+                if removed { grants.removeValue(forKey: slot) }
+            }
+        }
+        slots = next
+        updateMotionGrant()
+        guard streamActive, state.preferences.enabled, let session, let input else { return }
 
         for (index, controller) in pads.enumerated() {
-            guard let slot = assigned[index], let gamepad = controller.extendedGamepad else {
-                controller.extendedGamepad?.valueChangedHandler = nil
-                continue
-            }
-            let key = ObjectIdentifier(controller)
-            slots[key] = slot
+            guard let slot = assigned[index], let gamepad = controller.extendedGamepad else { continue }
             if controller.playerIndex == .indexUnset,
                let pi = GCControllerPlayerIndex(rawValue: Int(slot)) {
                 controller.playerIndex = pi
@@ -135,6 +186,16 @@ final class VVGameControllerManager: ObservableObject {
             // Read the gamepad snapshot on the same queue as the changed event.
             // Deferring a second read can lose a quick press followed by release.
             controller.handlerQueue = .main
+            let request = state.preferences.request(available: VVGamepadAttachment.available(controller))
+            if padsBySlot[slot]?.requested != request {
+                padsBySlot[slot]?.stop(removed: false)
+                grants.removeValue(forKey: slot)
+                padsBySlot[slot] = VVGamepadAttachment(controller: controller, slot: slot, session: session,
+                                                       input: input, requested: request) { [weak self] flags in
+                    self?.grants[slot] = flags
+                    self?.updateMotionGrant()
+                }
+            }
             gamepad.valueChangedHandler = { [weak self] gp, _ in
                 MainActor.assumeIsolated {
                     guard let self, self.gamepadGeneration == generation else { return }
@@ -142,13 +203,17 @@ final class VVGameControllerManager: ObservableObject {
                 }
             }
         }
-        for (id, slot) in previous where !streamActive || slots[id] != slot {
-            session?.gamepad(slot: slot, buttons: 0, lt: 0, rt: 0, lx: 0, ly: 0, rx: 0, ry: 0)
-        }
+        updateMotionGrant()
+    }
+
+    private func updateMotionGrant() {
+        let combined = grants.values.reduce(VVGamepadFeatures()) { $0.union($1) }.intersection(.motion)
+        if lastMotionGrant != combined { lastMotionGrant = combined }
     }
 
     private func emitGamepad(_ gp: GCExtendedGamepad, slot: UInt8) {
-        guard streamActive, let session else { return }
+        guard streamActive, state.preferences.enabled, let session, let pad = padsBySlot[slot],
+              pad.input === session.stream?.input else { return }
         var mask: UInt32 = 0
         if gp.dpad.up.isPressed { mask |= 0x0001 }
         if gp.dpad.down.isPressed { mask |= 0x0002 }

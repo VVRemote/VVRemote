@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::channels::{
-    CHANNEL_FILE, EXT_FRAME_FILE, FileTransferMessage, read_channel_open_header,
-    recv_extension_message_raw, send_extension_message,
+    CHANNEL_FILE, EXT_FRAME_FILE, FileTransferMessage, SCAVENGER_FILE_STREAM_PRIORITY,
+    read_channel_open_header, recv_extension_message_raw, send_extension_message,
 };
 use crate::crypto_pair::DeviceGrant;
 use crate::protocol::{
@@ -97,6 +97,18 @@ pub(crate) async fn send_file_msg(tx: &mut SendStream, msg: &FileTransferMessage
     send_extension_message(tx, EXT_FRAME_FILE, msg).await
 }
 
+// A cancelled download (including a directory listing) should leave the
+// shared budget queue as soon as the receiver drops its stream.
+async fn wait_for_download(
+    tx: &SendStream, pacing: &crate::congestion::SharedGccPacingHandle, bytes: usize,
+) -> Result<(), String> {
+    tokio::select! {
+        biased;
+        () = pacing.wait_for_file_budget(bytes) => Ok(()),
+        _ = tx.stopped() => Err(TRANSFER_CANCELLED.into()),
+    }
+}
+
 pub(crate) async fn recv_file_msg(rx: &mut RecvStream) -> Result<FileTransferMessage, String> {
     let (ty, raw) = recv_extension_message_raw(rx).await?;
     if ty != EXT_FRAME_FILE {
@@ -169,6 +181,8 @@ pub(crate) async fn serve_bi_stream_after_header(
     peer: [u8; 32],
     grant: DeviceGrant,
 ) -> Result<(), String> {
+    // QUIC priority is local to the sender, including on a peer-opened stream.
+    tx.set_priority(SCAVENGER_FILE_STREAM_PRIORITY).map_err(|e| e.to_string())?;
     let current_perms = state
         .authorized_ed25519
         .get(&peer)
@@ -187,6 +201,7 @@ pub(crate) async fn serve_bi_stream_after_header(
                 .map_err(|e| e.to_string())?;
             match res {
                 Ok(json_str) => {
+                    wait_for_download(tx, &state.pacing_handle, json_str.len()).await?;
                     send_file_msg(
                         tx,
                         &FileTransferMessage {
@@ -209,6 +224,7 @@ pub(crate) async fn serve_bi_stream_after_header(
                 .map_err(|e| e.to_string())?;
             match res {
                 Ok(json_str) => {
+                    wait_for_download(tx, &state.pacing_handle, json_str.len()).await?;
                     send_file_msg(
                         tx,
                         &FileTransferMessage {

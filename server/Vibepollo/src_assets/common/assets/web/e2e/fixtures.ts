@@ -28,7 +28,8 @@ export async function localRoute(
   await page.route(pattern, async (route, request) => {
     const url = new URL(request.url());
     if (!origins.has(url.origin) ||
-        (pattern === '**/api/**' && url.pathname === '/api/updates/nightly-metadata')) {
+        (pattern === '**/api/**' &&
+          (url.pathname === '/api/updates/nightly-metadata' || url.pathname === '/api/client.ts'))) {
       await route.fallback();
       return;
     }

@@ -5,6 +5,10 @@ pub mod app_updater;
 #[cfg(any(test, feature = "desktop-shell"))]
 pub(crate) mod bootstrap_payload;
 mod network_report;
+#[cfg(feature = "desktop-shell")]
+mod debug_capture;
+#[cfg(feature = "desktop-shell")]
+mod debug_system;
 pub mod autostart;
 pub mod commands;
 #[cfg(any(test, feature = "desktop-shell"))]
@@ -57,7 +61,7 @@ pub struct AppDaemonState {
     pub exit_requests: quit::ExitRequests,
     pub host_ipc: HostIpcClient,
     pub host_daemon_sup: HostDaemonSupervisor,
-    pub stage_sup: StageSupervisor,
+    pub stage_sup: Arc<StageSupervisor>,
     pub store: Arc<LocalDesktopStore>,
     pub network: Arc<network_settings::NetworkSettings>,
     pub cached_nat: SharedNatCache,
@@ -70,13 +74,14 @@ impl Default for AppDaemonState {
     fn default() -> Self {
         let store = Arc::new(LocalDesktopStore::default());
         ui_language::set_language(store.language());
+        let file_sessions = file_session_pool::FileSessionPool::for_store(&store);
         Self {
             win_gate: WinGateTracker::new(),
             exit_requests: quit::ExitRequests::default(),
             host_ipc: HostIpcClient::new(default_local_ipc_endpoint_path()),
             host_daemon_sup: HostDaemonSupervisor::new(),
-            stage_sup: StageSupervisor::with_store(store.clone()),
-            file_sessions: file_session_pool::FileSessionPool::for_store(&store),
+            stage_sup: Arc::new(StageSupervisor::with_store_and_files(store.clone(), file_sessions.clone())),
+            file_sessions,
             store,
             network: Arc::new(network_settings::NetworkSettings::open(local_store::default_os_app_config_dir())),
             cached_nat: Arc::new(Mutex::new(None)),
@@ -191,6 +196,7 @@ pub fn run_desktop_daemon() {
 
     let app = tauri::Builder::default()
         .manage(AppDaemonState::default())
+        .manage(debug_capture::Recorder::default())
         .setup(move |app| {
             use tauri::Manager;
             let handle = app.handle().clone();
@@ -218,6 +224,42 @@ pub fn run_desktop_daemon() {
                 tauri::async_runtime::spawn(async move {
                     use tauri::Manager;
                     let st = handle_for_direct.state::<AppDaemonState>();
+                    let rec = st.store.controller_record().clone();
+                    let mut pinned_hex = direct.pinned_server_ed25519_hex.trim().to_string();
+                    if pinned_hex.is_empty() {
+                        let ep_trim = direct.target_endpoint.trim();
+                        if let Some(saved) = st.store.saved_hosts().into_iter().find(|c| {
+                            c.paired && c.endpoint.trim().eq_ignore_ascii_case(ep_trim)
+                        }) {
+                            pinned_hex = saved.ed25519_pubkey_hex;
+                        }
+                    }
+                    let mut req = StageLaunchRequest {
+                        target_endpoint: direct.target_endpoint,
+                        client_ed25519_pubkey_hex: rec.ed25519_pubkey_hex,
+                        client_pkcs8_hex: rec.pkcs8_hex,
+                        pinned_server_ed25519_hex: pinned_hex.clone(),
+                        app_id: direct.app_id,
+                        width: 1920,
+                        height: 1080,
+                        fps_x100: 6000,
+                        target_max_bitrate_kbps: 40000,
+                        display_index: 0,
+                        enable_hdr10: false,
+                        enable_duplex_mic: false,
+                        target_supports_vsp1: true,
+                        easytier_pipe_json: String::new(),
+                    };
+                    let slot = match st.stage_sup.reserve_launch(&mut req) {
+                        Ok(slot) => slot,
+                        Err(status) => {
+                            if status.should_reopen_lobby_webview() {
+                                let _ = open_or_focus_lobby_webview(&handle_for_direct);
+                                ui_events::emit_sync(&handle_for_direct, "bootstrap");
+                            }
+                            return;
+                        }
+                    };
                     let _ = st.host_daemon_sup.ensure_running(&st.host_ipc).await;
                     let (local_fp, host_cfg) = tokio::join!(
                         st.local_host_key(),
@@ -233,33 +275,7 @@ pub fn run_desktop_daemon() {
                             save_host_language(&app.state::<AppDaemonState>()).await;
                         });
                     }
-                    let rec = st.store.controller_record().clone();
-                    let mut pinned_hex = direct.pinned_server_ed25519_hex.trim().to_string();
-                    if pinned_hex.is_empty() {
-                        let ep_trim = direct.target_endpoint.trim();
-                        if let Some(saved) = st.store.saved_hosts().into_iter().find(|c| {
-                            c.paired && c.endpoint.trim().eq_ignore_ascii_case(ep_trim)
-                        }) {
-                            pinned_hex = saved.ed25519_pubkey_hex;
-                        }
-                    }
-                    let easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
-                    let mut req = StageLaunchRequest {
-                        target_endpoint: direct.target_endpoint,
-                        client_ed25519_pubkey_hex: rec.ed25519_pubkey_hex,
-                        client_pkcs8_hex: rec.pkcs8_hex,
-                        pinned_server_ed25519_hex: pinned_hex.clone(),
-                        app_id: direct.app_id,
-                        width: 1920,
-                        height: 1080,
-                        fps_x100: 6000,
-                        target_max_bitrate_kbps: 40000,
-                        display_index: 0,
-                        enable_hdr10: false,
-                        enable_duplex_mic: false,
-                        target_supports_vsp1: true,
-                        easytier_pipe_json,
-                    };
+                    req.easytier_pipe_json = crate::mesh_launch::stage_mesh(&host_cfg, &rec.display_name);
                     let profiles = st.store.profiles();
                     profiles
                         .get(&pinned_hex)
@@ -267,7 +283,7 @@ pub fn run_desktop_daemon() {
                         .apply(&mut req);
                     let outcome = st
                         .stage_sup
-                        .launch_stage_session(req, &local_fp, false, || {})
+                        .launch_reserved(slot, req, &local_fp, false, || {})
                         .await;
                     if outcome.should_reopen_lobby_webview() {
                         let _ = open_or_focus_lobby_webview(&handle_for_direct);
@@ -280,6 +296,10 @@ pub fn run_desktop_daemon() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            debug_capture::start_host_debug_capture,
+            debug_capture::host_debug_capture_status,
+            debug_capture::stop_host_debug_capture,
+            debug_capture::reveal_host_debug_bundle,
             ensure_local_host_daemon,
             get_host_runtime_poll,
             get_workbench_bootstrap,
@@ -312,10 +332,15 @@ pub fn run_desktop_daemon() {
             validate_easytier_uris,
             generate_direct_shortcut,
             launch_controller_stage,
+            set_keep_workbench_open,
+            focus_stage_session,
+            disconnect_stage_session,
             cancel_stage_launch,
             pair_remote_host,
             send_remote_utf8_text,
-            queue_remote_file_transfer,
+            controller_files::queue_remote_file_transfer,
+            win_gate::tauri_shell::upload_queue_page,
+            win_gate::tauri_shell::set_upload_queue_active,
             controller_files::list_remote_files,
             controller_files::create_remote_folder,
             controller_files::download_remote_file,
@@ -349,7 +374,9 @@ pub fn run_desktop_daemon() {
         .build(tauri::generate_context!())
         .expect("Failed to initialize VV Remote");
 
-    app.run(|app_handle, event| {
+    #[cfg(target_os = "macos")]
+    let mut session_guard = _session_guard;
+    app.run(move |app_handle, event| {
         #[cfg(target_os = "macos")]
         if matches!(&event, RunEvent::Reopen { has_visible_windows: false, .. }) {
             // The Dock can reopen the workbench even after the last webview was destroyed.
@@ -360,7 +387,11 @@ pub fn run_desktop_daemon() {
             let state = app_handle.state::<AppDaemonState>();
             state.file_sessions.close_all();
             #[cfg(target_os = "macos")]
-            state.host_daemon_sup.shutdown_owned_daemon();
+            {
+                state.host_daemon_sup.shutdown_owned_daemon();
+                // ExitRequested can be cancelled. Hand off only on final exit.
+                drop(session_guard.take());
+            }
         }
         if let RunEvent::ExitRequested { api, code, .. } = event {
             use tauri::Manager;

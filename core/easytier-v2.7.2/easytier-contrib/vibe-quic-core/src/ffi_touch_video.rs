@@ -198,7 +198,8 @@ pub extern "C" fn vibe_client_request_video_repair(client_handle: u64) -> i32 {
 
 /// Bounded blocking wait for the synchronous media consumers after an empty
 /// pop. Never call from an async reactor.
-/// Returns `-410` host disconnected, `-1` closed/unresponsive, `0` healthy timeout, `1` signalled, `2` link stalled (>= 3s).
+/// Returns `-414` display unavailable, `-411` updating, `-410` host disconnected,
+/// `-1` closed/unresponsive, `0` healthy timeout, `1` signalled, `2` link stalled (>= 3s).
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_client_wait_video(client_handle: u64, timeout_ms: u32) -> i32 {
     ffi_catch!(-1, || {
@@ -256,7 +257,9 @@ pub unsafe extern "C" fn vibe_client_pop_video_frame(
         let frame = match c.next_video(room) {
             Ok(Some(frame)) => frame,
             Ok(None) => {
-                if let Some(code @ (crate::protocol::VSP_ERR_HOST_DISCONNECTED | crate::protocol::VSP_ERR_HOST_UPDATING)) = c.terminal_close_code() {
+                if let Some(code @ (crate::protocol::VSP_ERR_HOST_DISCONNECTED
+                    | crate::protocol::VSP_ERR_HOST_UPDATING
+                    | crate::protocol::VSP_ERR_DISPLAY_UNAVAILABLE)) = c.terminal_close_code() {
                     return code as isize;
                 }
                 return 0;

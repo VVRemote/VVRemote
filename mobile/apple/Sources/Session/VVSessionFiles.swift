@@ -52,22 +52,28 @@ extension VVSession {
     private func performFile<T>(_ target: VVTransferTarget, job: VVTransferJob, listing: Bool = false,
                                 _ run: @escaping (VVFileChannel) throws -> T) async throws -> T {
         try Task.checkCancellation()
+        let generation = job.generation ?? VVFileGeneration(peer: target.peer)
+        guard generation.peer == target.peer else { throw VVSessionError.authorizationDenied }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 fileWorker.async { [self] in
                     continuation.resume(with: Result {
                         try job.check()
+                        guard generation.current else { throw VVSessionError.authorizationDenied }
                         switch target {
                         case .stream(let peer, let client):
                             guard let client, activeClient(for: peer) == client else {
                                 throw VVSessionError.disconnected
                             }
+                            _ = try Self.pairedFileDevice(peer)
                             let channel = VVFileChannel(handle: client, streaming: 1, peer: peer, job: job) {
-                                self.activeClient(for: peer) == client
+                                generation.current && self.activeClient(for: peer) == client
                             }
+                            try channel.check()
                             return try run(channel)
                         case .standalone(let peer, let route):
-                            return try withFileBrowser(peer: peer, route: route, job: job, listing: listing, run)
+                            return try withFileBrowser(peer: peer, route: route, generation: generation,
+                                                       job: job, listing: listing, run)
                         }
                     })
                 }
@@ -77,10 +83,15 @@ extension VVSession {
         }
     }
 
-    static func withPairedIdentity<T>(_ peer: String, _ run: (UInt64, VVDevice, String) throws -> T) throws -> T {
+    private static func pairedFileDevice(_ peer: String) throws -> VVDevice {
         // Reload trust for each action. A stale sheet or a discovery result cannot authorize an endpoint.
         guard VVEnrollment.validKey(peer), let device = try VVKeychain.devices().first(where: { $0.id == peer }),
               !device.requiresPairing else { throw VVSessionError.authorizationDenied }
+        return device
+    }
+
+    static func withPairedIdentity<T>(_ peer: String, _ run: (UInt64, VVDevice, String) throws -> T) throws -> T {
+        let device = try pairedFileDevice(peer)
         let identity = try VVKeychain.openIdentity(allowCreation: false)
         defer { vv_destroy_identity(identity.handle) }
         return try run(identity.handle, device, identity.uuid)
@@ -119,6 +130,7 @@ extension VVSession {
             let staged = try VVFileStaging.copy(source)
             defer { VVFileStaging.discard(staged) }
             try channel.upload(staged, to: base)
+            job.checkpoint.advanceItem()
         }
     }
 
