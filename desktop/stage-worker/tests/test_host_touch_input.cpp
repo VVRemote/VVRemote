@@ -110,7 +110,9 @@ int main() {
   using vibe::host_daemon::HostTouchInput;
   using vibe::host_daemon::DisplayMode;
   using vibe::host_daemon::choose_display_mode;
-  static_assert(choose_display_mode(DisplayMode::Exclusive, 1920, 1080, 1920, 1080) == DisplayMode::Mirror);
+  static_assert(choose_display_mode(DisplayMode::Exclusive, 1920, 1080, 1920, 1080) == DisplayMode::Exclusive);
+  static_assert(choose_display_mode(DisplayMode::Exclusive, 2560, 1600, 2560, 1600) == DisplayMode::Exclusive);
+  static_assert(choose_display_mode(DisplayMode::ResizePhysical, 2560, 1600, 2560, 1600) == DisplayMode::Mirror);
   static_assert(choose_display_mode(DisplayMode::Mirror, 3840, 2160, 1280, 720) == DisplayMode::Mirror);
   static_assert(choose_display_mode(DisplayMode::Extend, 3840, 2160, 3200, 2136) == DisplayMode::Extend);
   static_assert(choose_display_mode(DisplayMode::Exclusive, 3840, 2160, 3200, 2136) == DisplayMode::Exclusive);

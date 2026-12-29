@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="vibe_creating_virtual_display">Creating a virtual display…</string>
+    <string name="vibe_creating_virtual_display">Preparing the virtual display…</string>
     <string name="vibe_status_first_frame">Waiting for the first frame…</string>
     <string name="vibe_privacy_recovery_action">Turn off Privacy Screen and Curtain…</string>
     <string name="vibe_privacy_recovery_title">Turn off Privacy Screen and Privacy Curtain?</string>

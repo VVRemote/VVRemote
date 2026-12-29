@@ -790,7 +790,7 @@
   "stream.dragFiles": "拖拽发送文件",
   "stream.dragFilesDescription": "允许将文件拖入远程窗口发送",
   "stream.editTarget": "设置对象",
-  "stream.exclusiveIfNeeded": "按需使用独占虚拟屏",
+  "stream.exclusive": "使用独占虚拟屏",
   "stream.exclusivePrivacy": "独占虚拟屏（隐私屏已开启）",
   "stream.followChoose": "选择要恢复跟随的设置",
   "stream.followExplanation": "这台设备自动跟随默认串流设置。只单独保存你为这台设备改过的项目。",

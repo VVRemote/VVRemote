@@ -78,11 +78,15 @@ final class SidebarDisplayScale {
         value.setText(output.current + "%");
         if (model.isBusy()) {
             hint.setText(R.string.live_stream_applying);
-        } else if (saved != 0 && !output.supports(saved)) {
-            hint.setText(game.getString(R.string.host_scale_saved_invalid, saved));
         } else {
-            hint.setText(game.getString(output.virtual ? R.string.host_scale_virtual_info
-                    : R.string.host_scale_physical_info, output.original));
+            String detail = output.width > 0
+                    ? game.getString(output.virtual ? R.string.host_scale_virtual_size_info
+                            : R.string.host_scale_physical_size_info, output.width, output.height, output.original)
+                    : game.getString(output.virtual ? R.string.host_scale_virtual_info
+                            : R.string.host_scale_physical_info, output.original);
+            if (saved != 0 && !output.supports(saved))
+                detail += "\n" + game.getString(R.string.host_scale_saved_invalid, saved);
+            hint.setText(detail);
         }
     }
 

@@ -790,7 +790,7 @@
   "stream.dragFiles": "Drag and drop files",
   "stream.dragFilesDescription": "Drop files into the remote window to send them.",
   "stream.editTarget": "Edit settings for",
-  "stream.exclusiveIfNeeded": "Use an exclusive virtual display when needed",
+  "stream.exclusive": "Use an exclusive virtual display",
   "stream.exclusivePrivacy": "Exclusive virtual display (privacy on)",
   "stream.followChoose": "Choose settings to follow defaults",
   "stream.followExplanation": "This device follows your default stream settings. Only settings you change for this device are saved separately.",

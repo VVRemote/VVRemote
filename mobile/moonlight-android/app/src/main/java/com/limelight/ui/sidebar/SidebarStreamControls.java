@@ -141,14 +141,7 @@ final class SidebarStreamControls {
     }
 
     static List<Size> resolutions(Size current) {
-        List<Size> sizes = new ArrayList<>();
-        boolean portrait = current.getHeight() > current.getWidth();
-        for (int[] s : new int[][]{{854, 480}, {1280, 720}, {1280, 800}, {1600, 900},
-                {1920, 1080}, {1920, 1200}, {2560, 1440}, {2560, 1600}, {3840, 2160}}) {
-            sizes.add(portrait ? new Size(s[1], s[0]) : new Size(s[0], s[1]));
-        }
-        if (!sizes.contains(current)) sizes.add(0, current);
-        return sizes;
+        return LocalDisplayOptions.resolutions(current);
     }
 
     private static <T> void bind(Spinner spinner, List<T> options, T current) {

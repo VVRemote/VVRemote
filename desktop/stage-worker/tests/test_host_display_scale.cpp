@@ -1,10 +1,68 @@
 #include "host_display_scale.h"
+#include "virtual_mode_change.h"
 #include "host_cursor.h"
 #include <cstdio>
 #include <climits>
 using namespace vibe::host_daemon;
 
+// Fake only the CCD boundary. Exercise the same preflight, commit and
+// readback ordering as the native capture loop without touching a monitor.
+static bool virtual_modes() {
+  for (bool exclusive : {true, false}) {
+    VirtualOutput live {L"vdd", {exclusive ? 0 : 1920, 0, 1280, 720}, 60, exclusive, false, exclusive ? 1 : 2};
+    VirtualOutput result;
+    int tests = 0, writes = 0, pauses = 0;
+    bool allow = true, rename = false, cancel = false, no_commit = false;
+    auto run = [&](uint32_t width, uint32_t height, uint32_t hz) {
+      auto change = [&](const std::wstring &name, bool test, uint32_t frequency) {
+        if (name != live.name) return false;
+        if (test) {
+          ++tests;
+          if (rename) live.name = L"rebound";
+          if (cancel) allow = false;
+          return width != 998 && (width != 1600 || frequency == 0);
+        }
+        ++writes;
+        if (!no_commit) {
+          live.area.width = int(width);
+          live.area.height = int(height);
+          live.hz = frequency ? frequency - 1 : 60;
+        }
+        return true;
+      };
+      return switch_virtual_mode(exclusive, width, height, hz, result, [&]{return live;},
+                                 change, [&]{return allow;}, [&]{++pauses;});
+    };
+    if (run(1280,720,60) != ModeChange::Applied || writes || tests) return false;
+    if (run(2560,1600,120) != ModeChange::Applied || writes != 1 || result.area.height != 1600) return false;
+    for (int i=0; i<30; ++i) {
+      const auto w = i % 2 ? 2560 : 1280, h = i % 2 ? 1600 : 720;
+      if (run(w,h,120) != ModeChange::Applied || !result.matches(w,h,120)) return false;
+      if (run(w,h,120) != ModeChange::Applied || writes != i+2) return false;
+    }
+    if (run(2560,1600,144) != ModeChange::Applied || writes != 32) return false;
+    live.cloned = true;
+    if (run(1280,720,60) != ModeChange::Wait || tests != 32) return false;
+    live.cloned = false;
+    live.sole = !exclusive;
+    if (run(1280,720,60) != ModeChange::Wait || writes != 32) return false;
+    live.sole = exclusive;
+    rename = true;
+    if (run(1280,720,60) != ModeChange::Wait || writes != 32) return false;
+    rename = false;
+    if (run(998,720,60) != ModeChange::Recreate || writes != 32) return false;
+    if (run(1600,900,120) != ModeChange::Applied || result.hz != 60 || writes != 33) return false;
+    if (run(1600,900,120) != ModeChange::Recreate || writes != 33) return false;
+    no_commit = true;
+    if (run(1280,720,60) != ModeChange::Recreate || !pauses || writes != 34) return false;
+    cancel = true;
+    if (run(1280,720,60) != ModeChange::Cancelled || writes != 34) return false;
+  }
+  return true;
+}
+
 int main() {
+  if (!virtual_modes()) return 97;
   // Recovery may restore the old percentage only on the same, unmodified
   // physical target. A recycled GDI name or virtual output cannot confirm it.
   using Action = ScaleRecovery::Action;
@@ -54,6 +112,15 @@ int main() {
   // Below the driver's minimum size: exercise a failed private output without
   // creating a virtual display, changing a mode or touching the active scale.
   HostSessionDisplay display;
+  // Never turn a failed ordinary virtual request into a successful mirror.
+  for (auto intent : {DisplayMode::Exclusive, DisplayMode::Extend}) {
+    for (bool stretch : {false, true}) {
+      display.configure(intent, 160, 90, 60, stretch);
+      if (display.capture_ready() || display.is_virtual() || display.display_scale(0, 0, state)) return 95;
+      if (display.viewport().width || display.viewport().height) return 96;
+    }
+    display.release();
+  }
   for (bool stretch : {false, true}) {
     display.configure(DisplayMode::Exclusive, 160, 90, 60, stretch, {}, true);
     if (display.capture_ready() || display.is_exclusive() || display.is_virtual()) return 91;

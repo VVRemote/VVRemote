@@ -13,7 +13,7 @@
 "session.selfConnection" = "无法连接到本机。";
 "session.unavailable" = "电脑当前无法执行所请求的操作。";
 "session.appUnavailable" = "被控端无法启动该应用。请检查应用配置，或选择进入桌面。";
-"session.displayUnavailable" = "被控端无法切换到所选分辨率。请选择其他分辨率，或保持实体屏不变。";
+"session.displayUnavailable" = "被控端无法切换屏幕或分辨率。请检查虚拟显示驱动，或选择其他显示方式后重试。";
 "session.unsupportedCodec" = "不支持所选视频格式，请在设置中选择自动协商。";
 "session.disconnected" = "连接已断开，请检查网络后重试。";
 "session.hostDisconnected" = "电脑已结束本次串流。";
