@@ -1,0 +1,14 @@
+[
+  [
+    "Windows 被控端可以按 PCI 位置区分同型号显卡。选择串流显卡后，不支持的编码器会自动变灰。自动模式会尽量使用同一张显卡渲染、采集和编码。",
+    "Windows hosts now distinguish identical GPUs by PCI location and disable encoders that the selected GPU cannot use. Automatic mode tries to keep rendering, capture and encoding on the same GPU.",
+    "updates",
+    "windows"
+  ],
+  [
+    "桌面端可以在复现问题时采集诊断日志，结束后按类别打包为 ZIP，并直接打开文件所在位置。",
+    "The desktop app can now record diagnostics while you reproduce a problem. Stop recording to save a ZIP organized by category and open its location.",
+    "updates",
+    "desktop"
+  ]
+]

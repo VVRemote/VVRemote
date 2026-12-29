@@ -2,6 +2,25 @@
 #include <chrono>
 
 namespace vibe::host_daemon {
+  // Owned by the display lease, not the driver instance. A replacement
+  // that immediately disappears must not reset the recreation budget.
+  class VirtualDisplayRecovery {
+    using Time = std::chrono::steady_clock::time_point;
+    Time next_ {}, reset_ {};
+    unsigned attempts_ = 0;
+
+  public:
+    enum class Decision { Wait, Probe, Failed };
+    Decision attempt(Time now) noexcept {
+      if (now < next_) return Decision::Wait;
+      if (now >= reset_) attempts_ = 0;
+      if (attempts_ >= 3) return Decision::Failed;
+      next_ = now + std::chrono::milliseconds(500U << attempts_++);
+      reset_ = now + std::chrono::seconds(30);
+      return Decision::Probe;
+    }
+  };
+
   // CCD may briefly return no active path, or assign a different GDI name
   // to the same adapter + target while Windows finishes a mode transition.
   class VirtualDisplayGuard {
@@ -13,7 +32,7 @@ namespace vibe::host_daemon {
     bool suspended_ = false;
 
   public:
-    enum class Observation { Present, Renamed, Absent, Unavailable, Reconfiguring, IsolationFailed };
+    enum class Observation { Present, Renamed, Absent, Unavailable, Reconfiguring, IsolationFailed, DriverOffline };
     enum class Action { Keep, Rebind, Wait, Recreate };
 
     bool suspended() const noexcept { return suspended_; }
@@ -39,9 +58,10 @@ namespace vibe::host_daemon {
         misses_ = 0;
         return rebind ? Action::Rebind : Action::Keep;
       }
-      // Only a successful path query can confirm absence or lost isolation.
-      // Access denied on a locked desktop does not prove the monitor is gone.
-      if (state != Observation::Absent && state != Observation::IsolationFailed) {
+      // A dead device handle invalidates even a matching cached CCD path.
+      // An inaccessible desktop alone is never evidence of a lost monitor.
+      if (state != Observation::Absent && state != Observation::IsolationFailed &&
+          state != Observation::DriverOffline) {
         misses_ = 0;
         if (state == Observation::Reconfiguring) suspended_ = true;
         return suspended_ ? Action::Wait : Action::Keep;

@@ -5,6 +5,8 @@
 #include "desktop_cadence.h"
 #include "desktop_patch.h"
 #include "video_engine_meter.h"
+#include "host_media_debug.h"
+#include "host_gpu_upload.h"
 
 namespace vibe::host_daemon {
   // State retained across frame slots, owned by exactly one media session.
@@ -42,6 +44,71 @@ namespace vibe::host_daemon {
     std::chrono::steady_clock::time_point next_scale_check {};
     bool force_virtual = false;
     bool display_bound = false;
+    MediaCounters events;
+    template<class Backend>
+    void select_render_gpu(HostSessionDisplay &display, const Backend &backend) const {
+#if defined(_WIN32)
+      display.set_render_adapter(backend.render_adapter(encoder_settings.avc444 ? 0 : codec,encoder_settings));
+#else
+      (void)display;
+      (void)backend;
+#endif
+    }
+    template<class Bridge>
+    StreamViewport sync_live_viewport(const HostSessionDisplay &display, const StreamCaptureOptions &capture,
+                                      uint32_t width, uint32_t height, Bridge &bridge) const {
+#if defined(_WIN32)
+      const bool win_mode = capture.target_mode == CaptureTargetMode::Window;
+      auto vp = (captured.system_desktop || win_mode) ? capturer.active_capture_viewport() : display.viewport();
+      if (vp.width > 0 && vp.height > 0) {
+        vp.fit(int(width), int(height), stretch);
+        if (captured.source_changed || win_mode) bridge.set_stream_viewport(vp);
+      }
+      return vp;
+#else
+      (void)capture; (void)width; (void)height; (void)bridge;
+      return display.viewport();
+#endif
+    }
+#if defined(_WIN32)
+    HostGpuUpload upload;
+#endif
+
+    const CapturedDesktopFrame *encoder_input() {
+      captured.stretch_to_fit = stretch;
+#if defined(_WIN32)
+      const auto *input = upload.input(captured,encoder_settings.adapter_luid);
+      if (input && !meter_bound && input->gpu_bgra) {
+        meter_bound = true;
+        engine.bind(input->gpu_bgra);
+      }
+      return input;
+#else
+      return &captured;
+#endif
+    }
+
+    void report(HostMediaDebug &media, const HostSessionDisplay &display, bool sent) {
+      last_report = std::chrono::steady_clock::now();
+      events.virtual_display = display.is_virtual();
+#if defined(_WIN32)
+      events.capture_adapter = display_bound ? capturer.capture_adapter() : 0;
+      events.selected_adapter = display.selected_adapter();
+      events.render_request = display.render_request_status();
+      events.encoder_adapter = encoder.adapter_luid();
+      events.gpu_input = events.encoder_adapter && events.encoder_adapter == events.capture_adapter &&
+                         capturer.owns_input(captured);
+      events.driver_failures = display.driver_failures();
+      events.recreates = display.recreates();
+#endif
+      media.record(captured.capture_dur_us, encoded.encode_dur_us, captured.backend_name,
+                   encoder.active_encoder_name(), metrics(), events, sent);
+    }
+
+    void report_stall(HostMediaDebug &media, const HostSessionDisplay &display) {
+      if (std::chrono::steady_clock::now() - last_report >= std::chrono::milliseconds(500))
+        report(media, display, false);
+    }
 
     video::BudgetMetrics metrics() const {
       auto m = budget.metrics();

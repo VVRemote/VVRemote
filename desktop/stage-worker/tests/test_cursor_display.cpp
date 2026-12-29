@@ -225,6 +225,34 @@ int main() {
   CHECK(privacy.observe(O::Present,start+13s) == A::Rebind);
   CHECK(!privacy.suspended());
 
+  // A failed watchdog ping invalidates a stale CCD name. A transient loss
+  // must allow one rebind after the driver and output have both recovered.
+  Guard offline;
+  offline.created(start);
+  CHECK(offline.observe(O::DriverOffline, start+4s) == A::Wait);
+  CHECK(offline.suspended());
+  CHECK(offline.observe(O::Unavailable, start+4500ms) == A::Wait);
+  CHECK(offline.observe(O::Renamed, start+5s) == A::Rebind);
+  CHECK(!offline.suspended());
+  for (int i=0; i<3; ++i) CHECK(offline.observe(O::DriverOffline,start+6s+i*500ms)==A::Wait);
+  CHECK(offline.observe(O::DriverOffline,start+7500ms)==A::Recreate);
+  CHECK(offline.suspended());
+
+  // Replacement probes share a per-lease budget even across device resets.
+  host_daemon::VirtualDisplayRecovery recovery;
+  using Probe = host_daemon::VirtualDisplayRecovery::Decision;
+  CHECK(recovery.attempt(start)==Probe::Probe);
+  CHECK(recovery.attempt(start+499ms)==Probe::Wait);
+  CHECK(recovery.attempt(start+500ms)==Probe::Probe);
+  CHECK(recovery.attempt(start+1499ms)==Probe::Wait);
+  CHECK(recovery.attempt(start+1500ms)==Probe::Probe);
+  CHECK(recovery.attempt(start+3499ms)==Probe::Wait);
+  CHECK(recovery.attempt(start+3500ms)==Probe::Failed);
+  CHECK(recovery.attempt(start+30s)==Probe::Failed);
+  CHECK(recovery.attempt(start+31500ms)==Probe::Probe);
+  recovery = {};
+  CHECK(recovery.attempt(start+31600ms)==Probe::Probe);
+
   using Stage = stage::StageDisplayTransition;
   Stage status;
   stage::StagePreferences prefs;

@@ -131,7 +131,7 @@ namespace {
 #if defined(VIBE_HAS_X11)
           backend.os_bridge().set_stream_viewport({});
 #endif
-          backend.record_live_frame_metrics(0, 0, "standby", "standby", {}, false);
+          backend.media.stop();
         }
         if (backend.is_session_network_owner() && coord.should_retain_session_display()) {
           displays.sync();
@@ -176,6 +176,7 @@ namespace {
         stream->encoder_settings = backend.stream_encoder_settings((plan & (1ULL << 57)) != 0);
         stream->features = uint32_t(plan & 255u);
         stream->codec = uint32_t((plan >> 8) & 255u);
+        stream->select_render_gpu(persistent_display,backend);
         streaming_session = session;
         last_server = srv;
         coord.step_once(static_cast<uint64_t>(
@@ -213,7 +214,8 @@ namespace {
       bool recheck_idle_source = false;
       if (auto dir = coord.consume_pending_encoder_directive()) {
         if (dir->update_bitrate && dir->new_bitrate_kbps >= 1500U) {
-          s.encoder.update_bitrate_kbps(std::min(dir->new_bitrate_kbps, backend.target_bitrate_kbps()));
+          s.events.directive_kbps = std::min(dir->new_bitrate_kbps, backend.target_bitrate_kbps());
+          s.encoder.update_bitrate_kbps(s.events.directive_kbps);
         }
         // Suppress duplicates only while the previous IDR is unconfirmed.
         // A gap after a received IDR would otherwise freeze up to 26 frames
@@ -223,6 +225,7 @@ namespace {
             (anchor_age >= std::chrono::milliseconds(180) ||
              vibe_server_peer_received_anchor(srv, session, s.last_idr_frame))) {
           s.need_anchor = true;
+          ++s.events.recovery_requests;
           recheck_idle_source = s.idle && anchor_age >= std::chrono::seconds(1);
         }
       }
@@ -276,6 +279,7 @@ namespace {
             s.patch.invalidate();
             backend.os_bridge().set_stream_viewport({});
           }
+          s.report_stall(backend.media, persistent_display);
           if (persistent_display.virtual_failed()) (void)vibe_server_fail_display(srv, session);
 #endif
 #if defined(VIBE_HAS_X11)
@@ -290,9 +294,13 @@ namespace {
           continue;
         }
         if (display_changed || !s.display_bound) {
+          ++s.events.display_rebinds;
           s.display_bound = true;
           s.captured = {};
           s.gpu = true;
+#if defined(_WIN32)
+          s.upload.reset();
+#endif
           s.encode_failures = 0;
           s.meter_bound = false;
           s.engine = {};
@@ -331,12 +339,16 @@ namespace {
           s.captured, s.features, s.codec, width, height, fps, backend.target_bitrate_kbps(),
           s.codec == 0 && backend.prefer_hevc(), s.capturer.owns_input(s.captured), false, nullptr,
           s.encoder.bitrate_recommendation(), s.encoder_settings};
+#if defined(_WIN32)
+        change.upload = &s.upload;
+#endif
         if (const auto plan = vibe_server_pump_experiments(
               srv, session, &change, vibe::host_daemon::VideoSwitch::prepare)) {
           if (change.refresh) {
             if (change.candidate) s.encoder.swap(*change.candidate);
             s.features = uint32_t(plan & 255);
             s.codec = uint32_t((plan >> 8) & 255);
+            s.select_render_gpu(persistent_display,backend);
             s.need_anchor = true;
             s.encode_failures = 0;
             s.patch.invalidate();
@@ -375,11 +387,9 @@ namespace {
       capture.may_coalesce = !s.need_anchor && !interacting && !s.cadence.motion() &&
                              s.cadence.may_coalesce(deadline.start);
       if (!s.capturer.capture_stream_frame(0, s.captured, capture)) {
-#if defined(_WIN32)
-        if (capture.target_mode == vibe::host_daemon::CaptureTargetMode::Window) {
-          backend.set_capture_backend_label(s.capturer.active_backend_name());
-        }
-#elif defined(__APPLE__)
+        if (!s.captured.is_duplicate_idle) ++s.events.capture_failures;
+        s.report_stall(backend.media, persistent_display);
+#if defined(__APPLE__)
         // Stop Sharing in macOS revokes the current session, including
         // remote input. Do not reopen ScreenCaptureKit behind that control.
         if (s.capturer.capture_stopped_by_user() && coord.current_runtime() == runtime &&
@@ -392,23 +402,9 @@ namespace {
       }
       s.copy_bytes_saved += s.captured.avoided_copy_bytes;
       s.reduced_full_damage += s.captured.reduced_full_damage;
-#if defined(_WIN32)
-      const bool use_capture_vp = s.captured.system_desktop ||
-        capture.target_mode == vibe::host_daemon::CaptureTargetMode::Window;
-      auto live_vp = use_capture_vp
-        ? s.capturer.active_capture_viewport()
-        : persistent_display.viewport();
-      if (live_vp.width > 0 && live_vp.height > 0) {
-        live_vp.fit(int(width), int(height), s.stretch);
-        if (s.captured.source_changed ||
-            capture.target_mode == vibe::host_daemon::CaptureTargetMode::Window) {
-          backend.os_bridge().set_stream_viewport(live_vp);
-        }
-      }
-#else
-      const auto live_vp = persistent_display.viewport();
-#endif
+      const auto live_vp = s.sync_live_viewport(persistent_display, capture, width, height, backend.os_bridge());
       if (s.captured.source_changed) {
+        ++s.events.source_changes;
         s.budget.source_changed(deadline);
 #if defined(VIBE_HAS_X11)
         // The same physical-pixel origin drives capture, input and both cursor modes.
@@ -421,11 +417,7 @@ namespace {
         s.engine = {};
       }
       const auto kbps = backend.target_bitrate_kbps();
-      const auto report = [&](bool sent) {
-        s.last_report = deadline.start;
-        backend.record_live_frame_metrics(s.captured.capture_dur_us, s.encoded.encode_dur_us,
-          s.captured.backend_name, s.encoder.active_encoder_name(), s.metrics(), sent);
-      };
+      const auto report = [&](bool sent) { s.report(backend.media, persistent_display, sent); };
       using Action = vibe::video::DesktopCadence::Action;
       const bool moving = !s.captured.system_desktop && (interacting || fast_pan || s.captured.moves.count>0);
       const auto action = s.cadence.select(deadline.start, s.captured.changed_permille, s.need_anchor, moving);
@@ -487,7 +479,7 @@ namespace {
           if (admitted) {
             ++s.patch_count;
             s.patch_bytes += admitted;
-            s.budget.observe(deadline,Clock::now());
+            s.budget.observe_patch(deadline,Clock::now());
             s.waiting_patch = true;
             if (detail) {
               ++s.refinements;
@@ -520,14 +512,13 @@ namespace {
         if (deadline.start - s.last_report >= std::chrono::milliseconds(250)) report(false);
         continue;
       }
+      const auto *input = s.encoder_input();
 #if defined(_WIN32)
-      if (!s.meter_bound && s.captured.gpu_bgra) {
-        s.meter_bound = true;
-        s.engine.bind(s.captured.gpu_bgra);
-      }
+      if (!input && s.upload.unavailable()) (void)vibe_server_fail_display(srv, session);
 #endif
-      s.captured.stretch_to_fit = s.stretch;
-      if (!s.encoder.configure(width,height,fps,kbps,s.codec == 0 && backend.prefer_hevc(),&s.captured,s.codec,s.encoder_settings)) {
+      if (!input || !s.encoder.configure(width,height,fps,kbps,s.codec == 0 && backend.prefer_hevc(),input,s.codec,s.encoder_settings)) {
+        ++s.events.encode_failures;
+        s.report_stall(backend.media, persistent_display);
         s.gpu = false;
         s.need_anchor = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -548,12 +539,14 @@ namespace {
           s.budget.defer_delta(deadline, before_encode)) continue;
       if (s.need_anchor) s.encoder.request_idr();
       const auto work_before = s.engine.read_us();
-      const bool got_unit = s.encoder.encode_bgra_frame(s.captured,s.encoded);
+      const bool got_unit = s.encoder.encode_bgra_frame(*input,s.encoded);
       const auto work_after = s.engine.read_us();
       std::optional<uint64_t> engine_us;
       if (work_before && work_after && *work_after >= *work_before) engine_us = *work_after - *work_before;
       s.cadence.encoded(deadline.start, engine_us, s.encoded.encode_dur_us);
       if (!got_unit) {
+        ++s.events.encode_failures;
+        s.report_stall(backend.media, persistent_display);
         if (++s.encode_failures >= 3) {
           if (s.encoder.uses_gpu_input()) s.gpu = false;
           auto &avc444 = s.encoder_settings.avc444;
@@ -592,7 +585,8 @@ namespace {
         // after a partial datagram train; never reuse that sequence number.
         if (result != 0) ++s.frame_id;
         sent = result > 0;
-      }
+        if (!sent) ++s.events.send_failures;
+      } else ++s.events.late_frames;
       s.budget.observe_video(deadline, before_encode, finished, s.encoded.is_keyframe, sent, s.cadence.motion());
       s.need_anchor = !sent;
       if (sent) {
@@ -914,13 +908,16 @@ int main(int argc, char **argv) {
       {"jsonrpc", "2.0"}, {"id", 1}, {"method", "host.get_status"}
     });
     const auto diag = ipc_server.dispatch_json_rpc({
-      {"jsonrpc", "2.0"}, {"id", 2}, {"method", "host.get_diagnostics"}
+      {"jsonrpc", "2.0"}, {"id", 2}, {"method", "host.get_diagnostics"}, {"params",{{"include_gpu_debug",true}}}
     });
+    const auto light = ipc_server.dispatch_json_rpc({{"jsonrpc","2.0"},{"id",4},{"method","host.get_diagnostics"},
+      {"params",{{"include_gpu_debug",true},{"debug_only",true}}}});
     const auto prev = ipc_server.dispatch_json_rpc({
       {"jsonrpc", "2.0"}, {"id", 3}, {"method", "host.capture_preview"}
     });
     const bool ok = status.contains("result") &&
-                    diag.contains("result") &&
+                    diag.contains("result") && diag["result"].contains("gpu_debug") &&
+                    light.contains("result") && light["result"].size() == 1 && light["result"].contains("gpu_debug") &&
                     prev.contains("result") &&
                     prev["result"].value("ok", false);
     ipc_server.stop();

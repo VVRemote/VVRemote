@@ -2,8 +2,9 @@ import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { renderUiText, tr, useI18n, type UiText } from '@/i18n';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Power, RefreshCw, RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
+import { Power, RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
 import { Badge, Button, Card, Input, LiveNotice, SelectField, Switch } from '@/components/ui/Primitives';
+import { HostWindowPickerControl } from '@/features/host/HostWindowPickerControl';
 import {
   getVibepolloDesktopSettingsCatalog,
   type DesktopSettingCategory,
@@ -24,8 +25,10 @@ export function HostAdvancedCatalogPanel() {
   const offline = useWorkbenchStore(s => s.hostStatus?.ipc_connected === false) || hostConfig.ipc_connected === false;
   const savingConfig = useWorkbenchStore(s => Boolean(s.hostMutationPending.saveConfig));
   const { stageConfigField, resetDirtyConfig, commitConfigPatch, ensureLocalHostDaemon } = useWorkbenchStore.getState();
+  const gpu = dirtyConfigPatch.render_gpu ?? hostConfig.render_gpu;
   const catalog = useMemo(
-    () => getVibepolloDesktopSettingsCatalog(hostConfig, platform), [hostConfig, platform, locale],
+    () => getVibepolloDesktopSettingsCatalog({ ...hostConfig, render_gpu: gpu }, platform),
+    [hostConfig, gpu, platform, locale],
   );
   const [selectedCategory, setActiveCatId] = useState<DesktopSettingCategory['id']>('display');
   const activeCatId = catalog.some(c => c.id === selectedCategory) ? selectedCategory : catalog[0]?.id;
@@ -123,6 +126,18 @@ export function HostAdvancedCatalogPanel() {
     stageConfigField(field.key, num);
   };
 
+  const changeSelection = (field: DesktopSettingField, next: string) => {
+    const option = field.options?.find(item => item.value === next);
+    if (field.disabled || !option || option.disabled) return;
+    if (field.key === 'render_gpu') {
+      const encoder = String(effectiveValue('encoder') ?? 'auto');
+      if (encoder !== 'auto' && !option.encoders?.includes(encoder)) stageConfigField('encoder', 'auto');
+    } else if (field.key === 'encoder' && next !== 'auto' && field.requiresAutoGpu) {
+      stageConfigField('render_gpu', 'auto');
+    }
+    stageConfigField(field.key, next);
+  };
+
   const renderControl = (field: DesktopSettingField) => {
     const val = effectiveValue(field.key);
     const hint = `${id}-hint-${field.key}`;
@@ -130,48 +145,20 @@ export function HostAdvancedCatalogPanel() {
       return <Button variant="outline" size="sm" aria-describedby={hint} onClick={() => setMeshOpen(true)}>{tr('join.manageServers')}</Button>;
     }
     if (field.key === 'capture_window_hwnd') {
-      const currentHwnd = Number(val ?? 0) || 0;
-      const options = [
-        { value: '0', label: tr('display.windowMatchByTitle') },
-        ...capturableWindows.map((w) => ({
-          value: String(w.hwnd),
-          label: `${w.title}${w.process_name ? ` (${w.process_name})` : ''} · ${w.width}×${w.height}`,
-        })),
-      ];
-      if (currentHwnd > 0 && !capturableWindows.some((w) => w.hwnd === currentHwnd)) {
-        const title = String(effectiveValue('capture_window_title') ?? '').trim();
-        options.push({
-          value: String(currentHwnd),
-          label: title ? `${title} (0x${currentHwnd.toString(16).toUpperCase()})` : `0x${currentHwnd.toString(16).toUpperCase()}`,
-        });
-      }
       return (
-        <div className="flex w-full sm:w-auto flex-wrap items-center justify-end gap-2">
-          <SelectField
-            ariaLabel={field.label}
-            aria-describedby={hint}
-            className="w-full sm:w-64"
-            value={String(currentHwnd)}
-            options={options}
-            onChange={(next) => {
-              const hwnd = Number(next) || 0;
-              stageConfigField('capture_window_hwnd', hwnd);
-              const matched = capturableWindows.find((w) => w.hwnd === hwnd);
-              if (matched) {
-                stageConfigField('capture_window_title', matched.title);
-              }
-            }}
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={loadingWindows}
-            onClick={() => void refreshCapturableWindows()}
-          >
-            <RefreshCw className={cn('h-3.5 w-3.5', loadingWindows && 'animate-spin')} />
-            {tr('display.windowRefresh')}
-          </Button>
-        </div>
+        <HostWindowPickerControl
+          label={field.label}
+          hintId={hint}
+          currentHwnd={Number(val ?? 0) || 0}
+          currentTitle={String(effectiveValue('capture_window_title') ?? '')}
+          windows={capturableWindows}
+          loading={loadingWindows}
+          onSelectWindow={(hwnd, title) => {
+            stageConfigField('capture_window_hwnd', hwnd);
+            if (title) stageConfigField('capture_window_title', title);
+          }}
+          onRefresh={() => void refreshCapturableWindows()}
+        />
       );
     }
     switch (field.kind) {
@@ -192,7 +179,8 @@ export function HostAdvancedCatalogPanel() {
             className="w-full sm:w-auto sm:min-w-64 sm:max-w-sm"
             value={String(val ?? field.options?.[0]?.value ?? '')}
             options={field.options ?? []}
-            onChange={(next) => stageConfigField(field.key, next)}
+            disabled={field.disabled}
+            onChange={(next) => changeSelection(field, next)}
           />
         );
       case 'number': {
@@ -374,7 +362,9 @@ export function HostAdvancedCatalogPanel() {
                       </div>
                       <p id={`${id}-hint-${field.key}`} className="mt-0.5 text-xs text-vd-muted">{field.description}</p>
                     </div>
-                    <div className="shrink-0 w-full sm:w-auto">{renderControl(field)}</div>
+                    <div className={cn('shrink-0 w-full sm:w-auto', field.disabled && 'opacity-60')}>
+                      {renderControl(field)}
+                    </div>
                   </div>
                 );
               })}

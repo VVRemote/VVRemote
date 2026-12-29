@@ -1,6 +1,7 @@
 #pragma once
 
 #include "host_encoder_settings.h"
+#include "host_gpu_catalog.h"
 #include "host_mesh_settings.h"
 #include <algorithm>
 #include <cstdint>
@@ -18,6 +19,7 @@ namespace vibe::host_daemon {
         {"capture_target_mode", "monitor"},
         {"capture_window_hwnd", 0},
         {"capture_window_title", ""},
+        {"render_gpu", "auto"},
         {"wgc_direct_encoder_input", true},
         {"encoder", "auto"},
         {"nvenc_preset", "1"},
@@ -67,9 +69,11 @@ namespace vibe::host_daemon {
     std::vector<std::string> vendors, outputs;
     bool opus, microphone, video;
     uint32_t encoder_codecs = 7;
+    HostGpus gpus {};
 
     bool vendor(std::string_view name) const {
-      return std::find(vendors.begin(), vendors.end(), name) != vendors.end();
+      return std::find(vendors.begin(), vendors.end(), name) != vendors.end() ||
+        std::any_of(gpus.begin(),gpus.end(),[&](const HostGpu &gpu) { return gpu.supports(name); });
     }
 
     std::vector<std::string> keys() const {
@@ -84,17 +88,22 @@ namespace vibe::host_daemon {
           "capture_target_mode", "capture_window_hwnd", "capture_window_title",
           "native_pen_touch",
         });
-        if (video) result.push_back("wgc_direct_encoder_input");
+        if (video) {
+          result.push_back("wgc_direct_encoder_input");
+          result.push_back("render_gpu");
+        }
       }
       if (platform == "windows" || platform == "linux") result.push_back("controller");
       if (platform == "windows" || platform == "macos") result.push_back("high_resolution_scrolling");
       if (platform == "linux" && !outputs.empty()) result.push_back("output_name");
       if (video) {
+        auto codecs = encoder_codecs;
+        for (const auto &gpu : gpus) codecs |= gpu.codec_mask;
         result.push_back("max_bitrate");
-        if (encoder_codecs & 2U) result.push_back("hevc_mode");
+        if (codecs & 2U) result.push_back("hevc_mode");
         if (platform != "macos") {
-          if (encoder_codecs & 4U) result.push_back("av1_mode");
-          if (!vendors.empty()) result.push_back("encoder");
+          if (codecs & 4U) result.push_back("av1_mode");
+          if (!vendors.empty() || !gpus.empty()) result.push_back("encoder");
           if (vendor("nvenc")) result.push_back("nvenc_preset");
           if (vendor("qsv")) result.push_back("qsv_preset");
           if (vendor("amd")) result.push_back("amd_quality");
@@ -109,6 +118,31 @@ namespace vibe::host_daemon {
   inline std::string host_setting_text(const nlohmann::json &config, const char *key) {
     const auto it = config.find(key);
     return it != config.end() && it->is_string() ? it->get<std::string>() : std::string{};
+  }
+
+  inline void bind_encoder_gpu(HostEncoderSettings &encoder, const HostGpus &gpus, const std::string &key) {
+    encoder.adapter_luid = 0;
+    encoder.adapter_vendor.clear();
+    const auto *gpu = find_gpu(gpus, key);
+    if (!gpu || !gpu->supports("auto")) {
+      if (!key.empty() && key != "auto") encoder.vendor = "auto";
+      return;
+    }
+    if (!gpu->supports(encoder.vendor)) encoder.vendor = "auto";
+    encoder.adapter_luid = gpu->luid;
+    encoder.adapter_vendor = encoder.vendor == "auto" ? gpu->encoders.front() : encoder.vendor;
+  }
+
+  // Called only between sessions. Re-resolve the stable slot after a driver
+  // reset or a docking change without replacing a live stream's device.
+  inline bool refresh_encoder_binding(HostEncoderSettings &settings, const HostGpus &gpus,
+                                      const nlohmann::json &stored) {
+    const auto key = host_setting_text(stored, "render_gpu");
+    if (key.empty() || key == "auto") return false;
+    const auto old = settings.adapter_luid;
+    settings.vendor = host_setting_text(stored, "encoder");
+    bind_encoder_gpu(settings, gpus, key);
+    return old != settings.adapter_luid;
   }
 
   inline HostEncoderSettings host_encoder_settings(const nlohmann::json &config,
@@ -144,7 +178,23 @@ namespace vibe::host_daemon {
                             "vsp_spatial_audio_objects", "keyboard_mouse_backend", "vsp_wire_e2e_timestamps", "min_log_level"})
       view.erase(key);
     view["vv_host_settings"] = {{"keys", support.keys()}, {"encoders", support.vendors}, {"outputs", support.outputs}};
-    const auto encoder = host_encoder_settings(stored, support.vendors);
+    if (support.platform == "windows" && support.video) {
+      auto &gpus = view["vv_host_settings"]["gpus"] = nlohmann::json::array();
+      auto vendors = support.vendors;
+      for (const auto &gpu : support.gpus) {
+        if (!find_gpu(support.gpus, gpu.key)) continue;
+        gpus.push_back({{"id",gpu.key},{"name",gpu.name},{"encoders",gpu.encoders},
+                        {"codec_mask",gpu.codec_mask},{"slot",gpu.slot}});
+        for (const auto &name : gpu.encoders)
+          if (std::find(vendors.begin(), vendors.end(), name) == vendors.end()) vendors.push_back(name);
+      }
+      view["vv_host_settings"]["encoders"] = vendors;
+      if (host_setting_text(stored, "render_gpu").empty()) view["render_gpu"] = "auto";
+    } else view.erase("render_gpu");
+    auto encoder = host_encoder_settings(stored, support.vendors);
+    const auto vendor = host_setting_text(stored,"encoder");
+    if (support.vendor(vendor)) encoder.vendor = vendor;
+    if (support.platform == "windows") bind_encoder_gpu(encoder, support.gpus,host_setting_text(stored,"render_gpu"));
     view["encoder"] = encoder.vendor;
     view["nvenc_preset"] = encoder.nvenc_preset.substr(1);
     view["qsv_preset"] = encoder.qsv_preset;
@@ -189,6 +239,11 @@ namespace vibe::host_daemon {
     if (key == "fec_percentage") return integer(1, vibe::policy::kMaxDynamicFecPct);
     if (key == "hevc_mode" || key == "av1_mode") return value == "0" || value == "1";
     if (key == "encoder") return value == "auto" || (value.is_string() && support.vendor(value.get<std::string>()));
+    if (key == "render_gpu") {
+      if (support.platform != "windows" || !support.video || !value.is_string()) return false;
+      const auto *gpu = find_gpu(support.gpus, value.get_ref<const std::string &>());
+      return value == "auto" || (gpu && gpu->supports("auto"));
+    }
     if (key == "nvenc_preset" || key == "qsv_preset") {
       if (!value.is_string()) return false;
       const auto &preset = value.get_ref<const std::string &>();
@@ -227,7 +282,7 @@ namespace vibe::host_daemon {
   }
 
   inline bool changes_video_settings(const nlohmann::json &patch) {
-    for (const auto *key : {"encoder", "hevc_mode", "av1_mode", "wgc_direct_encoder_input", "nvenc_preset",
+    for (const auto *key : {"encoder", "hevc_mode", "av1_mode", "render_gpu", "wgc_direct_encoder_input", "nvenc_preset",
                             "qsv_preset", "amd_quality"})
       if (patch.contains(key)) return true;
     return false;
@@ -253,6 +308,15 @@ namespace vibe::host_daemon {
       if (!(exposed ? valid_host_setting(key, value, support) : valid_auxiliary_setting(key, value)))
         throw std::invalid_argument("Unsupported host setting or invalid value");
       next[key] = value;
+    }
+    if (support.platform == "windows" && (patch.contains("render_gpu") || patch.contains("encoder"))) {
+      const auto key = host_setting_text(next, "render_gpu");
+      const auto *gpu = find_gpu(support.gpus, key);
+      const auto encoder = host_setting_text(next, "encoder");
+      if (!key.empty() && key != "auto" && encoder != "auto" && (!gpu || !gpu->supports(encoder))) {
+        if (patch.contains("encoder")) throw std::invalid_argument("Encoder unavailable on selected GPU");
+        next["encoder"] = "auto";
+      }
     }
     if ((patch.contains("easytier_enabled") || patch.contains("easytier_network_name")) &&
         next.value("easytier_enabled", false) &&

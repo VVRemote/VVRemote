@@ -7,6 +7,7 @@
 #include "host_screen_capture.h"
 #include "host_win_session.h"
 #include "host_winlogon_capture.h"
+#include "host_capture_adapter.h"
 #include "src/platform/windows/win32_display_recovery.h"
 #include "src/platform/windows/winlogon_broker_client.h"
 #include "src/platform/windows/winlogon_broker_protocol.h"
@@ -70,6 +71,77 @@ int main() {
   }
 
   // 3. WinlogonSharedCapturer initial/reset viewport & non-elevated broker fallback safety:
+  {
+    // DDA and WGC must both pick the owning adapter even when the default
+    // GPU also has a monitor at (0,0). Do not fall through on a stale name,
+    // rectangle or monitor handle after a hotplug.
+    const StreamViewport area {0, 0, 2560, 1600};
+    const WindowsCaptureTarget target {L"DISPLAY9", area, true};
+    const auto display = [](const wchar_t *name, int width, UINT_PTR id) {
+      DXGI_OUTPUT_DESC d {};
+      wcscpy_s(d.DeviceName, name);
+      d.DesktopCoordinates = {0, 0, width, 1600};
+      d.AttachedToDesktop = TRUE;
+      d.Monitor = reinterpret_cast<HMONITOR>(id);
+      return d;
+    };
+    auto primary = display(L"DISPLAY1", 2560, 1), stale = display(L"DISPLAY9", 1920, 2);
+    auto actual = display(L"DISPLAY9", 2560, 3);
+    CHECK(capture_monitor_matches(target, actual.DeviceName, actual.DesktopCoordinates));
+    CHECK(!capture_monitor_matches(target, primary.DeviceName, primary.DesktopCoordinates));
+    CHECK(!capture_monitor_matches(target, stale.DeviceName, stale.DesktopCoordinates));
+    const auto handle = actual.Monitor;
+    bool swapped = false;
+    const auto owner = [&](HMONITOR wanted) {
+      UINT current = 0;
+      const auto ok = find_capture_output(target, wanted,
+        [&](UINT a) { current = a; return a < 3; },
+        [&](UINT i, DXGI_OUTPUT_DESC &d) {
+          if (current == 1) return false;
+          if ((current == 0) == swapped) {
+            if (i) return false;
+            d = actual;
+          } else {
+            if (i > 1) return false;
+            d = i ? stale : primary;
+          }
+          return true;
+        });
+      return ok ? static_cast<int>(current) : -1;
+    };
+    CHECK(owner(nullptr) == 2 && owner(handle) == 2);
+    const WindowsCaptureTarget mirror {L"", area, false};
+    const auto mirror_owner = [&](HMONITOR wanted) {
+      UINT index = 0;
+      if (!find_capture_output(mirror, wanted, [&](UINT a) { index = a; return a < 2; },
+        [&](UINT i, DXGI_OUTPUT_DESC &d) { d = index ? actual : primary; return i == 0; })) return -1;
+      return int(index);
+    };
+    CHECK(mirror_owner(handle) == 1 && mirror_owner(primary.Monitor) == 0 && mirror_owner(nullptr) < 0);
+    CHECK(owner(primary.Monitor) == -1);
+    actual.AttachedToDesktop = FALSE;
+    CHECK(owner(nullptr) == -1);
+    actual.AttachedToDesktop = TRUE;
+    swapped = true;
+    CHECK(owner(handle) == 0);
+    actual.DesktopCoordinates.left = -2560;
+    actual.DesktopCoordinates.right = 0;
+    CHECK(owner(nullptr) == -1);
+
+    using namespace std::chrono_literals;
+    DdaRetry retry;
+    auto now = std::chrono::steady_clock::now();
+    for (const auto delay : {250ms, 500ms, 1000ms, 2000ms, 4000ms, 5000ms, 5000ms}) {
+      retry.failed(now);
+      CHECK(!retry.ready(now + delay - 1ms));
+      now += delay;
+      CHECK(retry.ready(now));
+    }
+    retry = {};
+    retry.failed(now);
+    CHECK(retry.ready(now + 250ms));
+  }
+
   {
     using Output = WindowsCaptureTarget::Output;
     const StreamViewport left {-1920, 120, 1920, 1080};

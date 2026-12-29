@@ -25,6 +25,7 @@
   #include <d3d11.h>
   #include <dxgi1_6.h>
   #include <wrl/client.h>
+  #include "host_capture_adapter.h"
 #elif defined(__APPLE__)
   #include "host_apple_capture.h"
 #elif defined(VIBE_HAS_X11)
@@ -73,6 +74,10 @@ namespace vibe::host_daemon {
     uint32_t dupl_w = 0;
     uint32_t dupl_h = 0;
     bool dxgi_unavailable = false;
+    CaptureAdapter binding;
+    uint64_t adapter_id = 0;
+    DdaRetry dda_retry;
+    bool capture_only = false;
     bool have_snapshot = false;
     bool masked_content = false;
     std::array<GdiSurface, 2> gdi;
@@ -126,8 +131,12 @@ namespace vibe::host_daemon {
       duplicate_wake = false;
       color = {};
       sdr = {};
-      pending_reset = true;
+      // Retrying DDA from the same GDI source must not repeatedly request
+      // a new video base. A successful switch back is marked in consume().
+      pending_reset = pending_reset || have_snapshot;
       have_snapshot = false;
+      capture_only = false;
+      adapter_id = 0;
       masked_content = false;
       startup = {};
       damage = {};
@@ -141,40 +150,51 @@ namespace vibe::host_daemon {
       dupl_h = 0;
     }
 
-    bool create_device() {
-      return SUCCEEDED(D3D11CreateDevice(
-        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-        D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0,
-        D3D11_SDK_VERSION, &d3d_dev, nullptr, &d3d_ctx)) && d3d_dev;
+    bool create_device(Microsoft::WRL::ComPtr<IDXGIOutput> &output, HMONITOR monitor, bool for_wgc, bool window_mode = false) {
+      Microsoft::WRL::ComPtr<IDXGIAdapter1> owner;
+      if (!window_mode && (monitor || !device_name.empty()) && !binding.resolve(target(), monitor, owner, output)) {
+        // An indirect display may expose a valid HMONITOR only. WGC can
+        // open that exact monitor; DDA must never pick an unrelated output.
+        MONITORINFOEXW mi {};
+        mi.cbSize = sizeof(mi);
+        if (!for_wgc || !monitor || binding.stale() || !GetMonitorInfoW(monitor, &mi) ||
+            !capture_monitor_matches(target(), mi.szDevice, mi.rcMonitor)) return false;
+        owner.Reset();
+        output.Reset();
+      }
+      const auto open = [&](UINT flags) {
+        return SUCCEEDED(D3D11CreateDevice(owner.Get(), owner ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
+          nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | flags, nullptr, 0, D3D11_SDK_VERSION,
+          d3d_dev.ReleaseAndGetAddressOf(), nullptr, d3d_ctx.ReleaseAndGetAddressOf())) && d3d_dev && d3d_ctx;
+      };
+      const bool video = open(D3D11_CREATE_DEVICE_VIDEO_SUPPORT);
+      // Some adapters can capture but cannot expose video surfaces. Keep
+      // the matched output and use the existing CPU encoder input path.
+      capture_only = !video && owner && open(0);
+      if (!video && !capture_only) return false;
+      Microsoft::WRL::ComPtr<IDXGIDevice> dev;
+      Microsoft::WRL::ComPtr<IDXGIAdapter> gpu;
+      DXGI_ADAPTER_DESC desc {};
+      if (SUCCEEDED(d3d_dev.As(&dev)) && SUCCEEDED(dev->GetAdapter(&gpu)) &&
+          SUCCEEDED(gpu->GetDesc(&desc))) std::memcpy(&adapter_id, &desc.AdapterLuid, sizeof(adapter_id));
+      return true;
     }
 
     bool ensure_dxgi_duplicator(uint32_t display_index) {
       if (dxgi_unavailable) return false;
       if (dupl && dupl_display_index == display_index) return true;
       reset_dxgi();
-      if (!create_device()) { dxgi_unavailable = true; return false; }
-      Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_dev;
-      Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-      if (FAILED(d3d_dev.As(&dxgi_dev)) || FAILED(dxgi_dev->GetAdapter(&adapter)) || !adapter) {
-        dxgi_unavailable = true;
-        return false;
-      }
       Microsoft::WRL::ComPtr<IDXGIOutput> output;
-      if (!device_name.empty()) {
-        // DXGI output indices can change when an indirect display is attached.
-        // Never fall through to another desktop if the requested one is absent.
-        for (UINT i = 0; SUCCEEDED(adapter->EnumOutputs(i, output.ReleaseAndGetAddressOf())); ++i) {
-          DXGI_OUTPUT_DESC candidate {};
-          const auto &rc = candidate.DesktopCoordinates;
-          if (SUCCEEDED(output->GetDesc(&candidate)) && candidate.AttachedToDesktop &&
-              target().matches(candidate.DeviceName, rc.left, rc.top, rc.right, rc.bottom)) break;
-          output.Reset();
-        }
-        if (!output) { dxgi_unavailable = true; return false; }
-      } else if (FAILED(adapter->EnumOutputs(display_index, &output))) {
-        if (display_index != 0U && SUCCEEDED(adapter->EnumOutputs(0U, &output))) {
-          display_index = 0U;
-        } else {
+      // The primary monitor may be on a different GPU from DXGI adapter 0.
+      const auto primary = !display_index && device_name.empty() && viewport.width
+        ? MonitorFromPoint({0, 0}, MONITOR_DEFAULTTONULL) : nullptr;
+      if (!create_device(output, primary, false)) { dxgi_unavailable = true; return false; }
+      if (!output) {
+        Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_dev;
+        Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+        if (FAILED(d3d_dev.As(&dxgi_dev)) || FAILED(dxgi_dev->GetAdapter(&adapter)) || !adapter ||
+            (FAILED(adapter->EnumOutputs(display_index, &output)) &&
+             (!display_index || FAILED(adapter->EnumOutputs(0U, output.ReleaseAndGetAddressOf()))))) {
           dxgi_unavailable = true;
           return false;
         }
@@ -201,6 +221,7 @@ namespace vibe::host_daemon {
       dupl_w = dup_desc.ModeDesc.Width;
       dupl_h = dup_desc.ModeDesc.Height;
       if (!target().accepts_frame(dupl_w, dupl_h)) {
+        dxgi_unavailable = true;
         reset_dxgi();
         return false;
       }
@@ -309,6 +330,7 @@ namespace vibe::host_daemon {
 
     bool capture_dxgi(uint32_t display_index, CapturedDesktopFrame &out_frame, bool gpu, uint32_t wait_ms) {
       if (!ensure_dxgi_duplicator(display_index)) return false;
+      gpu = gpu && !capture_only;
       DXGI_OUTDUPL_FRAME_INFO fi {};
       Microsoft::WRL::ComPtr<IDXGIResource> res;
       const HRESULT hr = dupl->AcquireNextFrame(wait_ms, &fi, &res);
@@ -324,6 +346,7 @@ namespace vibe::host_daemon {
         return out_frame.gpu_bgra || !out_frame.bgra_pixels.empty();
       }
       if (FAILED(hr)) {
+        dxgi_unavailable = true;
         reset_dxgi();
         return false;
       }
@@ -342,15 +365,21 @@ namespace vibe::host_daemon {
       }
 
       Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
-      if (!res || FAILED(res.As(&texture))) return false;
+      if (!res || FAILED(res.As(&texture))) {
+        dxgi_unavailable = true;
+        return false;
+      }
       D3D11_TEXTURE2D_DESC desc {};
       texture->GetDesc(&desc);
       if (desc.Width != dupl_w || desc.Height != dupl_h) {
+        dxgi_unavailable = true;
         return false;
       }
       out_frame.changed_permille = update_coverage(fi, out_frame);
       if (out_frame.changed_permille == 1000) out_frame.changed_bounds = {0, 0, dupl_w, dupl_h};
-      return consume(texture.Get(), desc, out_frame, gpu, false, pointer_only, fi.ProtectedContentMaskedOut != FALSE);
+      const bool ok = consume(texture.Get(), desc, out_frame, gpu, false, pointer_only, fi.ProtectedContentMaskedOut != FALSE);
+      if (ok) dda_retry = {};
+      return ok;
     }
 
     bool consume(ID3D11Texture2D *texture, D3D11_TEXTURE2D_DESC desc,
@@ -512,7 +541,8 @@ namespace vibe::host_daemon {
           HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(resolved_hwnd));
           const auto monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
           color = monitor ? monitor_color(monitor) : MonitorColor {};
-          if (!create_device() ||
+          Microsoft::WRL::ComPtr<IDXGIOutput> output;
+          if (!create_device(output, monitor, true, true) ||
               !wgc.open_window(d3d_dev.Get(), hwnd, options.fps, color.hdr, options.composite_cursor)) {
             return clear_window_standby();
           }
@@ -525,11 +555,12 @@ namespace vibe::host_daemon {
           const auto monitor = MonitorFromPoint(center, MONITOR_DEFAULTTONULL);
           MONITORINFOEXW mi {};
           mi.cbSize = sizeof(mi);
-          const auto &rc = mi.rcMonitor;
           if (!monitor || !GetMonitorInfoW(monitor, &mi) ||
-              !target().matches(mi.szDevice, rc.left, rc.top, rc.right, rc.bottom)) return false;
+              !capture_monitor_matches(target(), mi.szDevice, mi.rcMonitor)) return false;
           color = monitor_color(monitor);
-          if (!create_device() || !wgc.open(d3d_dev.Get(), monitor, options.fps, color.hdr, options.composite_cursor)) return false;
+          Microsoft::WRL::ComPtr<IDXGIOutput> output;
+          if (!create_device(output, monitor, true) ||
+              !wgc.open(d3d_dev.Get(), monitor, options.fps, color.hdr, options.composite_cursor)) return false;
         }
       } else if (window_mode) {
         StreamViewport live_vp {};
@@ -569,7 +600,7 @@ namespace vibe::host_daemon {
       if (area == 0) return false;
       out.changed_permille = r.empty() || !have_snapshot ? 1000 :
         static_cast<uint32_t>((uint64_t(r.width()) * r.height() * 1000 + area - 1) / area);
-      const bool ok = consume(tex, desc, out, options.allow_gpu, true);
+      const bool ok = consume(tex, desc, out, options.allow_gpu && !capture_only, true);
       // A producer invalidating identical pixels on every vsync must not
       // defeat the idle cap. Re-enable event wake once the producer quiets.
       duplicate_wake = ok && out.is_duplicate_idle;
@@ -578,6 +609,9 @@ namespace vibe::host_daemon {
 
     void transition(CaptureSource next, DesktopState state, CapturedDesktopFrame &out) {
       reset_dxgi();
+      pending_reset = true;
+      binding = {};
+      dda_retry = {};
       dxgi_unavailable = false;
       selected = next;
       system_retry = {};
@@ -661,6 +695,12 @@ namespace vibe::host_daemon {
   std::string HostScreenCapturer::active_backend_name() const {
     return impl_->backend_label;
   }
+
+#if defined(_WIN32)
+  uint64_t HostScreenCapturer::capture_adapter() const noexcept {
+    return impl_->backend_label == "win32-gdi" ? 0 : impl_->adapter_id;
+  }
+#endif
 
   bool HostScreenCapturer::capture_next_frame(uint32_t display_index, CapturedDesktopFrame &out_frame) {
     const uint64_t t0 = now_steady_us();
@@ -806,11 +846,12 @@ namespace vibe::host_daemon {
       c.damage = {};
       c.reuse = {};
     }
-    if (target_changed || options.preference != c.previous.preference) c.policy = {};
+    const bool hotplug = state == DesktopState::Ordinary && c.binding.stale();
+    if (hotplug || target_changed || options.preference != c.previous.preference) c.policy = {};
     c.previous = options;
     const auto now = std::chrono::steady_clock::now();
     const auto source = c.policy.select(state, options, now);
-    if (reconfigure || source != c.selected || state != c.desktop) c.transition(source, state, out);
+    if (hotplug || reconfigure || source != c.selected || state != c.desktop) c.transition(source, state, out);
     if (source == CaptureSource::Blocked) return false;
     if (state == DesktopState::System) {
       if (!c.system_retry.ready(now)) return false;
@@ -837,6 +878,7 @@ namespace vibe::host_daemon {
         c.reset_dxgi();
         out = {};
         c.backend_label = "standby";
+        out.backend_name = "standby";
         return false;
       } else {
         c.policy.wgc_failed();
@@ -859,7 +901,15 @@ namespace vibe::host_daemon {
         });
     }
     if (!ok && (state != DesktopState::System || c.direct_desktop)) {
+      if (state == DesktopState::Ordinary && c.dxgi_unavailable && c.dda_retry.ready(now))
+        c.dxgi_unavailable = false;
+      const bool trying = !c.dxgi_unavailable;
       ok = c.capture_dxgi(display_index, out, options.allow_gpu, 0);
+      if (state == DesktopState::Ordinary && trying && c.dxgi_unavailable) {
+        // A frame acquired in the previous mode has now been released.
+        if (c.dupl) c.reset_dxgi();
+        c.dda_retry.failed(std::chrono::steady_clock::now());
+      }
     }
     if (state == DesktopState::System) {
       if (!ok) {
@@ -921,6 +971,7 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     const bool window_frame = !frame.system_desktop && impl_->previous.target_mode == CaptureTargetMode::Window;
     if (!window_frame && !impl_->target().accepts_frame(frame.width, frame.height)) return false;
+    if (!frame.system_desktop && !window_frame && impl_->binding.stale()) return false;
     const auto state = Impl::current_desktop();
     return frame.system_desktop ? (allow_system && state == DesktopState::System)
                                 : state == DesktopState::Ordinary;

@@ -5,6 +5,10 @@ pub mod app_updater;
 #[cfg(any(test, feature = "desktop-shell"))]
 pub(crate) mod bootstrap_payload;
 mod network_report;
+#[cfg(feature = "desktop-shell")]
+mod debug_capture;
+#[cfg(feature = "desktop-shell")]
+mod debug_system;
 pub mod autostart;
 pub mod commands;
 #[cfg(any(test, feature = "desktop-shell"))]
@@ -192,6 +196,7 @@ pub fn run_desktop_daemon() {
 
     let app = tauri::Builder::default()
         .manage(AppDaemonState::default())
+        .manage(debug_capture::Recorder::default())
         .setup(move |app| {
             use tauri::Manager;
             let handle = app.handle().clone();
@@ -291,6 +296,10 @@ pub fn run_desktop_daemon() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            debug_capture::start_host_debug_capture,
+            debug_capture::host_debug_capture_status,
+            debug_capture::stop_host_debug_capture,
+            debug_capture::reveal_host_debug_bundle,
             ensure_local_host_daemon,
             get_host_runtime_poll,
             get_workbench_bootstrap,
