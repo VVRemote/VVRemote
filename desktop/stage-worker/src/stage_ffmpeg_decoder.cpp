@@ -269,10 +269,6 @@ namespace vibe::stage {
           if (!retained) return false;
           av_frame_unref(retained);
           av_frame_move_ref(retained, dec_frame);
-          surface.hdr_pq = retained->color_trc == AVCOL_TRC_SMPTE2084;
-          surface.bt2020 = retained->colorspace == AVCOL_SPC_BT2020_NCL ||
-            (retained->colorspace == AVCOL_SPC_UNSPECIFIED &&
-              (retained->color_primaries == AVCOL_PRI_BT2020 || surface.hdr_pq));
           surface.format = DecodedSurfaceFormat::D3d11;
           surface.texture = texture;
           surface.slice_index = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(retained->data[1]));
