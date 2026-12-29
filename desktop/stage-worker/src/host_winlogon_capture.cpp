@@ -17,6 +17,7 @@ namespace vibe::host_daemon {
 
   void WinlogonSharedCapturer::reset() noexcept {
     target_resolved_ = false;
+    target_factory_.Reset();
     cross_session_auto_target_ = false;
     last_session_wts_active_ = -1;
     target_luid_ = {};
@@ -31,19 +32,23 @@ namespace vibe::host_daemon {
   }
 
   bool WinlogonSharedCapturer::ensure_target_and_device(
-    const std::wstring &preferred_device_name,
+    const WindowsCaptureTarget &target,
     uint32_t display_index,
-    const StreamViewport &fallback_viewport,
     Microsoft::WRL::ComPtr<ID3D11Device> &d3d_dev,
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> &d3d_ctx
   ) noexcept {
     const int8_t cur_wts = win_session::is_current_session_wts_active() ? 1 : 0;
+    if (target.virtual_only && (!target.valid() || !cur_wts)) {
+      reset();
+      return false;
+    }
     if (last_session_wts_active_ >= 0 && last_session_wts_active_ != cur_wts) {
       target_resolved_ = false;
     }
     last_session_wts_active_ = cur_wts;
     if (target_resolved_ && d3d_dev && d3d_ctx) {
-      return true;
+      if (!target.virtual_only || (target_factory_ && target_factory_->IsCurrent())) return true;
+      reset();
     }
     Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || !factory) {
@@ -64,7 +69,7 @@ namespace vibe::host_daemon {
     CandidateOutput first_attached {};
     Microsoft::WRL::ComPtr<IDXGIAdapter1> fallback_hw_adapter;
     LUID fallback_hw_luid {};
-    const bool session_active = win_session::is_current_session_wts_active();
+    const bool session_active = cur_wts != 0;
 
     for (UINT ad_idx = 0;; ++ad_idx) {
       Microsoft::WRL::ComPtr<IDXGIAdapter1> ad;
@@ -101,8 +106,8 @@ namespace vibe::host_daemon {
         CandidateOutput cand {ad, ad_desc.AdapterLuid, out_idx, rc, is_prim, true};
         if (!first_attached.valid) first_attached = cand;
         if (is_prim && !primary.valid) primary = cand;
-        if (!preferred_device_name.empty()) {
-          if (preferred_device_name == out_desc.DeviceName) preferred = cand;
+        if (!target.name.empty()) {
+          if (target.matches(out_desc.DeviceName, rc.left, rc.top, rc.right, rc.bottom)) preferred = cand;
         } else if (ad_idx == 0U && out_idx == display_index && !preferred.valid) {
           preferred = cand;
         }
@@ -110,14 +115,17 @@ namespace vibe::host_daemon {
     }
 
     CandidateOutput chosen {};
-    if (preferred.valid && (preferred.is_primary || !primary.valid)) {
-      chosen = preferred;
-    } else if (primary.valid) {
-      chosen = primary;
-    } else if (preferred.valid) {
-      chosen = preferred;
-    } else {
-      chosen = first_attached;
+    using Output = WindowsCaptureTarget::Output;
+    switch (target.broker_output(preferred.valid, preferred.is_primary, primary.valid, first_attached.valid)) {
+      case Output::Preferred: chosen = preferred; break;
+      case Output::Primary: chosen = primary; break;
+      case Output::FirstAttached: chosen = first_attached; break;
+      case Output::Auto: break;
+      case Output::None: return false;
+    }
+    // A zero LUID asks the broker to pick the active console's primary.
+    if (target.virtual_only && (!chosen.adapter || (!chosen.luid.HighPart && !chosen.luid.LowPart))) {
+      return false;
     }
 
     Microsoft::WRL::ComPtr<IDXGIAdapter1> device_adapter;
@@ -132,7 +140,7 @@ namespace vibe::host_daemon {
       const int h = chosen.bounds.bottom - chosen.bounds.top;
       active_viewport_ = (w > 0 && h > 0)
         ? StreamViewport {chosen.bounds.left, chosen.bounds.top, w, h}
-        : fallback_viewport;
+        : target.area;
     } else if (fallback_hw_adapter) {
       // Disconnected WTS session during Switch User: outputs belong to the active console session.
       // Let `--winlogon-agent` auto-bind the active console's primary attached output (`target_luid_ = {0, 0}`).
@@ -142,7 +150,7 @@ namespace vibe::host_daemon {
       target_luid_ = LUID {0, 0};
       target_output_idx_ = 0U;
       if (active_viewport_.width <= 0 || active_viewport_.height <= 0) {
-        active_viewport_ = fallback_viewport;
+        active_viewport_ = target.area;
       }
     } else {
       return false;
@@ -171,21 +179,21 @@ namespace vibe::host_daemon {
       d3d_adapter_luid_ = device_luid;
     }
 
+    if (target.virtual_only) target_factory_ = factory;
     target_resolved_ = true;
     return true;
   }
 
   bool WinlogonSharedCapturer::capture(
-    const std::wstring &preferred_device_name,
+    const WindowsCaptureTarget &target,
     uint32_t display_index,
-    const StreamViewport &fallback_viewport,
     bool composite_cursor,
     Microsoft::WRL::ComPtr<ID3D11Device> &d3d_dev,
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> &d3d_ctx,
     CapturedDesktopFrame &out_frame,
     const ConsumeTextureFn &consume_fn
   ) noexcept {
-    if (!ensure_target_and_device(preferred_device_name, display_index, fallback_viewport, d3d_dev, d3d_ctx)) {
+    if (!ensure_target_and_device(target, display_index, d3d_dev, d3d_ctx)) {
       return false;
     }
 
@@ -198,11 +206,22 @@ namespace vibe::host_daemon {
          shared.adapter_luid.HighPart != d3d_adapter_luid_.HighPart)) {
       broker_preferred_luid_ = shared.adapter_luid;
       target_resolved_ = false;
-      if (ensure_target_and_device(preferred_device_name, display_index, fallback_viewport, d3d_dev, d3d_ctx)) {
+      if (ensure_target_and_device(target, display_index, d3d_dev, d3d_ctx)) {
         shared = broker.acquire_shared_frame(d3d_dev.Get(), target_luid_, target_output_idx_, 0U);
       }
     }
-    if (shared.width > 0U && shared.height > 0U &&
+    if (target.virtual_only) {
+      using Status = platf::winlogon_broker::BrokerStatus;
+      if (shared.status == Status::TimeoutNoFrame && !last_frame_id_) return false;
+      if ((shared.status == Status::Ok || shared.status == Status::TimeoutNoFrame) &&
+          (!target_factory_ || !target_factory_->IsCurrent() ||
+           shared.adapter_luid.LowPart != target_luid_.LowPart ||
+           shared.adapter_luid.HighPart != target_luid_.HighPart ||
+           !target.accepts_frame(shared.width, shared.height))) {
+        reset();
+        return false;
+      }
+    } else if (shared.width > 0U && shared.height > 0U &&
         (cross_session_auto_target_ ||
          active_viewport_.width != static_cast<int>(shared.width) ||
          active_viewport_.height != static_cast<int>(shared.height))) {
@@ -232,7 +251,7 @@ namespace vibe::host_daemon {
 
       D3D11_TEXTURE2D_DESC desc {};
       shared.shared_texture->GetDesc(&desc);
-      if (desc.Width == 0U || desc.Height == 0U) return false;
+      if (desc.Width == 0U || desc.Height == 0U || !target.accepts_frame(desc.Width, desc.Height)) return false;
       if (active_viewport_.width <= 0 || active_viewport_.height <= 0) {
         active_viewport_.width = static_cast<int>(desc.Width);
         active_viewport_.height = static_cast<int>(desc.Height);
@@ -263,7 +282,10 @@ namespace vibe::host_daemon {
     if (shared.status != platf::winlogon_broker::BrokerStatus::Ok) {
       if (shared.status == platf::winlogon_broker::BrokerStatus::DesktopSwitchReinit ||
           shared.status == platf::winlogon_broker::BrokerStatus::DeviceOrDuplicationError) {
-        target_resolved_ = false;
+        // A new duplication can restart frame IDs at one. Never let an old
+        // virtual frame ID make its first picture look like a duplicate.
+        if (target.virtual_only) reset();
+        else target_resolved_ = false;
       }
       return false;
     }

@@ -54,7 +54,7 @@ pub(crate) const DESCRIPTOR_CHECKS: &[(&str, &str)] = &[
     ("nativeActiveRoute", "(J)Ljava/lang/String;"),
     ("nativePrewarmMesh", "(Ljava/lang/String;Ljava/lang/String;)I"),
     ("nativeQueryApps", "(Ljava/lang/String;JLjava/lang/String;)Ljava/lang/String;"),
-    ("nativeDisplayScale", "(JII)J"),
+    ("nativeDisplayScale", "(JII[I)J"),
     ("nativeNetworkTiming", "(J)J"),
     ("nativeMediaLoss", "(J)J"),
     ("nativeStreamQuality", "(J)I"),
@@ -177,7 +177,7 @@ fn test_static_jni_method_descriptor_table_exact_alignment() {
     assert_jni_desc!(verified, "nativeActiveRoute", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeActiveRoute, (jlong) -> jstring, "(J)Ljava/lang/String;");
     assert_jni_desc!(verified, "nativePrewarmMesh", Java_com_limelight_vibe_VibeQuicNativeBridge_nativePrewarmMesh, (JString<'static>, JString<'static>) -> jint, "(Ljava/lang/String;Ljava/lang/String;)I");
     assert_jni_desc!(verified, "nativeQueryApps", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeQueryApps, (JString<'static>, jlong, JString<'static>) -> jstring, "(Ljava/lang/String;JLjava/lang/String;)Ljava/lang/String;");
-    assert_jni_desc!(verified, "nativeDisplayScale", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeDisplayScale, (jlong, jint, jint) -> jlong, "(JII)J");
+    assert_jni_desc!(verified, "nativeDisplayScale", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeDisplayScale, (jlong, jint, jint, JIntArray) -> jlong, "(JII[I)J");
     assert_jni_desc!(verified, "nativeNetworkTiming", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeNetworkTiming, (jlong) -> jlong, "(J)J");
     assert_jni_desc!(verified, "nativeVideoStage", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeVideoStage, (jlong, jint, jint, jint) -> jlong, "(JIII)J");
     assert_jni_desc!(verified, "nativeMediaLoss", Java_com_limelight_vibe_VibeQuicNativeBridge_nativeMediaLoss, (jlong) -> jlong, "(J)J");

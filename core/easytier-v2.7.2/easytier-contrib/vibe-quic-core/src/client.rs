@@ -768,6 +768,9 @@ impl VibeQuicClient {
         match reason {
             quinn::ConnectionError::ApplicationClosed(ac) => {
                 let code = ac.error_code.into_inner();
+                if code == u64::from(crate::protocol::QUIC_CLOSE_DISPLAY_UNAVAILABLE) {
+                    return Some(crate::protocol::VSP_ERR_DISPLAY_UNAVAILABLE);
+                }
                 if code == u64::from(crate::protocol::QUIC_CLOSE_HOST_UPDATING) {
                     return Some(crate::protocol::VSP_ERR_HOST_UPDATING);
                 }
@@ -790,6 +793,7 @@ impl VibeQuicClient {
     /// - `0`: link healthy;
     /// - `2` (`VSP_WAIT_LINK_STALLED`): >= `3,000 ms` with zero inbound UDP packets despite active `500 ms` ACK probes;
     /// - `-410` (`VSP_ERR_HOST_DISCONNECTED`): remote host intentionally disconnected session;
+    /// - `-414`: the host could not prepare the requested display;
     /// - `-1`: connection closed or >= `10,000 ms` completely unresponsive (closes socket with `408`).
     pub fn check_peer_liveness(&self) -> i32 {
         const PROBE_START_MS: u64 = 1_200;

@@ -1,5 +1,6 @@
 #pragma once
 #include "stage_preferences.h"
+#include "../../../server/Vibepollo/src/vibe_quic/vibe_quic_ffi.h"
 #include <chrono>
 #include <cstdint>
 
@@ -13,11 +14,10 @@ namespace vibe::stage {
     bool pending_ = false;
   public:
     enum Phase { Off, Creating, Switching };
-    void start(uint64_t host, const StagePreferences &prefs, unsigned w, unsigned h) {
+    void start(uint64_t host, const StagePreferences &prefs) {
       frames_ = 0;
-      const bool mismatch = w != ((host >> 32) & 65535) || h != ((host >> 16) & 65535);
-      pending_ = !(host & (1ULL<<49)) && (prefs.privacy_screen || prefs.secondary ||
-          (host & (1ULL<<48)) || (prefs.display == "virtual" && mismatch));
+      pending_ = !(host & VSP_HOST_PRIVACY_UNSUPPORTED) && (prefs.privacy_screen || prefs.secondary ||
+          (host & VSP_HOST_PRIVACY_LOCKED) || prefs.display == "virtual");
     }
     void cancel() { pending_ = false; }
     void presented(Time now) {

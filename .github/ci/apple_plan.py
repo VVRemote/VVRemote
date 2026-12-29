@@ -17,6 +17,7 @@ UNRELATED = {
     ".github/ci/quality.py", ".github/ci/quality_tokens.py", ".github/ci/test_quality.py",
     ".github/ci/pin_actions.py", ".github/ci/test_pin_actions.py", ".github/ci/test_apple_plan.py",
     ".github/ci/test_easytier_cache.py", ".github/ci/verify_contracts.py", ".github/ci/verify_localization.py",
+    ".github/ci/preview_completion.py", ".github/ci/test_preview_completion.py",
     ".github/ci/release.py", ".github/ci/test_release.py", ".github/ci/prune.cjs", ".github/ci/prune.test.cjs",
     ".github/ci/preview_retention.cjs", ".github/ci/preview_retention.test.cjs",
     f"{ANDROID_JNI}/build.sh", f"{ANDROID_JNI}/README.md",

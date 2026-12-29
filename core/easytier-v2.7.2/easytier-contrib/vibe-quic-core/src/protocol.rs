@@ -55,6 +55,8 @@ pub const QUIC_CLOSE_HOST_UPDATING: u32 = 411;
 pub const VSP_ERR_HOST_UPDATING: i32 = -411;
 pub const VSP_ERR_PRIVACY_UNAVAILABLE: i32 = -412;
 pub const VSP_ERR_APP_UNAVAILABLE: i32 = -413;
+/// The display owner failed after accepting a session. This is not a transient link loss.
+pub const QUIC_CLOSE_DISPLAY_UNAVAILABLE: u32 = 414;
 pub const VSP_ERR_DISPLAY_UNAVAILABLE: i32 = -414;
 pub(crate) const PRIVACY_UNAVAILABLE: &str = "host cannot provide the requested privacy mode";
 

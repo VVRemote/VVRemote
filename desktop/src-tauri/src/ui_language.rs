@@ -240,7 +240,7 @@ text!(key_mismatch, "远端设备的身份验证信息已变更：为保护安�
 text!(self_connection, "无法连接当前电脑自身。", "Cannot connect to this computer itself.");
 text!(privacy_unsupported, "被控端不支持隐私模式，已停止连接。如允许本地显示画面，请关闭隐私屏和隐私幕布后重试。", "This host does not support privacy mode. To allow local display, turn off the privacy screen and curtain and try again.");
 text!(app_unavailable, "被控端无法启动该应用。请检查应用配置，或选择进入桌面。", "The host could not launch this app. Check its settings or open the desktop.");
-text!(display_unavailable, "被控端无法切换到所选分辨率。请选择其他分辨率，或保持实体屏不变。", "The host could not switch to this resolution. Choose another resolution or keep the physical display unchanged.");
+text!(display_unavailable, "被控端无法切换屏幕或分辨率。请检查虚拟显示驱动，或选择其他显示方式后重试。", "The host could not switch displays or resolutions. Check the virtual display driver or select a different display mode and try again.");
 text!(closed_by_host, "被控端已断开连接。", "The host disconnected.");
 text!(reconnect_timeout, "远端设备长时间无响应，自动重连超时，已断开连接。", "The host stopped responding. Reconnection timed out.");
 text!(player_exit, "远程连接意外中断，请确认对方电脑在线且服务正常运行后重试。", "The remote session ended unexpectedly. Check that the host is online and try again.");

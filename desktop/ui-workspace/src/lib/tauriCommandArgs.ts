@@ -10,6 +10,14 @@ export interface PeerReady {
   catalog: { name: string; apps: RemoteAppTile[]; running_app_id: number };
 }
 
+export interface HostDebugCaptureStatus {
+  phase: 'idle' | 'recording' | 'saving' | 'failed' | 'saved';
+  elapsed_ms: number;
+  samples: number;
+  path: string | null;
+  truncated: boolean;
+}
+
 type EmptyArgs = Record<string, never>;
 
 /**
@@ -49,6 +57,7 @@ export interface DesktopCommandArgs {
     deviceName?: string | null;
   };
   host_capture_preview: { maxWidth?: number | null; maxHeight?: number | null };
+  host_debug_capture_status: EmptyArgs;
   host_delete_app: { id: string };
   host_kick_active_session: EmptyArgs;
   host_push_files_to_controller: { paths: string[] };
@@ -106,6 +115,7 @@ export interface DesktopCommandArgs {
   remove_remote_host: { deviceId: string };
   request_desktop_exit: EmptyArgs;
   resize_remote_terminal: { sessionId: string; cols: number; rows: number };
+  reveal_host_debug_bundle: EmptyArgs;
   save_controller_network: { preferences: NetworkPreferences };
   save_controller_settings: { hostKey?: string | null; settings: Record<string, unknown> };
   save_device_wol_mac: { deviceId: string; macAddress: string };
@@ -123,6 +133,8 @@ export interface DesktopCommandArgs {
     build: number;
     previews: boolean;
   };
+  start_host_debug_capture: EmptyArgs;
+  stop_host_debug_capture: EmptyArgs;
   stream_network_report: {
     enabled?: boolean | null;
     session?: string | null;

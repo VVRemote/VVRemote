@@ -669,8 +669,8 @@ namespace vibe::stage {
         redraw = true;
       }
       if (pump_rc < 0) {
-        if (pump_rc == VSP_ERR_HOST_DISCONNECTED) {
-          result = VSP_ERR_HOST_DISCONNECTED;
+        if (pump_rc == VSP_ERR_HOST_DISCONNECTED || pump_rc == VSP_ERR_DISPLAY_UNAVAILABLE) {
+          result = pump_rc;
           break;
         }
         if (pump_rc == VIBE_ERR_ENOSPC || pump_rc == VIBE_ERR_EINVAL) {
@@ -739,8 +739,8 @@ namespace vibe::stage {
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
         if (transport.raw_client_handle()) {
           const int wrc = vibe_client_wait_video(transport.raw_client_handle(), 5);
-          if (wrc == VSP_ERR_HOST_DISCONNECTED) {
-            result = VSP_ERR_HOST_DISCONNECTED;
+          if (wrc == VSP_ERR_HOST_DISCONNECTED || wrc == VSP_ERR_DISPLAY_UNAVAILABLE) {
+            result = wrc;
             return false;
           }
           if (wrc < 0) {
@@ -978,7 +978,7 @@ namespace vibe::stage {
     controls.microphone.close();
     controls.cursor.release();
     // A live peer with no first frame can still process a normal teardown.
-    if (result == VSP_ERR_HOST_DISCONNECTED || link_stalled) transport.teardown_abrupt();
+    if (result == VSP_ERR_HOST_DISCONNECTED || result == VSP_ERR_DISPLAY_UNAVAILABLE || link_stalled) transport.teardown_abrupt();
     else transport.teardown();
 #endif
     SDL_StopTextInput();

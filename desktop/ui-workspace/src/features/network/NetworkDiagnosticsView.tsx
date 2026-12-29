@@ -1,4 +1,5 @@
 import { NetworkReportCard } from './NetworkReportCard';
+import { HostDebugExport } from '@/features/host/HostDebugExport';
 import { tr } from '@/i18n';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { useState } from 'react';
@@ -140,6 +141,7 @@ export function NetworkDiagnosticsView() {
         </Card>
       </section>
 
+      <HostDebugExport />
       <ControllerNetworkCard />
 
       <Card className="p-4 flex flex-wrap items-center justify-between gap-3">

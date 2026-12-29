@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -55,9 +56,18 @@ namespace vibe::host_daemon {
     // stream means "cannot encode", never permission to reopen as 420.
     std::optional<Avc444Support> avc444 {};
 
+    // Session-local identity. Only the stable GPU key belongs on disk.
+    uint64_t adapter_luid = 0;
+    std::string adapter_vendor {};
     bool operator==(const HostEncoderSettings &) const = default;
 
     [[nodiscard]] bool accepts(std::string_view name) const noexcept {
+      if (adapter_luid) {
+        if (vendor != "auto" && vendor != adapter_vendor) return false;
+        return (adapter_vendor == "nvenc" && name.ends_with("_nvenc")) ||
+               (adapter_vendor == "qsv" && name.ends_with("_qsv")) ||
+               (adapter_vendor == "amd" && name.ends_with("_amf"));
+      }
       if (avc444) {
         if (name == "libx264") return avc444->software;
         if (name != "h264_nvenc" || !avc444->nvenc) return false;
@@ -84,6 +94,8 @@ namespace vibe::host_daemon {
       .amd_quality = normalize_amd_quality(raw.amd_quality),
       .qp = raw.qp ? std::optional<int>{clamp_encoder_qp(*raw.qp)} : std::nullopt,
       .avc444 = raw.avc444,
+      .adapter_luid = raw.adapter_luid,
+      .adapter_vendor = raw.adapter_vendor,
     };
   }
 }

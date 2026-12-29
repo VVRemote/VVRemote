@@ -33,11 +33,13 @@
 #endif
 #include "host_video_encoder.h"
 #include "host_experiments.h"
+#include "host_gpu_capabilities.h"
 #include "host_easytier_rpc.h"
 #include "host_settings.h"
 #include "host_config_runtime.h"
 #include "host_uplink_mic.h"
 #include "host_network_debug.h"
+#include "host_media_debug.h"
 #include "host_pairing_status.h"
 #include "host_client_records.h"
 #include "host_interaction.h"
@@ -103,6 +105,7 @@ namespace vibe::host_daemon {
 
       std::lock_guard<std::mutex> lock(mtx_);
       apply_runtime_configuration_locked(true);
+      if (session_network_owner_) (void)capable_host_gpus(true);
       save_persisted_state_locked();
     }
 
@@ -160,6 +163,11 @@ namespace vibe::host_daemon {
       if (avc444) settings.avc444 = avc444_;
       return settings;
     }
+    uint64_t render_adapter(uint32_t codec, const HostEncoderSettings &stream) const {
+      if (stream.adapter_luid) return stream.adapter_luid;
+      std::lock_guard lock(settings_mutex_);
+      return codec && codec <= render_adapters_.size() ? render_adapters_[codec - 1] : 0;
+    }
     [[nodiscard]] std::string output_name() const {
       std::lock_guard lock(settings_mutex_);
       return output_name_;
@@ -173,24 +181,7 @@ namespace vibe::host_daemon {
       return {capture_.load(), target_fps(), gpu && direct_input_.load(), system, flags};
     }
 
-    void record_live_frame_metrics(
-      uint32_t cap_us,
-      uint32_t enc_us,
-      const std::string &cap_backend,
-      const std::string &enc_name,
-      const video::BudgetMetrics &budget,
-      bool sent
-    ) {
-      last_capture_us_.store(cap_us, std::memory_order_relaxed);
-      last_encode_us_.store(enc_us, std::memory_order_relaxed);
-      if (sent) frames_encoded_.fetch_add(1U, std::memory_order_relaxed);
-      std::lock_guard<std::mutex> lock(telemetry_mtx_);
-      frame_budget_ = budget;
-      active_capture_backend_ = cap_backend;
-      if (!enc_name.empty()) {
-        active_encoder_name_ = enc_name;
-      }
-    }
+    HostMediaDebug media;
 
     void apply_session_reconfigure(const VibeCReconfigureEvent &ev) {
       if (ev.width >= 320U && ev.height >= 240U) {
@@ -295,7 +286,7 @@ namespace vibe::host_daemon {
       return {host_platform, HostVideoEncoder::working_vendors(), HostSessionDisplay::output_names(),
               HostOpusAudioEncoder::probe_frame_duration_us() != 0, !is_self_test() && host_uplink_mic_supported(),
 #if defined(VIBE_HAS_FFMPEG)
-              true, encoder_codecs_.load()};
+              true, encoder_codecs_.load(), capable_host_gpus()};
 #else
               false, 0};
 #endif
@@ -501,15 +492,10 @@ namespace vibe::host_daemon {
       const auto snap = vibe::coordinator::VspHostCoordinator::instance().status();
       const bool active = snap.client_connected;
       std::lock_guard<std::mutex> state_lock(mtx_);
-      std::lock_guard<std::mutex> metric_lock(telemetry_mtx_);
-      const auto budget = active ? frame_budget_ : video::BudgetMetrics {};
-      const uint32_t cap_us = active ? last_capture_us_.load(std::memory_order_relaxed) : 0U;
-      const uint32_t enc_us = active ? last_encode_us_.load(std::memory_order_relaxed) : 0U;
-      auto data = frame_metrics(budget, cap_us, enc_us);
+      auto data = media.telemetry(active);
       data["target_max_bitrate_kbps"] = target_bitrate_kbps();
       data["active_fec_pct"] = active ? vibe::coordinator::VspHostCoordinator::instance().active_fec_pct() : 0;
       data["uplink_mic_frames_decoded"] = snap.uplink_mic_frames_decoded;
-      data["frames_encoded"] = frames_encoded_.load(std::memory_order_relaxed);
       data["vdd_phase"] = snap.vdd_phase;
       return data;
     }
@@ -531,12 +517,18 @@ namespace vibe::host_daemon {
     std::optional<nlohmann::json> dispatch_custom_rpc(const std::string &method, const nlohmann::json &params) override {
       if (method == "host.network_debug") return network_debug_rpc(params);
       if (method == "host.get_diagnostics") {
-        std::string cap_backend, enc_name;
-        {
-          std::lock_guard<std::mutex> tlock(telemetry_mtx_);
-          cap_backend = active_capture_backend_;
-          enc_name = active_encoder_name_.empty() ? probed_encoder_ : active_encoder_name_;
-        }
+        const auto [cap_backend, enc_name] = media.backends();
+        const auto sample_gpu = [&](bool full) {
+          std::string key;
+          {
+            std::lock_guard lock(settings_mutex_);
+            key = render_gpu_;
+          }
+          return media.diagnostics(host_gpus(), key, full);
+        };
+        const bool include_gpu = params.is_object() && params.value("include_gpu_debug", false);
+        if (include_gpu && params.value("debug_only", false))
+          return nlohmann::json{{"gpu_debug",sample_gpu(params.value("include_system", false))}};
         const auto snap = vibe::coordinator::VspHostCoordinator::instance().status();
         const auto et_snap = vibe::easytier::EasyTierHostRuntime::instance().snapshot();
         nlohmann::json files_arr = nlohmann::json::array();
@@ -557,6 +549,7 @@ namespace vibe::host_daemon {
           {"audio_supported_os", audio_env.supported_os}, {"audio_physical_render_count", audio_env.physical_render_count},
           {"audio_virtual_sink_installed", audio_env.virtual_sink_installed}, {"audio_virtual_sink_name", audio_env.virtual_sink_name},
         };
+        if (include_gpu) diag["gpu_debug"] = sample_gpu(true);
         append_easytier_diagnostics(diag, et_snap);
         return diag;
       }
@@ -773,7 +766,10 @@ namespace vibe::host_daemon {
 
     bool publish_media(uint64_t srv, bool refresh, bool microphone = false) {
       const auto [width, height, rate] = HostSessionDisplay::physical_mode(output_name());
-      if (!vibe::coordinator::VspHostCoordinator::instance().is_client_connected())
+      auto &coord = vibe::coordinator::VspHostCoordinator::instance();
+      // A virtual monitor retained during reconnect can still be primary.
+      // Preserve the pre-session physical baseline for "follow host".
+      if (!coord.is_client_connected() && !coord.should_retain_session_display())
         (void) vibe_server_set_desktop_mode(srv, width, height, rate);
       // A Windows client can request a virtual monitor at launch. On X11
       // and macOS, refresh the offer if the selected output returns or leaves.
@@ -784,7 +780,13 @@ namespace vibe::host_daemon {
 #else
       const bool capture = is_self_test() || (width && height);
 #endif
-      if (!refresh && capture == capture_available_) return true;
+      if (!refresh && capture == capture_available_) {
+        if (render_gpu_ == "auto") return true;
+        auto settings = *encoder_settings();
+        if (!refresh_encoder_binding(settings, capable_host_gpus(), config_store_)) return true;
+        std::lock_guard lock(settings_mutex_);
+        encoder_settings_ = std::make_shared<HostEncoderSettings>(settings);
+      }
       if (!refresh) {
         microphone = !is_self_test() && config_store_.value("vsp_duplex_mic_aec", true)
           && host_uplink_mic_supported();
@@ -804,6 +806,7 @@ namespace vibe::host_daemon {
       {
         std::lock_guard lock(settings_mutex_);
         avc444_ = offer.avc444;
+        render_adapters_ = experiments_.render_adapters();
       }
       if (vibe_server_set_desktop_media_capabilities(srv, offer.wire_options(), offer.wire_software(),
                                                      frame_us, microphone) != 0) return false;
@@ -820,15 +823,22 @@ namespace vibe::host_daemon {
       auto &coord = vibe::coordinator::VspHostCoordinator::instance();
       const uint32_t max_kbps = std::clamp(config_store_.value("max_bitrate", 80000), 1500, 250000);
       host_max_kbps_.store(max_kbps);
-      const auto encoder = host_encoder_settings(config_store_, HostVideoEncoder::available_vendors());
+      auto encoder = host_encoder_settings(config_store_, HostVideoEncoder::available_vendors());
+#if defined(_WIN32)
+      const auto key = host_setting_text(config_store_, "render_gpu");
+      if (!key.empty() && key != "auto") bind_encoder_gpu(encoder, capable_host_gpus(true), key);
+#endif
       const auto current = encoder_settings();
       if (!current || *current != encoder) {
-        const auto label = HostVideoEncoder::probe_working_encoder_label(false, encoder);
-        std::lock_guard lock(telemetry_mtx_);
+        const auto label = encoder.adapter_luid ? encoder.adapter_vendor :
+          HostVideoEncoder::probe_working_encoder_label(false, encoder);
+        media.probed(label);
         probed_encoder_ = label;
       }
       {
         std::lock_guard lock(settings_mutex_);
+        render_gpu_ = host_setting_text(config_store_, "render_gpu");
+        if (render_gpu_.empty()) render_gpu_ = "auto";
         if (!current || *current != encoder) encoder_settings_ = std::make_shared<HostEncoderSettings>(encoder);
 #if defined(VIBE_HAS_X11)
         output_name_ = host_setting_text(config_store_, "output_name");
@@ -951,6 +961,8 @@ namespace vibe::host_daemon {
     mutable std::mutex settings_mutex_;
     std::shared_ptr<const HostEncoderSettings> encoder_settings_;
     Avc444Support avc444_ {};
+    std::array<uint64_t, 3> render_adapters_ {};
+    std::string render_gpu_ = "auto";
     std::string output_name_;
     std::atomic<uint32_t> host_max_kbps_ {80000U};
     std::string native_res_label_;
@@ -966,7 +978,6 @@ namespace vibe::host_daemon {
     std::vector<vibe::local_ipc::PairedClientRecord> clients_;
     HostClientRecords records_;
     std::vector<vibe::local_ipc::HostAppEntry> apps_;
-
     std::atomic<uint32_t> stream_width_ {1920U};
     std::atomic<uint32_t> stream_height_ {1080U};
     std::atomic<uint32_t> stream_fps_ {60U};
@@ -978,14 +989,6 @@ namespace vibe::host_daemon {
     std::atomic<bool> stream_audio_ {true};
     std::atomic<CapturePreference> capture_ {CapturePreference::Auto};
     std::atomic<bool> direct_input_ {true};
-
-    std::atomic<uint32_t> last_capture_us_ {0U};
-    std::atomic<uint32_t> last_encode_us_ {0U};
-    std::atomic<uint64_t> frames_encoded_ {0U};
-    std::mutex telemetry_mtx_;
-    video::BudgetMetrics frame_budget_ {};
-    std::string active_capture_backend_ = "standby";
-    std::string active_encoder_name_;
   };
 
 }  // namespace vibe::host_daemon

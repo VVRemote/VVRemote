@@ -265,7 +265,7 @@ int main(int argc, char **argv) {
     clear_mesh_secret();
     if (rc != 0) {
       const auto diag = transport.last_p2p_diagnostic();
-      if (rc == VSP_ERR_CONNECTION_TIMED_OUT || rc == VSP_ERR_HOST_DISCONNECTED) {
+      if (rc == VSP_ERR_CONNECTION_TIMED_OUT || rc == VSP_ERR_HOST_DISCONNECTED || rc == VSP_ERR_DISPLAY_UNAVAILABLE) {
         transport.teardown_abrupt();
       } else {
         transport.teardown();

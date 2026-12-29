@@ -19,7 +19,51 @@ int main() {
     return std::find(keys.begin(), keys.end(), key) != keys.end();
   };
   const auto defaults = host_default_config("Example");
-  CHECK(windows.keys().size() == 25);
+  CHECK(windows.keys().size() == 26);
+  CHECK(available(windows, "render_gpu") && !available(linux_host, "render_gpu"));
+  auto multi = windows;
+  multi.gpus = {{"gpu-a", "Adapter A", 41,0,0,0,{"qsv"},3,"PCI 00:02.0"},
+                {"gpu-b", "Adapter B", 52,0,0,0,{"nvenc"},7,"PCI 01:00.0"}};
+  CHECK(defaults.at("render_gpu") == "auto");
+  const auto pinned = merge_host_settings(defaults, {{"render_gpu","gpu-b"}}, multi);
+  const auto picker = host_settings_view(pinned,multi).at("vv_host_settings").at("gpus");
+  CHECK(picker.size() == 2 && picker[1]["name"] == "Adapter B" && !picker[1].contains("luid"));
+  CHECK(picker[1]["slot"] == "PCI 01:00.0" && picker[1]["codec_mask"] == 7 && picker[0]["encoders"][0] == "qsv");
+  const auto bound = merge_host_settings(pinned, {{"encoder","nvenc"}}, multi);
+  const auto switched = merge_host_settings(bound, {{"render_gpu","gpu-a"}}, multi);
+  CHECK(switched["encoder"] == "auto" && switched["render_gpu"] == "gpu-a");
+  for (const char *bad : {"qsv","amd","sw"}) {
+    try { (void)merge_host_settings(defaults, {{"render_gpu","gpu-b"},{"encoder",bad}}, multi); return 1; }
+    catch (const std::invalid_argument &) {}
+  }
+  HostEncoderSettings selected;
+  bind_encoder_gpu(selected,multi.gpus,"gpu-a");
+  CHECK(selected.adapter_luid == 41 && selected.accepts("h264_qsv"));
+  CHECK(!selected.accepts("hevc_nvenc") && !selected.accepts("libx265"));
+  CHECK(sanitize_encoder_settings(selected).adapter_luid == 41);
+  CHECK(merge_host_settings(bound,{{"render_gpu","auto"},{"encoder","sw"}},multi)["encoder"] == "sw");
+  CHECK(preferred_render_gpu(multi.gpus,"gpu-b",41) == 52);
+  std::reverse(multi.gpus.begin(),multi.gpus.end());
+  multi.gpus[0].luid = 73;
+  multi.gpus[1].encoders = {"nvenc"};
+  multi.gpus[1].name = multi.gpus[0].name;
+  HostEncoderSettings second;
+  bind_encoder_gpu(second,multi.gpus,"gpu-b");
+  CHECK(second.adapter_luid == 73 && second.adapter_vendor == "nvenc");
+  CHECK(!refresh_encoder_binding(second,multi.gpus,bound));
+  CHECK(refresh_encoder_binding(second,{},bound) && !second.adapter_luid && second.vendor == "auto");
+  CHECK(refresh_encoder_binding(second,multi.gpus,bound) && second.adapter_luid == 73 && second.vendor == "nvenc");
+  CHECK(preferred_render_gpu(multi.gpus,"gpu-b",41) == 73);
+  CHECK(preferred_render_gpu(multi.gpus,"auto",41) == 41);
+  multi.gpus.erase(multi.gpus.begin());
+  CHECK(host_settings_view(pinned,multi).at("render_gpu") == "gpu-b");
+  CHECK(preferred_render_gpu(multi.gpus,"gpu-b",41) == 41);
+  CHECK(!valid_host_setting("render_gpu","gpu-b",multi));
+  CHECK(!valid_host_setting("render_gpu",42,multi));
+  CHECK(merge_host_settings(pinned, {{"render_gpu","auto"}},multi).at("render_gpu") == "auto");
+  multi.gpus.push_back({"gpu-a","Same model",65});
+  CHECK(!valid_host_setting("render_gpu","gpu-a",multi));
+  CHECK(host_settings_view(pinned,multi).at("vv_host_settings").at("gpus").empty());
   CHECK(available(windows, "vsp_external_wan_host") && available(linux_host, "vsp_external_wan_port"));
   CHECK(!defaults.at("easytier_enable_upnp").get<bool>());
   CHECK(valid_host_setting("vsp_external_wan_port", 0, windows));

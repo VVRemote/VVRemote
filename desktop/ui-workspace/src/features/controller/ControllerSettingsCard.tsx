@@ -281,7 +281,7 @@ export function ControllerSettingsCard({ inDialog = false }: { inDialog?: boolea
           <SelectField ariaLabel={tr('stream.displayMode')} value={current.displayMode}
             onChange={(v) => updateStreamPreset({ displayMode: v as StreamPresetState['displayMode'] })}
             options={[
-              { value: 'virtual', label: tr('stream.exclusiveIfNeeded') }, { value: 'physical', label: tr('stream.resizeHost') },
+              { value: 'virtual', label: tr('stream.exclusive') }, { value: 'physical', label: tr('stream.resizeHost') },
               { value: 'mirror', label: tr('stream.keepHost') },
             ]} />
         )}

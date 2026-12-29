@@ -11,12 +11,21 @@ namespace vibe::stage {
     uint32_t output = 0;
     bool virtual_screen = false, applied = false;
 
-    static StageScale unpack(uint64_t raw) {
+    uint32_t width = 0, height = 0;
+
+    static StageScale unpack(uint64_t raw, uint32_t width = 0, uint32_t height = 0) {
       StageScale s{int(raw&1023), int((raw>>10)&1023), int((raw>>20)&1023),
                    uint32_t(raw>>32), bool(raw&(1ULL<<30)), bool(raw&(1ULL<<31))};
       if (!s.output || s.maximum > steps.back() || !s.supports(s.original) || !s.supports(s.current))
         return {};
+      if (width && height && width <= 65535 && height <= 65535) {
+        s.width = width;
+        s.height = height;
+      }
       return s;
+    }
+    bool awaiting_virtual(uint32_t w, uint32_t h) const {
+      return !virtual_screen || (width && w && h && (width != w || height != h));
     }
     bool supports(int value) const {
       for (int step : steps) if (step == value && step <= maximum) return true;

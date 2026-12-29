@@ -107,9 +107,20 @@ def tag_runs(tag, sha, source):
     raise ValueError("Source build did not complete")
 
 
-def build_set(runs, tag, sha):
+PREVIEW_WAIT = ("macOS 和 iPad 版本正在构建，完成后会添加到本页。\n\n"
+                "The macOS and iPad builds will be added to this page when ready.\n\n")
+
+
+def deferred_body(body):
+    return PREVIEW_WAIT + body
+
+
+def build_set(runs, tag, sha, *, defer_apple=False):
+    require(not defer_apple or parse_tag(tag)[3], "Only a preview may defer Apple builds")
     found = {}
     for platform, filename in WORKFLOWS.items():
+        if platform == "apple" and defer_apple:
+            continue
         matching = [r for r in runs if push_source(r, tag, sha)
                     and r["path"] == ".github/workflows/" + filename]
         if not matching:
@@ -123,11 +134,15 @@ def build_set(runs, tag, sha):
 
 def expected_archives(builds, tag):
     n = builds["desktop"]["number"]
-    a = builds["apple"]["number"]
-    return [
+    required = [
         ("desktop", f"vv-remote-windows-latest-r{n}", ("windows",)),
         ("desktop", f"vv-remote-ubuntu-latest-r{n}", ("deb", "rpm")),
         ("android", f"vv-remote-signed-{tag}", ("android",)),
+    ]
+    if "apple" not in builds:
+        return required
+    a = builds["apple"]["number"]
+    return required + [
         ("apple", f"VVRemote-macos-{a}", ("macos",)),
         ("apple", f"VVRemote-ipad-{a}", ("ipad",)),
     ]
@@ -208,7 +223,8 @@ def download(plan, root):
                            stdout=output, check=True, timeout=360)
         files.update(unpack(source, item, plan["tag"], root))
         source.unlink()
-    require(len(files) == len(plan.get("published_packages", ASSETS)), "Missing platform downloads")
+    expected = plan["published_packages"] if "published_packages" in plan else release_files(plan).keys() - {CHECKSUMS}
+    require(files.keys() == set(expected), "Missing platform downloads")
     lines = [f"{file_hash(root / path)}  {path}\n" for path in sorted(files)]
     (root/CHECKSUMS).write_text("".join(lines), encoding="ascii", newline="\n")
     files[CHECKSUMS] = None
@@ -217,8 +233,13 @@ def download(plan, root):
 
 def release_files(plan):
     require("published_packages" not in plan, "Publishing requires a complete platform set")
+    platforms = set(WORKFLOWS)
+    if plan.get("defer_apple"):
+        require(plan["preview"] and parse_tag(plan["tag"])[3], "Only previews may defer Apple builds")
+        platforms.remove("apple")
+    require(set(plan["builds"]) == platforms, "Unexpected platform set")
     files = {f"VVRemote-{plan['tag']}-{suffix}": build_number(plan["builds"][source]["number"])
-             for source, suffix in ASSETS.values()}
+             for source, suffix in ASSETS.values() if source in platforms}
     files[CHECKSUMS] = None
     return files
 
@@ -237,7 +258,7 @@ def prepare(plan):
     digest = fingerprint(asset_hashes(root, files))
     require(fingerprint(generate_plan(plan["tag"], plan["sha"])) == fingerprint(plan),
             "Release inputs changed while staging files")
-    # subject-checksums would omit the manifest itself. Pass all seven paths.
+    # Attest every package and the manifest itself.
     output(directory=root, digest=digest, subjects=",".join(str(root/name) for name in sorted(files)))
 
 
@@ -247,7 +268,7 @@ def verify_provenance(root, files):
     require(os.environ.get("ATTESTATION_ID") and os.environ.get("ATTESTATION_BUNDLE"),
             "Missing GitHub build provenance")
     # The signing workflow runs on the pinned main commit. The signed version
-    # tag and all three upstream build commits are checked separately by plan.
+    # tag and the upstream build commits are checked separately by plan.
     result = json.loads(gh(
         "attestation", "verify", str(root/CHECKSUMS), "--repo", REPO,
         "--bundle", os.environ["ATTESTATION_BUNDLE"], "--deny-self-hosted-runners",
@@ -278,35 +299,73 @@ def notes_for(tag, sha, previous):
         pairs = json.loads(base64.b64decode(item["content"]))
         require(isinstance(pairs, list), "Expected an array of release notes")
         for pair in pairs:
-            require(isinstance(pair, list) and len(pair) == 2 and
-                    all(isinstance(s, str) and 0 < len(s.strip()) <= 350 and "\n" not in s for s in pair),
-                    "Each release note must have a Chinese and English sentence")
+            require(isinstance(pair, list) and len(pair) in (2, 4) and
+                    all(isinstance(s, str) and 0 < len(s.strip()) <= 350
+                        and "\n" not in s and "\r" not in s for s in pair) and
+                    (len(pair) == 2 or (pair[2] in SECTIONS and pair[3] in PLATFORMS)),
+                    "Expected Chinese, English and optional section and platform identifiers")
             if pair not in changes:
                 changes.append(pair)
     return format_notes(tag, changes, previous)
+
+
+SECTIONS = {"improvements": ("优化", "Improvements"), "fixes": ("修复", "Fixes"),
+            "updates": ("更新", "Updates")}
+PLATFORMS = {"general": ("通用", "General"), "desktop": ("桌面端", "Desktop"), "windows": ("Windows", "Windows"),
+             "linux": ("Linux", "Linux"), "macos": ("macOS", "macOS"), "android": ("安卓", "Android"),
+             "ipad": ("iPad", "iPad")}
+
+
+def previous_bullets(previous):
+    """Index historical bullets by language, keeping their device and section."""
+    groups = ({}, {})
+    language, section, platform = None, "updates", "general"
+    sections = {s: key for key, labels in SECTIONS.items() for s in labels}
+    platforms = {s: key for key, labels in PLATFORMS.items() for s in labels}
+    for raw in ((previous or {}).get("body") or "").splitlines():
+        line = raw.strip()
+        if line.startswith("#"):
+            heading = line.lstrip("#").strip()
+            if heading in {"安装说明 · Installation", "验证下载来源 · Verify downloads"}:
+                break
+            if heading in sections:
+                section, platform = sections[heading], "general"
+            else:
+                language = {"简体中文": 0, "English": 1}.get(heading)
+                section, platform = "updates", platforms.get(heading, "general")
+        elif line.startswith("**") and line.endswith("**"):
+            platform = platforms.get(line[2:-2], "general")
+        elif line.startswith("- ") and (item := line[2:].strip()):
+            # Preview 1–4 listed Chinese and English together without language headings.
+            group = language if language is not None else int(not re.search(r"[\u3400-\u9fff]", item))
+            groups[group].setdefault(item, (section, platform))
+    return groups
 
 
 def format_notes(tag, changes, previous):
     a, b, c, n = parse_tag(tag)
     name = f"{a}.{b}.{c}"
     title = f"VV Remote {name}" + (f" Preview {n} · VV远程 {name} 预览版 {n}" if n else f" · VV远程 {name}")
-    old = (previous.get("body") or "").replace("\r\n", "\n").strip() if previous else ""
-    fresh = [(zh, en) for zh, en in changes if zh not in old or en not in old]
-    lines = ["## 简体中文", ""]
-    if not fresh:
-        lines.append("此版本包含此前预览版的更新。" if old else "本次更新详见下方的版本记录。")
-    lines.extend("- " + pair[0] for pair in fresh)
-    lines.extend(["", "## English", ""])
-    if not fresh:
-        lines.append("This build includes the previous preview updates." if old else "See the version history below for this update.")
-    lines.extend("- " + pair[1] for pair in fresh)
-    # The latest changes come first. Only one distribution notice is retained.
-    marker = "\n## 安装说明 · Installation\n"
-    if old:
-        history = old.split(marker, 1)[0].strip()
-        lines.extend(["", "### " + previous["tag_name"], "", history])
-    if not fresh and not old:
-        lines.extend(["", f"[查看版本内容 · View changes](https://github.com/{REPO}/commits/{tag}/)"])
+    prior = previous_bullets(previous)
+    lines = []
+    for index, heading in enumerate(("## 简体中文", "## English")):
+        items = {row[index].strip(): tuple(row[2:]) or ("updates", "general")
+                 for row in changes if row[index].strip() not in prior[index]}
+        items.update(prior[index])
+        lines.extend([heading, ""])
+        for section, titles in SECTIONS.items():
+            if not any(pair[0] == section for pair in items.values()):
+                continue
+            lines.extend(["### " + titles[index], ""])
+            for platform, labels in PLATFORMS.items():
+                notes = [text for text, pair in items.items() if pair == (section, platform)]
+                if notes:
+                    lines.extend(["**" + labels[index] + "**", ""])
+                    lines.extend("- " + text for text in notes)
+                    lines.append("")
+    if not changes and not any(prior):
+        lines.append(f"[查看版本内容 · View changes](https://github.com/{REPO}/commits/{tag}/)")
+    marker = "## 安装说明 · Installation\n"
     verify = (f"gh attestation verify ./{CHECKSUMS} --repo {REPO} "
               f"--signer-workflow {REPO}/.github/workflows/publish.yml "
               "--source-ref refs/heads/main --deny-self-hosted-runners")
@@ -360,28 +419,43 @@ def existing_set(plan, live):
 
 def generate_plan(tag, required_sha, dry_run=False, source=None):
     version = parse_tag(tag)
+    defer = os.getenv("DEFER_APPLE") == "true"
+    require(not defer or (version[3] and not source), "Deferral requires a manual preview run")
     sha = verified_target(tag)
     if required_sha:
         require(sha == required_sha, "Tag no longer points at the original build")
     releases = list(all_pages("/releases"))
     exists = next((r for r in releases if r["tag_name"] == tag), None)
-    if exists and not dry_run and not exists["draft"]:
+    public = exists and not exists["draft"]
+    pending = public and not defer and version[3] and exists["prerelease"] and (
+        exists.get("body") or "").replace("\r\n", "\n").startswith(PREVIEW_WAIT)
+    if public and not dry_run and not pending:
         print(f"{tag} is already published. Leaving it untouched.")
         return None
     runs = tag_runs(tag, sha, source)
-    builds = build_set(runs, tag, sha)
+    builds = build_set(runs, tag, sha, defer_apple=defer)
     if not builds:
-        print(f"{tag} requires successful Desktop CI, Android APK and Apple platforms builds at {sha}.")
+        print(f"{tag} is waiting for the required platform builds at {sha}.")
         return None
     if source:
         require(any(f"{b['run']}.{b['attempt']}" == source for b in builds.values()),
                 "Source build was superseded")
     plan = {"tag": tag, "sha": sha, "preview": bool(version[3]), "builds": builds,
             "artifacts": archives(builds, tag, sha)}
-    if dry_run and exists and not exists["draft"]:
+    if dry_run and public:
         return existing_set(plan, exists)
     prior = find_previous(tag, releases)
-    title, body = notes_for(tag, sha, prior)
+    # The previous public preview may now be a draft. Keep the cumulative
+    # notes from this exact release, and remove only our pending notice.
+    title, body = notes_for(tag, sha, exists if pending else prior)
+    if pending:
+        require(exists["target_commitish"] == sha and exists["name"] == title
+                and exists["body"].replace("\r\n", "\n") == deferred_body(body),
+                "Deferred preview no longer matches its signed build")
+        return dict(plan, title=title, body=body,
+                    completion={"id": exists["id"], "body": deferred_body(body)})
+    if defer:
+        return dict(plan, defer_apple=True, title=title, body=deferred_body(body))
     return dict(plan, title=title, body=body)
 
 
@@ -409,6 +483,11 @@ def publish(plan, root, files):
     entries = list(all_pages("/releases"))
     find_previous(tag, entries)
     release = next((r for r in entries if r["tag_name"] == tag), None)
+    if "completion" in plan:
+        import sys
+        from preview_completion import complete
+        require(release is not None, "Original preview was removed")
+        return complete(sys.modules[__name__], plan, root, files, hashes, release)
     if release is None:
         release = api("/releases", {"tag_name": tag, "target_commitish": plan["sha"],
                                     "name": plan["title"], "body": plan["body"],
