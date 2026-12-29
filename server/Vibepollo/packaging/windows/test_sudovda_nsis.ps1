@@ -64,9 +64,23 @@ if ($Fixture) {
 
 $source = [IO.File]::ReadAllText($hooks)
 if (!$source.Contains('-InstallerBestEffort -ReportInstallerStatus') -or
-    $source -match '(?mi)^\s*nsExec::ExecToLog.*install\.ps1' -or
+    $source -match '(?mi)^\s*nsExec::ExecToLog\b' -or
     $source.IndexOf('finish $VVUpdatePid') -gt $source.IndexOf('MessageBox MB_OK|MB_ICONEXCLAMATION "$VVDriverNotice"')) {
     throw 'SudoVDA status must use a localized notice after the update guard.'
+}
+# Windows service, process and firewall tools do not share one output encoding.
+# Check both installation and removal, without calling any of those tools.
+$native = [regex]::Match($source, '(?ms)^!macro VV_NATIVE .+?^!macroend').Value
+if ($native -notmatch '(?m)^  nsExec::Exec .*\r?\n  Pop \$0' -or
+    !$native.Contains('DetailPrint "$(${Failure}) ${Target} ($0)"')) {
+    throw 'Native tool diagnostics must preserve the exit code and render a localized status.'
+}
+$commands = [regex]::Matches($source, "(?m)^  !insertmacro VV_NATIVE '(.+)' (VV\w+) [\w.-]+ \d+ \d+\r?$")
+if ($commands.Count -ne 24) { throw 'Check the install and uninstall command list.' }
+foreach ($label in @('VVClosing', 'VVFirewall', 'VVService', 'VVRemoving') + @($commands | ForEach-Object { $_.Groups[2].Value })) {
+    foreach ($language in '1033', '2052') {
+        if (!$source.Contains("LangString $label $language ")) { throw "Missing $label in $language." }
+    }
 }
 foreach ($name in 'Installing', 'Admin', 'Ready', 'Failed', 'Restart', 'Inactive') {
     foreach ($language in '1033', '2052') {

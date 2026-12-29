@@ -39,6 +39,33 @@ Var VVDriverNotice
   LangString VVDriverFailed 2052 "未能完成虚拟显示驱动 SudoVDA 的安装或验证（$0）。请重启 Windows 后以管理员身份重试。"
   LangString VVDriverFailed 1033 "Setup could not install or verify the SudoVDA virtual display driver ($0). Restart Windows and run setup again as an administrator."
 
+  LangString VVClosing 2052 "正在关闭 VV远程…"
+  LangString VVClosing 1033 "Closing VV Remote…"
+  LangString VVFirewall 2052 "正在更新 Windows 防火墙规则…"
+  LangString VVFirewall 1033 "Updating Windows Firewall rules…"
+  LangString VVService 2052 "正在配置并启动 VV远程被控服务…"
+  LangString VVService 1033 "Configuring and starting the VV Remote host service…"
+  LangString VVRemoving 2052 "正在移除 VV远程被控服务和防火墙规则…"
+  LangString VVRemoving 1033 "Removing the VV Remote host service and firewall rules…"
+  LangString VVStopFailed 2052 "未能停止服务"
+  LangString VVStopFailed 1033 "Could not stop service"
+  LangString VVCloseFailed 2052 "未能关闭进程"
+  LangString VVCloseFailed 1033 "Could not close process"
+  LangString VVFirewallRemoveFailed 2052 "未能删除防火墙规则"
+  LangString VVFirewallRemoveFailed 1033 "Could not remove firewall rule for"
+  LangString VVFirewallAddFailed 2052 "未能添加防火墙规则"
+  LangString VVFirewallAddFailed 1033 "Could not add firewall rule for"
+  LangString VVCreateFailed 2052 "未能创建服务"
+  LangString VVCreateFailed 1033 "Could not create service"
+  LangString VVConfigureFailed 2052 "未能更新服务配置"
+  LangString VVConfigureFailed 1033 "Could not update settings for service"
+  LangString VVRecoveryFailed 2052 "未能设置服务恢复操作"
+  LangString VVRecoveryFailed 1033 "Could not set recovery options for service"
+  LangString VVStartFailed 2052 "未能启动服务"
+  LangString VVStartFailed 1033 "Could not start service"
+  LangString VVDeleteFailed 2052 "未能删除服务"
+  LangString VVDeleteFailed 1033 "Could not remove service"
+
   Function VVDetectUpdate
     Push $0
     ReadRegStr $0 SHCTX "${UNINSTKEY}" "Publisher"
@@ -92,6 +119,19 @@ Var VVDriverNotice
   Pop $0
 !macroend
 
+; Native tools emit localized console bytes in different code pages. Keep
+; the return value in $0 and let Unicode NSIS render the details. The last
+; two arguments are idempotent outcomes (e.g. absent or stopped service).
+!macro VV_NATIVE Command Failure Target IgnoreA IgnoreB
+  nsExec::Exec '${Command}'
+  Pop $0
+  ${If} $0 != "0"
+  ${AndIf} $0 != "${IgnoreA}"
+  ${AndIf} $0 != "${IgnoreB}"
+    DetailPrint "$(${Failure}) ${Target} ($0)"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   ${If} ${Silent}
     Call VVDetectUpdate
@@ -132,8 +172,8 @@ vv_prepared:
   Push $0
   Push $1
   Push $2
-  nsExec::ExecToLog 'sc.exe stop VVRemoteHostService'
-  Pop $0
+  DetailPrint "$(VVClosing)"
+  !insertmacro VV_NATIVE 'sc.exe stop VVRemoteHostService' VVStopFailed VVRemoteHostService 1060 1062
   System::Call 'kernel32::WTSGetActiveConsoleSessionId() i.r0'
   System::Call 'kernel32::OpenEventW(i 2, i 0, w "Global\VVRemoteHostStop_s$0") p.r1'
   ${If} $1 <> 0
@@ -157,14 +197,10 @@ vv_prepared:
   _vv_host_exited:
   Pop $2
   Pop $1
-  nsExec::ExecToLog 'taskkill /F /IM vv-host-daemon.exe /T'
-  Pop $0
-  nsExec::ExecToLog 'taskkill /F /IM vv-stage-worker.exe /T'
-  Pop $0
-  nsExec::ExecToLog 'taskkill /F /IM vv-remote.exe'
-  Pop $0
-  nsExec::ExecToLog 'taskkill /F /IM VVRemote.exe'
-  Pop $0
+  !insertmacro VV_NATIVE 'taskkill /F /IM vv-host-daemon.exe /T' VVCloseFailed vv-host-daemon.exe 128 0
+  !insertmacro VV_NATIVE 'taskkill /F /IM vv-stage-worker.exe /T' VVCloseFailed vv-stage-worker.exe 128 0
+  !insertmacro VV_NATIVE 'taskkill /F /IM vv-remote.exe' VVCloseFailed vv-remote.exe 128 0
+  !insertmacro VV_NATIVE 'taskkill /F /IM VVRemote.exe' VVCloseFailed VVRemote.exe 128 0
   Sleep 300
   Pop $0
 !macroend
@@ -299,32 +335,25 @@ _vd_missing_sudovda:
 _vd_skip_sudovda:
   ; Register Windows Firewall allow rules across Private/Public/Domain profiles (including Windows Mobile Hotspot) when elevated.
   StrCmp $2 "1" 0 _vd_skip_fw
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Host Daemon"'
-  Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Desktop"'
-  Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Stage Worker"'
-  Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="VVRemote Host Daemon" dir=in action=allow program="$INSTDIR\vv-host-daemon.exe" enable=yes profile=any'
-  Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="VVRemote Desktop" dir=in action=allow program="$INSTDIR\vv-remote.exe" enable=yes profile=any'
-  Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="VVRemote Stage Worker" dir=in action=allow program="$INSTDIR\vv-stage-worker.exe" enable=yes profile=any'
-  Pop $0
+  DetailPrint "$(VVFirewall)"
+  ; A fresh install has no previous rules. netsh returns 1 when none match.
+  !insertmacro VV_NATIVE 'netsh advfirewall firewall delete rule name="VVRemote Host Daemon"' VVFirewallRemoveFailed vv-host-daemon.exe 1 0
+  !insertmacro VV_NATIVE 'netsh advfirewall firewall delete rule name="VVRemote Desktop"' VVFirewallRemoveFailed vv-remote.exe 1 0
+  !insertmacro VV_NATIVE 'netsh advfirewall firewall delete rule name="VVRemote Stage Worker"' VVFirewallRemoveFailed vv-stage-worker.exe 1 0
+  !insertmacro VV_NATIVE 'netsh advfirewall firewall add rule name="VVRemote Host Daemon" dir=in action=allow program="$INSTDIR\vv-host-daemon.exe" enable=yes profile=any' VVFirewallAddFailed vv-host-daemon.exe 0 0
+  !insertmacro VV_NATIVE 'netsh advfirewall firewall add rule name="VVRemote Desktop" dir=in action=allow program="$INSTDIR\vv-remote.exe" enable=yes profile=any' VVFirewallAddFailed vv-remote.exe 0 0
+  !insertmacro VV_NATIVE 'netsh advfirewall firewall add rule name="VVRemote Stage Worker" dir=in action=allow program="$INSTDIR\vv-stage-worker.exe" enable=yes profile=any' VVFirewallAddFailed vv-stage-worker.exe 0 0
 _vd_skip_fw:
   ; Only register the LocalSystem Session-0 service when installed outside a private per-user AppData folder.
   ; Keep directory names in UTF-16, including characters outside the OEM code page.
   StrCpy $1 "$INSTDIR"
   System::Call 'shlwapi::StrStrIW(w r1, w "\AppData\") p.r0'
   StrCmp $0 "0" 0 _vd_skip_svc
-  nsExec::ExecToLog 'sc.exe create VVRemoteHostService binPath= "\"$INSTDIR\vv-host-daemon.exe\" --service" start= auto DisplayName= "VV远程 被控服务"'
-  Pop $0
-  nsExec::ExecToLog 'sc.exe config VVRemoteHostService binPath= "\"$INSTDIR\vv-host-daemon.exe\" --service" start= auto DisplayName= "VV远程 被控服务"'
-  Pop $0
-  nsExec::ExecToLog 'sc.exe failure VVRemoteHostService reset= 60 actions= restart/3000/restart/5000/restart/10000'
-  Pop $0
-  nsExec::ExecToLog 'sc.exe start VVRemoteHostService'
-  Pop $0
+  DetailPrint "$(VVService)"
+  !insertmacro VV_NATIVE 'sc.exe create VVRemoteHostService binPath= "\"$INSTDIR\vv-host-daemon.exe\" --service" start= auto DisplayName= "VV远程 被控服务"' VVCreateFailed VVRemoteHostService 1073 0
+  !insertmacro VV_NATIVE 'sc.exe config VVRemoteHostService binPath= "\"$INSTDIR\vv-host-daemon.exe\" --service" start= auto DisplayName= "VV远程 被控服务"' VVConfigureFailed VVRemoteHostService 0 0
+  !insertmacro VV_NATIVE 'sc.exe failure VVRemoteHostService reset= 60 actions= restart/3000/restart/5000/restart/10000' VVRecoveryFailed VVRemoteHostService 0 0
+  !insertmacro VV_NATIVE 'sc.exe start VVRemoteHostService' VVStartFailed VVRemoteHostService 1056 0
 _vd_skip_svc:
   StrCmp $VVUpdatePid "" vv_post_done
   ClearErrors
@@ -351,27 +380,19 @@ vv_post_done:
     !insertmacro VIBE_NOTIFY_UPGRADE
   ${EndIf}
   Push $0
-  nsExec::ExecToLog 'sc.exe stop VVRemoteHostService'
-  Pop $0
-  nsExec::ExecToLog 'sc.exe delete VVRemoteHostService'
-  Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Host Daemon"'
-  Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Desktop"'
-  Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="VVRemote Stage Worker"'
-  Pop $0
+  DetailPrint "$(VVRemoving)"
+  !insertmacro VV_NATIVE 'sc.exe stop VVRemoteHostService' VVStopFailed VVRemoteHostService 1060 1062
+  !insertmacro VV_NATIVE 'sc.exe delete VVRemoteHostService' VVDeleteFailed VVRemoteHostService 1060 1072
+  !insertmacro VV_NATIVE 'netsh advfirewall firewall delete rule name="VVRemote Host Daemon"' VVFirewallRemoveFailed vv-host-daemon.exe 1 0
+  !insertmacro VV_NATIVE 'netsh advfirewall firewall delete rule name="VVRemote Desktop"' VVFirewallRemoveFailed vv-remote.exe 1 0
+  !insertmacro VV_NATIVE 'netsh advfirewall firewall delete rule name="VVRemote Stage Worker"' VVFirewallRemoveFailed vv-stage-worker.exe 1 0
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "VVRemote"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "VVRemote"
   DeleteRegKey HKCU "Software\VVRemote"
-  nsExec::ExecToLog 'taskkill /F /IM vv-host-daemon.exe /T'
-  Pop $0
-  nsExec::ExecToLog 'taskkill /F /IM vv-stage-worker.exe /T'
-  Pop $0
-  nsExec::ExecToLog 'taskkill /F /IM vv-remote.exe /T'
-  Pop $0
-  nsExec::ExecToLog 'taskkill /F /IM VVRemote.exe /T'
-  Pop $0
+  !insertmacro VV_NATIVE 'taskkill /F /IM vv-host-daemon.exe /T' VVCloseFailed vv-host-daemon.exe 128 0
+  !insertmacro VV_NATIVE 'taskkill /F /IM vv-stage-worker.exe /T' VVCloseFailed vv-stage-worker.exe 128 0
+  !insertmacro VV_NATIVE 'taskkill /F /IM vv-remote.exe /T' VVCloseFailed vv-remote.exe 128 0
+  !insertmacro VV_NATIVE 'taskkill /F /IM VVRemote.exe /T' VVCloseFailed VVRemote.exe 128 0
   Sleep 300
   Pop $0
 !macroend

@@ -70,7 +70,34 @@ public final class GameDisplayScale {
     public void select(int percent, int output) {
         if (!available() || busy || state == null || state.output != output
                 || (percent != HostScaleState.FOLLOW && !state.supports(percent))) return;
+        if (!state.matchesOutput(expectsVirtual(), game.displayWidth, game.displayHeight)) {
+            Toast.makeText(game, R.string.host_scale_failed, Toast.LENGTH_SHORT).show();
+            refresh();
+            return;
+        }
         request(percent, output, true, 0);
+    }
+
+    private boolean expectsVirtual() {
+        return game.getVibeSessionCoordinator().isPrivacyAvailable() && game.prefConfig != null
+                && (game.prefConfig.useVirtualDisplay || game.prefConfig.virtualDisplayAsSecondary
+                        || game.isVspHostPrivacyScreenEnabled());
+    }
+
+    boolean acceptQuery(@Nullable HostScaleState reply, boolean expectVirtual, int retries) {
+        if (reply != null && reply.matchesOutput(expectVirtual, game.displayWidth, game.displayHeight)) {
+            state = reply;
+            return true;
+        }
+        if (retries > 0) {
+            scheduleQuery(420, retries - 1);
+        } else {
+            // An app may have changed the desktop mode. Display what Windows
+            // reported, but do not consume the saved DPI for a pending output.
+            state = reply;
+            changed();
+        }
+        return false;
     }
 
     private void request(int percent, int output, boolean manual, int retries) {
@@ -92,21 +119,10 @@ public final class GameDisplayScale {
                 if (operation != revision) return;
                 busy = false;
                 if (!available() || handle != game.getVibeSessionCoordinator().getActiveVspClientHandle()) return;
-                // A mode change can outlast the first query. Use the existing bounded
-                // retry window before accepting or restoring DPI on the previous output.
-                if (percent == HostScaleState.QUERY && retries > 0 && (reply == null
-                        || (state == null && game.prefConfig != null
-                        && game.getVibeSessionCoordinator().isPrivacyAvailable()
-                        && (game.prefConfig.useVirtualDisplay || game.prefConfig.virtualDisplayAsSecondary
-                                || game.isVspHostPrivacyScreenEnabled())
-                        && reply.awaitingVirtual(game.displayWidth, game.displayHeight)))) {
-                    scheduleQuery(420, retries - 1);
-                    return;
-                }
-                state = reply;
                 if (percent == HostScaleState.QUERY) {
-                    if (reply != null) game.displayTransition.confirmed(reply.virtual);
-                    if (reply != null && reply.output != restoredOutput) {
+                    if (!acceptQuery(reply, expectsVirtual(), retries)) return;
+                    game.displayTransition.confirmed(reply.virtual);
+                    if (reply.output != restoredOutput) {
                         restoredOutput = reply.output;
                         int saved = savedPercent();
                         if (saved > 0 && saved != reply.current && reply.supports(saved)) {
@@ -114,12 +130,17 @@ public final class GameDisplayScale {
                             return;
                         }
                     }
-                } else if (reply == null || !reply.confirms(percent, output)) {
-                    Toast.makeText(game, R.string.host_scale_failed, Toast.LENGTH_SHORT).show();
-                    scheduleQuery(300, 0);
-                    return;
-                } else if (manual && !saveConfirmed(game, game.pcUuid, reply, percent, output)) {
-                    Toast.makeText(game, R.string.host_scale_unsaved, Toast.LENGTH_SHORT).show();
+                } else {
+                    state = reply;
+                    if (reply == null || !reply.confirms(percent, output)
+                            || !reply.matchesOutput(expectsVirtual(), game.displayWidth, game.displayHeight)) {
+                        Toast.makeText(game, R.string.host_scale_failed, Toast.LENGTH_SHORT).show();
+                        scheduleQuery(300, 0);
+                        return;
+                    }
+                    if (manual && !saveConfirmed(game, game.pcUuid, reply, percent, output)) {
+                        Toast.makeText(game, R.string.host_scale_unsaved, Toast.LENGTH_SHORT).show();
+                    }
                 }
                 changed();
             });

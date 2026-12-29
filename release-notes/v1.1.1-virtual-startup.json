@@ -1,0 +1,26 @@
+[
+  [
+    "加快多屏环境下切换到独占虚拟屏的速度，缩短实体屏可能短暂亮起的时间。",
+    "Switching to an exclusive virtual display is faster on multi-monitor setups, reducing the time physical screens may briefly light up.",
+    "improvements",
+    "windows"
+  ],
+  [
+    "修复虚拟屏启动或重连后可能沿用旧分辨率的问题。",
+    "Fixed an issue that could leave a virtual display at its previous resolution after connecting or reconnecting.",
+    "fixes",
+    "windows"
+  ],
+  [
+    "修复驱动检查完成后 Windows 安装和卸载详情中可能出现的乱码。",
+    "Fixed garbled text in the Windows installer and uninstaller after the driver check.",
+    "fixes",
+    "windows"
+  ],
+  [
+    "切换屏幕时，安卓会先确认实际显示器和分辨率，再恢复为该设备保存的显示倍率。",
+    "After switching displays, Android now checks the active display and its resolution before restoring the saved display scale.",
+    "improvements",
+    "android"
+  ]
+]

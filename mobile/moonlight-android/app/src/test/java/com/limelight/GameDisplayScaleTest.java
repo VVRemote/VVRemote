@@ -43,14 +43,35 @@ public class GameDisplayScaleTest {
         assertEquals(42, scale.output);
         assertEquals(2560, scale.width);
         assertEquals(1600, scale.height);
-        assertFalse(scale.awaitingVirtual(2560, 1600));
-        assertTrue(scale.awaitingVirtual(1920, 1080));
-        assertTrue(HostScaleState.unpack(packed & ~(1L << 30), 2560, 1600).awaitingVirtual(2560, 1600));
+        assertTrue(scale.matchesOutput(true, 2560, 1600));
+        assertFalse(scale.matchesOutput(true, 1920, 1080));
+        assertFalse(HostScaleState.unpack(packed & ~(1L << 30), 2560, 1600).matchesOutput(true, 2560, 1600));
         assertNull(HostScaleState.unpack(0, 2560, 1600));
         assertEquals(0, HostScaleState.unpack(packed, 0, 720).height);
         assertEquals(0, HostScaleState.unpack(packed, 65536, 720).width);
         assertEquals(0, HostScaleState.unpack(packed).width);
-        assertFalse(HostScaleState.unpack(packed).awaitingVirtual(1920, 1080));
+        assertFalse(HostScaleState.unpack(packed).matchesOutput(true, 1920, 1080));
+    }
+
+    @Test public void expiredRetryShowsActualDesktopButCannotRestoreDpiUntilConfirmed() {
+        Game game = Robolectric.buildActivity(Game.class).get();
+        game.displayWidth = 2560;
+        game.displayHeight = 1600;
+        long packed = (42L << 32) | (3L << 30) | (250L << 20) | (125L << 10) | 150L;
+        HostScaleState physical = HostScaleState.unpack(packed & ~(1L << 30), 3840, 2160);
+        HostScaleState oldMode = HostScaleState.unpack(packed, 1280, 720);
+        HostScaleState next = HostScaleState.unpack(packed, game.displayWidth, game.displayHeight);
+        GameDisplayScale scale = game.displayScale;
+        assertFalse(scale.acceptQuery(physical, true, 0));
+        assertSame(physical, scale.current());
+        assertFalse(scale.acceptQuery(oldMode, true, 0));
+        assertSame(oldMode, scale.current());
+        assertFalse(scale.acceptQuery(HostScaleState.unpack(packed), true, 0));
+        assertFalse(scale.acceptQuery(HostScaleState.unpack(packed & ~(1L << 31), 2560, 1600), true, 0));
+        assertTrue(scale.acceptQuery(next, true, 0));
+        assertSame(next, scale.current());
+        assertFalse(scale.acceptQuery(next, false, 0));
+        assertTrue(scale.acceptQuery(physical, false, 0));
     }
 
     @Test public void supportedWindowsStepsAreDiscreteAndRespectTheCurrentMonitor() {

@@ -773,7 +773,10 @@ namespace vibe::host_daemon {
 
     bool publish_media(uint64_t srv, bool refresh, bool microphone = false) {
       const auto [width, height, rate] = HostSessionDisplay::physical_mode(output_name());
-      if (!vibe::coordinator::VspHostCoordinator::instance().is_client_connected())
+      auto &coord = vibe::coordinator::VspHostCoordinator::instance();
+      // A virtual monitor retained during reconnect can still be primary.
+      // Preserve the pre-session physical baseline for "follow host".
+      if (!coord.is_client_connected() && !coord.should_retain_session_display())
         (void) vibe_server_set_desktop_mode(srv, width, height, rate);
       // A Windows client can request a virtual monitor at launch. On X11
       // and macOS, refresh the offer if the selected output returns or leaves.
