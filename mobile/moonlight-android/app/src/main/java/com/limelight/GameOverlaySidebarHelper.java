@@ -19,6 +19,7 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 
 import com.limelight.binding.input.GameInputDevice;
+import com.limelight.binding.video.CompactHudText;
 import com.limelight.utils.VibeConnectionStatus;
 import com.limelight.binding.video.VideoPerfHudFormatter;
 import com.limelight.utils.ExternalDisplayControlActivity;
@@ -45,6 +46,7 @@ final class GameOverlaySidebarHelper {
     private final AtomicReference<String> latestPerfDirectText = new AtomicReference<>();
     private final AtomicReference<String> latestVspObsHudLine = new AtomicReference<>();
     private final Runnable applyPerfHudRunnable;
+    private final PerformanceHudContrast hudContrast = new PerformanceHudContrast();
 
     private float zoomButtonDX, zoomButtonDY;
     private boolean isZoomButtonMoving = false;
@@ -85,19 +87,24 @@ final class GameOverlaySidebarHelper {
                     || !game.prefConfig.enablePerfOverlay) {
                 return;
             }
-            String nextText = (nextSnap != null)
-                    ? nextSnap.format(game, game.prefConfig.enablePerfOverlayLite)
-                    : directText;
+            boolean lite = game.prefConfig.enablePerfOverlayLite;
+            TextView target = lite ? game.performanceOverlayLite : game.performanceOverlayBig;
+            if (target == null) return;
             String vspLine = game.isVspWireObservabilityEnabled() ? latestVspObsHudLine.get() : null;
-            if (vspLine != null && !vspLine.isEmpty()) {
-                nextText = nextText + "\n" + vspLine;
+            CharSequence nextText;
+            if (lite && nextSnap != null) {
+                nextText = CompactHudText.format(target, nextSnap, game.prefConfig.enablePerfOverlayBottom, vspLine);
+            } else {
+                nextText = nextSnap != null ? nextSnap.format(game, false) : directText;
+                if (!TextUtils.isEmpty(vspLine)) {
+                    nextText = lite && game.prefConfig.enablePerfOverlayBottom
+                            ? vspLine + "\n" + nextText : nextText + "\n" + vspLine;
+                }
             }
-            TextView target = game.prefConfig.enablePerfOverlayLite
-                    ? game.performanceOverlayLite
-                    : game.performanceOverlayBig;
-            if (target != null && !TextUtils.equals(target.getText(), nextText)) {
+            if (!TextUtils.equals(target.getText(), nextText)) {
                 target.setText(nextText);
             }
+            hudContrast.update(target, game.streamContainer == null ? null : game.streamContainer.getSurfaceView());
         };
     }
 

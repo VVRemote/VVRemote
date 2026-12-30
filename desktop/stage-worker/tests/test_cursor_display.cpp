@@ -44,6 +44,12 @@ int main() {
       }
     }
   }
+  for (int side=20; side<60; ++side) for (int kind : {7,8}) {
+    cursor::draw_resize_rgba(kind,side,result);
+    const int c=side/2, y=c+(kind==7 ? -2 : 1);
+    const int ink=4*(y*side+c+1);
+    CHECK(result[ink]==16 && result[ink+3]==255 && result[ink+7]==128);
+  }
   for (int side : {24,32,40,48,56,64,72,80,96,112,128,160,256}) {
     std::array<std::vector<uint8_t>,4> images;
     for (int i = 0; i < 4; ++i) {
@@ -91,6 +97,48 @@ int main() {
   }
 #ifdef _WIN32
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  // A process started on a different-DPI desktop may see a stretched
+  // 32px system image, not the native image in the 48px .cur slot.
+  struct StockCase { const wchar_t *file; int kind; };
+  for (const auto &[file,kind] : std::array<StockCase,6>{{
+      {L"aero_arrow.cur",1}, {L"aero_link.cur",3}, {L"aero_ew.cur",5},
+      {L"aero_ns.cur",6}, {L"aero_nwse.cur",7}, {L"aero_nesw.cur",8}}}) {
+    using namespace host_daemon;
+    auto small = open_system_cursor(file,32);
+    if (!small) continue; // Optional Windows theme on Server.
+    SystemCursor matcher;
+    for (int width : {48,64,72,48}) {
+      CursorRaster live, native;
+      CHECK(read_cursor_pixels(small,live,width) && load_system_cursor_at(file,width,native));
+      live.hot_x = native.hot_x;
+      live.hot_y = native.hot_y;
+      CHECK(matcher.matches(live,file));
+      std::array<int32_t,11> wire {};
+      std::vector<uint8_t> payload;
+      CHECK(encode_cursor_pixels(small,live,wire,payload,216,CursorTarget::Overlay));
+      CHECK(wire[1] == kind && wire[5] == 72 && wire[6] == 72 && payload.empty());
+      live.rgba[0] ^= 1;
+      CHECK(!matcher.matches(live,file));
+      live.rgba[0] ^= 1;
+      live.hot_x = width-1;
+      CHECK(!matcher.matches(live,file));
+      CHECK(encode_cursor_pixels(small,live,wire,payload,216,CursorTarget::Overlay));
+      CHECK(wire[1] == 11 && !payload.empty());
+    }
+    DestroyCursor(small);
+    auto system = open_system_cursor(file, GetSystemMetrics(SM_CXCURSOR));
+    CHECK(system);
+    for (int width : {32,48,64,96}) {
+      auto copy = static_cast<HCURSOR>(CopyImage(system,IMAGE_CURSOR,width,width,0));
+      CursorRaster live;
+      CHECK(copy && read_cursor_pixels(copy,live));
+      DestroyCursor(copy);
+      CHECK(matcher.matches(live,file));
+      live.rgba[0] ^= 1;
+      CHECK(!matcher.matches(live,file));
+    }
+    DestroyCursor(system);
+  }
   auto arrow = LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
   CHECK(arrow);
   std::array<int32_t,11> a {}, b {};
@@ -147,6 +195,7 @@ int main() {
     const int axis = host_daemon::stock_resize_kind(ref);
     auto *stock = axis ? nullptr : host_daemon::stock_cursor(live,ref);
     const int kind = axis ? axis : stock ? stock->vector_kind : 0;
+    if (id == 32513 && ref.system_resource) CHECK(kind == 2);
     if (stock && stock->file) {
       auto altered = ref;
       altered.rgba[0] ^= 1;

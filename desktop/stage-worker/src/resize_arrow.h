@@ -62,7 +62,7 @@ namespace vibe::cursor {
       // axis-aligned. Snap it once and integrate the two sloping edges.
       [[nodiscard]] Shape diagonal() const {
         return {std::round(tip * .70710678f),std::round(shoulder * 1.41421356f),
-                std::max(2.5f, std::round(shaft * 1.41421356f))};
+                std::round(shaft * 1.41421356f)};
       }
       [[nodiscard]] float angled(float u, float v, float corner) const {
         if (corner >= tip) return 0.f;
@@ -72,8 +72,9 @@ namespace vibe::cursor {
     Shape outer, inner;
     explicit ResizeArrow(int pixels, bool diagonal = false) {
       const float border = std::max(1.f, std::round(pixels / 40.f));
-      // A 45-degree stem must span the diagonal of a pixel at its center.
-      const float core = std::max(diagonal ? 1.5f : 1.f, std::round(pixels / 36.f));
+      // For a one-pixel diagonal border, snap the two ramps to v=2 and v=4.
+      // This leaves a solid ink sample at v=3 between their AA transitions.
+      const float core = diagonal && border == 1.f ? 1.5f : std::max(1.f, std::round(pixels / 36.f));
       const float head = std::max(core + 2*border + 1, std::round(pixels * .15f));
       const float length = std::max(head + 3.f, std::round(pixels * .36f));
       outer = {length, length - head, core + border};

@@ -85,6 +85,7 @@ final class PointerGlyph {
     private final Path fingers = new Path();
     private final RectF ring = new RectF();
     private int side;
+    private final Bitmap[] shapes = new Bitmap[3];
 
     static boolean supports(int kind) {
         return kind == VibeProtocolConstants.CURSOR_KIND_ARROW ||
@@ -127,11 +128,34 @@ final class PointerGlyph {
         paint.setStrokeJoin(Paint.Join.ROUND);
     }
 
-    boolean resize(int pixels) {
-        if (side == pixels) return false;
-        side = pixels;
-        float r = Math.round(side * .25f);
-        ring.set(-r, -r, r, r);
+    private static int slot(int kind) {
+        switch (kind) {
+            case VibeProtocolConstants.CURSOR_KIND_ARROW: return 0;
+            case VibeProtocolConstants.CURSOR_KIND_HAND: return 1;
+            case VibeProtocolConstants.CURSOR_KIND_WAIT: return 2;
+            default: return -1;
+        }
+    }
+
+    private int originX(int slot) { return slot == 0 ? 2 : slot == 1 ? side / 3 : side / 2; }
+    private int originY(int slot) { return slot == 0 ? 2 : slot == 1 ? side / 8 : side / 2; }
+
+    // Build the vector once at the final pixel size. The software canvas uses
+    // coverage AA even on devices with coarse HWUI path multisampling.
+    boolean resize(int pixels, int kind) {
+        boolean resized = side != pixels;
+        if (resized) {
+            side = pixels;
+            java.util.Arrays.fill(shapes, null);
+            float r = Math.round(side * .25f);
+            ring.set(-r, -r, r, r);
+        }
+        int index = slot(kind);
+        if (index < 0 || shapes[index] != null) return resized;
+        Bitmap image = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+        image.setDensity(Bitmap.DENSITY_NONE);
+        render(new Canvas(image), kind, originX(index), originY(index));
+        shapes[index] = image;
         return true;
     }
 
@@ -152,6 +176,16 @@ final class PointerGlyph {
     }
 
     void draw(Canvas canvas, int kind, float x, float y) {
+        int index = slot(kind);
+        if (index >= 0 && shapes[index] != null) {
+            canvas.drawBitmap(shapes[index], Math.round(x) - originX(index),
+                    Math.round(y) - originY(index), null);
+            return;
+        }
+        render(canvas, kind, x, y);
+    }
+
+    private void render(Canvas canvas, int kind, float x, float y) {
         int save = canvas.save();
         canvas.translate(Math.round(x), Math.round(y));
         float unit = side / 32f;
