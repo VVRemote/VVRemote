@@ -8,14 +8,43 @@
 Var VVUpdatePid
 Var VVInPlace
 Var VVInteractiveUpdate
+Var VVUpdateRestored
 Var VVPreviousUserDir
 Var VVDriverNotice
 
+!macro VV_UPDATE_FINISH_PAGE
+  ; Tauri normally waits on both the completed progress page and the
+  ; finish page. Only a confirmed in-place update can skip both.
+  !undef MUI_PAGE_CUSTOMFUNCTION_PRE
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE VVFinishUpdate
+
+  Function VVFinishUpdate
+    ; Keep Tauri's unattended /P and /R behavior. This is a page PRE
+    ; callback, where Abort skips the page without aborting installation.
+    Call SkipIfPassive
+    ${If} $VVInteractiveUpdate == 1
+      ${If} $VVUpdateRestored == 1
+        ; Use Tauri's normal user launcher, never the elevated installer token.
+        Call RunMainBinary
+      ${EndIf}
+      Abort
+    ${EndIf}
+  FunctionEnd
+!macroend
+
+!macro VV_UPDATE_AUTO_CLOSE
+  ; Do not require a visible Next button after a monitor or DPI change.
+  ${If} $VVInteractiveUpdate == 1
+    SetAutoClose true
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREFINISHPAGE
+  !insertmacro VV_UPDATE_FINISH_PAGE
   LangString VVUpdateTitle 2052 "更新 VV远程"
   LangString VVUpdateTitle 1033 "Update VV Remote"
-  LangString VVUpdateBody 2052 "将在原安装目录中更新 VV远程，保留已配对的设备和设置。$\r$\n$\r$\n更新时会关闭应用并中断当前串流。$\r$\n$\r$\n安装位置：$INSTDIR"
-  LangString VVUpdateBody 1033 "VV Remote will update in its current folder. Your paired devices and settings will be kept.$\r$\n$\r$\nThe app will close and any active streams will end.$\r$\n$\r$\nLocation: $INSTDIR"
+  LangString VVUpdateBody 2052 "更新会保留已配对的设备和设置。$\r$\n$\r$\n更新时会关闭应用并中断当前串流。更新成功后，VV远程 会自动重新打开。$\r$\n$\r$\n安装位置：$INSTDIR"
+  LangString VVUpdateBody 1033 "Your paired devices and settings will be kept.$\r$\n$\r$\nUpdating will close VV Remote and end active streams. The app will reopen when the update succeeds.$\r$\n$\r$\nLocation: $INSTDIR"
   LangString VVUpdateButton 2052 "更新(&U)"
   LangString VVUpdateButton 1033 "&Update"
   LangString VVInstallFolder 2052 "安装位置：$INSTDIR"
@@ -101,6 +130,7 @@ Var VVDriverNotice
       StrCpy $PassiveMode 1
     ${EndIf}
   FunctionEnd
+
 !macroend
 
 ; Notify the existing host before the service stop. Never start an outgoing
@@ -136,7 +166,7 @@ Var VVDriverNotice
   ${If} ${Silent}
     Call VVDetectUpdate
   ${ElseIf} $VVInteractiveUpdate == 1
-    ; Restore the normal progress and finish pages for a double-click.
+    ; Restore interactive error reporting and preserve existing shortcuts.
     StrCpy $PassiveMode 0
   ${EndIf}
   ; Do not notify or stop the host until a separate process has taken over.
@@ -359,7 +389,9 @@ _vd_skip_svc:
   ClearErrors
   ExecWait '"$PLUGINSDIR\vv-update-guard.exe" finish $VVUpdatePid' $0
   IfErrors vv_restore_failed
-  StrCmp $0 0 vv_post_done
+  StrCmp $0 0 0 vv_restore_failed
+  StrCpy $VVUpdateRestored 1
+  Goto vv_post_done
 vv_restore_failed:
   MessageBox MB_OK|MB_ICONEXCLAMATION "$(VVHostFailed)" /SD IDOK
   SetErrorLevel 1
@@ -370,6 +402,7 @@ vv_post_done:
   ${AndIfNot} ${Silent}
     MessageBox MB_OK|MB_ICONEXCLAMATION "$VVDriverNotice" /SD IDOK
   ${EndIf}
+  !insertmacro VV_UPDATE_AUTO_CLOSE
   Pop $2
   Pop $1
   Pop $0
