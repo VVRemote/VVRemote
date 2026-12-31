@@ -22,6 +22,47 @@ import static org.junit.Assert.*;
 @Config(sdk = 33, shadows = ShadowMoonBridge.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ResizeCursorTest {
+    @Test public void finalSizeVectorsAreCachedAndTheArrowRetainsItsSolidOutline() {
+        PointerGlyph glyph = new PointerGlyph();
+        for (int side : new int[] {72, 32, 48, 88, 120, 72}) {
+            for (int kind : new int[] {1, 3, 9}) {
+                assertTrue(glyph.resize(side, kind));
+                assertFalse(glyph.resize(side, kind));
+            }
+            // Alternating shapes and moves at an unchanged scale reuse the same rasters.
+            for (int n = 0; n < 100; ++n) {
+                assertFalse(glyph.resize(side, 3));
+                assertFalse(glyph.resize(side, 1));
+            }
+            Bitmap pixels = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+            pixels.setDensity(440);
+            Canvas canvas = new Canvas(pixels);
+            canvas.drawColor(Color.WHITE);
+            glyph.draw(canvas, 1, 80, 80);
+            int y = 80 + side / 4;
+            for (int x = 0; x < side / 32; ++x) {
+                assertTrue("thin edge at " + side, Color.red(pixels.getPixel(80+x, y)) < 48);
+            }
+            assertEquals(Color.WHITE, pixels.getPixel(79, y));
+            assertEquals(Color.WHITE, pixels.getPixel(80 + side / 8, y));
+            pixels.recycle();
+        }
+    }
+
+    @Test public void smallDiagonalStemsHaveSolidInkBetweenAntialiasingRamps() {
+        ResizeCursor glyph = new ResizeCursor();
+        for (int side = 20; side < 60; side++) for (int kind : new int[]{7,8}) {
+            int c = side / 2, y = c + (kind == 7 ? -2 : 1);
+            glyph.resize(side, kind);
+            Bitmap image = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+            glyph.draw(new Canvas(image), kind, c, c);
+            assertEquals(Color.WHITE, image.getPixel(c, kind == 7 ? c - 1 : c));
+            assertEquals(0xff101010, image.getPixel(c + 1, y));
+            assertEquals(128, Color.alpha(image.getPixel(c + 2, y)));
+            image.recycle();
+        }
+    }
+
     @Test public void stockArrowUsesTheDpiSizeAndZoomWithoutResamplingTheView() {
         VibeLocalCursorOverlayView cursor = new VibeLocalCursorOverlayView(ApplicationProvider.getApplicationContext());
         cursor.layout(0,0,256,256);

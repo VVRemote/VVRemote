@@ -24,14 +24,14 @@
             android:layout_marginTop="8dp"
             android:textSize="12sp"
             android:fontFeatureSettings="tnum"
-            android:textColor="@color/sidebar_accent_blue" />
+            android:textColor="@color/sidebar_text_primary" />
         <TextView
             android:id="@+id/sessionNetworkDetails"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:textSize="12sp"
-            android:textColor="@color/sidebar_text_secondary" />
+            android:textColor="@color/sidebar_text_primary" />
     </LinearLayout>
     <LinearLayout
         android:layout_width="match_parent"

@@ -588,7 +588,8 @@ final class GameSessionBootstrapHelper {
                 watch.holdForDecision(android.os.SystemClock.uptimeMillis());
             boolean attached = coord.currentSink() != null;
             VspFirstFrameWatch.Action action = watch.poll(android.os.SystemClock.uptimeMillis(),
-                    handle, attached, rendered, coord.isReconnecting());
+                    handle, attached, rendered, coord.isReconnecting(),
+                    game.displayTransition.pollDisplayWait(handle, attached && !rendered && !relay));
             if (coord.isClosed()) return;
             if (action != VspFirstFrameWatch.Action.START_DECODER && handle != coord.getActiveVspClientHandle()) continue;
             switch (action) {

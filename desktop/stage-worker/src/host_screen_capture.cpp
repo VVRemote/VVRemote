@@ -410,16 +410,14 @@ namespace vibe::host_daemon {
       const bool hdr = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
       const bool bake = previous.composite_cursor && !from_wgc;
       const bool hdr10_stream = hdr && gpu && previous.hdr10 && !bake;
-      const bool keep_fp16 = hdr10_stream || (hdr && !bake && gpu && (previous.experiments & video::experiment::fused_color) &&
-                             !(previous.experiments & video::experiment::fixed_center));
+      const bool keep_fp16 = hdr10_stream || (hdr && !bake && gpu && (previous.experiments & video::experiment::fused_color) && !(previous.experiments & video::experiment::fixed_center));
       if (hdr && !keep_fp16) {
         texture = sdr.convert(d3d_dev.Get(), d3d_ctx.Get(), texture, color.sdr_white, out_frame.changed_bounds);
         if (!texture) return false;
         texture->GetDesc(&desc);
       }
       if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && !keep_fp16) return false;
-      out_frame.sdr_white = keep_fp16 ? color.sdr_white : 1.f;
-      out_frame.hdr10 = hdr10_stream;
+      out_frame.sdr_white = keep_fp16 ? color.sdr_white : 1.f; out_frame.hdr10 = hdr10_stream;
       if (bake) {
         // WGC includes its own pointer. DDA supplies a separate pointer plane,
         // including cursor-only updates with LastPresentTime == 0.
@@ -476,14 +474,12 @@ namespace vibe::host_daemon {
       if (gpu && !gpu_cache) {
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-        desc.MiscFlags = 0;
-        desc.CPUAccessFlags = 0;
+        desc.MiscFlags = desc.CPUAccessFlags = 0;
         if (FAILED(d3d_dev->CreateTexture2D(&desc, nullptr, &gpu_cache))) {
           if (keep_fp16) {
             texture = sdr.convert(d3d_dev.Get(), d3d_ctx.Get(), texture, color.sdr_white, {});
             if (!texture) return false;
-            out_frame.sdr_white = 1.f;
-            out_frame.hdr10 = false;
+            out_frame.sdr_white = 1.f; out_frame.hdr10 = false;
           }
           gpu = false;
         }
@@ -675,6 +671,10 @@ namespace vibe::host_daemon {
   }
 
 #if defined(_WIN32)
+  bool HostScreenCapturer::waiting_for_desktop() const noexcept {
+    return impl_->desktop != DesktopState::Ordinary;
+  }
+
   uint64_t HostScreenCapturer::capture_adapter() const noexcept {
     return impl_->backend_label == "win32-gdi" ? 0 : impl_->adapter_id;
   }
@@ -823,6 +823,7 @@ namespace vibe::host_daemon {
     if (!c.target().valid()) return false;
     bool direct = false;
     const auto state = Impl::current_desktop(&direct);
+    if (state != c.desktop && on_desktop_change) on_desktop_change();
     c.direct_desktop = direct;
     const bool reconfigure = options.preference != c.previous.preference ||
       options.composite_cursor != c.previous.composite_cursor ||
@@ -840,10 +841,8 @@ namespace vibe::host_daemon {
     const auto source = c.policy.select(state, options, now);
     if (hotplug || reconfigure || source != c.selected || state != c.desktop) c.transition(source, state, out);
     if (source == CaptureSource::Blocked) return false;
-    if (state == DesktopState::System) {
-      if (!c.system_retry.ready(now)) return false;
-      c.dxgi_unavailable = false;
-    }
+    if (state == DesktopState::System && !c.system_retry.ready(now)) return false;
+    if (state == DesktopState::System) c.dxgi_unavailable = false;
     out.experiments_used = 0;
     out.experiments = options.experiments;
     out.regions.clear();
@@ -891,7 +890,8 @@ namespace vibe::host_daemon {
     }
     if (state == DesktopState::System) {
       if (!ok) {
-        const bool lost = c.direct_desktop ? !c.dupl : !c.winlogon.has_viewport();
+        // Idle with a snapshot succeeds. A real failure must invalidate it.
+        const bool lost = c.have_snapshot || (c.direct_desktop ? !c.dupl : !c.winlogon.has_viewport());
         if (c.system_retry.failed(std::chrono::steady_clock::now(), lost)) {
           c.reset_dxgi();
           out = {};

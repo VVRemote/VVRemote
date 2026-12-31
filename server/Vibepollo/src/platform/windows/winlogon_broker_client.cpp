@@ -130,15 +130,17 @@ namespace platf::winlogon_broker {
     }
   }
 
+  void WinlogonBrokerClient::end_frame_stream() noexcept {
+    std::lock_guard<std::mutex> lk(vram_mutex_);
+    close_vram_pipe_locked();
+  }
+
   void WinlogonBrokerClient::disconnect() noexcept {
     {
       std::lock_guard<std::mutex> lk_in(input_mutex_);
       close_input_pipe_locked();
     }
-    {
-      std::lock_guard<std::mutex> lk_vr(vram_mutex_);
-      close_vram_pipe_locked();
-    }
+    end_frame_stream();
     tracker_.clear_local_state();
     win32_uipi::invalidate_all_uipi_caches();
     portable_no_service_until_tick_.store(0, std::memory_order_release);
@@ -202,7 +204,8 @@ namespace platf::winlogon_broker {
     bool is_input_channel,
     BrokerRequestPacket &req,
     BrokerResponsePacket &out_resp,
-    bool *out_switched_back_to_default
+    bool *out_switched_back_to_default,
+    const RecoveryGuard *guard
   ) noexcept {
     if (out_switched_back_to_default) *out_switched_back_to_default = false;
     const DWORD sid = cached_process_session_id();
@@ -214,6 +217,8 @@ namespace platf::winlogon_broker {
 
     for (int attempt = 0; attempt < 2; ++attempt) {
       if (!ensure_pipe_locked(pipe_slot, pipe_path, is_input_channel)) return false;
+      // A cold pipe or reconnect may have outlived the session that requested recovery.
+      if (guard && !recovery_eligible(*guard)) return false;
 
       if (write_broker_request(pipe_slot, req, sid, secret) &&
           read_exact_sync(pipe_slot, &out_resp, sizeof(out_resp)) &&
@@ -240,6 +245,9 @@ namespace platf::winlogon_broker {
 
       if (is_input_channel) close_input_pipe_locked();
       else close_vram_pipe_locked();
+      // A lost reply does not prove the action failed. Only the recovery
+      // policy may schedule a retry after another observation of this prompt.
+      if (guard && req.op == static_cast<uint16_t>(BrokerOp::CancelUacPrompt)) break;
     }
     return false;
   }
@@ -254,8 +262,10 @@ namespace platf::winlogon_broker {
     bool switched_default = false;
     const bool ok = transact_locked(input_pipe_, pipe_path, true, req, resp, &switched_default) &&
                     resp.status == static_cast<uint16_t>(BrokerStatus::Ok);
-    if (switched_default && tracker_.has_pending_local_releases()) {
-      flush_pending_local_releases_locked(pipe_path);
+    if (ok && !resp.on_winlogon_desktop && tracker_.has_pending_local_releases() &&
+        is_active_input_desktop_default() && win32_uipi::is_current_process_session_wts_active()) {
+      if (switched_default) flush_pending_local_releases_locked(pipe_path);
+      else (void) tracker_.try_local_or_peek_pending_releases(nullptr, 0, nullptr);
     }
     return ok;
   }
@@ -549,6 +559,52 @@ namespace platf::winlogon_broker {
     if (pending_default_flush && tracker_.has_pending_local_releases()) {
       flush_pending_local_releases_locked(pipe_path);
     }
+    return true;
+  }
+
+  bool WinlogonBrokerClient::recovery_eligible(const RecoveryGuard &guard) const noexcept {
+    if (!guard.still_valid || !guard.still_valid()) return false;
+    if (guard.scope == RecoveryScope::Controller) return true;
+    return guard.scope == RecoveryScope::PrivacyHold && !is_winlogon_desktop_input_authorized();
+  }
+
+  bool WinlogonBrokerClient::recovery_request(
+    const RecoveryGuard &guard, BrokerRequestPacket &req, BrokerResponsePacket &resp
+  ) noexcept {
+    if (!recovery_eligible(guard)) return false;
+    wchar_t pipe_path[96] {};
+    format_broker_input_pipe_path(cached_process_session_id(), pipe_path);
+    std::lock_guard<std::mutex> lk(input_mutex_);
+    req.output_index = static_cast<uint32_t>(guard.scope);
+    if (!transact_locked(input_pipe_, pipe_path, true, req, resp, nullptr, &guard)) return false;
+    return resp.status == static_cast<uint16_t>(BrokerStatus::Ok);
+  }
+
+  PromptIdentity WinlogonBrokerClient::inspect_uac_prompt(const RecoveryGuard &guard) noexcept {
+    BrokerRequestPacket req {};
+    req.op = static_cast<uint16_t>(BrokerOp::InspectUacPrompt);
+    BrokerResponsePacket resp {};
+    if (!recovery_request(guard, req, resp) || !resp.on_winlogon_desktop) return {};
+    return {resp.texture_generation, resp.frame_id};
+  }
+
+  bool WinlogonBrokerClient::cancel_uac_prompt_fail_safe(
+    const RecoveryGuard &guard, PromptIdentity expected
+  ) noexcept {
+    if (!expected) return false;
+    BrokerRequestPacket req {};
+    req.op = static_cast<uint16_t>(BrokerOp::CancelUacPrompt);
+    req.target_adapter_luid_low = expected.pid;
+    req.client_known_generation = expected.created;
+    BrokerResponsePacket resp {};
+    if (!recovery_request(guard, req, resp) || resp.on_winlogon_desktop) return false;
+    win32_uipi::invalidate_all_uipi_caches();
+    // The broker's first observation can already be Default. A missed
+    // transition must not strand locally held keys waiting for another input,
+    // including when an elevated (High-IL) window owns foreground focus on Default.
+    if (!is_active_input_desktop_default() || !win32_uipi::is_current_process_session_wts_active())
+      return false;
+    flush_pending_local_releases_if_possible(true);
     return true;
   }
 

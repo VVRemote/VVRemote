@@ -18,6 +18,8 @@ namespace vibe::host_daemon {
         {"last_frame_work_us", m.last_work_us},
         {"peak_admitted_permille", m.peak_accepted_permille},
         {"budget_misses", m.missed},
+        {"video_saved_in_slot", m.video_saved_in_slot},
+        {"peak_video_overrun_us", m.peak_video_overrun_us},
         {"deferred_encodes", m.deferred_encodes},
         {"frames_admitted", m.admitted},
         {"idle_skipped", m.idle_skipped},

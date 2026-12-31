@@ -1,0 +1,20 @@
+[
+  [
+    "改善 Windows 无人值守串流恢复。若用户账户控制（UAC）提示持续阻碍串流，VV远程会尝试取消该提示。只读串流和暂停远程输入时也适用。VV远程不会自动批准权限请求。",
+    "Improved unattended streaming on Windows. If a User Account Control (UAC) prompt keeps blocking the stream, VV Remote will try to dismiss it, even in view-only mode or when remote input is paused. It never approves the request automatically.",
+    "improvements",
+    "windows"
+  ],
+  [
+    "修复了恢复画面时可能反复尝试取消同一个 UAC 提示的问题。每次恢复期间，对同一提示最多尝试三次。",
+    "Fixed repeated attempts to dismiss the same UAC prompt during recovery. VV Remote now makes at most three attempts per prompt in each recovery session.",
+    "fixes",
+    "windows"
+  ],
+  [
+    "修复了关闭 UAC 提示后，部分按键可能仍然处于按下状态的问题。",
+    "Fixed an issue that could leave keys stuck after a UAC prompt closed.",
+    "fixes",
+    "windows"
+  ]
+]

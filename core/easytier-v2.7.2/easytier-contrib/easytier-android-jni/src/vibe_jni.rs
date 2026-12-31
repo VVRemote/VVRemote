@@ -490,7 +490,7 @@ pub extern "system" fn Java_com_limelight_vibe_VibeQuicNativeBridge_nativeHostDi
     _class: JClass,
     handle: jlong,
 ) -> jlong {
-    // Pass through the physical mode and privacy flags at bits 48..52 unchanged.
+    // Preserve the physical mode, privacy flags and display-wait bit (48..53).
     vibe_quic_core::ffi::vibe_client_host_display_mode(handle as u64) as jlong
 }
 

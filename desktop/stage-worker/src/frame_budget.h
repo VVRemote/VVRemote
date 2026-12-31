@@ -43,6 +43,8 @@ namespace vibe::video {
     uint32_t peak_accepted_permille = 0;
     uint64_t admitted = 0;
     uint64_t missed = 0;
+    uint64_t video_saved_in_slot = 0;
+    uint32_t peak_video_overrun_us = 0;
     uint64_t idle_skipped = 0;
     uint64_t deferred_encodes = 0;
     uint64_t coalesced = 0;
@@ -85,6 +87,7 @@ namespace vibe::video {
     FrameDeadline::Time last_motion_sample_ {}, last_motion_raise_ {}, retry_motion_after_ {};
     uint32_t next_fps_ = 0;
     uint32_t recovery_fps_ = 0;
+    uint32_t repair_wake_fps_ = 0;
     // Codec, spatial projection and color conversion change IDR cost. Index
     // zero is unprofiled (software, protected desktop or a viewer).
     std::array<uint32_t, 13> anchor_costs_ {};
@@ -111,6 +114,12 @@ namespace vibe::video {
       uint32_t next = tiers.front();
       for (auto tier : tiers) if (tier <= ceiling) next = tier;
       return next;
+    }
+
+    [[nodiscard]] uint32_t lower_tier() const noexcept {
+      auto below = tiers.front();
+      for (auto tier : tiers) if (tier < metrics_.active_fps) below = tier;
+      return below;
     }
 
     void set_rate(uint32_t fps) noexcept {
@@ -140,6 +149,7 @@ namespace vibe::video {
     void reset(uint32_t fps) noexcept {
       metrics_.requested_fps = std::clamp(fps, 15U, 240U);
       recovery_fps_ = metrics_.requested_fps;
+      repair_wake_fps_ = 0;
       anchor_costs_ = {};
       anchor_key_ = anchor_w_ = anchor_h_ = 0;
       video_ = {};
@@ -161,6 +171,7 @@ namespace vibe::video {
         return;
       }
       video_ = {};
+      repair_wake_fps_ = 0;
       anchor_key_ = key;
       if (const auto cost = anchor_costs_[key]) recovery_fps_ = safe_rate(cost + cost / 12);
     }
@@ -169,6 +180,27 @@ namespace vibe::video {
 
     [[nodiscard]] uint32_t next_rate(bool recovery) const noexcept {
       return recovery ? std::min(metrics_.active_fps, recovery_fps_) : metrics_.active_fps;
+    }
+
+    // After losing a local reference, wake at the next ordinary opportunity.
+    // The IDR cost still determines its own work budget. Never accelerate
+    // repeated retries, a network rejection, or a cold start.
+    [[nodiscard]] uint32_t take_wake_rate(bool recovery) noexcept {
+      const auto once = repair_wake_fps_;
+      repair_wake_fps_ = 0;
+      return recovery && once ? once : next_rate(recovery);
+    }
+
+    // Encode to the original 80% budget. Only an already complete picture
+    // on a running video chain may use idle time left in this same slot.
+    // Keep half a millisecond for dispatch, even after a late timer wake.
+    [[nodiscard]] bool can_send_video(FrameDeadline frame, FrameDeadline::Time now,
+                                      FrameDeadline::Time next_slot) const noexcept {
+      using namespace std::chrono_literals;
+      if (frame.admits(now)) return true;
+      return have_anchor_ && !frame.recovery && now >= frame.start &&
+             now <= frame.expires() + 1ms && now + 500us <= next_slot &&
+             now + 500us <= frame.start + FrameDeadline::Us{1'000'000 / frame.fps};
     }
 
     [[nodiscard]] FrameDeadline begin(FrameDeadline::Time start, bool recovery = false) const noexcept {
@@ -181,6 +213,7 @@ namespace vibe::video {
     void source_changed(FrameDeadline &frame) noexcept {
       frame.recovery = true;
       have_anchor_ = probing_ = false;
+      repair_wake_fps_ = 0;
       video_ = {};
     }
 
@@ -206,11 +239,18 @@ namespace vibe::video {
     }
 
     void observe_video(FrameDeadline frame, FrameDeadline::Time before_encode,
-                       FrameDeadline::Time finish, bool key, bool sent, bool moving) noexcept {
+                       FrameDeadline::Time finish, bool key, bool sent, bool moving,
+                       bool transport_rejected = false) noexcept {
       const bool delta = !frame.recovery && !key;
-      observe(frame, finish, delta && sent && moving);
+      observe(frame, finish, delta && sent && moving, delta);
       video_.deferred = false;
       const auto work = frame.elapsed_us(finish);
+      if (sent && finish > frame.expires()) {
+        // Still counted as a miss for pacing. Do not count as on-budget.
+        ++metrics_.video_saved_in_slot;
+        metrics_.peak_video_overrun_us = std::max(metrics_.peak_video_overrun_us,
+          work - static_cast<uint32_t>(frame.allowance().count()));
+      }
       if (frame.recovery) {
         // A late P followed by a slow, delivered IDR can indicate a switch
         // to a slower path, including CPU input. Probe the next P at the
@@ -233,10 +273,11 @@ namespace vibe::video {
       }
       if (!delta) return;
       if (!video_.recent(frame.start)) video_ = {};
-      video_.late_delta_us = !sent && !frame.admits(finish) ? work : 0;
+      video_.late_delta_us = !sent && !transport_rejected && !frame.admits(finish) ? work : 0;
+      repair_wake_fps_ = video_.late_delta_us && have_anchor_ ? frame.fps : 0;
       if (!anchor_key_) return;
       if (!sent) {
-        // A late P frame must be discarded. Give the next IDR 50% more
+        // An unsent reference requires repair. Give the next IDR 50% more
         // work than recent deltas, and respect slower measured warm IDRs.
         // Never change the deadline of the frame we just rejected.
         if (video_.samples >= 4) {
@@ -256,7 +297,8 @@ namespace vibe::video {
 
     // Call after the submission decision, with the same monotonic timestamp.
     // Misses are never hidden by clipping the measured duration.
-    void observe(FrameDeadline frame, FrameDeadline::Time finish, bool motion = false) noexcept {
+    void observe(FrameDeadline frame, FrameDeadline::Time finish, bool motion = false,
+                 bool predictive = false) noexcept {
       using namespace std::chrono_literals;
       const auto work = frame.elapsed_us(finish);
       if (!motion || frame.recovery || frame.start - last_motion_sample_ > 80ms)
@@ -297,7 +339,12 @@ namespace vibe::video {
         if (consecutive_misses_ >= 2 || window_misses_ >= 2) {
           if (last_motion_raise_ != FrameDeadline::Time{} && frame.start - last_motion_raise_ < 500ms)
             retry_motion_after_ = frame.start + 1s;
-          set_rate(safe_rate(work));
+          // Two isolated spikes in a productive video window do not
+          // predict the cost of every frame. Consecutive misses retain
+          // the immediate fallback for a genuinely slower capture path.
+          const auto target = safe_rate(work);
+          const bool sporadic = predictive && consecutive_misses_ == 1 && window_frames_ >= 6;
+          set_rate(sporadic ? std::max(lower_tier(), target) : target);
         }
       } else {
         have_anchor_ = true;
@@ -309,12 +356,10 @@ namespace vibe::video {
         // captures. Sustained pressure and actual misses still back off.
         if (motion && !tight && tight_frames_) --tight_frames_;
         if (tight && ++tight_frames_ >= 6) {
-          auto below = tiers.front();
-          for (auto tier : tiers) if (tier < metrics_.active_fps) below = tier;
           probing_ = false;
           if (last_motion_raise_ != FrameDeadline::Time{} && frame.start - last_motion_raise_ < 500ms)
             retry_motion_after_ = frame.start + 1s;
-          set_rate(below);
+          set_rate(lower_tier());
           return;
         }
         // The first accepted delta replaces the cold IDR cost, even if the
@@ -328,11 +373,14 @@ namespace vibe::video {
         if (active < metrics_.requested_fps) {
           ++stable_frames_;
           if (work * next_fps_ > 720'000U) ++near_next_limit_;
-          // An active scroll can recover one tier after ~125 ms of real
-          // consecutive encodes fitting the next tier with 28% headroom.
+          // A clean run promotes in ~125 ms. A marginal video sample
+          // consumes three good samples. A spike resets the entire run.
           // Do not use cheap patch, idle or IDR samples to promote video.
           if (motion && active >= 36 && frame.start >= retry_motion_after_) {
-            motion_headroom_ = work * next_fps_ <= 720'000U ? motion_headroom_ + 1 : 0;
+            const auto load = work * next_fps_;
+            if (load <= 720'000U) ++motion_headroom_;
+            else if (predictive && load <= 760'000U && motion_headroom_ > 3) motion_headroom_ -= 3;
+            else motion_headroom_ = 0;
             if (motion_headroom_ >= std::clamp((active+7)/8, 9U, 24U)) {
               last_motion_raise_ = frame.start;
               set_rate(active < 72 && peak_work_ * active <= 360'000U ?

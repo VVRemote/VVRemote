@@ -94,6 +94,10 @@ namespace vibe::bridge {
     uint32_t max_touch_frames
   ) {
     VspBridgeDrainStats stats {};
+    auto *gate = sinks_.display_input;
+    const auto ticket = gate ? gate->ticket() : 0;
+    if (ticket && !discarding_input_) release_all_held_inputs();
+    discarding_input_ = ticket != 0;
 
     if (transport_.pop_input_event) {
       for (uint32_t i = 0; i < max_input_events; ++i) {
@@ -102,7 +106,7 @@ namespace vibe::bridge {
           break;
         }
         ++stats.input_events_drained;
-        dispatch_single_input_event(*ev_opt, stats);
+        if (!ticket) dispatch_single_input_event(*ev_opt, stats);
       }
     }
 
@@ -113,6 +117,7 @@ namespace vibe::bridge {
           break;
         }
         ++stats.gamepad_events_drained;
+        if (ticket) continue;
         if (gp_opt->controller_id < kMaxSupportedGamepads) {
           active_gamepads_.set(gp_opt->controller_id);
         }
@@ -155,7 +160,7 @@ namespace vibe::bridge {
           break;
         }
         ++stats.key_syncs_drained;
-        dispatch_single_key_sync(*sync_opt, stats);
+        if (!ticket) dispatch_single_key_sync(*sync_opt, stats);
       }
     }
 
@@ -167,6 +172,7 @@ namespace vibe::bridge {
           break;
         }
         ++stats.touch_frames_drained;
+        if (ticket) continue;
         if (pending && sinks_.on_touch_frame && !can_coalesce_finger_move(*pending, *tf_opt))
           sinks_.on_touch_frame(*pending);
         pending = std::move(tf_opt);
@@ -181,7 +187,7 @@ namespace vibe::bridge {
           break;
         }
         ++stats.ime_events_drained;
-        dispatch_single_ime_event(*ime_opt);
+        if (!ticket) dispatch_single_ime_event(*ime_opt);
       }
     }
 
@@ -198,6 +204,13 @@ namespace vibe::bridge {
       }
     }
 
+    // A full batch may have left older input behind. Keep draining without
+    // replaying it. Privacy, display reconfiguration and audio remain live.
+    if (ticket && stats.input_events_drained < max_input_events &&
+        stats.gamepad_events_drained < max_input_events && stats.key_syncs_drained < 16U &&
+        stats.touch_frames_drained < max_touch_frames && stats.ime_events_drained < max_ime_events) {
+      gate->drained(ticket);
+    }
     return stats;
   }
 
@@ -206,6 +219,7 @@ namespace vibe::bridge {
       return {0, 0};
     }
     const auto [dx, dy] = transport_.take_pointer_delta_track(track_id);
+    if (sinks_.display_input && sinks_.display_input->blocked()) return {0, 0};
     if ((dx != 0 || dy != 0) && sinks_.on_relative_mouse) {
       sinks_.on_relative_mouse(track_id, dx, dy);
     }

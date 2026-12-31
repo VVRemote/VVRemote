@@ -44,7 +44,7 @@ namespace vibe::host_daemon {
       bool system_resource = false;
     };
 
-    inline bool read_cursor_pixels(HCURSOR cursor, CursorRaster &raster) {
+    inline bool read_cursor_pixels(HCURSOR cursor, CursorRaster &raster, int reference_size = 0) {
       ICONINFOEXW icon {};
       icon.cbSize = sizeof(icon);
       if (!GetIconInfoExW(cursor, &icon)) return false;
@@ -56,9 +56,10 @@ namespace vibe::host_daemon {
       GetObjectW(color ? icon.hbmColor : icon.hbmMask, sizeof(dims), &dims);
       if (icon.hbmColor) DeleteObject(icon.hbmColor);
       if (icon.hbmMask) DeleteObject(icon.hbmMask);
-      // Let GDI handle the AND/XOR masks at native resolution. Asking
-      // DrawIconEx to stretch first introduces repeated and missing pixels.
-      const int w = dims.bmWidth, h = color ? dims.bmHeight : dims.bmHeight / 2;
+      // Only reference matching may reproduce a DPI-stretched DrawIconEx.
+      // Always read live and custom artwork at its original resolution.
+      const int w = reference_size ? reference_size : dims.bmWidth;
+      const int h = reference_size ? reference_size : (color ? dims.bmHeight : dims.bmHeight / 2);
       if (w < 1 || h < 1 || w > cursor::max_side || h > cursor::max_side) return false;
       auto &rgba = raster.rgba;
       BITMAPINFO bi {};
@@ -129,13 +130,17 @@ namespace vibe::host_daemon {
       return ok;
     }
 
-    inline bool load_system_cursor_at(const wchar_t *name, int size, CursorRaster &raster) {
+    inline HCURSOR open_system_cursor(const wchar_t *name, int size) {
       wchar_t directory[MAX_PATH] {};
       const UINT n = GetSystemWindowsDirectoryW(directory, MAX_PATH);
-      if (!n || n >= MAX_PATH) return false;
+      if (!n || n >= MAX_PATH) return nullptr;
       const auto file = std::wstring(directory,n) + L"\\Cursors\\" + name;
-      const auto icon = static_cast<HCURSOR>(LoadImageW(nullptr,file.c_str(),
+      return static_cast<HCURSOR>(LoadImageW(nullptr,file.c_str(),
           IMAGE_CURSOR,size,size,LR_LOADFROMFILE));
+    }
+
+    inline bool load_system_cursor_at(const wchar_t *name, int size, CursorRaster &raster) {
+      const auto icon = open_system_cursor(name,size);
       if (!icon) return false;
       const bool ok = read_cursor_pixels(icon,raster);
       DestroyCursor(icon);
@@ -145,23 +150,59 @@ namespace vibe::host_daemon {
     // Match the pixels and hotspot, not just the handle. Shared Windows
     // handles can represent user themes and accessibility cursors.
     struct SystemCursor {
-      CursorRaster reference, large;
+      CursorRaster reference, large, stretched, copied;
       int checked_width = 0;
+      int copy_source = 0;
       bool valid = false;
+      // In a long-lived service, ICONINFO can report the old desktop size
+      // while DrawIconEx draws the 32px frame into it. A private CopyImage
+      // handle has yet another raster. Never send either upscaled reference.
+      bool matches_variant(const CursorRaster &live, const wchar_t *name) {
+        if (live.w > 32 && stretched.w == 0) {
+          stretched.w = -1;
+          if (auto base = open_system_cursor(name,32)) {
+            read_cursor_pixels(base,stretched,live.w);
+            DestroyCursor(base);
+          }
+        }
+        if (stretched.w == live.w && stretched.rgba == live.rgba) {
+          const auto at = [&](int x, int y) { return live.hot_x == x && live.hot_y == y; };
+          return at(reference.hot_x,reference.hot_y) ||
+                 at(MulDiv(stretched.hot_x,live.w,32),MulDiv(stretched.hot_y,live.h,32)) ||
+                 at(stretched.hot_x * live.w / 32,stretched.hot_y * live.h / 32);
+        }
+        const int src = GetSystemMetrics(SM_CXCURSOR);
+        if (src == live.w || src < 1 || src > cursor::max_side) return false;
+        if (copy_source != src) {
+          copy_source = src;
+          copied.w = 0;
+          if (auto base = open_system_cursor(name,src)) {
+            if (auto copy = static_cast<HCURSOR>(CopyImage(base,IMAGE_CURSOR,live.w,live.h,0))) {
+              read_cursor_pixels(copy,copied);
+              DestroyCursor(copy);
+            }
+            DestroyCursor(base);
+          }
+        }
+        return copied.w == live.w && copied.hot_x == live.hot_x && copied.hot_y == live.hot_y &&
+               copied.rgba == live.rgba;
+      }
+
       bool matches(const CursorRaster &live, const wchar_t *name) {
-        if (live.w != live.h || live.w <= 0 || !name) return false;
+        if (live.w != live.h || live.w <= 0 || live.w > cursor::max_side || !name) return false;
         if (live.w != checked_width) {
           checked_width = live.w;
+          copy_source = stretched.w = 0;
           valid = load_system_cursor_at(name,live.w,reference);
         }
-        return valid && live.hot_x == reference.hot_x && live.hot_y == reference.hot_y &&
-               reference.rgba == live.rgba;
+        if (!valid) return false;
+        if (reference.rgba == live.rgba)
+          return live.hot_x == reference.hot_x && live.hot_y == reference.hot_y;
+        return matches_variant(live,name);
       }
 
       const CursorRaster &source(const CursorRaster &live, const wchar_t *name) {
-        // Stock Windows `.cur` assets (such as `aero_arrow.cur`) contain 32, 48, and 128 px
-        // frames without a native 64 px frame, causing `LoadCursorW` / `LoadImageW(64)` to
-        // nearest-neighbor stretch 48 -> 64 with staircase aliasing. Always downsample from 128 px.
+        // Available sizes vary by Windows theme. Prefer downsampling for bitmap capture.
         if (live.w >= 128 || !name) return live;
         if (large.w == 0 && !load_system_cursor_at(name,128,large)) large.w = -1;
         return large.w == 128 ? large : live;
@@ -193,7 +234,7 @@ namespace vibe::host_daemon {
       // Only verified stock images can use the controller's native-size glyphs.
       // Bitmap capture and custom/accessibility themes retain their original artwork.
       thread_local StockCursor stock[] = {
-        {32512,1,L"aero_arrow.cur"}, {32513,0,nullptr}, {32649,3,L"aero_link.cur"},
+        {32512,1,L"aero_arrow.cur"}, {32513,2,nullptr}, {32649,3,L"aero_link.cur"},
         {32515,4,nullptr}, {32514,9,L"aero_busy.ani"}, {32646,0,L"aero_move.cur"},
         {32648,0,L"aero_unavail.cur"}, {32650,0,L"aero_working.ani"}, {32651,0,L"aero_helpsel.cur"},
         {32516,0,L"aero_up.cur"}, {32671,0,L"aero_pin.cur"}, {32672,0,L"aero_person.cur"}
@@ -209,16 +250,15 @@ namespace vibe::host_daemon {
       return nullptr;
     }
 
-    inline bool custom_cursor(HCURSOR handle, std::array<int32_t,11> &out, std::vector<uint8_t> &rgba,
-                              unsigned dpi = 0, CursorTarget target = CursorTarget::Bitmap) {
-      thread_local CursorRaster live;
-      if (!read_cursor_pixels(handle,live)) return false;
+    inline bool encode_cursor_pixels(HCURSOR handle, CursorRaster &live, std::array<int32_t,11> &out,
+                                     std::vector<uint8_t> &rgba, unsigned dpi, CursorTarget target) {
       const int axis = stock_resize_kind(live);
       auto *stock = axis ? nullptr : stock_cursor(handle,live);
       const int kind = stock ? stock->vector_kind : axis;
       const bool move = stock && stock->win_id == 32646;
       const bool bar = stock && (stock->win_id == 32513 || stock->win_id == 32515);
-      const int w = (axis || move || bar) && dpi ? MulDiv(32,dpi,96) : cursor_extent(live.w,dpi);
+      const bool stock_size = axis || move || bar || (kind && target == CursorTarget::Overlay);
+      const int w = stock_size && dpi ? MulDiv(32,dpi,96) : cursor_extent(live.w,dpi);
       const int h = std::max(1,MulDiv(live.h,w,live.w));
       if (w < 1 || w > cursor::max_side || h > cursor::max_side) return false;
       out[1] = 11;
@@ -257,6 +297,12 @@ namespace vibe::host_daemon {
       out[7] = static_cast<int32_t>(hash);
       out[8] = static_cast<int32_t>(hash >> 32);
       return true;
+    }
+
+    inline bool custom_cursor(HCURSOR handle, std::array<int32_t,11> &out, std::vector<uint8_t> &rgba,
+                              unsigned dpi = 0, CursorTarget target = CursorTarget::Bitmap) {
+      thread_local CursorRaster live;
+      return read_cursor_pixels(handle,live) && encode_cursor_pixels(handle,live,out,rgba,dpi,target);
     }
 }
 #endif

@@ -92,6 +92,7 @@ pub(super) fn host(diag: &Value) -> Value {
 pub(super) fn telemetry(input: &Value) -> Value {
     let mut out = counters(input, "capture_dur_us encode_dur_us host_processing_us requested_fps active_fps
         frame_budget_us last_frame_work_us peak_admitted_permille budget_misses deferred_encodes
+        video_saved_in_slot peak_video_overrun_us
         frames_admitted idle_skipped keyframes coalesced lan_patch_count lan_patch_bytes
         same_frame_skipped reduced_full_damage copy_bytes_saved multi_updates move_updates refinements
         confirmed_patches video_codec video_frames coded_width coded_height desktop_idle large_motion
@@ -169,7 +170,8 @@ pub(super) fn sample(input: &Value) -> Value {
     counters(
         input,
         "sample_id age_ms capture_us encode_us active_fps requested_fps video_frames
-        keyframes patches budget_misses source_changes encode_failures recovery_requests
+        keyframes patches budget_misses video_saved_in_slot peak_video_overrun_us
+        source_changes encode_failures recovery_requests
         display_rebinds capture_failures late_frames send_failures directive_kbps codec width
         height virtual_display driver_failures recreates gpu_input",
     )

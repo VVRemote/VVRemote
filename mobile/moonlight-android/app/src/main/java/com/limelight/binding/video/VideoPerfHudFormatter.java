@@ -34,7 +34,8 @@ public final class VideoPerfHudFormatter {
         public final int totalFramesRendered;
         public final int frameLossEvents;
         public final int framesLost;
-        private final long swipeInputUs, swipeReceiveUs, swipeSubmitUs;
+        final long swipeInputUs, swipeReceiveUs, swipeSubmitUs;
+        final long meanDecodeUs;
         public final char minHostProcessingLatency;
         public final char maxHostProcessingLatency;
         public final int totalHostProcessingLatency;
@@ -76,6 +77,7 @@ public final class VideoPerfHudFormatter {
             this.decoderName = decoderName;
             this.decoderTimeNs = stats.decoderTimeNs;
             this.decoderSamples = stats.decoderSamples;
+            this.meanDecodeUs = stats.meanDecodeUs();
             this.totalTimeMs = stats.totalTimeMs;
             this.totalFrames = stats.totalFrames;
             this.totalFramesReceived = stats.totalFramesReceived;
@@ -211,6 +213,16 @@ public final class VideoPerfHudFormatter {
         return String.format(Locale.US, "%.2f ms", value/1000.0);
     }
 
+    static String roundTrip(Context context, long timing, boolean quic) {
+        if (timing < 0 || (timing >>> 32) == 0) return "—";
+        return quic ? formatMicros(timing >>> 32)
+                : context.getString(R.string.perf_overlay_lite_net, unpackRttMs(timing));
+    }
+
+    static String jitter(long timing) {
+        return timing < 0 || (timing >>> 32) == 0 ? "—" : formatMicros(timing & 0xffffffffL);
+    }
+
     @NonNull
     public static String formatHudText(Context context, boolean liteMode, int width, int height,
             String decoderName, VideoStats stats, VideoStatsFps fps, long rttInfo, String bandwidth) {
@@ -255,9 +267,8 @@ public final class VideoPerfHudFormatter {
         int rttMs = unpackRttMs(rttInfo);
         int rttVarMs = unpackRttVarMs(rttInfo);
         boolean measured = rttInfo >= 0 && (rttInfo >>> 32) > 0;
-        String delay = !measured ? "—" : quic ? formatMicros(rttInfo >>> 32) :
-                context.getString(R.string.perf_overlay_lite_net,rttMs);
-        String jitter = quic && measured ? formatMicros(rttInfo & 0xffffffffL) : "—";
+        String delay = roundTrip(context, rttInfo, quic);
+        String jitter = quic ? jitter(rttInfo) : "—";
         float accepted = sanitizeFinite(fps.submittedPerSecond);
         float receivedUpdates = sanitizeFinite(fps.updatesPerSecond);
         String updates = receivedUpdates > 0 || accepted > 0 ? context.getString(
@@ -346,7 +357,7 @@ public final class VideoPerfHudFormatter {
         return sb.toString();
     }
 
-    private static void appendStereo3DMetrics(@NonNull Context context, @NonNull StringBuilder sb) {
+    static void appendStereo3DMetrics(@NonNull Context context, @NonNull StringBuilder sb) {
         sb.append(' ')
           .append(context.getString(R.string.perf_overlay_ai_fps))
           .append(' ')

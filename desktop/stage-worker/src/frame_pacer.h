@@ -32,6 +32,11 @@ namespace vibe::video {
 #endif
     }
 
+    // The original wake timeline, including any time already spent waking up.
+    [[nodiscard]] Clock::time_point next_slot(uint32_t fps) const noexcept {
+      return previous_ + frame_interval(fps);
+    }
+
     // Derive this wake from the previous slot and the *current* rate.
     // In particular, a change after idle must not leave another 33ms gap.
     void wait_next(uint32_t fps, bool idle = false, void *frame_ready = nullptr, void *interaction = nullptr) noexcept {
@@ -41,7 +46,7 @@ namespace vibe::video {
         return;
       }
       const auto rate = idle ? std::min(30U, fps) : fps;
-      auto target = previous_ + frame_interval(rate);
+      auto target = next_slot(rate);
       if (now < target) {
         if (wait_until(target, rate < fps ? frame_ready : nullptr, rate < fps ? interaction : nullptr)) {
           // A signalled frame shortens idle polling, never the configured
