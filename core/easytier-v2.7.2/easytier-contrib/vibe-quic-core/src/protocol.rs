@@ -228,6 +228,8 @@ pub const NOTICE_HOST_PRIVACY_STATE: u32 = 9;
 /// Host to client only. extra_payload is the revoked media session ID (u64 LE).
 pub const NOTICE_HOST_MIC_STOPPED: u32 = 10;
 pub const NOTICE_HOST_GAMEPAD_CAPABILITIES: u32 = 11;
+/// Session-scoped display readiness, independent of privacy and permissions.
+pub const NOTICE_HOST_DISPLAY_WAIT: u32 = 12;
 
 pub const PRIV_BLOCK_WINLOGON_SECURE_DESKTOP: u8 = 1;
 pub const PRIV_BLOCK_UIPI_ELEVATED_FOREGROUND: u8 = 2;

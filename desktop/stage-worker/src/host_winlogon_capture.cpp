@@ -16,6 +16,10 @@ namespace vibe::host_daemon {
   }
 
   void WinlogonSharedCapturer::reset() noexcept {
+    if (stream_open_) {
+      platf::winlogon_broker::WinlogonBrokerClient::instance().end_frame_stream();
+      stream_open_ = false;
+    }
     target_resolved_ = false;
     target_factory_.Reset();
     cross_session_auto_target_ = false;
@@ -198,6 +202,7 @@ namespace vibe::host_daemon {
     }
 
     auto &broker = platf::winlogon_broker::WinlogonBrokerClient::instance();
+    stream_open_ = true;
     auto shared = broker.acquire_shared_frame(d3d_dev.Get(), target_luid_, target_output_idx_, 0U);
     if (cross_session_auto_target_ &&
         shared.status == platf::winlogon_broker::BrokerStatus::DeviceOrDuplicationError &&
@@ -282,10 +287,8 @@ namespace vibe::host_daemon {
     if (shared.status != platf::winlogon_broker::BrokerStatus::Ok) {
       if (shared.status == platf::winlogon_broker::BrokerStatus::DesktopSwitchReinit ||
           shared.status == platf::winlogon_broker::BrokerStatus::DeviceOrDuplicationError) {
-        // A new duplication can restart frame IDs at one. Never let an old
-        // virtual frame ID make its first picture look like a duplicate.
-        if (target.virtual_only) reset();
-        else target_resolved_ = false;
+        // Every output can restart frame IDs at one after a device loss.
+        reset();
       }
       return false;
     }

@@ -29,12 +29,13 @@ namespace {
     uint64_t bytes = 0;
     bool force = false;
     const auto start_us = scene.meter.read_us();
+    (void)scene.meter.delta_us();
     const auto cpu = cpu_us();
     const auto begin = Clock::now();
     const bool unchanged = name == "idle" || name == "repaint" || name == "repaint_local";
     const bool local = name == "local" || name == "repaint_local";
     while (Clock::now() - begin < std::chrono::seconds(seconds)) {
-      pacer.wait_next(budget.next_rate(force), cadence.idle() && !force);
+      pacer.wait_next(budget.take_wake_rate(force), cadence.idle() && !force);
       const auto deadline = budget.begin(Clock::now(), force);
       ++inputs;
       const unsigned which = name == "motion" ? (inputs % 2 + 2) :
@@ -53,26 +54,24 @@ namespace {
       const auto action = cadence.select(deadline.start, change, force);
       if (action == Action::Unchanged || action == Action::Coalesce) continue;
       if (action == Action::Refresh) encoder.request_idr();
-      if (!deadline.admits(Clock::now())) {
-        budget.observe(deadline, Clock::now());
+      const auto before = Clock::now();
+      if (!deadline.admits(before)) {
+        budget.observe(deadline, before);
         continue;
       }
-      const auto before = scene.meter.read_us();
       const bool ok = encoder.encode_bgra_frame(scene.frame, au);
-      const auto after = scene.meter.read_us();
-      ++outputs;
-      cadence.encoded(deadline.start, after && before && *after > *before ?
-        std::optional<uint64_t>(*after - *before) : std::nullopt, au.encode_dur_us);
       const auto end = Clock::now();
       if (!ok) return 3;
+      ++outputs;
       work.push_back(deadline.elapsed_us(end));
-      force = !deadline.admits(end);
+      force = !budget.can_send_video(deadline, end, pacer.next_slot(deadline.fps));
+      cadence.encoded(deadline.start, scene.meter.delta_us(), au.encode_dur_us);
+      budget.observe_video(deadline, before, end, au.is_keyframe, !force, cadence.motion());
       if (!force) {
         bytes += au.annex_b_bytes.size();
         idrs += au.is_keyframe;
-        cadence.submitted_video(deadline.start, action, au.annex_b_bytes.size());
+        cadence.submitted_video(deadline.start, action, au.annex_b_bytes.size(), au.is_keyframe);
       }
-      budget.observe(deadline, end);
     }
     const double duration = std::chrono::duration<double>(Clock::now() - begin).count();
     const auto end_us = scene.meter.read_us();
@@ -81,10 +80,12 @@ namespace {
     auto stats = budget.metrics();
     std::sort(work.begin(), work.end());
     const auto pct = [&](size_t p) { return work.empty() ? 0U : work[(work.size() * p + 99) / 100 - 1]; };
-    std::printf("%s,%.3f,%u,%u,%llu,%.2f,%u,%u,%u,%u,%.3f,%.3f,%.3f,%u,%llu\n", name.data(), duration,
-      inputs, outputs, static_cast<unsigned long long>(stats.admitted), stats.admitted / duration,
+    const auto delivered = stats.admitted + stats.video_saved_in_slot;
+    std::printf("%s,%.3f,%u,%u,%llu,%.2f,%u,%u,%u,%u,%.3f,%.3f,%.3f,%u,%llu,%llu\n", name.data(), duration,
+      inputs, outputs, static_cast<unsigned long long>(stats.admitted), delivered / duration,
       stats.active_fps, idrs, pct(50), pct(95), busy, cpu_pct, bytes * 8 / duration / 1e6,
-      stats.peak_accepted_permille, static_cast<unsigned long long>(stats.missed));
+      stats.peak_accepted_permille, static_cast<unsigned long long>(stats.missed),
+      static_cast<unsigned long long>(stats.video_saved_in_slot));
     std::fflush(stdout);
     if (stats.peak_accepted_permille > 800) return 4;
     if (unchanged && outputs != 0) return 5;
@@ -100,7 +101,7 @@ int main(int argc, char **argv) {
   if (!scene.create()) return 77;
   std::fprintf(stderr, "Synthetic %ux%u %u Hz, %u kbps, %s\n", width, height, requested, rate,
                scene.encoder.active_encoder_name().c_str());
-  std::puts("scene,seconds,ticks,encodes,admitted,delivered_fps,exit_fps_cap,idrs,p50_us,p95_us,video_engine_pct,cpu_one_core_pct,mbps,max_admitted_permille,missed");
+  std::puts("scene,seconds,ticks,encodes,admitted,delivered_fps,exit_fps_cap,idrs,p50_us,p95_us,video_engine_pct,cpu_one_core_pct,mbps,max_admitted_permille,missed,saved_in_slot");
   for (auto name : {"idle", "repaint", "repaint_local", "local", "local_full_dirty", "motion"}) {
     if (argc > 2 && std::string_view(argv[2]) != name) continue;
     if (int rc = run(scene, name, seconds)) return rc;

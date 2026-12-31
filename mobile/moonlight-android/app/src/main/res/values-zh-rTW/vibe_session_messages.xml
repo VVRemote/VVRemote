@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="vibe_creating_virtual_display">正在準備虛擬螢幕…</string>
+    <string name="vibe_waiting_for_windows">正在等待 Windows 恢復畫面，遠端輸入已暫停。</string>
     <string name="vibe_status_first_frame">正在等候第一個影格…</string>
     <string name="vibe_status_retry_video">正在重新取得畫面…</string>
     <string name="vibe_status_resuming">恢復連線</string>

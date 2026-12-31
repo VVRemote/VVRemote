@@ -71,7 +71,7 @@ expected = wire_bits(wire, "")
 assert "NOTICE_HOST_PRIVACY_STATE: u32 = 9;" in wire
 assert "VSP_NOTICE_HOST_PRIVACY_STATE = 9U" in cpp_ffi and "NOTICE_HOST_PRIVACY_STATE = 9;" in android
 for index, name in enumerate(("PRIVACY_LOCKED", "PRIVACY_UNSUPPORTED", "CURTAIN_REPORTED",
-                              "CURTAIN_VISIBLE", "CURTAIN_REQUESTED"), 48):
+                              "CURTAIN_VISIBLE", "CURTAIN_REQUESTED", "DISPLAY_WAIT"), 48):
     assert f"VSP_HOST_{name} = 1ULL << {index};" in cpp_ffi
     assert f"HOST_{name} = 1L << {index};" in android
 assert expected["PERM_RESERVED"] == 0x40 and "VSP_PERM_RESERVED = 0x40" in ts

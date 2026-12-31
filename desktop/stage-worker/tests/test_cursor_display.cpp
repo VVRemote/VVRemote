@@ -309,6 +309,29 @@ int main() {
   prefs.display = "mirror";
   status.start(mode, prefs);
   CHECK(status.phase(start)==Stage::Off);
+  {
+    auto deadline = start + 12s;
+    auto retry = start + 900ms;
+    unsigned attempts = 2;
+    status.update_wait(mode, start + 3s, deadline, retry, attempts);
+    CHECK(deadline == start + 12s && attempts == 2);
+    status.update_wait(mode | VSP_HOST_DISPLAY_WAIT, start + 4s, deadline, retry, attempts);
+    CHECK(status.phase(start + 4s) == Stage::Waiting && attempts == 0);
+    CHECK(retry == start + 4900ms && deadline == start + 16s);
+    status.update_wait(mode | VSP_HOST_DISPLAY_WAIT, start + 120s, deadline, retry, attempts);
+    CHECK(deadline == start + 124s);
+    status.update_wait(mode, start + 121s, deadline, retry, attempts);
+    CHECK(status.phase(start + 121s) == Stage::Off);
+    status.start(mode, prefs);
+    status.update_wait(mode | VSP_HOST_DISPLAY_WAIT, start + 130s, deadline, retry, attempts);
+    CHECK(deadline == start + 142s);
+    status.presented(start + 131s);
+    CHECK(status.phase(start + 131s) == Stage::Off);
+    status.observe_live_mode(mode | VSP_HOST_DISPLAY_WAIT);
+    CHECK(status.phase(start + 132s) == Stage::Waiting);
+    status.observe_live_mode(mode);
+    CHECK(status.phase(start + 133s) == Stage::Off);
+  }
   prefs.secondary = true;
   status.start(mode, prefs);
   CHECK(status.phase(start)==Stage::Creating);

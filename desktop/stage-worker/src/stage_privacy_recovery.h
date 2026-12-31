@@ -49,7 +49,7 @@ namespace vibe::stage {
     StartupPrivacyConsent consent_;
     std::future<bool> reply_;
     uint64_t request_ = 0;
-    bool failed_ = false, dirty_ = false, restore_relative_ = false;
+    bool failed_ = false, dirty_ = false, restore_relative_ = false, waiting_for_windows_ = false;
 
     static bool blocked(uint64_t handle) {
       const auto route = vibe_client_active_route_cost(handle);
@@ -66,8 +66,14 @@ namespace vibe::stage {
       dirty_ = false;
       // Merely showing the action does not extend the first-frame timeout.
       if (consent_.confirming()) deadline = now + std::chrono::seconds(12);
+      // StageControls::tick starts only after presentation, so read the
+      // session-local display report here while waiting for the first image.
+      const auto mode = client && waiting && !unavailable ? vibe_client_host_display_mode(client) : 0;
+      waiting_for_windows_ = (mode & VSP_HOST_DISPLAY_WAIT) != 0;
+      if (waiting && !unavailable && !consent_.confirming())
+        controls.display_transition.update_wait(mode, now, deadline, retry_at, retries);
       const bool allowed = client && waiting && !unavailable && !blocked(client);
-      if (consent_.update(client, allowed ? vibe_client_host_display_mode(client) : 0, waiting, !allowed)) {
+      if (consent_.update(client, allowed ? mode : 0, waiting, !allowed)) {
         failed_ = false;
         changed = true;
         if (visible()) {
@@ -120,6 +126,7 @@ namespace vibe::stage {
           ImGui::TextWrapped("%s", ui::privacy_releasing());
         } else if (!consent_.confirming()) {
           ImGui::TextWrapped("%s", failed_ ? ui::privacy_release_failed() : ui::privacy_first_frame());
+          if (waiting_for_windows_) ImGui::TextWrapped("%s", ui::waiting_for_windows());
           ImGui::Spacing();
           if (ImGui::Button(ui::privacy_release(), {-1, 0})) {
             consent_.ask();

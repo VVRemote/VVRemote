@@ -165,14 +165,13 @@ namespace {
       }
       if (streaming_session != session || last_server != srv) {
         // Cached textures, references and delayed packets belong to one launch.
-        stream.emplace();
+        stream.emplace(backend.os_bridge());
 #if defined(VIBE_HAS_X11)
         persistent_display.set_output_name(backend.output_name());
         backend.os_bridge().set_stream_viewport({});
 #endif
         backend.interaction.clear();
         const auto plan = vibe_server_performance_plan(srv, session);
-        // Chroma is fixed on launch, including across an in-session IDR restart.
         stream->encoder_settings = backend.stream_encoder_settings((plan & (1ULL << 57)) != 0);
         stream->features = uint32_t(plan & 255u);
         stream->codec = uint32_t((plan >> 8) & 255u);
@@ -184,8 +183,7 @@ namespace {
         displays.sync();
       }
       auto &s = *stream;
-      // Keep the control session and any existing display while the user chooses.
-      // Never encode a sequence of rejected keyframes while authorization is pending.
+      // Keep the display without encoding rejected frames while consent is pending.
       if (vibe_server_waiting_for_relay_consent(srv) == 1) {
         if (!persistent_display.keep_alive()) coord.restore_default_display_from_host();
         s.need_anchor = true;
@@ -238,6 +236,7 @@ namespace {
         if (vibe::host_daemon::needs_virtual_output(s.display_mode)) {
           // Do not let the broker substitute a physical desktop while this
           // session cannot validate its own target. Rebind after activation.
+          s.wait_for_display(srv, session);
           if (s.display_bound) persistent_display.revalidate_after_resume();
           if (!persistent_display.keep_alive()) coord.restore_default_display_from_host();
           s.display_bound = false;
@@ -280,7 +279,7 @@ namespace {
             backend.os_bridge().set_stream_viewport({});
           }
           s.report_stall(backend.media, persistent_display);
-          if (persistent_display.virtual_failed()) (void)vibe_server_fail_display(srv, session);
+          s.display_unavailable(srv, session, persistent_display);
 #endif
 #if defined(VIBE_HAS_X11)
           if (s.display_bound || s.captured.width) {
@@ -362,13 +361,8 @@ namespace {
       // No presenting desktop needs a 144 Hz polling loop. Return to
       // full cadence on the very first changed snapshot.
       if (!s.idle && s.encoder.refresh_due()) s.need_anchor = true;
-      if (s.need_anchor) {
-        const bool hardware = s.gpu && s.encoder.uses_gpu_input() && !s.captured.system_desktop;
-        s.budget.select_encoder(hardware ? s.codec : 0U, width, height,
-          (s.features & vibe::video::experiment::fixed_center) != 0,
-          (s.features & vibe::video::experiment::fused_color) != 0);
-      }
-      const auto fps_limit = s.budget.next_rate(s.need_anchor);
+      if (s.need_anchor) s.select_budget_encoder(width, height);
+      const auto fps_limit = s.budget.take_wake_rate(s.need_anchor);
       const bool idle_wait = s.idle && !s.need_anchor && !backend.interaction.recent();
       s.pacer.wait_next(fps_limit, idle_wait, idle_wait ? s.capturer.frame_ready_event() : nullptr,
                         idle_wait ? backend.interaction.wake_event() : nullptr);
@@ -387,8 +381,7 @@ namespace {
       capture.may_coalesce = !s.need_anchor && !interacting && !s.cadence.motion() &&
                              s.cadence.may_coalesce(deadline.start);
       if (!s.capturer.capture_stream_frame(0, s.captured, capture)) {
-        if (!s.captured.is_duplicate_idle) ++s.events.capture_failures;
-        s.report_stall(backend.media, persistent_display);
+        s.capture_failed(srv, session, backend.media, persistent_display);
 #if defined(__APPLE__)
         // Stop Sharing in macOS revokes the current session, including
         // remote input. Do not reopen ScreenCaptureKit behind that control.
@@ -400,12 +393,16 @@ namespace {
 #endif
         continue;
       }
+#if defined(_WIN32)
+      s.check_display_input(srv, session, capture.allow_system);
+#endif
       s.copy_bytes_saved += s.captured.avoided_copy_bytes;
       s.reduced_full_damage += s.captured.reduced_full_damage;
       if (s.captured.source_changed) {
         ++s.events.source_changes;
         s.budget.source_changed(deadline);
 #if defined(_WIN32)
+        s.upload.reset();
         auto active_vp = s.captured.system_desktop
           ? s.capturer.active_capture_viewport()
           : persistent_display.viewport();
@@ -519,7 +516,7 @@ namespace {
       }
       const auto *input = s.encoder_input();
 #if defined(_WIN32)
-      if (!input && s.upload.unavailable()) (void)vibe_server_fail_display(srv, session);
+      if (!input) s.upload_unavailable(srv, session);
 #endif
       if (!input || !s.encoder.configure(width,height,fps,kbps,s.codec == 0 && backend.prefer_hevc(),input,s.codec,s.encoder_settings)) {
         ++s.events.encode_failures;
@@ -529,10 +526,11 @@ namespace {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         continue;
       }
+      // The initial selection runs before the hardware encoder is open.
+      // Learn the actual path now, without changing this slot's deadline.
+      if (deadline.recovery) s.select_budget_encoder(width, height);
       const auto before_encode = Clock::now();
-      // Initializing a codec or changing displays can take a whole slot.
-      // Keep the IDR request armed and retry in a fresh, paced slot. Even a
-      // recovery image must not bypass the admission limit.
+      // Even after a codec or display change, recovery must respect the slot.
       if (!deadline.admits(before_encode)) {
         s.budget.observe(deadline, before_encode);
         // No video input has been submitted. A pending IDR stays armed,
@@ -543,13 +541,9 @@ namespace {
       if (action == Action::Send && s.cadence.motion() && s.encoder.uses_gpu_input() &&
           s.budget.defer_delta(deadline, before_encode)) continue;
       if (s.need_anchor) s.encoder.request_idr();
-      const auto work_before = s.engine.read_us();
       const bool got_unit = s.encoder.encode_bgra_frame(*input,s.encoded);
-      const auto work_after = s.engine.read_us();
-      std::optional<uint64_t> engine_us;
-      if (work_before && work_after && *work_after >= *work_before) engine_us = *work_after - *work_before;
-      s.cadence.encoded(deadline.start, engine_us, s.encoded.encode_dur_us);
       if (!got_unit) {
+        s.cadence.encoded(deadline.start, s.engine.delta_us(), s.encoded.encode_dur_us);
         ++s.events.encode_failures;
         s.report_stall(backend.media, persistent_display);
         if (++s.encode_failures >= 3) {
@@ -563,6 +557,9 @@ namespace {
       s.encode_failures = 0;
       if (vibe_server_active_media_session_id(srv) != session || coord.current_runtime() != runtime) continue;
       if (!s.capturer.can_publish(s.captured, coord.can_capture_system_desktop())) {
+#if defined(_WIN32)
+        s.wait_for_display(srv, session);
+#endif
 #if defined(VIBE_HAS_X11)
         backend.os_bridge().set_stream_viewport({});
 #endif
@@ -578,11 +575,10 @@ namespace {
         std::min(deadline.elapsed_us(before_encode), timings.capture_dur_us);
       timings.encode_dur_us = s.encoded.encode_dur_us;
 
-      // The last operation before transport admission is the deadline check.
-      // Dropping an encoded reference invalidates subsequent deltas.
       const auto finished = Clock::now();
       bool sent = false;
-      if (deadline.admits(finished)) {
+      const bool submit = s.budget.can_send_video(deadline, finished, s.pacer.next_slot(deadline.fps));
+      if (submit) {
         const int result = coord.on_encoded_video_access_unit(
           0U, s.frame_id, s.encoded.is_keyframe, false, s.encoded.annex_b_bytes.data(),
           s.encoded.annex_b_bytes.size(), &timings);
@@ -592,9 +588,14 @@ namespace {
         sent = result > 0;
         if (!sent) ++s.events.send_failures;
       } else ++s.events.late_frames;
-      s.budget.observe_video(deadline, before_encode, finished, s.encoded.is_keyframe, sent, s.cadence.motion());
+      s.cadence.encoded(deadline.start, s.engine.delta_us(), s.encoded.encode_dur_us);
+      s.budget.observe_video(deadline, before_encode, finished, s.encoded.is_keyframe, sent,
+                             s.cadence.motion(), submit && !sent);
       s.need_anchor = !sent;
       if (sent) {
+#if defined(_WIN32)
+        if (s.encoded.is_keyframe) s.input_recovery.submitted(s.frame_id - 1, finished);
+#endif
         displays.submitted();
         ++s.video_frames;
         if (s.encoded.is_keyframe) {

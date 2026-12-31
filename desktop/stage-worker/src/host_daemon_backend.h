@@ -253,7 +253,7 @@ namespace vibe::host_daemon {
         {"client_connected", snap.client_connected},
         {"active_client_bitrate_kbps", target_bitrate_kbps()},
         {"active_client_permissions", snap.active_client_permissions},
-        {"input_paused", os_bridge_.is_input_paused()},
+        {"input_paused", os_bridge_.manually_paused()},
         {"privacy_curtain_active", snap.privacy_curtain_active},
         {"privacy_curtain_configured", snap.privacy_curtain_configured},
         {"privacy_screen_locked", snap.privacy_screen_locked},

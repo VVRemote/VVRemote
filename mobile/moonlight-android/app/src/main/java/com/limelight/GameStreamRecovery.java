@@ -47,6 +47,11 @@ final class GameStreamRecovery implements Runnable {
             renderer = null;
             return;
         }
+        if (GameDisplayTransition.waiting(handle)) {
+            game.overlaySidebarHelper.showStreamRecoveryBanner(R.string.vibe_waiting_for_windows, false);
+            renderer = null;
+            return;
+        }
         Step step = decide(inputs, requested, renderer.progress.outputs() != submitted,
                 renderer.progress.inputs() != received, inputs > atRepair);
         if (step == Step.REQUEST_PICTURE) {

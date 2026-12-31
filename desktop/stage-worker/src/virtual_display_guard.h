@@ -2,6 +2,39 @@
 #include <chrono>
 
 namespace vibe::host_daemon {
+  // A retained display can still be used if its existing validation succeeds.
+  // Creating, replacing or resizing a virtual monitor requires the ordinary
+  // desktop. Never use the physical viewport to bridge this interval.
+  template<class Check>
+  bool defer_virtual_setup(bool virtual_request, bool valid, bool needs_change, Check waiting) noexcept {
+    return virtual_request && valid && needs_change && waiting();
+  }
+
+  // A request alone is not a usable physical output. A zero-size readback
+  // must be probed again even when the next request is identical.
+  template<class Check>
+  bool reuse_physical_output(int width, int height, bool resize_pending, Check waiting) noexcept {
+    return width > 0 && height > 0 && (!resize_pending || waiting());
+  }
+
+  // Per-stream edge notification. A missed update is harmless because a
+  // waiting host renews the hint and a disconnected receiver expires it.
+  class DisplayWaitReporter {
+    using Time = std::chrono::steady_clock::time_point;
+    bool waiting_ = false;
+    Time renew_ {};
+  public:
+    template<class Publish>
+    void update(bool waiting, Time now, Publish publish) {
+      if (waiting == waiting_ && (!waiting || now < renew_)) return;
+      if (publish(waiting)) {
+        waiting_ = waiting;
+        renew_ = now + std::chrono::seconds(1);
+      }
+    }
+    bool waiting() const noexcept { return waiting_; }
+  };
+
   // Owned by the display lease, not the driver instance. A replacement
   // that immediately disappears must not reset the recreation budget.
   class VirtualDisplayRecovery {
