@@ -327,6 +327,9 @@ namespace vibe::host_daemon {
     std::function<void(const VibeCReconfigureEvent &)> on_reconfigure_cb
   ) {
     vibe::bridge::VspHostInputSinks sinks {};
+#if defined(_WIN32)
+    sinks.display_input = &display_input;
+#endif
     sinks.on_relative_mouse = [this](uint8_t /*track*/, int32_t dx, int32_t dy) {
       inject_relative_mouse(dx, dy);
       pointer_update_.store(true, std::memory_order_relaxed);

@@ -291,6 +291,7 @@ namespace vibe::stage {
     auto now = Clock::now();
     if (client_ && (panel_visible || now - sample_time_ >= 1s)) {
       host_mode_ = vibe_client_host_display_mode(client_);
+      display_transition.observe_live_mode(host_mode_);
       const bool locked = host_mode_ & VSP_HOST_PRIVACY_LOCKED;
       if (locked != prefs_.privacy_screen) {
         prefs_.privacy_screen = locked;

@@ -44,6 +44,9 @@ const CODE_TO_MESSAGE = {
   'clipboard.failed': 'errors.clipboardFailed',
   'audio.installFailed': 'errors.audioInstallFailed',
   'settings.saveFailed': 'errors.settingsSaveFailed',
+  'diagnostics.captureBusy': 'diagnostics.captureBusy',
+  'diagnostics.exportFailed': 'diagnostics.exportFailed',
+  'diagnostics.revealFailed': 'diagnostics.revealFailed',
 } as const satisfies Record<string, Message>;
 
 type ErrorCode = keyof typeof CODE_TO_MESSAGE;

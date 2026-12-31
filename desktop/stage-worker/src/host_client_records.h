@@ -7,6 +7,7 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace vibe::host_daemon {
   using AuthorizedDevices = std::vector<local_ipc::PairedClientRecord>;
@@ -51,6 +52,34 @@ namespace vibe::host_daemon {
       return false;
     }
 
+    // Commit from a copy so failed writes cannot grant permissions or
+    // consume the local pairing label. Re-pairing cannot undo restrictions.
+    template<class Save>
+    uint32_t enroll(AuthorizedDevices &devices, const std::string &key, uint32_t requested,
+                    uint64_t attempt, Save save) {
+      const auto mask = requested & VSP_PERM_ALL_DEFAULT;
+      if (!mask || key.size() != 64 || key.find_first_not_of("0123456789abcdef") != std::string::npos)
+        return 0;
+      auto next = devices;
+      auto it = std::find_if(next.begin(), next.end(), [&](const auto &row) {
+        return row.ed25519_pubkey_hex == key;
+      });
+      if (it == next.end()) {
+        next.push_back({key, ::vv::ui::authorized_device() + key.substr(0, 8) + ")", mask, false, 0});
+        it = std::prev(next.end());
+      }
+      const auto allowed = it->permissions_mask & mask;
+      if (!allowed) return 0;
+      it->permissions_mask = allowed;
+      auto labels = *this;
+      labels.invitation.apply(attempt, it->display_name);
+      labels.pin.apply(attempt, it->display_name);
+      if (!save(next)) return 0;
+      devices.swap(next);
+      *this = std::move(labels);
+      return allowed;
+    }
+
     bool merge(AuthorizedDevices &devices, const nlohmann::json &entry) {
       auto key = entry.value("ed25519_pubkey_hex", std::string{});
       if (key.size() != 64 || key.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
@@ -59,17 +88,11 @@ namespace vibe::host_daemon {
       auto it = std::find_if(devices.begin(), devices.end(), [&](const auto &d) {
         return d.ed25519_pubkey_hex == key;
       });
-      bool changed = it == devices.end();
-      if (changed) {
-        devices.push_back(local_ipc::PairedClientRecord{
-          .ed25519_pubkey_hex = key,
-          .display_name = ::vv::ui::authorized_device() + key.substr(0, 8) + ")",
-          .permissions_mask = entry.value("permissions_mask", VSP_PERM_ALL_DEFAULT) & VSP_PERM_ALL_DEFAULT,
-        });
-        it = std::prev(devices.end());
-      }
+      // Only enroll() can add a grant. Polls must not recreate a removed
+      // device from an old runtime snapshot.
+      if (it == devices.end()) return false;
       const auto pairing = entry.value("pairing_id", uint64_t{0});
-      changed |= invitation.apply(pairing, it->display_name);
+      bool changed = invitation.apply(pairing, it->display_name);
       changed |= pin.apply(pairing, it->display_name);
       const auto access = entry.value("last_access_unix_sec", uint64_t{0});
       if (access > it->last_seen_unix_sec) {

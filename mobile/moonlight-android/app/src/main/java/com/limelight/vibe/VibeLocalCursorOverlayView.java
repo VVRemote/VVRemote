@@ -115,7 +115,7 @@ public final class VibeLocalCursorOverlayView extends View {
         setPivotY(0);
         setTranslationZ(density);
 
-        glyph.resize(Math.min(boxPx, Math.max(20, Math.round(32f * density))));
+        glyph.resize(Math.min(boxPx, Math.max(20, Math.round(32f * density))), currentCursorKind);
         setDefaultHotspotForKind(VibeProtocolConstants.CURSOR_KIND_ARROW);
         TrackCursorState primary = getOrCreateTrackState(0);
         primary.hotspotX = this.hotspotX;
@@ -297,7 +297,7 @@ public final class VibeLocalCursorOverlayView extends View {
             int physical = Math.max(20, Math.round(glyphExtent > 0 ? glyphExtent * videoScale : 32f * density));
             int fit = Math.min(physical, boxPx);
             boolean rebuilt = ResizeCursor.supports(currentCursorKind)
-                    ? resizeCursor.resize(fit, currentCursorKind) : glyph.resize(fit);
+                    ? resizeCursor.resize(fit, currentCursorKind) : glyph.resize(fit, currentCursorKind);
             if (rebuilt) invalidate();
             if (physical > fit) scale = (float) physical / fit;
         }

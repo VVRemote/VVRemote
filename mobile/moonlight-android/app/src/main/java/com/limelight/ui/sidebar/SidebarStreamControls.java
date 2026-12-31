@@ -4,6 +4,7 @@ import android.graphics.Typeface;
 import android.util.Size;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -202,9 +203,13 @@ final class SidebarStreamControls {
         Size initialSize = new Size(current.width, current.height);
         LocalDisplayOptions display = new LocalDisplayOptions(game);
         Size nativeSize = display.orientedSize(portrait);
-        List<Size> sizes = resolutions(initialSize);
+        List<Size> sizes = new ArrayList<>(resolutions(initialSize));
         if (!sizes.contains(nativeSize) && nativeSize.getWidth() <= 4096 && nativeSize.getHeight() <= 4096) {
             sizes.add(0, nativeSize);
+        }
+        for (int i = sizes.size() - 1; i >= 0; --i) {
+            Size s = sizes.get(i);
+            if (!initialSize.equals(s) && coord.videoPlan.rateLimit(s.getWidth(), s.getHeight()) < 1500) sizes.remove(i);
         }
         String followHost = game.getString(R.string.live_follow_host);
         String followLanResLabel = activeTier == StreamRouteProfile.TIER_LAN ? null
@@ -233,16 +238,50 @@ final class SidebarStreamControls {
                 : game.getString(R.string.route_follow_lan_fmt,
                         StreamPrefContract.FOLLOW_HOST.equals(rp.lanFps)
                                 ? followHost : fpsLabel(lanResolved.fpsX100));
-        List<String> rateLabels = new ArrayList<>();
-        if (followLanFpsLabel != null) rateLabels.add(followLanFpsLabel);
-        for (int rate : rates) rateLabels.add(display.label(game, fpsLabel(rate), rate == display.fpsX100));
-        if (hostMode != 0) rateLabels.add(followHost);
-        int rateOffset = followLanFpsLabel != null ? 1 : 0;
-        String initialRateChoice = (followLanFpsLabel != null && rp.followsLanFps(activeTier))
-                ? followLanFpsLabel
-                : (hostMode != 0 && prefs != null && prefs.followHostFrameRate
-                        ? followHost : rateLabels.get(rateOffset + rates.indexOf(current.fpsX100)));
-        bind(fps, rateLabels, initialRateChoice);
+        List<LiveRateChoices.Rate> entries = new ArrayList<>();
+        VibeStreamProfile host = current.resolveHostMode(hostMode, true, true);
+        LiveRateChoices.Rate preferred = null;
+        if (followLanFpsLabel != null) {
+            entries.add(new LiveRateChoices.Rate(lanResolved.fpsX100, LiveRateChoices.Kind.LAN, followLanFpsLabel));
+            if (rp.followsLanFps(activeTier)) preferred = entries.get(0);
+        }
+        for (int rate : rates) {
+            LiveRateChoices.Rate entry = new LiveRateChoices.Rate(rate, LiveRateChoices.Kind.EXPLICIT,
+                    display.label(game, fpsLabel(rate), rate == display.fpsX100));
+            entries.add(entry);
+            if (rate == current.fpsX100 && preferred == null) preferred = entry;
+        }
+        if (hostMode != 0) {
+            LiveRateChoices.Rate sameAsHost = new LiveRateChoices.Rate(host.fpsX100, LiveRateChoices.Kind.HOST, followHost);
+            entries.add(sameAsHost);
+            if (prefs != null && prefs.followHostFrameRate && (preferred == null || preferred.kind != LiveRateChoices.Kind.LAN))
+                preferred = sameAsHost;
+        }
+        LiveRateChoices.Rate initialRate = preferred;
+        int initialLimit = Math.max(current.fpsX100, coord.videoPlan.rateLimit(current.width, current.height));
+        LiveRateChoices initial = new LiveRateChoices(entries, initialRate, initialLimit);
+        bind(fps, initial.available, initial.selected);
+        size.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            private int last = sizeLabels.indexOf(initialSizeChoice);
+            private LiveRateChoices.Rate wanted = initialRate, automatic = initial.selected;
+
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position == last) return;
+                last = position;
+                int index = position - sizeOffset;
+                Size target = index < 0 ? new Size(lanResolved.width, lanResolved.height)
+                        : index == sizes.size() ? new Size(host.width, host.height) : sizes.get(index);
+                LiveRateChoices.Rate selected = (LiveRateChoices.Rate) fps.getSelectedItem();
+                if (selected != null && selected != automatic) wanted = selected;
+                int limit = target.equals(initialSize) ? initialLimit
+                        : coord.videoPlan.rateLimit(target.getWidth(), target.getHeight());
+                LiveRateChoices next = new LiveRateChoices(entries, wanted, limit);
+                automatic = next.selected;
+                bind(fps, next.available, next.selected);
+                fps.setEnabled(next.selected != null);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
 
         StreamBitrate bitrateEditor = new StreamBitrate(body, current.bitrateKbps);
         boolean[] followLanBr = {activeTier != StreamRouteProfile.TIER_LAN && rp.followsLanBitrate(activeTier)};
@@ -278,12 +317,13 @@ final class SidebarStreamControls {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             int enteredKbps = bitrateEditor.validated();
             if (enteredKbps <= 0) return;
+            LiveRateChoices.Rate selectedRate = (LiveRateChoices.Rate) fps.getSelectedItem();
+            if (selectedRate == null) return;
             dialog.dismiss();
 
             int sizePos = size.getSelectedItemPosition();
-            int fpsPos = fps.getSelectedItemPosition();
             boolean useLanRes = activeTier != StreamRouteProfile.TIER_LAN && sizePos == 0;
-            boolean useLanFps = activeTier != StreamRouteProfile.TIER_LAN && fpsPos == 0;
+            boolean useLanFps = selectedRate.kind == LiveRateChoices.Kind.LAN;
             boolean useLanBr = activeTier != StreamRouteProfile.TIER_LAN && followLanBr[0];
 
             boolean useHostRes = useLanRes
@@ -291,7 +331,7 @@ final class SidebarStreamControls {
                     : (hostMode != 0 && (sizePos - sizeOffset) == sizes.size());
             boolean useHostFps = useLanFps
                     ? StreamPrefContract.FOLLOW_HOST.equals(rp.lanFps)
-                    : (hostMode != 0 && (fpsPos - rateOffset) == rates.size());
+                    : selectedRate.kind == LiveRateChoices.Kind.HOST;
 
             int targetW, targetH;
             if (useLanRes) {
@@ -305,9 +345,7 @@ final class SidebarStreamControls {
                 targetW = sel.getWidth();
                 targetH = sel.getHeight();
             }
-            int targetFpsX100 = useLanFps ? lanResolved.fpsX100
-                    : (useHostFps ? current.fpsX100
-                    : rates.get(Math.max(0, Math.min(rates.size() - 1, fpsPos - rateOffset))));
+            int targetFpsX100 = selectedRate.value;
             int targetKbps = useLanBr ? rp.lanBitrateKbps : enteredKbps;
 
             VibeStreamProfile next = new VibeStreamProfile(targetW, targetH, targetFpsX100, targetKbps)

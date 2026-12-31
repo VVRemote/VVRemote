@@ -8,6 +8,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.limelight.Game;
 import com.limelight.R;
+import com.limelight.binding.video.CompactHudText;
 import com.limelight.easytier.EasyTierController;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.preferences.StreamPrefContract;
@@ -91,18 +92,13 @@ final class SidebarNetworkPanel {
         ((PillSwitchView)root.findViewById(id)).setChecked(checked, animate);
     }
 
-    private static String ms(long us) {
-        return us < 0 || us == 0xffffffffL ? "—" : String.format(Locale.ROOT, "%.2f ms", us / 1000.0);
-    }
-
     void refresh(boolean animate) {
         VibeSessionCoordinator session = game.getVibeSessionCoordinator();
         long handle = session == null || session.isClosed() ? 0L : session.getActiveVspClientHandle();
         boolean live = handle > 0 && session.getLastSessionAttachMode()
                 == VibeSessionCoordinator.SessionAttachMode.VSP_PRIMARY_STANDALONE;
         long timing = live ? VibeQuicNativeBridge.nativeNetworkTiming(handle) : -1L;
-        ((TextView)root.findViewById(R.id.sessionNetworkStats)).setText(game.getString(R.string.network_summary,
-                ms(timing < 0 ? -1 : timing >>> 32), ms(timing & 0xffffffffL)));
+        ((TextView)root.findViewById(R.id.sessionNetworkStats)).setText(CompactHudText.networkSummary(game, timing));
         TextView desc = root.findViewById(R.id.sessionNetworkDetails);
         desc.setVisibility(live ? View.VISIBLE : View.GONE);
         if (live) {

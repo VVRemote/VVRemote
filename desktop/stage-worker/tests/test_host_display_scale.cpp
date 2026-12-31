@@ -1,9 +1,112 @@
 #include "host_display_scale.h"
 #include "virtual_mode_change.h"
+#include "virtual_display_start.h"
+#include "virtual_display_path.h"
 #include "host_cursor.h"
 #include <cstdio>
 #include <climits>
 using namespace vibe::host_daemon;
+
+static bool virtual_startup() {
+  using namespace std::chrono_literals;
+  const auto t = std::chrono::steady_clock::now();
+  using Step = VirtualDisplayStart::Step;
+  using Isolation = VirtualDisplayStart::Isolation;
+  VirtualDisplayStart state;
+  VirtualOutput live {};
+  const auto next = [&](int ms) {
+    return state.inspect(t + ms * 1ms, true, live, 2560, 1600, 120);
+  };
+  // A late driver still gets an immediate attempt on first publication, even
+  // if its GDI name is unknown. Only real configuration failures back off.
+  for (int ms = 0; ms < 2700; ms += 25) {
+    if (!state.isolation_due(t + ms * 1ms, true)) return false;
+    state.isolation_result(t + ms * 1ms, Isolation::Unavailable);
+  }
+  if (!state.isolation_due(t+2700ms,true)) return false;
+  state.isolation_result(t+2700ms,Isolation::Rejected);
+  // A laptop, an external display and a new virtual target that cannot
+  // reach its full size until the other paths have been detached.
+  live = {L"virtual", {1920,0,1280,720}, 60, false, false, 3};
+  if (next(2750) != Step::Wait || state.isolation_due(t+2750ms,true) ||
+      !state.isolation_due(t+2800ms,true)) return false;
+  state.isolation_result(t+2800ms,Isolation::Applied);
+  live.cloned = true;
+  if (next(2825) != Step::Wait || state.isolation_due(t+2825ms,true) ||
+      !state.isolation_due(t+3000ms,true)) return false;
+  state.isolation_result(t+3000ms,Isolation::AlreadySole);
+  live = {L"virtual", {0,0,1280,720}, 60, true, false, 1};
+  if (next(3080) != Step::SetMode || next(3105) != Step::Wait ||
+      state.isolation_due(t+3105ms,true)) return false;
+  live.area = {0,0,2560,1600};
+  live.hz = 120;
+  if (next(3130) != Step::Wait) return false;
+  live.name = L"renamed";
+  if (next(3180) != Step::Wait || next(3230) != Step::Ready) return false;
+  VirtualDisplayStart failing;
+  for (int i=0; i<6; ++i) {
+    if (!failing.isolation_due(t+i*600ms,true)) return false;
+    failing.isolation_result(t+i*600ms,Isolation::Rejected);
+  }
+  if (failing.isolation_due(t+3900ms,true)) return false;
+  VirtualDisplayStart secondary;
+  if (secondary.isolation_due(t,false) ||
+      secondary.inspect(t,false,{},2560,1600,120) != Step::Wait ||
+      secondary.inspect(t,false,live,2560,1600,120) != Step::Wait) return false;
+  live.area.x = 1920;
+  live.sole = false;
+  live.monitors = 2;
+  if (secondary.inspect(t+100ms,false,live,2560,1600,120) != Step::Wait ||
+      secondary.inspect(t+150ms,false,live,2560,1600,120) != Step::Ready) return false;
+
+  VirtualModeStability stable;
+  using Check = VirtualModeStability::Step;
+  stable.begin(t);
+  if (stable.inspect(t+250ms,false) != Check::Verify || stable.inspect(t+400ms,true) != Check::Accept ||
+      stable.inspect(t+900ms,false) != Check::Verify || stable.inspect(t+1050ms,false) != Check::Repair ||
+      stable.inspect(t+1200ms,true) != Check::Accept || stable.inspect(t+2s,false) != Check::Verify ||
+      stable.inspect(t+2200ms,false) != Check::Failed) return false;
+  stable.begin(t+3s);
+  if (stable.inspect(t+7s,false) != Check::Accept) return false;
+
+  // 3200 x 2136 session, Windows restores its saved 4K mode minutes later.
+  const StreamViewport saved {0,0,3840,2160}, game {0,0,2560,1440};
+  stable.begin(t, saved.width, saved.height);
+  if (stable.saved_mode(game) || !stable.saved_mode(saved) ||
+      stable.inspect(t+10s,false,stable.saved_mode(game)) != Check::Accept ||
+      stable.inspect(t+30s,false,true) != Check::Verify ||
+      stable.inspect(t+30150ms,true) != Check::Accept ||
+      stable.inspect(t+3min,false,true) != Check::Verify ||
+      stable.inspect(t+3min+150ms,false,true) != Check::Repair) return false;
+  for (int i=1; i<=120; ++i)
+    if (stable.inspect(t+3min+i*500ms,false,true) != Check::Accept) return false;
+  stable.begin(t+5min, saved.width, saved.height);
+  if (stable.inspect(t+6min,false,true) != Check::Verify ||
+      stable.inspect(t+6min+150ms,false,false) != Check::Accept ||
+      stable.inspect(t+7min,false,true) != Check::Verify ||
+      stable.inspect(t+7min+150ms,false,true) != Check::Repair) return false;
+#if defined(_WIN32)
+  VirtualTarget target {{4,5},7};
+  DISPLAYCONFIG_MODE_INFO source {};
+  DISPLAYCONFIG_PATH_INFO path {};
+  path.sourceInfo.id = 11;
+  path.sourceInfo.adapterId = target.adapter;
+  path.targetInfo.adapterId = target.adapter;
+  path.targetInfo.id = target.id;
+  if (prepare_exclusive_path(path,source,target,2560,1600,120)) return false;
+  path.targetInfo.targetAvailable = TRUE;
+  path.targetInfo.adapterId.HighPart++;
+  if (prepare_exclusive_path(path,source,target,2560,1600,120)) return false;
+  path.targetInfo.adapterId = target.adapter;
+  if (!prepare_exclusive_path(path,source,target,2560,1600,120) ||
+      path.flags != DISPLAYCONFIG_PATH_ACTIVE || path.sourceInfo.modeInfoIdx != 0 ||
+      path.targetInfo.modeInfoIdx != DISPLAYCONFIG_PATH_MODE_IDX_INVALID ||
+      source.id != 11 || source.sourceMode.width != 2560 || source.sourceMode.height != 1600 ||
+      source.sourceMode.position.x || source.sourceMode.position.y ||
+      path.targetInfo.refreshRate.Numerator != 120) return false;
+#endif
+  return true;
+}
 
 // Fake only the CCD boundary. Exercise the same preflight, commit and
 // readback ordering as the native capture loop without touching a monitor.
@@ -62,6 +165,7 @@ static bool virtual_modes() {
 }
 
 int main() {
+  if (!virtual_startup()) return 98;
   if (!virtual_modes()) return 97;
   // Recovery may restore the old percentage only on the same, unmodified
   // physical target. A recycled GDI name or virtual output cannot confirm it.

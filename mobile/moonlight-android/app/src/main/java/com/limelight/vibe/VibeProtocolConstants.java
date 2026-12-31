@@ -190,6 +190,7 @@ public final class VibeProtocolConstants {
     public static final long HOST_CURTAIN_REPORTED = 1L << 50;
     public static final long HOST_CURTAIN_VISIBLE = 1L << 51;
     public static final long HOST_CURTAIN_REQUESTED = 1L << 52;
+    public static final long HOST_DISPLAY_WAIT = 1L << 53;
 
     public static final int DGRAM_TIMING_PROBE = 0x08;
     public static final int DGRAM_PATH_MIGRATION_PROBE = 0x09;

@@ -219,6 +219,7 @@ pub struct VibeServerState {
     pub identity: VibeIdentity,
     pub authorized_ed25519: Arc<DashMap<[u8; 32], DeviceGrant>>,
     pub(crate) device_activity: DashMap<[u8; 32], DeviceActivity>,
+    pub(crate) enrollment: Option<crate::desktop_enrollment::EnrollmentQueue>,
     pub active_pin: RwLock<Option<String>>,
     pub active_pin_meta: Mutex<PairingSecretMeta>,
     pub(crate) invitation: RwLock<crate::host_invitation::HostInvitation>,
@@ -528,6 +529,7 @@ impl VibeServerState {
 /// Single-UDP-Port Multiplexed VSP/1 v1.2 QUIC Server for Vibepollo.
 pub struct VibeQuicServer {
     pub(crate) endpoint: Endpoint,
+    pending_listener: Mutex<Option<ServerConfig>>,
     pub(crate) hybrid_socket: Arc<VibeHybridUdpSocket>,
     pub(crate) local_addr: SocketAddr,
     pub state: Arc<VibeServerState>,
@@ -545,8 +547,18 @@ impl VibeQuicServer {
     pub fn bind_with_tunnel(
         bind_addr: SocketAddr,
         identity: VibeIdentity,
+        initial_bootstrap: HostBootstrapSnapshot,
+        tunnel: Option<Arc<dyn InProcessTunnelEndpoint>>,
+    ) -> Result<Self, String> {
+        Self::bind_for_host(bind_addr, identity, initial_bootstrap, tunnel, false)
+    }
+
+    pub(crate) fn bind_for_host(
+        bind_addr: SocketAddr,
+        identity: VibeIdentity,
         mut initial_bootstrap: HostBootstrapSnapshot,
         tunnel: Option<Arc<dyn InProcessTunnelEndpoint>>,
+        managed: bool,
     ) -> Result<Self, String> {
         if initial_bootstrap.capabilities.media_catalog.is_none() {
             initial_bootstrap.capabilities.media_catalog =
@@ -592,9 +604,12 @@ impl VibeQuicServer {
         let local_addr = hybrid_socket.os_local_addr();
         let runtime =
             default_runtime().ok_or_else(|| "no active tokio runtime for server".to_string())?;
+        // Reserve the socket immediately, but don't serve requests with an
+        // empty permission map while the host restores its state and probes GPUs.
+        let mut pending = Some(server_cfg);
         let endpoint = Endpoint::new_with_abstract_socket(
             build_vsp_endpoint_config(PathMtuClass::DirectLan),
-            Some(server_cfg),
+            if managed { None } else { pending.take() },
             hybrid_socket.clone(),
             runtime,
         )
@@ -609,6 +624,7 @@ impl VibeQuicServer {
             identity,
             authorized_ed25519,
             device_activity: DashMap::new(),
+            enrollment: managed.then(Default::default),
             active_pin: RwLock::new(None),
             active_pin_meta: Mutex::new(PairingSecretMeta::default()),
             invitation: RwLock::default(),
@@ -691,13 +707,23 @@ impl VibeQuicServer {
 
         Ok(Self {
             endpoint,
+            pending_listener: Mutex::new(pending),
             hybrid_socket,
             local_addr,
             state,
         })
     }
 
+    pub(crate) fn publish_desktop_listener(&self) {
+        if let Some(config) = self.pending_listener.lock().unwrap().take() {
+            self.endpoint.set_server_config(Some(config));
+        }
+    }
+
     pub fn shutdown(&self) {
+        if let Some(queue) = &self.state.enrollment {
+            queue.invalidate();
+        }
         self.state.host_pump.notify();
         self.hybrid_socket.attach_tunnel(None);
         self.endpoint.close(VarInt::from_u32(0), b"server-shutdown");

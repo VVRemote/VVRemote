@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -98,6 +99,12 @@ namespace vibe::host_daemon {
     [[nodiscard]] bool can_publish(const CapturedDesktopFrame &frame, bool allow_system) const;
 
     [[nodiscard]] std::string active_backend_name() const;
+#if defined(_WIN32)
+    // Runs on the media thread before the old source is torn down.
+    std::function<void()> on_desktop_change;
+    [[nodiscard]] bool waiting_for_desktop() const noexcept;
+    [[nodiscard]] uint64_t capture_adapter() const noexcept;
+#endif
     [[nodiscard]] static std::pair<uint32_t, uint32_t> query_primary_screen_extent();
 
     /// Encodes a downscaled 24-bit BMP `data:image/bmp;base64,...` URI from a captured BGRA8 frame.

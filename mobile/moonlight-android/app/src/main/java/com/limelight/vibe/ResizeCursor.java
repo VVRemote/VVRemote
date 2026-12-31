@@ -25,7 +25,7 @@ final class ResizeCursor {
         Shape(float length, float neck, float radius, boolean diagonal) {
             tip = diagonal ? Math.round(length * .70710678f) : length;
             shoulder = diagonal ? Math.round(neck * 1.41421356f) : neck;
-            shaft = diagonal ? Math.max(2.5f, Math.round(radius * 1.41421356f)) : radius;
+            shaft = diagonal ? Math.round(radius * 1.41421356f) : radius;
         }
 
         private static float edge(float d) {
@@ -56,7 +56,9 @@ final class ResizeCursor {
         if (images[slot] != null) return true;
         boolean diagonal = slot >= 2;
         float border = Math.max(1, Math.round(side / 40f));
-        float stem = Math.max(diagonal ? 1.5f : 1f, Math.round(side / 36f));
+        // For a one-pixel diagonal border, snap the two ramps to v=2 and v=4.
+        // This leaves a solid ink sample at v=3 between their AA transitions.
+        float stem = diagonal && border == 1 ? 1.5f : Math.max(1, Math.round(side / 36f));
         float head = Math.max(stem + 2 * border + 1, Math.round(side * .15f));
         float length = Math.max(head + 3, Math.round(side * .36f));
         Shape outer = new Shape(length, length - head, stem + border, diagonal);

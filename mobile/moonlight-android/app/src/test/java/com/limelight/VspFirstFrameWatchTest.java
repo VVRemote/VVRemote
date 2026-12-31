@@ -5,6 +5,27 @@ import static org.junit.Assert.assertEquals;
 import org.junit.Test;
 
 public class VspFirstFrameWatchTest {
+    @Test public void waitsForHostDesktopAndRestartsNormalRepairTimersOnResume() {
+        VspFirstFrameWatch watch = new VspFirstFrameWatch(0);
+        assertEquals(START_DECODER, watch.poll(0, 1, false, false, false, true));
+        for (long t = 100; t <= 30_000; t += 100)
+            assertEquals(WAIT, watch.poll(t, 1, true, false, false, true));
+        assertEquals(WAIT, watch.poll(30_500, 1, true, false, false, false));
+        assertEquals(REPAIR, watch.poll(30_900, 1, true, false, false, false));
+        assertEquals(READY, watch.poll(31_000, 1, true, true, false, true));
+    }
+
+    @Test public void displayWaitCannotMaskDecoderFailureOrKeepAnOldSessionAlive() {
+        VspFirstFrameWatch watch = new VspFirstFrameWatch(0);
+        assertEquals(START_DECODER, watch.poll(0, 1, false, false, false, true));
+        assertEquals(FIRST_FRAME_TIMEOUT, watch.poll(6500, 1, false, false, false, true));
+        assertEquals(WAIT, watch.poll(7000, 2, true, false, false, true));
+        assertEquals(WAIT, watch.poll(126_999, 2, true, false, false, true));
+        assertEquals(FIRST_FRAME_TIMEOUT, watch.poll(127_000, 2, true, false, false, true));
+        assertEquals(WAIT, watch.poll(128_000, 3, true, false, false, false));
+        assertEquals(FIRST_FRAME_TIMEOUT, watch.poll(134_500, 3, true, false, false, false));
+    }
+
     @Test public void staticLaunchRepairsAreBoundedAndStartOnlyAfterDecoderAttachment() {
         VspFirstFrameWatch watch = new VspFirstFrameWatch(0);
         assertEquals(WAIT, watch.poll(6400, 0, false, false, false));

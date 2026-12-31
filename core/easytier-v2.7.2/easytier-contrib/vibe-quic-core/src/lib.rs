@@ -94,6 +94,7 @@ pub mod relay_gate;
 pub mod rs_fec;
 pub mod seq_arith;
 pub mod server;
+mod desktop_enrollment;
 mod server_conn;
 mod server_ctrl_streams;
 pub mod server_input;
@@ -305,7 +306,7 @@ pub unsafe extern "C" fn vibe_server_start(
     host_name_str: *const c_char,
     out_bound_port: *mut u16,
 ) -> u64 {
-    unsafe { start_server(bind_addr_str, identity_handle, host_name_str, out_bound_port, true) }
+    unsafe { start_server(bind_addr_str, identity_handle, host_name_str, out_bound_port, true, false) }
 }
 
 /// Desktop FFmpeg and VideoToolbox encoders can force a keyframe, but do not
@@ -318,7 +319,19 @@ pub unsafe extern "C" fn vibe_server_start_desktop(
     host_name_str: *const c_char,
     out_bound_port: *mut u16,
 ) -> u64 {
-    unsafe { start_server(bind_addr_str, identity_handle, host_name_str, out_bound_port, false) }
+    unsafe { start_server(bind_addr_str, identity_handle, host_name_str, out_bound_port, false, false) }
+}
+
+/// Reserve the desktop port without admitting peers. Only the production
+/// desktop daemon uses this entry point and the durable pairing pump.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_server_start_desktop_managed(
+    bind_addr_str: *const c_char,
+    identity_handle: u64,
+    host_name_str: *const c_char,
+    out_bound_port: *mut u16,
+) -> u64 {
+    unsafe { start_server(bind_addr_str, identity_handle, host_name_str, out_bound_port, false, true) }
 }
 
 unsafe fn start_server(
@@ -327,6 +340,7 @@ unsafe fn start_server(
     host_name_str: *const c_char,
     out_bound_port: *mut u16,
     encoder_manages_ltr: bool,
+    managed: bool,
 ) -> u64 {
     ffi_catch!(0, || {
         let bind_sa: SocketAddr = cstr_to_string(bind_addr_str)
@@ -371,7 +385,7 @@ unsafe fn start_server(
             }],
         };
         let Ok(srv) =
-            ffi_block_on(async { VibeQuicServer::bind(bind_sa, identity, bootstrap) })
+            ffi_block_on(async { VibeQuicServer::bind_for_host(bind_sa, identity, bootstrap, None, managed) })
         else {
             return 0;
         };

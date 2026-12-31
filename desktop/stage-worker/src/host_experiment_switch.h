@@ -1,6 +1,7 @@
 #pragma once
 
 #include "host_video_encoder.h"
+#include "host_gpu_upload.h"
 #include <memory>
 
 namespace vibe::host_daemon {
@@ -14,6 +15,9 @@ namespace vibe::host_daemon {
     std::unique_ptr<HostVideoEncoder> candidate;
     uint32_t recommendation = 0;
     HostEncoderSettings settings {};
+#if defined(_WIN32)
+    HostGpuUpload *upload = nullptr;
+#endif
 
     static int32_t prepare(void *context, uint64_t plan) noexcept {
       if (!context) return 0;
@@ -42,7 +46,9 @@ namespace vibe::host_daemon {
       input.height = source.height;
       input.experiments = target;
 #if defined(_WIN32)
-      input.gpu_bgra = source.gpu_bgra;
+      const auto *prepared = upload ? upload->input(source, settings.adapter_luid) : &source;
+      if (!prepared) return false;
+      input.gpu_bgra = prepared->gpu_bgra;
       if (!input.gpu_bgra) return false;
 #elif defined(__APPLE__)
       input.apple_pixel = source.apple_pixel;

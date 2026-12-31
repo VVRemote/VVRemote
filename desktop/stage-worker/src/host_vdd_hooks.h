@@ -35,6 +35,13 @@ namespace vibe::host_daemon {
       pending_release_epoch.fetch_add(1U, std::memory_order_acq_rel);
     }
 
+    [[nodiscard]] bool consume_release(uint64_t &observed) const noexcept {
+      const uint64_t epoch = pending_release_epoch.load(std::memory_order_acquire);
+      if (epoch == observed) return false;
+      observed = epoch;
+      return true;
+    }
+
     [[nodiscard]] std::optional<std::array<uint8_t, 16>> current_guid() const noexcept {
       std::lock_guard<std::mutex> lk(guid_mutex);
       return active_guid;

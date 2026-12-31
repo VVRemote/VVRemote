@@ -96,6 +96,9 @@ namespace platf::winlogon_broker {
       return tracker_.has_pending_local_releases();
     }
 
+    // The video channel belongs to a single capture lifetime. Discard the
+    // previous GPU generation without disrupting the separate input pipe.
+    void end_frame_stream() noexcept;
     SharedWinlogonFrameResult acquire_shared_frame(
       ID3D11Device *encoder_device,
       LUID target_adapter_luid,

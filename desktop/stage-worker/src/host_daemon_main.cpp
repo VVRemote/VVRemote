@@ -67,9 +67,7 @@ namespace {
   std::atomic<bool> g_refresh_display {false};
 #endif
 
-  using vibe::host_daemon::VddPlatformHookState;
-
-  void run_media_loop(vibe::host_daemon::LiveHostDaemonBackend &backend, VddPlatformHookState &vdd_hooks) {
+  void run_media_loop(vibe::host_daemon::LiveHostDaemonBackend &backend, vibe::host_daemon::VddPlatformHookState &vdd_hooks) {
     using Clock = std::chrono::steady_clock;
 #if !defined(_WIN32)
     // Acquire only after the IPC endpoint and session ownership are confirmed.
@@ -108,9 +106,7 @@ namespace {
         }
       }
 #endif
-      const uint64_t release_epoch = vdd_hooks.pending_release_epoch.load(std::memory_order_acquire);
-      if (release_epoch != observed_release_epoch) {
-        observed_release_epoch = release_epoch;
+      if (vdd_hooks.consume_release(observed_release_epoch)) {
         displays.release();
         persistent_display.release();
         if (stream) stream->display_bound = false;
@@ -142,7 +138,7 @@ namespace {
 #if defined(VIBE_HAS_X11)
           backend.os_bridge().set_stream_viewport({});
 #endif
-          backend.record_live_frame_metrics(0, 0, "standby", "standby", {}, false);
+          backend.media.stop();
         }
         if (backend.is_session_network_owner() && coord.should_retain_session_display()) {
           displays.sync();
@@ -176,17 +172,17 @@ namespace {
       }
       if (streaming_session != session || last_server != srv) {
         // Cached textures, references and delayed packets belong to one launch.
-        stream.emplace();
+        stream.emplace(backend.os_bridge());
 #if defined(VIBE_HAS_X11)
         persistent_display.set_output_name(backend.output_name());
         backend.os_bridge().set_stream_viewport({});
 #endif
         backend.interaction.clear();
         const auto plan = vibe_server_performance_plan(srv, session);
-        // Chroma is fixed on launch, including across an in-session IDR restart.
         stream->encoder_settings = backend.stream_encoder_settings((plan & (1ULL << 57)) != 0);
         stream->features = uint32_t(plan & 255u);
         stream->codec = uint32_t((plan >> 8) & 255u);
+        stream->select_render_gpu(persistent_display,backend);
         streaming_session = session;
         last_server = srv;
         coord.step_once(static_cast<uint64_t>(
@@ -194,8 +190,7 @@ namespace {
         displays.sync();
       }
       auto &s = *stream;
-      // Keep the control session and any existing display while the user chooses.
-      // Never encode a sequence of rejected keyframes while authorization is pending.
+      // Keep the display without encoding rejected frames while consent is pending.
       if (vibe_server_waiting_for_relay_consent(srv) == 1) {
         if (!persistent_display.keep_alive()) coord.restore_default_display_from_host();
         s.need_anchor = true;
@@ -224,7 +219,8 @@ namespace {
       bool recheck_idle_source = false;
       if (auto dir = coord.consume_pending_encoder_directive()) {
         if (dir->update_bitrate && dir->new_bitrate_kbps >= 1500U) {
-          s.encoder.update_bitrate_kbps(std::min(dir->new_bitrate_kbps, backend.target_bitrate_kbps()));
+          s.events.directive_kbps = std::min(dir->new_bitrate_kbps, backend.target_bitrate_kbps());
+          s.encoder.update_bitrate_kbps(s.events.directive_kbps);
         }
         // Suppress duplicates only while the previous IDR is unconfirmed.
         // A gap after a received IDR would otherwise freeze up to 26 frames
@@ -234,6 +230,7 @@ namespace {
             (anchor_age >= std::chrono::milliseconds(180) ||
              vibe_server_peer_received_anchor(srv, session, s.last_idr_frame))) {
           s.need_anchor = true;
+          ++s.events.recovery_requests;
           recheck_idle_source = s.idle && anchor_age >= std::chrono::seconds(1);
         }
       }
@@ -246,6 +243,7 @@ namespace {
         if (vibe::host_daemon::needs_virtual_output(s.display_mode)) {
           // Do not let the broker substitute a physical desktop while this
           // session cannot validate its own target. Rebind after activation.
+          s.wait_for_display(srv, session);
           if (s.display_bound) persistent_display.revalidate_after_resume();
           if (!persistent_display.keep_alive()) coord.restore_default_display_from_host();
           s.display_bound = false;
@@ -287,7 +285,8 @@ namespace {
             s.patch.invalidate();
             backend.os_bridge().set_stream_viewport({});
           }
-          if (persistent_display.virtual_failed()) (void)vibe_server_fail_display(srv, session);
+          s.report_stall(backend.media, persistent_display);
+          s.display_unavailable(srv, session, persistent_display);
 #endif
 #if defined(VIBE_HAS_X11)
           if (s.display_bound || s.captured.width) {
@@ -301,9 +300,13 @@ namespace {
           continue;
         }
         if (display_changed || !s.display_bound) {
+          ++s.events.display_rebinds;
           s.display_bound = true;
           s.captured = {};
           s.gpu = true;
+#if defined(_WIN32)
+          s.upload.reset();
+#endif
           s.encode_failures = 0;
           s.meter_bound = false;
           s.engine = {};
@@ -342,12 +345,16 @@ namespace {
           s.captured, s.features, s.codec, width, height, fps, backend.target_bitrate_kbps(),
           s.codec == 0 && backend.prefer_hevc(), s.capturer.owns_input(s.captured), false, nullptr,
           s.encoder.bitrate_recommendation(), s.encoder_settings};
+#if defined(_WIN32)
+        change.upload = &s.upload;
+#endif
         if (const auto plan = vibe_server_pump_experiments(
               srv, session, &change, vibe::host_daemon::VideoSwitch::prepare)) {
           if (change.refresh) {
             if (change.candidate) s.encoder.swap(*change.candidate);
             s.features = uint32_t(plan & 255);
             s.codec = uint32_t((plan >> 8) & 255);
+            s.select_render_gpu(persistent_display,backend);
             s.need_anchor = true;
             s.encode_failures = 0;
             s.patch.invalidate();
@@ -361,13 +368,8 @@ namespace {
       // No presenting desktop needs a 144 Hz polling loop. Return to
       // full cadence on the very first changed snapshot.
       if (!s.idle && s.encoder.refresh_due()) s.need_anchor = true;
-      if (s.need_anchor) {
-        const bool hardware = s.gpu && s.encoder.uses_gpu_input() && !s.captured.system_desktop;
-        s.budget.select_encoder(hardware ? s.codec : 0U, width, height,
-          (s.features & vibe::video::experiment::fixed_center) != 0,
-          (s.features & vibe::video::experiment::fused_color) != 0);
-      }
-      const auto fps_limit = s.budget.next_rate(s.need_anchor);
+      if (s.need_anchor) s.select_budget_encoder(width, height);
+      const auto fps_limit = s.budget.take_wake_rate(s.need_anchor);
       const bool idle_wait = s.idle && !s.need_anchor && !backend.interaction.recent();
       s.pacer.wait_next(fps_limit, idle_wait, idle_wait ? s.capturer.frame_ready_event() : nullptr,
                         idle_wait ? backend.interaction.wake_event() : nullptr);
@@ -386,6 +388,7 @@ namespace {
       capture.may_coalesce = !s.need_anchor && !interacting && !s.cadence.motion() &&
                              s.cadence.may_coalesce(deadline.start);
       if (!s.capturer.capture_stream_frame(0, s.captured, capture)) {
+        s.capture_failed(srv, session, backend.media, persistent_display);
 #if defined(__APPLE__)
         // Stop Sharing in macOS revokes the current session, including
         // remote input. Do not reopen ScreenCaptureKit behind that control.
@@ -397,11 +400,16 @@ namespace {
 #endif
         continue;
       }
+#if defined(_WIN32)
+      s.check_display_input(srv, session, capture.allow_system);
+#endif
       s.copy_bytes_saved += s.captured.avoided_copy_bytes;
       s.reduced_full_damage += s.captured.reduced_full_damage;
       if (s.captured.source_changed) {
+        ++s.events.source_changes;
         s.budget.source_changed(deadline);
 #if defined(_WIN32)
+        s.upload.reset();
         auto active_vp = s.captured.system_desktop
           ? s.capturer.active_capture_viewport()
           : persistent_display.viewport();
@@ -418,11 +426,7 @@ namespace {
         s.engine = {};
       }
       const auto kbps = backend.target_bitrate_kbps();
-      const auto report = [&](bool sent) {
-        s.last_report = deadline.start;
-        backend.record_live_frame_metrics(s.captured.capture_dur_us, s.encoded.encode_dur_us,
-          s.captured.backend_name, s.encoder.active_encoder_name(), s.metrics(), sent);
-      };
+      const auto report = [&](bool sent) { s.report(backend.media, persistent_display, sent); };
       using Action = vibe::video::DesktopCadence::Action;
       const bool moving = !s.captured.system_desktop && (interacting || fast_pan || s.captured.moves.count>0);
       const auto action = s.cadence.select(deadline.start, s.captured.changed_permille, s.need_anchor, moving);
@@ -484,7 +488,7 @@ namespace {
           if (admitted) {
             ++s.patch_count;
             s.patch_bytes += admitted;
-            s.budget.observe(deadline,Clock::now());
+            s.budget.observe_patch(deadline,Clock::now());
             s.waiting_patch = true;
             if (detail) {
               ++s.refinements;
@@ -517,23 +521,23 @@ namespace {
         if (deadline.start - s.last_report >= std::chrono::milliseconds(250)) report(false);
         continue;
       }
+      const auto *input = s.encoder_input();
 #if defined(_WIN32)
-      if (!s.meter_bound && s.captured.gpu_bgra) {
-        s.meter_bound = true;
-        s.engine.bind(s.captured.gpu_bgra);
-      }
+      if (!input) s.upload_unavailable(srv, session);
 #endif
-      s.captured.stretch_to_fit = s.stretch;
-      if (!s.encoder.configure(width,height,fps,kbps,s.codec == 0 && backend.prefer_hevc(),&s.captured,s.codec,s.encoder_settings)) {
+      if (!input || !s.encoder.configure(width,height,fps,kbps,s.codec == 0 && backend.prefer_hevc(),input,s.codec,s.encoder_settings)) {
+        ++s.events.encode_failures;
+        s.report_stall(backend.media, persistent_display);
         s.gpu = false;
         s.need_anchor = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         continue;
       }
+      // The initial selection runs before the hardware encoder is open.
+      // Learn the actual path now, without changing this slot's deadline.
+      if (deadline.recovery) s.select_budget_encoder(width, height);
       const auto before_encode = Clock::now();
-      // Initializing a codec or changing displays can take a whole slot.
-      // Keep the IDR request armed and retry in a fresh, paced slot. Even a
-      // recovery image must not bypass the admission limit.
+      // Even after a codec or display change, recovery must respect the slot.
       if (!deadline.admits(before_encode)) {
         s.budget.observe(deadline, before_encode);
         // No video input has been submitted. A pending IDR stays armed,
@@ -544,13 +548,11 @@ namespace {
       if (action == Action::Send && s.cadence.motion() && s.encoder.uses_gpu_input() &&
           s.budget.defer_delta(deadline, before_encode)) continue;
       if (s.need_anchor) s.encoder.request_idr();
-      const auto work_before = s.engine.read_us();
-      const bool got_unit = s.encoder.encode_bgra_frame(s.captured,s.encoded);
-      const auto work_after = s.engine.read_us();
-      std::optional<uint64_t> engine_us;
-      if (work_before && work_after && *work_after >= *work_before) engine_us = *work_after - *work_before;
-      s.cadence.encoded(deadline.start, engine_us, s.encoded.encode_dur_us);
+      const bool got_unit = s.encoder.encode_bgra_frame(*input,s.encoded);
       if (!got_unit) {
+        s.cadence.encoded(deadline.start, s.engine.delta_us(), s.encoded.encode_dur_us);
+        ++s.events.encode_failures;
+        s.report_stall(backend.media, persistent_display);
         if (++s.encode_failures >= 3) {
           if (s.encoder.uses_gpu_input()) s.gpu = false;
           auto &avc444 = s.encoder_settings.avc444;
@@ -562,6 +564,9 @@ namespace {
       s.encode_failures = 0;
       if (vibe_server_active_media_session_id(srv) != session || coord.current_runtime() != runtime) continue;
       if (!s.capturer.can_publish(s.captured, coord.can_capture_system_desktop())) {
+#if defined(_WIN32)
+        s.wait_for_display(srv, session);
+#endif
 #if defined(VIBE_HAS_X11)
         backend.os_bridge().set_stream_viewport({});
 #endif
@@ -577,11 +582,10 @@ namespace {
         std::min(deadline.elapsed_us(before_encode), timings.capture_dur_us);
       timings.encode_dur_us = s.encoded.encode_dur_us;
 
-      // The last operation before transport admission is the deadline check.
-      // Dropping an encoded reference invalidates subsequent deltas.
       const auto finished = Clock::now();
       bool sent = false;
-      if (deadline.admits(finished)) {
+      const bool submit = s.budget.can_send_video(deadline, finished, s.pacer.next_slot(deadline.fps));
+      if (submit) {
         const int result = coord.on_encoded_video_access_unit(
           0U, s.frame_id, s.encoded.is_keyframe, false, s.encoded.annex_b_bytes.data(),
           s.encoded.annex_b_bytes.size(), &timings);
@@ -589,10 +593,16 @@ namespace {
         // after a partial datagram train; never reuse that sequence number.
         if (result != 0) ++s.frame_id;
         sent = result > 0;
-      }
-      s.budget.observe_video(deadline, before_encode, finished, s.encoded.is_keyframe, sent, s.cadence.motion());
+        if (!sent) ++s.events.send_failures;
+      } else ++s.events.late_frames;
+      s.cadence.encoded(deadline.start, s.engine.delta_us(), s.encoded.encode_dur_us);
+      s.budget.observe_video(deadline, before_encode, finished, s.encoded.is_keyframe, sent,
+                             s.cadence.motion(), submit && !sent);
       s.need_anchor = !sent;
       if (sent) {
+#if defined(_WIN32)
+        if (s.encoded.is_keyframe) s.input_recovery.submitted(s.frame_id - 1, finished);
+#endif
         displays.submitted();
         ++s.video_frames;
         if (s.encoded.is_keyframe) {
@@ -614,7 +624,7 @@ namespace {
 
   // File writes and client persistence can block. Run them
   // on the otherwise idle daemon main thread, never in the capture budget.
-  void run_sidechannels(vibe::host_daemon::LiveHostDaemonBackend &backend, VddPlatformHookState &vdd_hooks) {
+  void run_sidechannels(vibe::host_daemon::LiveHostDaemonBackend &backend, vibe::host_daemon::VddPlatformHookState &vdd_hooks) {
     std::vector<uint8_t> file_chunk_buf(256U * 1024U);
     uint64_t streaming_session = 0;
     vibe::host_daemon::HostClipboard clipboard;
@@ -673,6 +683,7 @@ namespace {
       }
       const auto runtime = coord.current_runtime();
       const uint64_t srv = runtime ? runtime->raw_server_handle() : 0U;
+      if (srv) backend.pump_enrollment(srv);
       const uint64_t session = srv && backend.is_session_network_owner() && coord.is_client_connected()
         ? vibe_server_active_media_session_id(srv) : 0U;
 #if defined(_WIN32)
@@ -807,44 +818,25 @@ int main(int argc, char **argv) {
   std::signal(SIGINT, &on_term_signal);
   std::signal(SIGTERM, &on_term_signal);
 
-  bool self_test = false;
-  bool allow_any_peer = false;
-  bool run_as_service = false;
-  bool run_as_winlogon_agent = false;
-  bool grant_service_dacl = false;
+  bool self_test = false, allow_any_peer = false, run_as_service = false;
+  bool run_as_winlogon_agent = false, grant_service_dacl = false;
   std::string custom_ipc_endpoint;
-
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg(argv[i]);
     if (arg == "--version") {
       std::cout << "vv-host-daemon " VV_PRODUCT_VERSION "\n";
       return 0;
     }
-    if (arg == "--service") {
-      run_as_service = true;
-    } else if (arg == "--winlogon-agent") {
-      run_as_winlogon_agent = true;
-    } else if (arg == "--grant-service-start-dacl") {
-      grant_service_dacl = true;
-    } else if (arg == "--self-test") {
-      self_test = true;
-      allow_any_peer = true;
-    } else if (arg == "--allow-any-local-peer") {
-      allow_any_peer = true;
-    } else if (arg == "--ipc-endpoint" && i + 1 < argc) {
-      custom_ipc_endpoint = argv[++i];
-    }
+    if (arg == "--service") run_as_service = true;
+    else if (arg == "--winlogon-agent") run_as_winlogon_agent = true;
+    else if (arg == "--grant-service-start-dacl") grant_service_dacl = true;
+    else if (arg == "--self-test") self_test = allow_any_peer = true;
+    else if (arg == "--allow-any-local-peer") allow_any_peer = true;
+    else if (arg == "--ipc-endpoint" && i + 1 < argc) custom_ipc_endpoint = argv[++i];
   }
-
-  if (run_as_winlogon_agent) {
-    return vibe::host_daemon::win_service::run_winlogon_agent_cli();
-  }
-  if (grant_service_dacl) {
-    return vibe::host_daemon::win_service::grant_service_user_start_dacl_cli();
-  }
-  if (run_as_service && vibe::host_daemon::win_service::try_run_windows_host_service(g_daemon_stop)) {
-    return 0;
-  }
+  if (run_as_winlogon_agent) return vibe::host_daemon::win_service::run_winlogon_agent_cli();
+  if (grant_service_dacl) return vibe::host_daemon::win_service::grant_service_user_start_dacl_cli();
+  if (run_as_service && vibe::host_daemon::win_service::try_run_windows_host_service(g_daemon_stop)) return 0;
 
   vibe::host_daemon::win_service::register_host_daemon_with_winlogon_broker(self_test);
 
@@ -912,13 +904,16 @@ int main(int argc, char **argv) {
       {"jsonrpc", "2.0"}, {"id", 1}, {"method", "host.get_status"}
     });
     const auto diag = ipc_server.dispatch_json_rpc({
-      {"jsonrpc", "2.0"}, {"id", 2}, {"method", "host.get_diagnostics"}
+      {"jsonrpc", "2.0"}, {"id", 2}, {"method", "host.get_diagnostics"}, {"params",{{"include_gpu_debug",true}}}
     });
+    const auto light = ipc_server.dispatch_json_rpc({{"jsonrpc","2.0"},{"id",4},{"method","host.get_diagnostics"},
+      {"params",{{"include_gpu_debug",true},{"debug_only",true}}}});
     const auto prev = ipc_server.dispatch_json_rpc({
       {"jsonrpc", "2.0"}, {"id", 3}, {"method", "host.capture_preview"}
     });
     const bool ok = status.contains("result") &&
-                    diag.contains("result") &&
+                    diag.contains("result") && diag["result"].contains("gpu_debug") &&
+                    light.contains("result") && light["result"].size() == 1 && light["result"].contains("gpu_debug") &&
                     prev.contains("result") &&
                     prev["result"].value("ok", false);
     ipc_server.stop();
@@ -949,14 +944,9 @@ int main(int argc, char **argv) {
     }
   }
 #endif
-  VddPlatformHookState vdd_hooks;
-  vibe::host_daemon::ScopedVddPlatformHooks vdd_hook_guard(
-    vibe::coordinator::VspHostCoordinator::instance(), vdd_hooks
-  );
-
-  std::thread media_worker([&backend, &vdd_hooks]() {
-    run_media_loop(*backend, vdd_hooks);
-  });
+  vibe::host_daemon::VddPlatformHookState vdd_hooks;
+  vibe::host_daemon::ScopedVddPlatformHooks vdd_hook_guard(vibe::coordinator::VspHostCoordinator::instance(), vdd_hooks);
+  std::thread media_worker([&] { run_media_loop(*backend, vdd_hooks); });
 
 #if defined(__APPLE__)
   std::atomic<bool> channels_done {false};
@@ -975,21 +965,13 @@ int main(int argc, char **argv) {
   g_daemon_stop.store(true, std::memory_order_release);
   vdd_hook_guard.reset();
 #if defined(_WIN32)
-  if (session_stop_ev != nullptr) {
-    SetEvent(session_stop_ev);
-  }
-  if (stop_watcher.joinable()) {
-    stop_watcher.join();
-  }
-  if (session_stop_ev != nullptr) {
-    CloseHandle(session_stop_ev);
-  }
+  if (session_stop_ev != nullptr) SetEvent(session_stop_ev);
+  if (stop_watcher.joinable()) stop_watcher.join();
+  if (session_stop_ev != nullptr) CloseHandle(session_stop_ev);
   if (update_ev != nullptr) CloseHandle(update_ev);
 #endif
   ipc_server.stop();
-  if (media_worker.joinable()) {
-    media_worker.join();
-  }
+  if (media_worker.joinable()) media_worker.join();
   backend->stop_all();
 #if defined(__linux__)
   if (restart_installed_host) return installed_host.restart(argv);

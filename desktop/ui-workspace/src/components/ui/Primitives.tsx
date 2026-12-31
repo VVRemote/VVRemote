@@ -260,7 +260,8 @@ export function SelectField({
   ...field
 }: {
   value: string;
-  options: Array<{ value: string; label: string }>;
+  options: Array<{ value: string; label: string; disabled?: boolean }>;
+  disabled?: boolean;
   onChange: (next: string) => void;
   ariaLabel: string;
   size?: 'md' | 'sm';
@@ -272,6 +273,7 @@ export function SelectField({
       {...field}
       aria-label={ariaLabel}
       value={value}
+      title={options.find(opt => opt.value === value)?.label}
       onChange={(e) => onChange(e.target.value)}
       className={cn(
         'min-w-[24px] rounded-[6px] border border-vd-outline bg-vd-lowest px-3 text-vd-fg transition-colors duration-120 focus:border-vd-primary focus:ring-1 focus:ring-vd-primary cursor-pointer',
@@ -280,7 +282,7 @@ export function SelectField({
       )}
     >
       {options.map((opt) => (
-        <option key={opt.value} value={opt.value} className="bg-vd-low text-vd-fg">
+        <option key={opt.value} value={opt.value} disabled={opt.disabled} className="bg-vd-low text-vd-fg disabled:text-vd-muted">
           {opt.label}
         </option>
       ))}

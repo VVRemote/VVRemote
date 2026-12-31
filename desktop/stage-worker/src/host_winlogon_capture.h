@@ -29,6 +29,10 @@ namespace vibe::host_daemon {
 
   class WinlogonSharedCapturer {
   public:
+    WinlogonSharedCapturer() = default;
+    WinlogonSharedCapturer(const WinlogonSharedCapturer &) = delete;
+    WinlogonSharedCapturer &operator=(const WinlogonSharedCapturer &) = delete;
+    ~WinlogonSharedCapturer() { reset(); }
     using ConsumeTextureFn = std::function<bool(
       ID3D11Texture2D *texture,
       const D3D11_TEXTURE2D_DESC &desc,
@@ -63,6 +67,7 @@ namespace vibe::host_daemon {
       Microsoft::WRL::ComPtr<ID3D11DeviceContext> &d3d_ctx
     ) noexcept;
 
+    bool stream_open_ = false;
     bool target_resolved_ = false;
     Microsoft::WRL::ComPtr<IDXGIFactory1> target_factory_;
     bool cross_session_auto_target_ = false;

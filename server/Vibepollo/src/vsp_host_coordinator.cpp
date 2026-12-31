@@ -318,6 +318,9 @@ namespace vibe::coordinator {
     {
       std::lock_guard<std::mutex> slock(step_mutex_);
       if (runtime_ && runtime_->is_running() && active_bind_address_ == cfg.bind_address) {
+        // The desktop backend owns its exact grants and applies changes
+        // individually. A redundant same-port start must not revoke them.
+        if (cfg.managed_enrollment) return true;
         (void) runtime_->clear_authorized_ed25519_keys();
         for (const auto &key : cfg.authorized_ed25519_keys) {
           if (!key.empty() && key[0] != '#') {

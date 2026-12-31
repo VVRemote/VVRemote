@@ -6,8 +6,8 @@ use crate::protocol::{
 };
 use crate::{ffi_catch, get_server};
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 #[derive(Default, Clone, Copy)]
 struct Report {
@@ -20,6 +20,8 @@ struct Report {
 struct State {
     current: Report,
     early: Option<Report>,
+    wait_revision: u64,
+    wait_until: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -35,6 +37,10 @@ impl ClientPrivacy {
 
     pub(crate) fn begin(&self, session: u64, locked: bool) {
         let mut state = self.0.lock().unwrap();
+        if state.current.session != session || session == 0 {
+            state.wait_until = None;
+            state.wait_revision = 0;
+        }
         state.current = state
             .early
             .take()
@@ -66,7 +72,36 @@ impl ClientPrivacy {
     }
 
     pub(crate) fn bits(&self) -> u64 {
-        u64::from(self.0.lock().unwrap().current.flags) << 48
+        self.bits_at(Instant::now())
+    }
+
+    fn bits_at(&self, now: Instant) -> u64 {
+        let state = self.0.lock().unwrap();
+        let waiting = state.wait_until.is_some_and(|until| now < until);
+        (u64::from(state.current.flags) << 48) | (u64::from(waiting) << 53)
+    }
+
+    // No pre-session hint is trusted. The host renews once a second. If
+    // the connection dies, clients return to their normal timeouts.
+    // A renewal can request another decoder receipt for a static picture.
+    pub(crate) fn receive_display_wait(&self, payload: &[u8], now: Instant) -> bool {
+        let Ok(raw) = <&[u8; 17]>::try_from(payload) else {
+            return false;
+        };
+        let session = u64::from_le_bytes(raw[..8].try_into().unwrap());
+        let revision = u64::from_le_bytes(raw[8..16].try_into().unwrap());
+        let mut state = self.0.lock().unwrap();
+        if session == 0
+            || session != state.current.session
+            || raw[16] > 1
+            || revision <= state.wait_revision
+        {
+            return false;
+        }
+        let renew = state.wait_until.is_some_and(|until| now < until);
+        state.wait_revision = revision;
+        state.wait_until = (raw[16] == 1).then(|| now + Duration::from_secs(3));
+        renew && state.wait_until.is_some()
     }
 
     pub(crate) fn receive(&self, payload: &[u8]) {
@@ -107,6 +142,26 @@ pub extern "C" fn vibe_server_report_privacy_curtain(
     requested: bool,
     visible: bool,
 ) -> i32 {
+    report(
+        server,
+        session,
+        NOTICE_HOST_PRIVACY_STATE,
+        (u8::from(visible) << 1) | (u8::from(requested) << 2),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_report_display_wait(server: u64, session: u64, waiting: bool) -> i32 {
+    report(
+        server,
+        session,
+        crate::protocol::NOTICE_HOST_DISPLAY_WAIT,
+        u8::from(waiting),
+    )
+}
+
+fn report(server: u64, session: u64, kind: u32, flags: u8) -> i32 {
+    static WAIT_REVISION: AtomicU64 = AtomicU64::new(1);
     ffi_catch!(-1, || {
         let Some(srv) = get_server(server) else {
             return -1;
@@ -117,23 +172,23 @@ pub extern "C" fn vibe_server_report_privacy_curtain(
         };
         if session == 0
             || client.media_session_id.load(Ordering::Acquire) != session
-            || !state
-                .bootstrap
-                .read()
-                .unwrap()
-                .capabilities
-                .virtual_display_capable
+            || (kind == NOTICE_HOST_PRIVACY_STATE
+                && !state.bootstrap.read().unwrap().capabilities.virtual_display_capable)
         {
             return -1;
         }
-        let revision = state.privacy_revision.fetch_add(1, Ordering::AcqRel) + 1;
-        let locked = state.privacy_screen_locked.load(Ordering::Acquire);
+        let (revision, flags) = if kind == NOTICE_HOST_PRIVACY_STATE {
+            let rev = state.privacy_revision.fetch_add(1, Ordering::AcqRel) + 1;
+            (rev, flags | u8::from(state.privacy_screen_locked.load(Ordering::Acquire)))
+        } else {
+            (WAIT_REVISION.fetch_add(1, Ordering::Relaxed), flags)
+        };
         let mut payload = Vec::with_capacity(17);
         payload.extend_from_slice(&session.to_le_bytes());
         payload.extend_from_slice(&revision.to_le_bytes());
-        payload.push(u8::from(locked) | (u8::from(visible) << 1) | (u8::from(requested) << 2));
+        payload.push(flags);
         let notice = SessionControlNotice {
-            kind: NOTICE_HOST_PRIVACY_STATE,
+            kind,
             extra_payload: payload,
             ..Default::default()
         };
@@ -165,6 +220,37 @@ pub extern "C" fn vibe_server_report_privacy_curtain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_wait_requires_a_live_session_and_expires_without_renewal() {
+        let p = ClientPrivacy::default();
+        let start = Instant::now();
+        let push = |session: u64, rev: u64, value: u8, seconds| {
+            let mut msg = Vec::from(session.to_le_bytes());
+            msg.extend_from_slice(&rev.to_le_bytes());
+            msg.push(value);
+            p.receive_display_wait(&msg, start + Duration::from_secs(seconds))
+        };
+        assert!(!push(5, 1, 1, 0));
+        p.begin(5, true);
+        let lock = 1u64 << 48;
+        let wait = 1u64 << 53;
+        assert_eq!(p.bits_at(start), lock);
+        assert!(!push(5, 2, 1, 0));
+        assert!(push(5, 3, 1, 2));
+        assert!(!push(5, 3, 1, 2));
+        assert!(!push(5, 4, 2, 3));
+        assert!(!push(4, 5, 1, 3));
+        assert_eq!(p.bits_at(start + Duration::from_secs(4)), lock | wait);
+        assert_eq!(p.bits_at(start + Duration::from_secs(5)), lock);
+        assert!(!push(5, 7, 0, 6));
+        assert!(!push(5, 6, 1, 6));
+        assert_eq!(p.bits_at(start + Duration::from_secs(6)), lock);
+        push(5, 8, 1, 7);
+        p.begin(8, false);
+        push(5, 9, 1, 8);
+        assert_eq!(p.bits_at(start + Duration::from_secs(8)), 0);
+    }
 
     #[test]
     fn curtain_reports_require_a_matching_session_and_increasing_revision() {

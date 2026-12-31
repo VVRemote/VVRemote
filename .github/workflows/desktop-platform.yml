@@ -459,6 +459,26 @@ jobs:
             LC_ALL=C python3 ../../.github/ci/desktop_linux_deps.py "$config" --verify target/release/bundle
             bash ../../.github/ci/desktop_linux_smoke.sh target/release/bundle
           fi
+      - name: Verify unattended completion of Windows updates
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: desktop/src-tauri/tests
+        run: |
+          $compiler = Get-Item -Path "$env:LOCALAPPDATA/tauri/NSIS-*/makensis.exe" |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+          if (!$compiler) { throw 'Missing the NSIS compiler used by Tauri' }
+          $exe = Join-Path $env:RUNNER_TEMP 'vv-update-finish-test.exe'
+          & $compiler.FullName /V2 "/DVV_TEST_OUT=$exe" update_finish.nsi
+          if ($LASTEXITCODE -ne 0) { throw 'Update fixture compilation failed' }
+          foreach ($scenario in 'success', 'failed', 'passive') {
+            $fixture = Start-Process -FilePath $exe -ArgumentList $scenario -WindowStyle Hidden -PassThru
+            if (!$fixture.WaitForExit(15000)) {
+              $fixture.Kill()
+              throw "Update fixture waited for a button in $scenario"
+            }
+            if ($fixture.ExitCode -ne 0) { throw "Unexpected $scenario outcome $($fixture.ExitCode)" }
+            Write-Host "Update finish passed for $scenario"
+          }
       - name: Verify all Windows file versions
         if: runner.os == 'Windows'
         shell: pwsh

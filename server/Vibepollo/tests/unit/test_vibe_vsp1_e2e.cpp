@@ -40,6 +40,7 @@
 #include "../../src/cbs_sps_policy.h"
 #include "../../src/platform/windows/service_startup_watchdog.h"
 #include "../../src/vsp_host_coordinator.h"
+#include "test_vsp_display_input.h"
 
 // The coordinator's display counters span every start/stop in this process.
 // Check the disconnect edge itself, before stop() can force a teardown.
@@ -54,6 +55,7 @@ static void assert_graceful_display_release(const vibe::vdd::VddLifecycleSnapsho
 
 int main() {
   using namespace std::chrono_literals;
+  test_vsp_display_input();
 
   // === Part 1: Route A+ Zero-Concatenation `PeerPipeConfig` JSON Compiler & Legacy Key Migration ===
   {

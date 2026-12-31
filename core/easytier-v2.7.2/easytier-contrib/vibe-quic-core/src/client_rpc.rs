@@ -45,11 +45,23 @@ impl VibeQuicClient {
             socket, address, id, peer, crate::congestion::KeepAliveTier::ForegroundPresence,
             route, crate::protocol::ALPN_VIBE_STATUS,
         ).await?;
-        let (mut tx, mut rx) = conn.open_bi().await.map_err(|e| e.to_string())?;
+        // AsyncRead/AsyncWrite can reduce a QUIC application close to
+        // "connection lost". Only the authenticated host's explicit rejection
+        // of this key should be reported as a pairing error.
+        let status_error = |fallback: String| match conn.close_reason() {
+            Some(quinn::ConnectionError::ApplicationClosed(close))
+                if close.error_code.into_inner() == 403
+                    && close.reason == b"unauthorized-ed25519-key"[..] =>
+            {
+                "status 403: unauthorized-ed25519-key".to_owned()
+            }
+            _ => fallback,
+        };
+        let (mut tx, mut rx) = conn.open_bi().await.map_err(|e| status_error(e.to_string()))?;
         let req = GetHostBootstrapRequest { protocol_version: 1, cached_applist_etag: String::new() };
-        write_control_frame(&mut tx, FRAME_BOOTSTRAP_REQUEST, &req).await?;
+        write_control_frame(&mut tx, FRAME_BOOTSTRAP_REQUEST, &req).await.map_err(&status_error)?;
         let _ = tx.finish();
-        let (kind, raw) = read_control_frame_raw(&mut rx).await?;
+        let (kind, raw) = read_control_frame_raw(&mut rx).await.map_err(status_error)?;
         conn.close(VarInt::from_u32(0), b"status-received");
         if kind != FRAME_BOOTSTRAP_RESPONSE { return Err("expected bootstrap response".into()); }
         GetHostBootstrapResponse::decode(raw).map_err(|e| e.to_string())
