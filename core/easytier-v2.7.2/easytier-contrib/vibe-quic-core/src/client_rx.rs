@@ -640,6 +640,23 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                         microphone.receive_stop(&notice.extra_payload);
                         return;
                     }
+                    if notice.kind == crate::protocol::NOTICE_HOST_DISPLAY_WAIT {
+                        // A static desktop may not produce another decoder callback.
+                        // Repeat the last real receipt on renewal without requesting
+                        // another keyframe or consuming the network sample window.
+                        if privacy.receive_display_wait(&notice.extra_payload, Instant::now()) {
+                            let reasm = reasm_bi_in.lock().unwrap();
+                            if !reasm.is_auto_confirm_ltr() && !reasm.needs_ltr_repair(0)
+                                && reasm.track_gates.get(&0).is_some_and(|g| g.last_decoded_frame_id.is_some())
+                            {
+                                let fb = progress_feedback(&reasm, || fb_seq_in.fetch_add(1, Ordering::AcqRel));
+                                let mtu = c_for_rtt.max_datagram_size()
+                                    .unwrap_or(TransportFeedbackPacket::MAX_SAFE_FEEDBACK_BYTES);
+                                let _ = c_for_rtt.send_datagram(fb.encode_bounded(mtu));
+                            }
+                        }
+                        return;
+                    }
                     if notice.kind == crate::protocol::NOTICE_HOST_PRIVACY_STATE {
                         privacy.receive(&notice.extra_payload);
                         return;
@@ -730,11 +747,18 @@ pub(crate) fn take_post_migration_confirmation_feedback(
     if !had_media {
         return None;
     }
+    Some(progress_feedback(reasm, alloc_seq))
+}
+
+fn progress_feedback(
+    reasm: &VideoFrameReassembler,
+    alloc_seq: impl FnOnce() -> u32,
+) -> TransportFeedbackPacket {
     let (pending, decode_us) = reasm.pressure(Instant::now());
     let mut fb = reasm.build_periodic_feedback_with_seq(alloc_seq, 0, 0, pending, Vec::new());
     fb.avg_decode_time_us = decode_us;
     if reasm.needs_ltr_repair(0) {
         fb.ltr_control_byte |= TransportFeedbackPacket::LTR_CTRL_REQUEST_REPAIR;
     }
-    Some(fb)
+    fb
 }

@@ -51,6 +51,7 @@ namespace vibe::quic {
     uint32_t default_target_max_bitrate_kbps = policy::kDefaultTargetMaxBitrateKbps;
     uint32_t default_min_floor_bitrate_kbps = policy::kDefaultRuntimeFloorBitrateKbps;
     uint32_t default_fps_x100 = policy::kDefaultFpsX100;
+    bool managed_enrollment = false;
   };
 
   struct UplinkMicPacket {

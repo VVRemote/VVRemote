@@ -96,14 +96,16 @@ namespace {
         return durations.empty() ? 0u : durations[(durations.size() * p + 99) / 100 - 1];
       };
       std::printf("%s,%u,%u,%u,%u,%.4f,%u,%u,%u,%u,%u,%u,%u,%.3f,%u,%u,%u,%u,%u,%.4f,%.4f,%.4f,%.4f,%.3f,%."
-                  "4f,%.3f,%.2f,%u\n",
+                  "4f,%.3f,%.2f,%u,%llu,%llu\n",
                   mode.name, pass, mode.options, mode.codec, n, sec, attempts, sent, keyframes, patches,
                   patch_rx, misses, repeats, (sent + patch_rx) / sec, b.metrics().active_fps,
                   b.metrics().peak_accepted_permille, q(50), q(95), q(99),
                   gpu[0] < 0 ? -1 : gpu[0] / (sec * 10000), gpu[1] < 0 ? -1 : gpu[1] / (sec * 10000),
                   gpu[2] < 0 ? -1 : gpu[2] / (sec * 10000), gpu[3] < 0 ? -1 : gpu[3] / (sec * 10000),
                   gpu[0] < 0 || !attempts ? -1 : gpu[0] / attempts, double(cycles - start_cycles) / n / 1e6,
-                  bytes * 8. / sec / 1e6, copied / 1048576., delayed);
+                  bytes * 8. / sec / 1e6, copied / 1048576., delayed,
+                  static_cast<unsigned long long>(b.metrics().video_saved_in_slot),
+                  static_cast<unsigned long long>(b.metrics().deferred_encodes));
       std::fflush(stdout);
     }
   };
@@ -220,13 +222,16 @@ namespace {
         std::this_thread::sleep_for(10ms);
     }
     bool need_idr = false;
+    budget.select_encoder(m.codec, width, height, (m.options & xp::fixed_center) != 0,
+                          (m.options & xp::fused_color) != 0);
+    (void)scene.meter.delta_us();
     cadence.submitted_video(Clock::now(), Action::Refresh, au.annex_b_bytes.size());
     cadence.confirm_detail();
     reuse.committed();
     measure.begin(snapshot);
     pacer.wait_next(requested);
     for (unsigned i = 1; i <= samples; ++i) {
-      pacer.wait_next(budget.next_rate(need_idr), cadence.idle() && !need_idr);
+      pacer.wait_next(budget.take_wake_rate(need_idr), cadence.idle() && !need_idr);
       const auto d = budget.begin(Clock::now(), need_idr);
       unsigned which = m.kind == Kind::Motion ? 2 + i % 2
                        : m.kind == Kind::Idle ? 0
@@ -328,7 +333,7 @@ namespace {
                                    patch.bgra().data(), patch.bgra().size(), uint32_t(remaining - 100));
         if (len) {
           auto done = Clock::now();
-          budget.observe(d, done);
+          budget.observe_patch(d, done);
           measure.durations.push_back(d.elapsed_us(done));
           measure.bytes += len;
           ++measure.patches;
@@ -382,22 +387,20 @@ namespace {
       }
       if (action == Action::Coalesce || action == Action::Unchanged) continue;
       if (action == Action::Refresh) enc.request_idr();
-      if (!d.admits(Clock::now())) {
-        budget.observe(d, Clock::now());
+      const auto before = Clock::now();
+      if (!d.admits(before)) {
+        budget.observe(d, before);
         ++measure.misses;
         continue;
       }
-      const auto before = scene.meter.read_us();
+      if (action == Action::Send && cadence.motion() && budget.defer_delta(d, before)) continue;
       if (!enc.encode_bgra_frame(frame, au)) return 9;
+      const auto done = Clock::now();
       ++measure.attempts;
-      auto end = scene.meter.read_us();
-      cadence.encoded(d.start,
-                      end && before && *end > *before ? std::optional(*end - *before) : std::nullopt,
-                      au.encode_dur_us);
-      auto done = Clock::now();
+      cadence.encoded(d.start, scene.meter.delta_us(), au.encode_dur_us);
       measure.durations.push_back(d.elapsed_us(done));
-      budget.observe(d, done);
-      need_idr = !d.admits(done);
+      need_idr = !budget.can_send_video(d, done, pacer.next_slot(d.fps));
+      budget.observe_video(d, before, done, au.is_keyframe, !need_idr, cadence.motion());
       if (need_idr) {
         ++measure.misses;
         continue;
@@ -405,7 +408,7 @@ namespace {
       measure.keyframes += au.is_keyframe;
       measure.bytes += au.annex_b_bytes.size();
       ++measure.sent;
-      cadence.submitted_video(d.start, action, au.annex_b_bytes.size());
+      cadence.submitted_video(d.start, action, au.annex_b_bytes.size(), au.is_keyframe);
       reuse.committed();
       if (lan) {
         const auto id = ++net.serial;
@@ -474,7 +477,7 @@ int main(int argc, char **argv) {
   std::mt19937 rng(618);
   std::puts("scene,pass,flags,codec,samples,seconds,encodes,video,idrs,patches,patch_rx,misses,repeats,"
             "delivered_fps,cap_fps,peak_permille,p50_us,p95_us,p99_us,codec_pct,graphics_pct,copy_pct,"
-            "processing_pct,engine_us_per_encode,cpu_mcycles_per_tick,mbps,snapshot_mib,delayed_rx");
+            "processing_pct,engine_us_per_encode,cpu_mcycles_per_tick,mbps,snapshot_mib,delayed_rx,saved_in_slot,deferred");
   for (unsigned pass = 0; pass < rounds; pass++) {
     if (rounds > 1) std::shuffle(order.begin(), order.end(), rng);
     for (auto mode : order) {

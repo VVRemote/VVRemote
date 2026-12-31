@@ -106,7 +106,13 @@ namespace vibe::stage::panel {
       else if (!s.output) {
         if (ImGui::Button(ui::scale_unavailable(),{-1,0})) next=0;
       } else {
-        if (saved && !s.supports(saved)) std::snprintf(buf,sizeof(buf),ui::scale_invalid(),saved);
+        if (saved && !s.supports(saved)) {
+          std::snprintf(buf,sizeof(buf),ui::scale_invalid(),saved);
+          hint(buf);
+        }
+        if (s.width && s.height)
+          std::snprintf(buf,sizeof(buf),s.virtual_screen?ui::scale_virtual_size():ui::scale_physical_size(),
+                        s.width, s.height, s.original);
         else std::snprintf(buf,sizeof(buf),s.virtual_screen?ui::scale_virtual():ui::scale_physical(),s.original);
         hint(buf);
       }

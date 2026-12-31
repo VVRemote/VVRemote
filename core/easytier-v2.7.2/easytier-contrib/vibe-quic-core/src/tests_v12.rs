@@ -560,6 +560,28 @@ fn test_ffi_privacy_screen_lock_unlock_and_abrupt_drop_grace() {
         assert_eq!(crate::ffi::vibe_server_report_privacy_curtain(srv_h, sid + 1, true, true), -1);
         assert_eq!(crate::ffi::vibe_server_report_privacy_curtain(srv_h, sid, true, false), 0);
         wait_report(0b10100);
+        assert_eq!(crate::ffi::vibe_server_report_display_wait(srv_h, sid + 1, true), -1);
+        assert_eq!(crate::ffi::vibe_server_report_display_wait(srv_h, sid, true), 0);
+        wait_report(0b110100);
+        // The first feedback datagram for a static picture can be lost or
+        // throttled. A renewed display wait must repeat only real progress.
+        let client = crate::get_client(cli_h).unwrap();
+        {
+            let mut reasm = client.reassembler.lock().unwrap();
+            let gate = reasm.track_gates.entry(0).or_default();
+            gate.last_decoded_frame_id = Some(42);
+        }
+        assert!(!srv.state.peer_received_anchor(sid, 42));
+        assert_eq!(crate::ffi::vibe_server_report_display_wait(srv_h, sid, true), 0);
+        for _ in 0..100 {
+            if srv.state.peer_received_anchor(sid, 42) { break; }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(srv.state.peer_received_anchor(sid, 42));
+        assert!(!srv.state.peer_received_anchor(sid, 43));
+        drop(client);
+        assert_eq!(crate::ffi::vibe_server_report_display_wait(srv_h, sid, false), 0);
+        wait_report(0b10100);
         let mut curtain_ev = 255u8;
         assert_eq!(crate::ffi::vibe_server_pop_privacy_curtain_event(srv_h, &mut curtain_ev), 0);
         assert_eq!(crate::ffi::vibe_server_is_privacy_screen_locked(srv_h), 0);
@@ -663,6 +685,14 @@ fn limited_display_refuses_privacy_before_capture_and_keeps_stretch_for_normal_v
         assert!(id > 0 && (stream as i64) > 0);
         assert_eq!(crate::ffi::vibe_server_display_mode(server, id), 0x100);
         assert_ne!(crate::ffi::vibe_client_host_display_mode(stream) & (1 << 49), 0);
+        // A physical display can be unavailable independently of virtual display support.
+        assert_eq!(crate::ffi::vibe_server_report_privacy_curtain(server, id, true, true), -1);
+        assert_eq!(crate::ffi::vibe_server_report_display_wait(server, id, true), 0);
+        for _ in 0..100 {
+            if crate::ffi::vibe_client_host_display_mode(stream) & (1 << 53) != 0 { break; }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(crate::ffi::vibe_client_host_display_mode(stream) >> 48, 0b100010);
         assert_ne!(crate::ffi::vibe_client_set_privacy_curtain(stream, true), 0);
         assert_ne!(crate::ffi::vibe_client_set_privacy_screen(stream, true, false), 0);
         assert_eq!(crate::ffi::vibe_server_is_privacy_screen_locked(server), 0);
@@ -760,23 +790,42 @@ fn two_controllers_observe_the_same_lock_and_host_kick_is_terminal() {
             h
         };
         let first = open(a);
+        let previous = crate::ffi::vibe_server_active_media_session_id(server);
+        assert_ne!(previous, 0);
         assert_eq!(crate::ffi::vibe_client_request_video_repair(first), 0);
         assert_eq!(crate::ffi::vibe_client_request_video_repair(0), -1);
         assert_eq!(crate::ffi::vibe_client_set_privacy_screen(first, true, false), 0);
         let second = open(b);
         assert_ne!(crate::ffi::vibe_client_host_display_mode(second) & (1 << 48), 0);
         assert_eq!(wait_terminal(first), crate::protocol::VSP_ERR_HOST_DISCONNECTED);
-        assert_eq!(crate::ffi::vibe_client_set_privacy_screen(second, false, false), 0);
+        let current = crate::ffi::vibe_server_active_media_session_id(server);
+        assert_ne!(previous, current);
+        // A failed creation may finish after the next owner has attached.
+        for invalid in [0, previous] {
+            assert_eq!(crate::ffi::vibe_server_fail_display(server, invalid), 0);
+            assert_eq!(crate::ffi::vibe_server_active_media_session_id(server), current);
+        }
+        assert_eq!(crate::ffi::vibe_server_fail_display(server, current), 1);
+        assert_eq!(crate::ffi::vibe_server_fail_display(server, current), 0);
+        assert_eq!(crate::ffi::vibe_server_is_privacy_screen_locked(server), 1);
+        assert_eq!(wait_terminal(second), crate::protocol::VSP_ERR_DISPLAY_UNAVAILABLE);
+        use std::ptr::null_mut;
+        assert_eq!(crate::ffi::vibe_client_pop_video_frame(
+            second, null_mut(), null_mut(), null_mut(), null_mut(), null_mut(), 0,
+        ), crate::protocol::VSP_ERR_DISPLAY_UNAVAILABLE as isize);
+        let restored = open(b);
+        assert_ne!(crate::ffi::vibe_client_host_display_mode(restored) & (1 << 48), 0);
+        assert_eq!(crate::ffi::vibe_client_set_privacy_screen(restored, false, false), 0);
         let session = crate::ffi::vibe_server_active_media_session_id(server);
         assert_eq!(crate::ffi::vibe_server_display_mode(server, session), 3);
         assert_eq!(crate::ffi::vibe_server_kick_active_client(server), 1);
-        assert_eq!(wait_terminal(second), crate::protocol::VSP_ERR_HOST_DISCONNECTED);
+        assert_eq!(wait_terminal(restored), crate::protocol::VSP_ERR_HOST_DISCONNECTED);
         assert_eq!(crate::ffi::vibe_server_active_media_session_id(server), 0);
         let updating = open(a);
         assert_eq!(crate::ffi::vibe_server_notify_host_updating(server), 1);
         assert_eq!(wait_terminal(updating), crate::protocol::VSP_ERR_HOST_UPDATING);
         assert_eq!(crate::ffi::vibe_server_active_media_session_id(server), 0);
-        for h in [first, second, updating] { crate::ffi::vibe_client_drop_abrupt(h); }
+        for h in [first, second, restored, updating] { crate::ffi::vibe_client_drop_abrupt(h); }
         vibe_server_stop(server);
         for h in [a,b,host] { vibe_identity_destroy(h); }
         for k in [a_key,b_key,host_key] { crate::vibe_free_string(k); }

@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="hud_compact_rtt">往返延迟</string>
+    <string name="hud_compact_jitter">抖动</string>
+    <string name="hud_compact_decode">解码</string>
+    <string name="hud_compact_datagrams">数据报丢包</string>
+    <string name="hud_compact_gaps">视频缺帧</string>
+    <string name="hud_compact_render">视频渲染</string>
+    <string name="hud_compact_sent_updates">局部提交</string>
+    <string name="hud_compact_received_updates">局部接收</string>
+    <string name="hud_compact_swipe_touch">滑动最大间隔 · 触摸</string>
+    <string name="hud_compact_swipe_receive">收帧</string>
+    <string name="hud_compact_swipe_submit">提交</string>
     <string name="vsp_hud_lite_timing">%1$s (抖动 %2$s)</string>
     <string name="vsp_hud_timing">平均网络往返延迟 %1$s · 媒体抖动 %2$s</string>
     <string name="vsp_hud_decoder_time">平均解码时间 %1$s</string>

@@ -11,8 +11,8 @@
 #include "amf_encoder.h"
 #include "performance_features.h"
 #include "d3d11_encoder_input.h"
-#include "d3d11_fused_color.h"
-#include "frame_reuse.h"
+#include "host_d3d11_probe.h"
+#include "host_gpu_capabilities.h"
 #include "host_spatial_input.h"
 #if defined(__APPLE__)
 #include "host_apple_encoder.h"
@@ -185,6 +185,7 @@ namespace vibe::host_daemon {
                     [[maybe_unused]] const std::string &render_node = {}, bool prepare_rate = false) {
 #if defined(_WIN32)
       const auto *device_input = source && source->gpu_bgra ? source : nullptr;
+      if (options.adapter_luid && !device_input) return false;
       const bool is_qsv = std::string_view(name).ends_with("_qsv");
       if (device_input && !std::string_view(name).ends_with("_amf") &&
           !std::string_view(name).ends_with("_nvenc") && !is_qsv) return false;
@@ -264,7 +265,7 @@ namespace vibe::host_daemon {
         if (!supports_hw || !hw->open(*ctx, device_input->gpu_bgra,
             (device_input->experiments & video::experiment::fused_color) != 0,
             (device_input->experiments & video::experiment::fixed_center) != 0,
-            is_qsv)) {
+            is_qsv) || (options.adapter_luid && hw->adapter_luid() != options.adapter_luid)) {
           avcodec_free_context(&ctx);
           return false;
         }
@@ -449,6 +450,13 @@ namespace vibe::host_daemon {
 
   bool HostVideoEncoder::is_hardware_encoder() const noexcept {
     return is_open() && hardware_candidate(impl_->encoder_name);
+  }
+
+  uint64_t HostVideoEncoder::adapter_luid() const noexcept {
+#if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
+    if (impl_->gpu) return impl_->gpu->adapter_luid();
+#endif
+    return 0;
   }
 
   bool HostVideoEncoder::uses_gpu_input() const noexcept {
@@ -879,6 +887,20 @@ namespace vibe::host_daemon {
 
   HostVideoEncoder::HardwareSupport HostVideoEncoder::probe_support(const HostEncoderSettings &settings) {
     HardwareSupport support {};
+#if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
+    if (settings.adapter_luid) {
+      // Do not advertise formats that passed only on another card or on a
+      // CPU encoder. Both GPU and uploaded inputs end up on this device.
+      for (const auto &gpu : render_adapter::enumerate()) {
+        if (gpu.id != settings.adapter_luid) continue;
+        support = render_adapter::probe_device(gpu,7u,settings);
+        for (unsigned i=0;i<3;++i)
+          if (support.codecs & (1u << i)) support.render_adapters[i] = gpu.id;
+        break;
+      }
+      return support;
+    }
+#endif
 #if defined(VIBE_HAS_FFMPEG)
     auto software = settings;
     software.vendor = "sw";
@@ -898,58 +920,14 @@ namespace vibe::host_daemon {
     (void)settings;
 #endif
 #if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
-    Microsoft::WRL::ComPtr<ID3D11Device> device;
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
-    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-      D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-      D3D11_SDK_VERSION, &device, nullptr, &context))) return support;
-    D3D11_TEXTURE2D_DESC d {};
-    d.Width = 1280;
-    d.Height = 720;
-    d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
-    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> blank;
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view;
-    if (FAILED(device->CreateTexture2D(&d, nullptr, &blank)) ||
-        FAILED(device->CreateRenderTargetView(blank.Get(), nullptr, &view))) return support;
-    constexpr float black[4] {0,0,0,1};
-    context->ClearRenderTargetView(view.Get(), black);
-    CapturedDesktopFrame frame {};
-    frame.width = d.Width;
-    frame.height = d.Height;
-    frame.gpu_bgra = blank.Get();
-    for (uint32_t codec : {1U,2U,3U}) {
-      HostVideoEncoder probe;
-      EncodedAccessUnit au;
-      if (probe.configure(d.Width, d.Height, 60, 10000, false, &frame, codec, settings) &&
-          probe.uses_gpu_input() && probe.encode_bgra_frame(frame, au) && au.is_keyframe &&
-          independent_refresh(au.annex_b_bytes, codec) && probe.encode_bgra_frame(frame, au)) {
-        probe.request_idr();
-        if (probe.encode_bgra_frame(frame, au) && au.is_keyframe &&
-            independent_refresh(au.annex_b_bytes, codec)) support.codecs |= 1U << (codec-1);
-      }
-    }
-    // Validate each acceleration path independently. Reuse the private
-    // probe device and blank texture. This never reads a user display.
-    if (support.codecs) {
-      namespace xp = video::experiment;
-      D3D11Damage damage;
-      DesktopRect region {0, 0, 16, 16};
-      const bool equal = damage.classify(device.Get(), context.Get(), blank.Get(), blank.Get(),
-                                         1, &region, true) == 0;
-      if (equal && damage.parallel_active()) support.transforms |= xp::parallel_damage;
-      FrameReuse cache;
-      cache.committed();
-      for (int i = 0; i < 2; ++i)
-        cache.before_write(device.Get(), context.Get(), blank.Get(), {0, 0, 16, 16}, d.Width, d.Height, true);
-      if (equal && cache.same(damage, device.Get(), context.Get(), blank.Get(), true))
-        support.transforms |= xp::frame_reuse;
-      FusedColor fusion;
-      if (fusion.open(device.Get())) support.transforms |= xp::fused_color;
-      SpatialInput projection;
-      if (projection.map(frame, 320, 240)) support.transforms |= xp::fixed_center;
-    }
+    auto adapters = render_adapter::enumerate();
+    if (adapters.empty()) adapters.push_back({}); // legacy default when WDDM discovery is unavailable
+    render_adapter::choose(support, adapters, [&](const auto &gpu, uint32_t wanted) {
+      gpu_capabilities::Names names {};
+      auto caps = render_adapter::probe_device(gpu, wanted, settings, &names);
+      if (wanted == 7 && settings.vendor == "auto") seed_verified_gpu(gpu.id,caps.codecs,names);
+      return caps;
+    });
 #elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
     const auto frame = AppleVideoEncoder::probe_frame();
     if (!frame.apple_pixel) return support;

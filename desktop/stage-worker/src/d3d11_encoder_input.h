@@ -23,6 +23,7 @@ namespace vibe::host_daemon {
     AVFrame *convert(AVCodecContext &ctx, ID3D11Texture2D *src, bool stretch, float white,
                      uint32_t logical_width,uint32_t logical_height);
     [[nodiscard]] bool used_fusion() const noexcept { return used_fusion_; }
+    [[nodiscard]] uint64_t adapter_luid() const noexcept { return adapter_luid_; }
 
   private:
     struct Slot {
@@ -32,6 +33,7 @@ namespace vibe::host_daemon {
     AVFrame *prepare_slot(AVCodecContext &ctx, Slot &slot) noexcept;
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
+    uint64_t adapter_luid_ = 0;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
     DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;

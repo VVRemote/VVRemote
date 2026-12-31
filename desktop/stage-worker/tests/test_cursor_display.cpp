@@ -44,6 +44,12 @@ int main() {
       }
     }
   }
+  for (int side=20; side<60; ++side) for (int kind : {7,8}) {
+    cursor::draw_resize_rgba(kind,side,result);
+    const int c=side/2, y=c+(kind==7 ? -2 : 1);
+    const int ink=4*(y*side+c+1);
+    CHECK(result[ink]==16 && result[ink+3]==255 && result[ink+7]==128);
+  }
   for (int side : {24,32,40,48,56,64,72,80,96,112,128,160,256}) {
     std::array<std::vector<uint8_t>,4> images;
     for (int i = 0; i < 4; ++i) {
@@ -91,6 +97,48 @@ int main() {
   }
 #ifdef _WIN32
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  // A process started on a different-DPI desktop may see a stretched
+  // 32px system image, not the native image in the 48px .cur slot.
+  struct StockCase { const wchar_t *file; int kind; };
+  for (const auto &[file,kind] : std::array<StockCase,6>{{
+      {L"aero_arrow.cur",1}, {L"aero_link.cur",3}, {L"aero_ew.cur",5},
+      {L"aero_ns.cur",6}, {L"aero_nwse.cur",7}, {L"aero_nesw.cur",8}}}) {
+    using namespace host_daemon;
+    auto small = open_system_cursor(file,32);
+    if (!small) continue; // Optional Windows theme on Server.
+    SystemCursor matcher;
+    for (int width : {48,64,72,48}) {
+      CursorRaster live, native;
+      CHECK(read_cursor_pixels(small,live,width) && load_system_cursor_at(file,width,native));
+      live.hot_x = native.hot_x;
+      live.hot_y = native.hot_y;
+      CHECK(matcher.matches(live,file));
+      std::array<int32_t,11> wire {};
+      std::vector<uint8_t> payload;
+      CHECK(encode_cursor_pixels(small,live,wire,payload,216,CursorTarget::Overlay));
+      CHECK(wire[1] == kind && wire[5] == 72 && wire[6] == 72 && payload.empty());
+      live.rgba[0] ^= 1;
+      CHECK(!matcher.matches(live,file));
+      live.rgba[0] ^= 1;
+      live.hot_x = width-1;
+      CHECK(!matcher.matches(live,file));
+      CHECK(encode_cursor_pixels(small,live,wire,payload,216,CursorTarget::Overlay));
+      CHECK(wire[1] == 11 && !payload.empty());
+    }
+    DestroyCursor(small);
+    auto system = open_system_cursor(file, GetSystemMetrics(SM_CXCURSOR));
+    CHECK(system);
+    for (int width : {32,48,64,96}) {
+      auto copy = static_cast<HCURSOR>(CopyImage(system,IMAGE_CURSOR,width,width,0));
+      CursorRaster live;
+      CHECK(copy && read_cursor_pixels(copy,live));
+      DestroyCursor(copy);
+      CHECK(matcher.matches(live,file));
+      live.rgba[0] ^= 1;
+      CHECK(!matcher.matches(live,file));
+    }
+    DestroyCursor(system);
+  }
   auto arrow = LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
   CHECK(arrow);
   std::array<int32_t,11> a {}, b {};
@@ -147,6 +195,7 @@ int main() {
     const int axis = host_daemon::stock_resize_kind(ref);
     auto *stock = axis ? nullptr : host_daemon::stock_cursor(live,ref);
     const int kind = axis ? axis : stock ? stock->vector_kind : 0;
+    if (id == 32513 && ref.system_resource) CHECK(kind == 2);
     if (stock && stock->file) {
       auto altered = ref;
       altered.rgba[0] ^= 1;
@@ -181,6 +230,14 @@ int main() {
   using O = Guard::Observation;
   using A = Guard::Action;
   const auto start = std::chrono::steady_clock::now();
+  Guard uncertain;
+  CHECK(!uncertain.expired(O::Reconfiguring, start, true));
+  CHECK(!uncertain.expired(O::Reconfiguring, start+4900ms, true));
+  CHECK(!uncertain.expired(O::Reconfiguring, start+7s, false)); // secure desktop
+  CHECK(!uncertain.expired(O::Reconfiguring, start+12s, true));
+  CHECK(uncertain.expired(O::Reconfiguring, start+17s, true));
+  CHECK(!uncertain.expired(O::Present, start+18s, true));
+  CHECK(!uncertain.expired(O::Reconfiguring, start+19s, true));
   Guard launching;
   launching.created(start);
   for (int i=1;i<=5;++i) CHECK(launching.observe(O::Absent,start+i*500ms)==A::Wait);
@@ -217,23 +274,87 @@ int main() {
   CHECK(privacy.observe(O::Present,start+13s) == A::Rebind);
   CHECK(!privacy.suspended());
 
+  // A failed watchdog ping invalidates a stale CCD name. A transient loss
+  // must allow one rebind after the driver and output have both recovered.
+  Guard offline;
+  offline.created(start);
+  CHECK(offline.observe(O::DriverOffline, start+4s) == A::Wait);
+  CHECK(offline.suspended());
+  CHECK(offline.observe(O::Unavailable, start+4500ms) == A::Wait);
+  CHECK(offline.observe(O::Renamed, start+5s) == A::Rebind);
+  CHECK(!offline.suspended());
+  for (int i=0; i<3; ++i) CHECK(offline.observe(O::DriverOffline,start+6s+i*500ms)==A::Wait);
+  CHECK(offline.observe(O::DriverOffline,start+7500ms)==A::Recreate);
+  CHECK(offline.suspended());
+
+  // Replacement probes share a per-lease budget even across device resets.
+  host_daemon::VirtualDisplayRecovery recovery;
+  using Probe = host_daemon::VirtualDisplayRecovery::Decision;
+  CHECK(recovery.attempt(start)==Probe::Probe);
+  CHECK(recovery.attempt(start+499ms)==Probe::Wait);
+  CHECK(recovery.attempt(start+500ms)==Probe::Probe);
+  CHECK(recovery.attempt(start+1499ms)==Probe::Wait);
+  CHECK(recovery.attempt(start+1500ms)==Probe::Probe);
+  CHECK(recovery.attempt(start+3499ms)==Probe::Wait);
+  CHECK(recovery.attempt(start+3500ms)==Probe::Failed);
+  CHECK(recovery.attempt(start+30s)==Probe::Failed);
+  CHECK(recovery.attempt(start+31500ms)==Probe::Probe);
+  recovery = {};
+  CHECK(recovery.attempt(start+31600ms)==Probe::Probe);
+
   using Stage = stage::StageDisplayTransition;
   Stage status;
   stage::StagePreferences prefs;
   constexpr uint64_t mode = (3840ULL<<32) | (2160ULL<<16) | 12000;
-  prefs.display="virtual";
-  status.start(mode,prefs,3840,2160);
+  prefs.display = "mirror";
+  status.start(mode, prefs);
   CHECK(status.phase(start)==Stage::Off);
-  status.start(mode,prefs,3200,2136);
+  {
+    auto deadline = start + 12s;
+    auto retry = start + 900ms;
+    unsigned attempts = 2;
+    status.update_wait(mode, start + 3s, deadline, retry, attempts);
+    CHECK(deadline == start + 12s && attempts == 2);
+    status.update_wait(mode | VSP_HOST_DISPLAY_WAIT, start + 4s, deadline, retry, attempts);
+    CHECK(status.phase(start + 4s) == Stage::Waiting && attempts == 0);
+    CHECK(retry == start + 4900ms && deadline == start + 16s);
+    status.update_wait(mode | VSP_HOST_DISPLAY_WAIT, start + 120s, deadline, retry, attempts);
+    CHECK(deadline == start + 124s);
+    status.update_wait(mode, start + 121s, deadline, retry, attempts);
+    CHECK(status.phase(start + 121s) == Stage::Off);
+    status.start(mode, prefs);
+    status.update_wait(mode | VSP_HOST_DISPLAY_WAIT, start + 130s, deadline, retry, attempts);
+    CHECK(deadline == start + 142s);
+    status.presented(start + 131s);
+    CHECK(status.phase(start + 131s) == Stage::Off);
+    status.observe_live_mode(mode | VSP_HOST_DISPLAY_WAIT);
+    CHECK(status.phase(start + 132s) == Stage::Waiting);
+    status.observe_live_mode(mode);
+    CHECK(status.phase(start + 133s) == Stage::Off);
+  }
+  prefs.secondary = true;
+  status.start(mode, prefs);
+  CHECK(status.phase(start)==Stage::Creating);
+  prefs.secondary = false;
+  prefs.display = "physical";
+  status.start(mode, prefs);
+  CHECK(status.phase(start)==Stage::Off);
+  status.start(mode | VSP_HOST_PRIVACY_LOCKED, prefs);
+  CHECK(status.phase(start)==Stage::Creating);
+  prefs.display = "virtual";
+  prefs.resolution = "3840x2160";
+  status.start(mode, prefs);
   CHECK(status.phase(start)==Stage::Creating);
   status.presented(start);
   CHECK(status.phase(start+2s)==Stage::Switching);
   CHECK(status.phase(start+2800ms)==Stage::Off);
+  prefs.display = "mirror";
   prefs.privacy_screen = true;
-  status.start(mode,prefs,3840,2160);
+  status.start(mode, prefs);
+  CHECK(status.phase(start)==Stage::Creating);
   for (int i=0;i<4;i++) status.presented(start+10ms*i);
   CHECK(status.phase(start+400ms)==Stage::Off);
-  status.start(mode|(1ULL<<49),prefs,3200,2136);
+  status.start(mode | VSP_HOST_PRIVACY_UNSUPPORTED, prefs);
   CHECK(status.phase(start)==Stage::Off);
   std::puts("Cursor footprints, transparent edges, 5000 transient display changes and startup phases passed");
 }

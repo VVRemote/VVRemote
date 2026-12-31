@@ -3,9 +3,13 @@
  * @brief Windows UAC / Winlogon broker protocol, capture policy, and viewport/cursor contract tests.
  */
 #include "capture_policy.h"
+#include "virtual_display_guard.h"
+#include "host_display_input.h"
+#include "host_capture_target.h"
 #include "host_screen_capture.h"
 #include "host_win_session.h"
 #include "host_winlogon_capture.h"
+#include "host_capture_adapter.h"
 #include "src/platform/windows/win32_display_recovery.h"
 #include "src/platform/windows/winlogon_broker_client.h"
 #include "src/platform/windows/winlogon_broker_protocol.h"
@@ -24,6 +28,100 @@
 
 int main() {
   using namespace platf::winlogon_broker;
+  {
+    using namespace std::chrono_literals;
+    using namespace vibe::host_daemon;
+    int probes = 0;
+    bool blocked = true;
+    const auto check = [&] { ++probes; return blocked; };
+    CHECK(!defer_virtual_setup(true, true, false, check));
+    CHECK(!defer_virtual_setup(true, false, true, check));
+    CHECK(!defer_virtual_setup(false, true, true, check));
+    CHECK(probes == 0);
+    CHECK(defer_virtual_setup(true, true, true, check));
+    blocked = false;
+    CHECK(!defer_virtual_setup(true, true, true, check));
+    CHECK(probes == 2);
+    CHECK(!reuse_physical_output(0, 0, false, check));
+    CHECK(!reuse_physical_output(1920, 0, true, check));
+    CHECK(reuse_physical_output(1920, 1080, false, check));
+    CHECK(probes == 2);
+    blocked = true;
+    CHECK(reuse_physical_output(1920, 1080, true, check));
+    blocked = false;
+    CHECK(!reuse_physical_output(1920, 1080, true, check));
+    CHECK(probes == 4);
+    auto t = std::chrono::steady_clock::now();
+    DisplayWaitReporter report;
+    int calls = 0;
+    const auto push = [&](bool) { ++calls; return true; };
+    report.update(false, t, push);
+    CHECK(!calls);
+    report.update(true, t, push);
+    for (int i = 1; i < 1000; ++i) report.update(true, t + i*1ms, push);
+    CHECK(calls == 1 && report.waiting());
+    report.update(true, t + 1s, push);
+    CHECK(calls == 2);
+    report.update(false, t + 1001ms, push);
+    report.update(false, t + 2s, push);
+    CHECK(calls == 3 && !report.waiting());
+
+    vibe::bridge::DisplayInputGate gate;
+    const auto missing = [](uint32_t) { return false; };
+    const auto received = [](uint32_t id) { return id == 42; };
+    {
+      DisplayInputRecovery picture(gate);
+      CHECK(gate.blocked());
+      CHECK(!picture.needs_anchor(false, true, t, missing));
+      picture.submitted(30, t);
+      gate.drained(gate.ticket());
+      CHECK(!gate.blocked());
+
+      // Recovery cannot be inferred from an admitted IDR or the notification TTL.
+      picture.unavailable();
+      CHECK(gate.blocked() && picture.awaiting());
+      CHECK(picture.needs_anchor(true, true, t, received));
+      picture.submitted(42, t);
+      gate.drained(gate.ticket());
+      CHECK(!picture.needs_anchor(true, false, t + 999ms, missing));
+      CHECK(!picture.missing_receipt());
+      CHECK(picture.needs_anchor(true, false, t + 1s, missing));
+      CHECK(picture.missing_receipt());
+      picture.submitted(43, t + 1s);
+      CHECK(picture.needs_anchor(true, false, t + 3s, missing));
+      CHECK(picture.needs_anchor(true, false, t + 7s, missing));
+      CHECK(!picture.needs_anchor(true, false, t + 120s, missing));
+      CHECK(gate.blocked() && picture.awaiting());
+      CHECK(!picture.needs_anchor(true, false, t + 121s, received));
+      CHECK(!picture.awaiting() && !picture.missing_receipt() && gate.blocked());
+      CHECK(picture.last_capture_was_system());
+      const auto old_drain = gate.ticket();
+
+      // The display switches again before the first input drain completes.
+      CHECK(picture.needs_anchor(false, true, t + 122s, received));
+      CHECK(!picture.last_capture_was_system());
+      picture.submitted(44, t + 122s);
+      CHECK(!picture.needs_anchor(false, false, t + 122s, received));
+      CHECK(gate.blocked() && picture.awaiting());
+      CHECK(!picture.needs_anchor(false, false, t + 122s, [](uint32_t id) { return id == 44; }));
+      gate.drained(old_drain);
+      CHECK(gate.blocked());
+      gate.drained(gate.ticket());
+      CHECK(!gate.blocked());
+
+      // A second failure on the same desktop invalidates an in-flight receipt.
+      picture.unavailable();
+      picture.submitted(42, t);
+      picture.unavailable();
+      CHECK(picture.needs_anchor(false, false, t, received));
+      CHECK(gate.blocked());
+      picture.submitted(42, t);
+      CHECK(!picture.needs_anchor(false, false, t, received));
+      gate.drained(gate.ticket());
+      CHECK(!gate.blocked());
+    }
+    CHECK(gate.blocked());
+  }
   using namespace vibe::host_daemon;
 
   // 1. Wire protocol invariants (`sizeof == 64`, cursor sentinel, daemon allowlist):
@@ -62,6 +160,111 @@ int main() {
 
   // 3. WinlogonSharedCapturer initial/reset viewport & non-elevated broker fallback safety:
   {
+    // DDA and WGC must both pick the owning adapter even when the default
+    // GPU also has a monitor at (0,0). Do not fall through on a stale name,
+    // rectangle or monitor handle after a hotplug.
+    const StreamViewport area {0, 0, 2560, 1600};
+    const WindowsCaptureTarget target {L"DISPLAY9", area, true};
+    const auto display = [](const wchar_t *name, int width, UINT_PTR id) {
+      DXGI_OUTPUT_DESC d {};
+      wcscpy_s(d.DeviceName, name);
+      d.DesktopCoordinates = {0, 0, width, 1600};
+      d.AttachedToDesktop = TRUE;
+      d.Monitor = reinterpret_cast<HMONITOR>(id);
+      return d;
+    };
+    auto primary = display(L"DISPLAY1", 2560, 1), stale = display(L"DISPLAY9", 1920, 2);
+    auto actual = display(L"DISPLAY9", 2560, 3);
+    CHECK(capture_monitor_matches(target, actual.DeviceName, actual.DesktopCoordinates));
+    CHECK(!capture_monitor_matches(target, primary.DeviceName, primary.DesktopCoordinates));
+    CHECK(!capture_monitor_matches(target, stale.DeviceName, stale.DesktopCoordinates));
+    const auto handle = actual.Monitor;
+    bool swapped = false;
+    const auto owner = [&](HMONITOR wanted) {
+      UINT current = 0;
+      const auto ok = find_capture_output(target, wanted,
+        [&](UINT a) { current = a; return a < 3; },
+        [&](UINT i, DXGI_OUTPUT_DESC &d) {
+          if (current == 1) return false;
+          if ((current == 0) == swapped) {
+            if (i) return false;
+            d = actual;
+          } else {
+            if (i > 1) return false;
+            d = i ? stale : primary;
+          }
+          return true;
+        });
+      return ok ? static_cast<int>(current) : -1;
+    };
+    CHECK(owner(nullptr) == 2 && owner(handle) == 2);
+    const WindowsCaptureTarget mirror {L"", area, false};
+    const auto mirror_owner = [&](HMONITOR wanted) {
+      UINT index = 0;
+      if (!find_capture_output(mirror, wanted, [&](UINT a) { index = a; return a < 2; },
+        [&](UINT i, DXGI_OUTPUT_DESC &d) { d = index ? actual : primary; return i == 0; })) return -1;
+      return int(index);
+    };
+    CHECK(mirror_owner(handle) == 1 && mirror_owner(primary.Monitor) == 0 && mirror_owner(nullptr) < 0);
+    CHECK(owner(primary.Monitor) == -1);
+    actual.AttachedToDesktop = FALSE;
+    CHECK(owner(nullptr) == -1);
+    actual.AttachedToDesktop = TRUE;
+    swapped = true;
+    CHECK(owner(handle) == 0);
+    actual.DesktopCoordinates.left = -2560;
+    actual.DesktopCoordinates.right = 0;
+    CHECK(owner(nullptr) == -1);
+
+    using namespace std::chrono_literals;
+    DdaRetry retry;
+    auto now = std::chrono::steady_clock::now();
+    for (const auto delay : {250ms, 500ms, 1000ms, 2000ms, 4000ms, 5000ms, 5000ms}) {
+      retry.failed(now);
+      CHECK(!retry.ready(now + delay - 1ms));
+      now += delay;
+      CHECK(retry.ready(now));
+    }
+    retry = {};
+    retry.failed(now);
+    CHECK(retry.ready(now + 250ms));
+  }
+
+  {
+    using Output = WindowsCaptureTarget::Output;
+    const StreamViewport left {-1920, 120, 1920, 1080};
+    const WindowsCaptureTarget secondary {L"DISPLAY2", left, true};
+    CHECK(secondary.matches(L"DISPLAY2", -1920, 120, 0, 1200));
+    CHECK(!secondary.matches(L"DISPLAY1", -1920, 120, 0, 1200));
+    CHECK(!secondary.matches(L"DISPLAY2", 0, 0, 1920, 1080));
+    CHECK(!secondary.matches(L"DISPLAY2", -1920, 120, 640, 1560));
+    CHECK(secondary.accepts_frame(1920, 1080));
+    CHECK(!secondary.accepts_frame(2560, 1440));
+    CHECK(secondary.broker_output(true, false, true, true) == Output::Preferred);
+    CHECK(secondary.broker_output(false, false, true, true) == Output::None);
+    CHECK(secondary.broker_output(false, false, false, true) == Output::None);
+    CHECK(secondary.broker_output(false, false, false, false) == Output::None);
+
+    // Reusing the same name after a mode switch must reject old surfaces.
+    const StreamViewport resized {0, 0, 2560, 1440};
+    const WindowsCaptureTarget exclusive {L"DISPLAY2", resized, true};
+    CHECK(!exclusive.accepts_frame(1920, 1080));
+    CHECK(exclusive.matches(L"DISPLAY2", 0, 0, 2560, 1440));
+    CHECK(exclusive.broker_output(true, true, true, true) == Output::Preferred);
+    const WindowsCaptureTarget missing {L"", resized, true};
+    CHECK(!missing.valid());
+    CHECK(!missing.accepts_frame(2560, 1440));
+    CHECK(missing.broker_output(true, true, true, true) == Output::None);
+
+    // Normal sessions still permit the secure desktop's primary and
+    // auto-target broker fallback across a Windows user switch.
+    const WindowsCaptureTarget normal {L"", left, false};
+    CHECK(normal.valid() && normal.accepts_frame(1280, 720));
+    CHECK(normal.broker_output(true, false, true, true) == Output::Primary);
+    CHECK(normal.broker_output(true, false, false, true) == Output::Preferred);
+    CHECK(normal.broker_output(false, false, false, true) == Output::FirstAttached);
+    CHECK(normal.broker_output(false, false, false, false) == Output::Auto);
+
     WinlogonSharedCapturer wl;
     CHECK(!wl.has_viewport());
     wl.reset();
@@ -119,6 +322,12 @@ int main() {
     _putenv_s("VIBE_HOST_CONFIG_DIR", "");
     std::filesystem::remove_all(temp_dir, ec);
   }
+
+  // Video recovery only controls the stream. No extra desktop commands.
+  for (auto channel : {BrokerPipeChannel::InputOnly, BrokerPipeChannel::VramOnly, BrokerPipeChannel::Any})
+    CHECK(!is_op_allowed_on_channel(5U, channel));
+  std::size_t unexpected_payload = 0;
+  CHECK(!wire_payload_byte_size(5U, 0U, unexpected_payload));
 
   return 0;
 }

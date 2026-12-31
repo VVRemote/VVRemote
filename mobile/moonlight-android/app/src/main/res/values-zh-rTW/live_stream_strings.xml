@@ -34,7 +34,7 @@
     <string name="host_mode_virtual">使用虛擬螢幕</string>
     <string name="host_mode_physical">調整實體螢幕解析度</string>
     <string name="host_mode_mirror">保持實體螢幕不變</string>
-    <string name="host_virtual_detail">解析度不同時僅使用虛擬螢幕，實體螢幕暫時關閉，中斷後恢復。</string>
+    <string name="host_virtual_detail">即使解析度相同，也只使用虛擬螢幕。串流期間實體螢幕會暫時關閉。</string>
     <string name="host_physical_detail">暫時切換至支援的解析度，中斷後恢復。不支援時保留原解析度。</string>
     <string name="host_mirror_detail">保留受控端的解析度，依比例縮放畫面。</string>
     <string name="compat_stretch_title">相容模式</string>

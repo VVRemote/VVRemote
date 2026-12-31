@@ -19,6 +19,12 @@ use crate::protocol::{
 };
 use crate::server::{VibeQuicServer, VibeServerState};
 
+enum HostDisconnect {
+    Kick,
+    Update,
+    DisplayUnavailable(u64),
+}
+
 impl VibeQuicServer {
     pub(crate) fn process_start_session(
         state: &VibeServerState,
@@ -445,16 +451,30 @@ impl VibeQuicServer {
     }
 
     pub fn kick_active_client(&self) -> bool {
-        self.disconnect_host_session(false)
+        self.disconnect_host_session(HostDisconnect::Kick)
     }
 
     pub fn notify_host_updating(&self) -> bool {
-        self.disconnect_host_session(true)
+        self.disconnect_host_session(HostDisconnect::Update)
     }
 
-    fn disconnect_host_session(&self, updating: bool) -> bool {
+    pub(crate) fn fail_display(&self, session: u64) -> bool {
+        self.disconnect_host_session(HostDisconnect::DisplayUnavailable(session))
+    }
+
+    fn disconnect_host_session(&self, reason: HostDisconnect) -> bool {
         let mut active = self.state.active_connection.write().unwrap();
-        if updating {
+        // Match under the same lock used to publish a new controller or launch.
+        // A monitor operation can outlive the media session which requested it.
+        if let HostDisconnect::DisplayUnavailable(session) = reason
+            && (session == 0 || active.as_ref().is_none_or(|client| {
+                client.media_session_id.load(Ordering::Acquire) != session
+                    || client.conn.close_reason().is_some()
+            }))
+        {
+            return false;
+        }
+        if matches!(reason, HostDisconnect::Update) {
             // Keep a reconnect from attaching to the outgoing process. If an
             // install is aborted, the current daemon can accept sessions again.
             let now = self.state.boot_mono.elapsed().as_micros() as u64;
@@ -474,18 +494,16 @@ impl VibeQuicServer {
             {
                 self.state.hybrid_socket.release_peer_lock(pid);
             }
-            self.state.push_privacy_curtain_event(0);
-            if updating {
-                client.conn.close(
-                    quinn::VarInt::from_u32(crate::protocol::QUIC_CLOSE_HOST_UPDATING),
-                    b"host-updating",
-                );
-            } else {
-                client.conn.close(
-                    quinn::VarInt::from_u32(crate::protocol::QUIC_CLOSE_HOST_DISCONNECTED),
-                    b"host-kicked-session",
-                );
-            }
+            let keep_cover = matches!(reason, HostDisconnect::DisplayUnavailable(_))
+                && self.state.privacy_screen_locked.load(Ordering::Acquire);
+            self.state.push_privacy_curtain_event(u8::from(keep_cover));
+            let (code, detail): (u32, &[u8]) = match reason {
+                HostDisconnect::Update => (crate::protocol::QUIC_CLOSE_HOST_UPDATING, b"host-updating"),
+                HostDisconnect::Kick => (crate::protocol::QUIC_CLOSE_HOST_DISCONNECTED, b"host-kicked-session"),
+                HostDisconnect::DisplayUnavailable(_) =>
+                    (crate::protocol::QUIC_CLOSE_DISPLAY_UNAVAILABLE, b"display-unavailable"),
+            };
+            client.conn.close(quinn::VarInt::from_u32(code), detail);
             return true;
         }
         false

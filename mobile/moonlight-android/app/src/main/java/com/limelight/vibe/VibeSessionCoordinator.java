@@ -143,10 +143,11 @@ public final class VibeSessionCoordinator {
     }
     public void setPatchTarget(@Nullable android.view.View view) { videoReceiveLoop.setPatchTarget(view); }
     public void setGamepadFeedback(VibeVideoReceiveLoop.GamepadFeedback feedback) { videoReceiveLoop.gamepads = feedback; }
-    @NonNull public String buildClientMediaCatalogJson() {
+    @NonNull public String buildClientMediaCatalogJson() { return catalogFor(profile, null); }
+    private String catalogFor(VibeStreamProfile requested, List<VibeMediaCapCatalog.VideoProfileEntry> offer) {
         return lastSessionAttachMode == SessionAttachMode.VSP_PRIMARY_STANDALONE
-                ? com.limelight.binding.video.VspDecoderOptions.offer(mediaCapabilities, prefConfig, profile,
-                        videoReceiveLoop.hasPatchTarget()) : mediaCapabilities.toJson();
+                ? com.limelight.binding.video.VspDecoderOptions.offer(mediaCapabilities, prefConfig, requested,
+                        videoReceiveLoop.hasPatchTarget(), activity, offer) : mediaCapabilities.toJson();
     }
 
     public void setDirectCandidateHints(@Nullable List<String> lanOrPublicIpv6Hosts, @Nullable List<String> gatewayMappedWanHosts) {
@@ -285,13 +286,14 @@ public final class VibeSessionCoordinator {
             }
             NativeConnectLauncher testLauncher = connectLauncherOverrideForTest;
             if (testLauncher == null && !VibeQuicNativeBridge.isNativeLoaded()) return 0L;
-            String catalogJson = buildClientMediaCatalogJson();
+            VibeStreamProfile initial = (testLauncher == null && prefConfig.routeProfile != null)
+                    ? prefConfig.routeProfile.forLaunch(activity, canonicalAddr, profile) : profile;
+            List<VibeMediaCapCatalog.VideoProfileEntry> offer = new java.util.ArrayList<>();
+            String catalogJson = catalogFor(initial, offer);
             if (testLauncher == null && appId != 0) catalogJson = directPathBootstrapper.prepareLaunch(activity, canonicalAddr, catalogJson);
             long identityHandle = (testLauncher != null) ? Math.max(1L, identityManager.getActiveNativeIdentityHandle())
                     : identityManager.getActiveNativeIdentityHandle();
             if (identityHandle <= 0L) return 0L;
-            VibeStreamProfile initial = (testLauncher == null && prefConfig.routeProfile != null)
-                    ? prefConfig.routeProfile.forLaunch(activity, canonicalAddr, profile) : profile;
             long handle = (testLauncher != null)
                     ? testLauncher.launch(canonicalAddr, identityHandle, pinnedServerEd25519Hex, appId,
                             initial.width, initial.height, initial.fpsX100, initial.bitrateKbps, catalogJson)
@@ -305,7 +307,7 @@ public final class VibeSessionCoordinator {
                     profile = prefConfig.routeProfile != null
                             ? prefConfig.routeProfile.resolveConnected(activity, handle, hostMode, initial)
                             : initial.resolveHostMode(hostMode, prefConfig.followHostResolution, prefConfig.followHostFrameRate);
-                    videoPlan.bind(handle, profile);
+                    videoPlan.bindLaunch(handle, profile, offer);
                     syncHostPrivacyScreenFromPackedMode(hostMode, handle);
                 }
                 long staleHandleToClose = 0L;

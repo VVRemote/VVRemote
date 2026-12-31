@@ -25,6 +25,7 @@ import com.limelight.nvstream.mdns.MdnsDiscoveryListener;
 import com.limelight.utils.NetHelper;
 import com.limelight.utils.SafeServiceBinder;
 import com.limelight.vibe.VibeHostDiscoveryBridge;
+import com.limelight.vibe.VibeEd25519IdentityManager;
 
 import android.app.Service;
 import android.content.Context;
@@ -180,12 +181,19 @@ public class ComputerManagerService extends Service {
         return true;
     }
 
+    private boolean canRefreshSavedComputer(ComputerDetails details) {
+        if (VibeHostDiscoveryBridge.isComputerPaired(this, details)) return true;
+        // A suspended credential is unusable. Never persist unauthenticated
+        // discovery data over the last trusted address or forget the profile.
+        details.pairState = PairingManager.PairState.NOT_PAIRED;
+        details.runningGameId = 0;
+        details.rawAppList = null;
+        return false;
+    }
+
     private boolean persistOnline(ComputerDetails details, EasyTierController etCtrl, boolean allowInsert) {
         synchronized (ComputerDatabaseManager.WRITE_LOCK) {
-            if (!VibeHostDiscoveryBridge.isComputerPaired(this, details)) {
-                if (dbManager.getComputerByUUID(details.uuid) != null) dbManager.deleteComputer(details);
-                return true;
-            }
+            if (!canRefreshSavedComputer(details)) return true;
             boolean cleared = etCtrl.isExplicitlyCleared(details.uuid);
             if (cleared) details.easyTierAddress = null;
             return dbManager.saveComputer(details.uuid, allowInsert ? details : null, stored -> {
@@ -551,9 +559,9 @@ public class ComputerManagerService extends Service {
         for (String staleUuid : staleUuidsToDelete) {
             if (!getLocalDatabaseReference()) break;
             try {
-                ComputerDetails ghost = new ComputerDetails();
-                ghost.uuid = staleUuid;
-                dbManager.deleteComputer(ghost);
+                if (!VibeEd25519IdentityManager.requiresPairing(this, staleUuid)) {
+                    dbManager.removeDiscoveryRow(staleUuid);
+                }
             } finally { releaseLocalDatabaseReference(); }
         }
     }
@@ -658,8 +666,11 @@ public class ComputerManagerService extends Service {
 
         EasyTierController etCtrl = EasyTierController.getInstance(this);
         for (ComputerDetails computer : dbManager.getAllComputers()) {
-            if (!VibeHostDiscoveryBridge.isComputerPaired(this, computer)) {
-                dbManager.deleteComputer(computer);
+            if (!canRefreshSavedComputer(computer)) {
+                if (VibeEd25519IdentityManager.requiresPairing(this, computer.uuid)) {
+                    ComputerAddressSanitizer.sanitizePersistedComputer(computer, etCtrl);
+                    addTuple(computer);
+                }
                 continue;
             }
             com.limelight.profiles.DeviceStreamSettings.migrateExistingPair(this, computer.uuid);

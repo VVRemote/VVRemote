@@ -1,0 +1,14 @@
+[
+  [
+    "修复了 Windows 显示用户账户控制（UAC）提示时，重连可能误报虚拟屏创建失败的问题。控制端会等待画面恢复并自动重试。",
+    "Fixed a misleading virtual display error when reconnecting during a Windows User Account Control (UAC) prompt. The client now waits for the display to become available and retries automatically.",
+    "fixes",
+    "windows"
+  ],
+  [
+    "修复了切换桌面后画面已恢复，鼠标和键盘却可能仍无响应的问题。等待期间的操作会被丢弃。",
+    "Fixed an issue where the mouse and keyboard could remain unresponsive after video resumed following a desktop switch. Input sent while the display is unavailable is discarded.",
+    "fixes",
+    "windows"
+  ]
+]

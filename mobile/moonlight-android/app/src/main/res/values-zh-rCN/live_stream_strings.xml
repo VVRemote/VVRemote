@@ -34,7 +34,7 @@
     <string name="host_mode_virtual">使用虚拟屏</string>
     <string name="host_mode_physical">调整实体屏分辨率</string>
     <string name="host_mode_mirror">保持实体屏不变</string>
-    <string name="host_virtual_detail">分辨率不同时由虚拟屏独占，实体屏暂时熄灭，断开后恢复。</string>
+    <string name="host_virtual_detail">即使分辨率相同，也只使用虚拟屏。串流期间实体屏暂时熄灭。</string>
     <string name="host_physical_detail">临时切换至支持的分辨率，断开后恢复。不支持时保留原分辨率。</string>
     <string name="host_mirror_detail">保持被控端分辨率，按比例缩放画面。</string>
     <string name="compat_stretch_title">兼容模式</string>

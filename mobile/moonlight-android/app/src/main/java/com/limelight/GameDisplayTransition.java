@@ -3,7 +3,7 @@ package com.limelight;
 import com.limelight.utils.VibeConnectionStatus;
 import com.limelight.vibe.VibeQuicNativeBridge;
 import com.limelight.vibe.VibeSessionCoordinator;
-import com.limelight.vibe.VibeStreamProfile;
+import com.limelight.vibe.VibeProtocolConstants;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -17,30 +17,28 @@ final class GameDisplayTransition {
     private static final long MAX_SWITCH_MS = 2800;
     private long expires, initialOutputs;
     private boolean prepared, expected;
+    private volatile boolean waitingForWindows;
     private View indicator;
     private final Runnable hide = this::checkProgress;
 
     GameDisplayTransition(Game game) { this.game = game; }
 
-    static boolean expectsVirtual(long mode, int width, int height, boolean privacy,
-                                  boolean secondary, boolean virtual) {
-        if ((mode & (1L << 49)) != 0) return false;
-        if (privacy || secondary || (mode & (1L << 48)) != 0) return true;
-        return virtual && (width != ((mode >>> 32) & 65535) || height != ((mode >>> 16) & 65535));
+    static boolean expectsVirtual(long mode, boolean privacy, boolean secondary, boolean virtual) {
+        return (mode & VibeProtocolConstants.HOST_PRIVACY_UNSUPPORTED) == 0 &&
+                (privacy || secondary || virtual || (mode & VibeProtocolConstants.HOST_PRIVACY_LOCKED) != 0);
     }
 
     void prepare(VibeSessionCoordinator session) {
         long handle = session.getActiveVspClientHandle();
         long mode = handle > 0 && VibeQuicNativeBridge.isNativeLoaded()
                 ? VibeQuicNativeBridge.nativeHostDisplayMode(handle) : 0;
-        VibeStreamProfile profile = session.getStreamProfile();
-        prepare(mode, profile.width, profile.height);
+        prepare(mode);
     }
 
-    void prepare(long mode, int width, int height) {
+    void prepare(long mode) {
         clear();
         prepared = true;
-        expected = game.prefConfig != null && !game.isInputOnly && expectsVirtual(mode, width, height,
+        expected = game.prefConfig != null && !game.isInputOnly && expectsVirtual(mode,
                 game.isVspHostPrivacyScreenEnabled(), game.prefConfig.virtualDisplayAsSecondary,
                 game.prefConfig.useVirtualDisplay);
         if (game.connectionProgress != null) {
@@ -50,6 +48,26 @@ final class GameDisplayTransition {
     }
 
     boolean creating() { return prepared && expected; }
+
+    static boolean waiting(long handle) {
+        return handle > 0 && VibeQuicNativeBridge.isNativeLoaded() &&
+                (VibeQuicNativeBridge.nativeHostDisplayMode(handle) & VibeProtocolConstants.HOST_DISPLAY_WAIT) != 0;
+    }
+
+    boolean pollDisplayWait(long handle, boolean eligible) {
+        boolean next = eligible && waiting(handle);
+        if (next != waitingForWindows) {
+            waitingForWindows = next;
+            game.runOnUiThread(() -> {
+                VibeSessionCoordinator session = game.vibeSessionCoordinator;
+                if (session == null || session.isClosed() || session.getActiveVspClientHandle() != handle ||
+                        game.connectionProgress == null || game.connected || waitingForWindows != next) return;
+                game.connectionProgress.setMessage(game.getString(next ? R.string.vibe_waiting_for_windows
+                        : creating() ? R.string.vibe_creating_virtual_display : R.string.vibe_status_first_frame));
+            });
+        }
+        return next;
+    }
 
     void begin() {
         boolean switching = prepared ? expected : game.prefConfig != null && !game.isInputOnly &&
@@ -95,6 +113,7 @@ final class GameDisplayTransition {
     }
 
     void clear() {
+        waitingForWindows = false;
         prepared = expected = false;
         expires = 0;
         if (indicator != null) {

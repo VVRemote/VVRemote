@@ -131,9 +131,9 @@ namespace vibe::quic {
 
     uint16_t actual_port = 0;
     const auto start_server = encoder_manages_ltr_slots ? vibe_server_start : vibe_server_start_desktop;
-    const uint64_t srv = start_server(
-      cfg_.bind_address.c_str(), identity_handle_, cfg_.host_name.c_str(), &actual_port
-    );
+    const uint64_t srv = cfg_.managed_enrollment
+      ? vibe_server_start_desktop_managed(cfg_.bind_address.c_str(), identity_handle_, cfg_.host_name.c_str(), &actual_port)
+      : start_server(cfg_.bind_address.c_str(), identity_handle_, cfg_.host_name.c_str(), &actual_port);
     if (srv == 0) {
       vibe_identity_destroy(identity_handle_);
       identity_handle_ = 0;
@@ -148,6 +148,7 @@ namespace vibe::quic {
       static_cast<uint32_t>(policy::kDefaultObservabilityInterval)
     );
 
+    if (cfg_.managed_enrollment) return true;
     for (const auto &line : cfg_.authorized_ed25519_keys) {
       if (!line.empty() && line[0] != '#') {
         (void) vibe_server_authorize_ed25519(srv, line.c_str(), VSP_PERM_ALL_DEFAULT);

@@ -71,7 +71,7 @@ expected = wire_bits(wire, "")
 assert "NOTICE_HOST_PRIVACY_STATE: u32 = 9;" in wire
 assert "VSP_NOTICE_HOST_PRIVACY_STATE = 9U" in cpp_ffi and "NOTICE_HOST_PRIVACY_STATE = 9;" in android
 for index, name in enumerate(("PRIVACY_LOCKED", "PRIVACY_UNSUPPORTED", "CURTAIN_REPORTED",
-                              "CURTAIN_VISIBLE", "CURTAIN_REQUESTED"), 48):
+                              "CURTAIN_VISIBLE", "CURTAIN_REQUESTED", "DISPLAY_WAIT"), 48):
     assert f"VSP_HOST_{name} = 1ULL << {index};" in cpp_ffi
     assert f"HOST_{name} = 1L << {index};" in android
 assert expected["PERM_RESERVED"] == 0x40 and "VSP_PERM_RESERVED = 0x40" in ts
@@ -150,6 +150,12 @@ assert 'StrStrIW' in post and not re.search(r"(?im)cmd\.exe[^\n]*\$INSTDIR", pos
 for lang in ("2052", "1033"):
     assert re.search(rf'LangString VVInstallFolder {lang} "[^"\n]*\$INSTDIR"', hooks)
 assert post.index("sc.exe start") < post.index("finish $VVUpdatePid")
+assert "!insertmacro VV_UPDATE_FINISH_PAGE" in hooks.split("!macro NSIS_HOOK_PREFINISHPAGE", 1)[1].split("!macroend", 1)[0]
+assert post.index("finish $VVUpdatePid") < post.index("IfErrors vv_restore_failed") < post.index("StrCmp $0 0 0 vv_restore_failed")
+assert post.index("StrCmp $0 0 0 vv_restore_failed") < post.index("StrCpy $VVUpdateRestored 1") < post.index("vv_restore_failed:")
+assert post.index('MessageBox MB_OK|MB_ICONEXCLAMATION "$VVDriverNotice"') < post.index("!insertmacro VV_UPDATE_AUTO_CLOSE")
+assert hooks.count("StrCpy $VVUpdateRestored 1") == 1
+assert hooks.count("Call RunMainBinary") == 1
 assert not re.search(r"(?i)uninstall\.exe|sc\.exe\s+delete|DeleteRegKey", pre)
 
 # Per-machine upgrades may move a user's shortcut but never remove their

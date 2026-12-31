@@ -10,6 +10,117 @@ use crate::protocol::{
 };
 use crate::vibe_server_set_desktop_media_capabilities as configure;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desktop_restart_never_rejects_a_saved_viewer_during_encoder_probe() {
+    use crate::controller_route::ControllerRoute;
+    use crate::protocol::PERM_PRESENCE;
+    use std::time::Duration;
+    let mut public_key = std::ptr::null_mut();
+    let mut port = 0;
+    let id = unsafe { crate::vibe_identity_generate(c"restart".as_ptr(), &mut public_key) };
+    let handle = unsafe {
+        crate::vibe_server_start_desktop_managed(
+            c"127.0.0.1:0".as_ptr(), id, c"restart".as_ptr(), &mut port,
+        )
+    };
+    let srv = crate::get_server(handle).unwrap();
+    let addr = srv.local_addr();
+    let key = srv.state.identity.ed25519_pubkey;
+    let viewer = VibeIdentity::generate("existing-viewer").unwrap();
+    let status = || VibeQuicClient::query_status(addr, &viewer, key, ControllerRoute::System);
+    // A probe during restart can wait or see a transport error. It must
+    // neither authenticate nor produce a permanent authorization rejection.
+    let early = tokio::time::timeout(Duration::from_millis(650), status()).await;
+    if let Ok(result) = early {
+        let error = result.err().expect("host accepted before grants were restored");
+        assert!(!crate::ffi_abr::is_connect_error_security_rejection(&error), "{error}");
+        assert!(!error.contains("403"), "{error}");
+    }
+    srv.authorize_ed25519_pubkey(viewer.ed25519_pubkey, PERM_PRESENCE);
+    assert_eq!(configure(handle, 0, 1, 11, 0), -1);
+    assert!(!matches!(tokio::time::timeout(Duration::from_millis(300), status()).await, Ok(Ok(_))));
+    assert_eq!(configure(handle, 0, 1, 10000, 0), 0);
+    tokio::time::timeout(Duration::from_secs(3), status()).await.unwrap().unwrap();
+    assert_eq!(srv.state.authorized_ed25519.get(&viewer.ed25519_pubkey).unwrap().permissions_mask,
+               PERM_PRESENCE);
+    srv.revoke_ed25519_pubkey(&viewer.ed25519_pubkey);
+    let denied = tokio::time::timeout(Duration::from_secs(3), status()).await.unwrap();
+    let err = denied.err().expect("revoked viewer must not be allowed after startup");
+    assert!(err.contains("403") || crate::ffi_abr::is_connect_error_security_rejection(&err), "{err}");
+    crate::vibe_server_stop(handle);
+    crate::vibe_identity_destroy(id);
+    crate::vibe_free_string(public_key);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desktop_pair_success_waits_for_a_durable_record() {
+    use crate::host_pin::Phase;
+    use std::ffi::{c_char, c_void};
+    use std::time::Duration;
+
+    struct Store {
+        allowed: bool,
+        observed: Option<(u64, u32)>,
+    }
+
+    unsafe extern "C" fn save(ctx: *mut c_void, _key: *const c_char, mask: u32, id: u64) -> u32 {
+        let store = unsafe { &mut *ctx.cast::<Store>() };
+        store.observed = Some((id, mask));
+        if store.allowed { mask } else { 0 }
+    }
+
+    let mut port = 0;
+    let id = unsafe { crate::vibe_identity_generate(c"host".as_ptr(), std::ptr::null_mut()) };
+    let handle = unsafe {
+        crate::vibe_server_start_desktop_managed(
+            c"127.0.0.1:0".as_ptr(), id, c"host".as_ptr(), &mut port,
+        )
+    };
+    let srv = crate::get_server(handle).unwrap();
+    assert_eq!(configure(handle, 0, 1, 10000, 0), 0);
+    for accepted in [false, true] {
+        let mut store = Store { allowed: accepted, observed: None };
+        let (_, uri) = srv.arm_one_time_enrollment_uri(None).unwrap();
+        let ticket = crate::host_invitation::vibe_server_invitation_status(handle) >> 8;
+        let viewer = VibeIdentity::generate("tablet").unwrap();
+        let key = viewer.ed25519_pubkey;
+        let pair = tokio::spawn(async move {
+            VibeQuicClient::pair_with_enrollment_uri(&uri, &viewer, "tablet", "Tablet").await
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                assert!(!srv.state.authorized_ed25519.contains_key(&key));
+                let result = unsafe {
+                    crate::vibe_server_pump_enrollment(
+                        handle, std::ptr::from_mut(&mut store).cast(), Some(save),
+                    )
+                };
+                if result != 0 {
+                    assert_eq!(result, if accepted { 1 } else { -1 });
+                    break;
+                }
+                assert!(!pair.is_finished(), "pairing completed before storage confirmation");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), pair).await.unwrap().unwrap();
+        assert_eq!(outcome.is_ok(), accepted);
+        assert_eq!(store.observed.unwrap().0, ticket);
+        assert_eq!(srv.state.authorized_ed25519.contains_key(&key), accepted);
+        let phase = if accepted { Phase::Paired } else { Phase::Failed };
+        assert_eq!(crate::host_invitation::vibe_server_invitation_status(handle) & 255, phase as u64);
+        // The peer can observe the reply just before the server releases its
+        // one-flight guard, especially on a busy shared runner.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while srv.state.pairing_in_flight.load(std::sync::atomic::Ordering::Acquire) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+    }
+    crate::vibe_server_stop(handle);
+    crate::vibe_identity_destroy(id);
+}
+
 fn verify_catalog(caps: &HostCapabilities, mask: u32, hardware: u32) {
     assert_eq!(caps.video_codecs_mask, mask);
     assert!(!caps.hdr10_capable && !caps.ltr_frame_repair_capable);

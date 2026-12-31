@@ -595,13 +595,19 @@ pub unsafe extern "C" fn vibe_client_connect_and_launch_with_catalog(
             if follow_size && (320..=4096).contains(&w) && (240..=4096).contains(&h) {
                 req.width = w & !1;
                 req.height = h & !1;
-                // Keep the display policy for live edits. The host mirrors at
-                // matching sizes unless the user explicitly requested a second screen.
+                // Matching dimensions do not change the requested display mode.
             }
             if follow_rate && (1500..=24_000).contains(&rate) {
                 req.fps_x100 = rate;
             }
-            let launch = client.start_session(&req).await?;
+            // A failed display open can close QUIC before StartSessionResponse arrives.
+            let launch = client.start_session(&req).await.map_err(|error| {
+                if client.terminal_close_code() == Some(crate::protocol::VSP_ERR_DISPLAY_UNAVAILABLE) {
+                    crate::host_actions::MODE_UNSUPPORTED.to_string()
+                } else {
+                    error
+                }
+            })?;
             if !launch.accepted {
                 client.close();
                 return Err(launch.error_message);

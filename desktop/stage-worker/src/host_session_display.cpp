@@ -1,5 +1,7 @@
 #include "host_session_display.h"
 #include "virtual_display_guard.h"
+#include "virtual_mode_change.h"
+#include "virtual_display_start.h"
 
 #include <chrono>
 #include <cstring>
@@ -13,6 +15,8 @@
 #include <winioctl.h>
 #include <objbase.h>
 #include "host_win_session.h"
+#include "virtual_display_path.h"
+#include "win_render_adapter.h"
 #include "src/platform/windows/win32_display_recovery.h"
 #else
 #include "host_unix_display.h"
@@ -29,8 +33,18 @@ namespace vibe::host_daemon {
       GUID guid;
       char name[14], serial[14];
     };
-    struct Target { LUID adapter; UINT id; };
+    using Target = VirtualTarget;
     static_assert(sizeof(AddMonitor) == 56 && sizeof(Target) == 12);
+
+    bool ordinary_desktop() noexcept {
+      HDESK desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+      if (!desktop) return false;
+      wchar_t name[128] {};
+      DWORD size = 0;
+      const bool ok = GetUserObjectInformationW(desktop, UOI_NAME, name, sizeof(name), &size) != FALSE;
+      CloseDesktop(desktop);
+      return ok && !_wcsicmp(name,L"Default");
+    }
 
     uint32_t windows_build_number() noexcept {
       static const uint32_t build = []() noexcept -> uint32_t {
@@ -62,7 +76,8 @@ namespace vibe::host_daemon {
       return true;
     }
 
-    bool apply_virtual_display_mode(const wchar_t *name, uint32_t w, uint32_t h, uint32_t target_hz) {
+    bool apply_virtual_display_mode(const wchar_t *name, uint32_t w, uint32_t h, uint32_t target_hz,
+                                    const std::function<bool()> &same_output) {
       if (name == nullptr || name[0] == L'\0') return false;
       std::vector<uint32_t> freqs;
       for (DWORD idx = 0; idx < 256U; ++idx) {
@@ -81,30 +96,25 @@ namespace vibe::host_daemon {
       desired.dmPelsWidth = w;
       desired.dmPelsHeight = h;
       desired.dmDisplayFrequency = chosen_hz;
+      if (!same_output()) return false;
       if (ChangeDisplaySettingsExW(name, &desired, nullptr, 0, nullptr) == DISP_CHANGE_SUCCESSFUL) {
         return true;
       }
       desired.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
-      return ChangeDisplaySettingsExW(name, &desired, nullptr, 0, nullptr) == DISP_CHANGE_SUCCESSFUL;
-    }
-
-    bool matches(const DISPLAYCONFIG_PATH_INFO &route, const Target &target) {
-      const LUID &adapter = route.targetInfo.adapterId;
-      return adapter.HighPart == target.adapter.HighPart && adapter.LowPart == target.adapter.LowPart &&
-             route.targetInfo.id == target.id;
+      return same_output() && ChangeDisplaySettingsExW(name, &desired, nullptr, 0, nullptr) == DISP_CHANGE_SUCCESSFUL;
     }
 
     struct Topology {
       std::vector<DISPLAYCONFIG_PATH_INFO> paths;
       std::vector<DISPLAYCONFIG_MODE_INFO> modes;
 
-      bool snapshot() {
+      bool snapshot(UINT32 flags = QDC_ONLY_ACTIVE_PATHS) {
         for (int attempt = 0; attempt < 3; ++attempt) {
           UINT32 n = 0, m = 0;
-          if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &n, &m) || !n) return false;
+          if (GetDisplayConfigBufferSizes(flags, &n, &m) || !n) return false;
           paths.resize(n);
           modes.resize(m);
-          LONG rc = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &n, paths.data(), &m, modes.data(), nullptr);
+          LONG rc = QueryDisplayConfig(flags, &n, paths.data(), &m, modes.data(), nullptr);
           if (rc == ERROR_INSUFFICIENT_BUFFER) continue;
           if (rc != ERROR_SUCCESS || !n) return false;
           paths.resize(n);
@@ -122,24 +132,54 @@ namespace vibe::host_daemon {
           operation | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES) == ERROR_SUCCESS;
       }
 
-      bool isolate(const Target &target) {
+      using Isolation = VirtualDisplayStart::Isolation;
+      Isolation isolate(const Target &target, uint32_t w = 0, uint32_t h = 0, uint32_t hz = 0,
+                        const std::function<bool()> &active = {}) {
         Topology current;
-        if (!current.snapshot()) return false;
+        // Only startup supplies a mode that can activate a disabled path.
+        if (!(w && h && hz && current.snapshot(QDC_ALL_PATHS)) && !current.snapshot())
+          return Isolation::Unavailable;
+        unsigned active_count = 0;
+        bool target_active = false;
+        for (const auto &path : current.paths) {
+          if (!(path.flags & DISPLAYCONFIG_PATH_ACTIVE)) continue;
+          ++active_count;
+          if (target.matches(path) && path.targetInfo.targetAvailable) target_active = true;
+        }
+        if (target_active && active_count == 1) return Isolation::AlreadySole;
+        auto result = Isolation::Unavailable;
         for (auto route : current.paths) {
-          if (!matches(route, target)) continue;
+          if (!target.matches(route) || !route.targetInfo.targetAvailable) continue;
+          if (target_active && !(route.flags & DISPLAYCONFIG_PATH_ACTIVE)) continue;
+          if (w && h && hz) {
+            auto chosen = route;
+            DISPLAYCONFIG_MODE_INFO mode {};
+            if (!prepare_exclusive_path(chosen, mode, target, w, h, hz)) continue;
+            // Submit only the verified virtual target. A separate SDC_VALIDATE
+            // here can block behind hotplug while the physical paths stay on.
+            // On rejection, retain the checked current-timing fallback below.
+            Topology only {{chosen}, {mode}};
+            result = Isolation::Rejected;
+            if (active && !active()) return Isolation::Rejected;
+            if (only.apply(SDC_APPLY)) return Isolation::Applied;
+          }
+          // A driver can require its currently active timing during the
+          // transition. Correct its size only after isolation is confirmed.
+          if (!(route.flags & DISPLAYCONFIG_PATH_ACTIVE)) continue;
           const auto source = route.sourceInfo.modeInfoIdx;
           const auto signal = route.targetInfo.modeInfoIdx;
-          if (source >= current.modes.size() || signal >= current.modes.size()) return false;
+          if (source >= current.modes.size() || signal >= current.modes.size()) return result;
           auto screen = current.modes[source];
           if (screen.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE ||
-              current.modes[signal].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) return false;
+              current.modes[signal].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) return result;
           screen.sourceMode.position = {0, 0};
           route.sourceInfo.modeInfoIdx = 0;
           route.targetInfo.modeInfoIdx = 1;
           Topology only {{route}, {screen, current.modes[signal]}};
-          return only.apply(SDC_VALIDATE) && only.apply(SDC_APPLY);
+          return only.apply(SDC_VALIDATE) && (!active || active()) && only.apply(SDC_APPLY)
+                   ? Isolation::Applied : Isolation::Rejected;
         }
-        return false;
+        return result;
       }
     };
 
@@ -151,7 +191,7 @@ namespace vibe::host_daemon {
       Topology current;
       if (!current.snapshot()) return {};
       for (const auto &route : current.paths) {
-        if (!matches(route, target)) continue;
+        if (!target.matches(route) || !route.targetInfo.targetAvailable) continue;
         // The existing CCD snapshot already includes the active source mode.
         // A GDI name can survive a mode change without an unplug/replug.
         if (observed && route.sourceInfo.modeInfoIdx < current.modes.size()) {
@@ -215,17 +255,23 @@ namespace vibe::host_daemon {
     HANDLE handle = INVALID_HANDLE_VALUE;
     GUID guid {};
     Target target {};
+    uint64_t selected_adapter = 0, failures = 0;
+    enum class RenderStatus : unsigned { Default, Accepted, Rejected, InUseOrUnknown, SystemPreference, Unsupported };
+    RenderStatus render_status = RenderStatus::Default;
     bool added = false;
     bool isolated = false;
-    bool exclusive_without_privacy = false;
+    bool inherited_layout = false;
     VirtualDisplayGuard guard;
+    VirtualModeStability stability;
     Topology original;
     std::chrono::steady_clock::time_point next_check {};
 
     bool control(DWORD op, void *in = nullptr, DWORD in_size = 0, void *out = nullptr, DWORD out_size = 0) {
       DWORD received = 0;
-      return DeviceIoControl(handle, CTL_CODE(FILE_DEVICE_UNKNOWN, op, METHOD_BUFFERED, FILE_ANY_ACCESS),
-                             in, in_size, out, out_size, &received, nullptr) && received >= out_size;
+      const bool ok = DeviceIoControl(handle, CTL_CODE(FILE_DEVICE_UNKNOWN, op, METHOD_BUFFERED, FILE_ANY_ACCESS),
+                                      in, in_size, out, out_size, &received, nullptr) && received >= out_size;
+      if (!ok && op == 0x888) ++failures;
+      return ok;
     }
     ~Driver() {
       if (added) control(0x801, &guid, sizeof(guid));
@@ -233,7 +279,7 @@ namespace vibe::host_daemon {
         CloseHandle(handle);
         handle = INVALID_HANDLE_VALUE;
       }
-      if (isolated) {
+      if (isolated || inherited_layout) {
         if (win_session::is_current_session_wts_active() &&
             platf::display_recovery::restore_physical_displays(&original.paths, &original.modes)) {
           platf::display_recovery::write_cross_session_display_state(
@@ -247,19 +293,49 @@ namespace vibe::host_daemon {
         }
       }
     }
-    bool create(uint32_t w, uint32_t h, uint32_t fps, bool exclusive, bool require_private,
-                std::wstring &name, StreamViewport &area, const std::function<bool()> &still_active,
-                const std::array<uint8_t, 16> *preferred_guid) {
-      if (exclusive) {
-        if (original.snapshot() &&
-            platf::display_recovery::has_non_virtual_target(original.paths.data(), original.paths.size())) {
-          platf::display_recovery::save_physical_topology(original.paths, original.modes);
-        } else {
-          original.paths.clear();
-          original.modes.clear();
-          (void) platf::display_recovery::load_physical_topology(original.paths, original.modes);
-        }
-      }
+    void watch_mode(std::chrono::steady_clock::time_point now, const std::wstring &device) {
+      DEVMODEW saved {};
+      saved.dmSize = sizeof(saved);
+      if (!device.empty() && EnumDisplaySettingsW(device.c_str(), ENUM_REGISTRY_SETTINGS, &saved))
+        stability.begin(now, int(saved.dmPelsWidth), int(saved.dmPelsHeight));
+      else
+        stability.begin(now);
+    }
+
+    VirtualOutput observe_output() const {
+      VirtualOutput out;
+      StreamViewport source {};
+      out.name = display_name(target, nullptr, &out.sole, &out.cloned, &source);
+      if (!out.name.empty() && (!display_mode(out.name.c_str(), out.area, &out.hz) || source != out.area))
+        out.area = {}; // GDI and CCD have not converged on this source yet.
+      out.monitors = GetSystemMetrics(SM_CMONITORS);
+      return out;
+    }
+
+    ModeChange change_mode(uint32_t w, uint32_t h, uint32_t fps, VirtualOutput &out,
+                           const std::function<bool()> &still_active) {
+      const auto mhz = limit_virtual_display_millihertz(fps, h, windows_build_number());
+      const auto hz = std::max(15U, (mhz + 500U) / 1000U);
+      return switch_virtual_mode(isolated, w, h, hz, out,
+        [this] { return observe_output(); },
+        [=](const std::wstring &name, bool test, uint32_t frequency) {
+          DEVMODEW mode {};
+          mode.dmSize = sizeof(mode);
+          mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+          mode.dmPelsWidth = w;
+          mode.dmPelsHeight = h;
+          if (frequency) {
+            mode.dmFields |= DM_DISPLAYFREQUENCY;
+            mode.dmDisplayFrequency = frequency;
+          }
+          return ChangeDisplaySettingsExW(name.c_str(), &mode, nullptr, test ? CDS_TEST : 0, nullptr)
+                 == DISP_CHANGE_SUCCESSFUL;
+        },
+        [&] { return (!still_active || still_active()) && win_session::is_current_session_wts_active(); },
+        [] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); });
+    }
+
+    bool open() {
       ULONG n = 0;
       GUID iface = interface_id;
       if (CM_Get_Device_Interface_List_SizeW(&n, &iface, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS ||
@@ -272,13 +348,28 @@ namespace vibe::host_daemon {
         if (candidate == INVALID_HANDLE_VALUE) continue;
         handle = candidate;
         BYTE version[4] {};
-        if (control(0x8ff, nullptr, 0, version, sizeof(version)) && version[0] == 0 && version[1] >= 2) {
-          break;
-        }
+        if (control(0x8ff, nullptr, 0, version, sizeof(version)) &&
+            version[0] == 0 && version[1] >= 2 && control(0x888)) return true;
         CloseHandle(handle);
         handle = INVALID_HANDLE_VALUE;
       }
-      if (handle == INVALID_HANDLE_VALUE) return false;
+      return false;
+    }
+
+    bool create(uint32_t w, uint32_t h, uint32_t fps, bool exclusive, bool require_private,
+                std::wstring &name, StreamViewport &area, const std::function<bool()> &still_active,
+                const std::array<uint8_t, 16> *preferred_guid, uint64_t render_id) {
+      if (exclusive && !inherited_layout) {
+        if (original.snapshot() &&
+            platf::display_recovery::has_non_virtual_target(original.paths.data(), original.paths.size())) {
+          platf::display_recovery::save_physical_topology(original.paths, original.modes);
+        } else {
+          original.paths.clear();
+          original.modes.clear();
+          (void) platf::display_recovery::load_physical_topology(original.paths, original.modes);
+        }
+      }
+      if (handle == INVALID_HANDLE_VALUE && !open()) return false;
       if (preferred_guid != nullptr) {
         std::memcpy(&guid, preferred_guid->data(), sizeof(GUID));
       } else if (FAILED(CoCreateGuid(&guid))) {
@@ -289,68 +380,88 @@ namespace vibe::host_daemon {
       const auto serial = format_virtual_display_serial(preferred_guid);
       AddMonitor params {w, h, target_mhz, guid, "VV Remote", ""};
       std::memcpy(params.serial, serial.data(), serial.size());
+      const auto active = [&] {
+        return (!still_active || still_active()) && win_session::is_current_session_wts_active();
+      };
+      if (!active()) return false;
+      if (render_id) {
+        Topology live;
+        if (windows_build_number() < 18362) render_status = RenderStatus::Unsupported;
+        else if (render_adapter::configured_by_user()) render_status = RenderStatus::SystemPreference;
+        else if (!live.snapshot() || !render_adapter::can_set(render_id, false, live.paths, render_adapter::physical))
+          render_status = RenderStatus::InUseOrUnknown;
+        else {
+          if (!active()) return false;
+          // SudoVDA 0.2 IOCTL_SET_RENDER_ADAPTER is an optional preference.
+          // The capture path independently verifies the OS-selected output.
+          auto luid = std::bit_cast<LUID>(render_id);
+          if (control(0x802, &luid, sizeof(luid))) {
+            selected_adapter = render_id;
+            render_status = RenderStatus::Accepted;
+          } else render_status = RenderStatus::Rejected;
+        }
+        if (!active()) return false;
+      }
       added = control(0x800, &params, sizeof(params), &target, sizeof(target));
-      if (!added && preferred_guid != nullptr) {
+      if (!added && preferred_guid != nullptr && active()) {
         (void) control(0x801, &guid, sizeof(guid));
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (!active()) return false;
         added = control(0x800, &params, sizeof(params), &target, sizeof(target));
       }
       if (!added) return false;
-      int pre_isolate_mode_attempts = 0;
-      int post_isolate_mode_attempts = 0;
-      for (int i = 0; i < 40; ++i) {
-        if (still_active && !still_active()) return false;
-        if (i % 8 == 0) control(0x888);
-        bool sole = false, cloned = false;
-        name = display_name(target, nullptr, &sole, &cloned);
-        // A cloned physical display shares this GDI source. Split the paths
-        // before touching its mode, then resolve the new source name again.
-        if (cloned) {
-          if (exclusive && !isolated) {
-            if (!original.isolate(target)) return false;
-            isolated = true;
-          }
-          std::this_thread::sleep_for(std::chrono::milliseconds(50));
-          continue;
+      using namespace std::chrono_literals;
+      using Clock = std::chrono::steady_clock;
+      const auto added_at = Clock::now();
+      const auto deadline = added_at + 4s;
+      VirtualDisplayStart startup;
+      // An unsuccessful attachment can still change the physical layout.
+      // Transfer responsibility for its restoration as soon as we add it.
+      if (exclusive) inherited_layout = true;
+      while (Clock::now() < deadline && active()) {
+        if (Clock::now() >= next_check) {
+          if (!control(0x888)) return false;
+          next_check = Clock::now() + 400ms;
         }
-        uint32_t cur_hz = 0U;
-        bool have_mode = !name.empty() && display_mode(name.c_str(), area, &cur_hz);
-        if (have_mode) {
-          const bool size_ok = area.width == int(w) && area.height == int(h);
-          const bool rate_ok = cur_hz > 0U &&
-            (cur_hz >= target_hz ? (cur_hz - target_hz) : (target_hz - cur_hz)) <= 1U;
-          int &attempts = isolated ? post_isolate_mode_attempts : pre_isolate_mode_attempts;
-          // Windows CCD restores the previously cached mode when a known client GUID
-          // reconnects or switches resolution/refresh rate; explicitly apply the new mode.
-          if ((!size_ok || (!rate_ok && attempts == 0)) && attempts < 3) {
-            ++attempts;
-            (void) apply_virtual_display_mode(name.c_str(), w, h, target_hz);
-            have_mode = display_mode(name.c_str(), area, &cur_hz);
-          }
-        }
-        if (have_mode && area.width == int(w) && area.height == int(h)) {
-          if (exclusive && !isolated) {
-            if (!original.isolate(target)) return false;
-            isolated = true;
-            continue; // Re-read the GDI name and origin after the switch.
-          }
-          if (isolated && (area.x || area.y || GetSystemMetrics(SM_CMONITORS) != 1 ||
-                           (require_private && !sole))) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (startup.isolation_due(Clock::now(), exclusive)) {
+          const auto result = original.isolate(target, w, h, target_hz, active);
+          startup.isolation_result(Clock::now(), result);
+          if (result == VirtualDisplayStart::Isolation::Unavailable) {
+            // Only poll quickly during initial hotplug. A slow driver still
+            // gets the entire discovery window, without repeated mode writes.
+            std::this_thread::sleep_for(Clock::now() < added_at + 200ms ? 8ms : 25ms);
             continue;
           }
-          if (!isolated && !area.x && !area.y) return false; // A clone is not a secondary display.
-          if (isolated && require_private) {
-            platf::display_recovery::write_cross_session_display_state(
-              platf::display_recovery::CrossSessionDisplayMode::IsolateVirtual,
-              target.adapter, target.id, guid
-            );
-          }
-          guard.created(std::chrono::steady_clock::now());
-          next_check = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-          return true;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        auto live = observe_output();
+        const auto now = Clock::now();
+        using Step = VirtualDisplayStart::Step;
+        switch (startup.inspect(now, exclusive, live, w, h, target_hz)) {
+          case Step::SetMode:
+            (void)apply_virtual_display_mode(live.name.c_str(), w, h, target_hz, [&] {
+              if (!active()) return false;
+              const auto verified = observe_output();
+              return verified.name == live.name && verified.ready(exclusive);
+            });
+            break;
+          case Step::Ready:
+            if (!active() || !control(0x888)) return false;
+            name = std::move(live.name);
+            area = live.area;
+            isolated = exclusive;
+            if (isolated && require_private) {
+              platf::display_recovery::write_cross_session_display_state(
+                platf::display_recovery::CrossSessionDisplayMode::IsolateVirtual,
+                target.adapter, target.id, guid
+              );
+            }
+            guard.created(now);
+            watch_mode(now, name);
+            next_check = now + 200ms;
+            return true;
+          case Step::Wait: break;
+        }
+        std::this_thread::sleep_for(25ms);
       }
       return false;
     }
@@ -398,6 +509,15 @@ namespace vibe::host_daemon {
   }
 
   bool HostSessionDisplay::is_virtual() const { return driver_ != nullptr; }
+#if defined(_WIN32)
+  uint64_t HostSessionDisplay::selected_adapter() const noexcept { return driver_ ? driver_->selected_adapter : 0; }
+  unsigned HostSessionDisplay::render_request_status() const noexcept {
+    return driver_ ? static_cast<unsigned>(driver_->render_status) : 0;
+  }
+  uint64_t HostSessionDisplay::driver_failures() const noexcept {
+    return previous_failures_ + (driver_ ? driver_->failures : 0);
+  }
+#endif
 
 #if !defined(_WIN32)
   void HostSessionDisplay::set_output_name(const std::string &name) {
@@ -429,10 +549,20 @@ namespace vibe::host_daemon {
   }
 #endif
 
+#if defined(_WIN32)
+  bool HostSessionDisplay::waiting_for_desktop() noexcept {
+    return !ordinary_desktop() || !win_session::is_current_session_wts_active();
+  }
+#endif
+
   bool HostSessionDisplay::capture_ready() const {
 #if defined(_WIN32)
-    return driver_ ? !driver_->guard.suspended() && (!force_virtual_ || driver_->isolated)
-                   : !force_virtual_;
+    if (mode_pending_) return false;
+    if (needs_virtual_output(requested_mode_)) {
+      return driver_ && driver_->isolated == (requested_mode_ == DisplayMode::Exclusive) &&
+             !driver_->guard.suspended() && !device_.empty() && area_.width > 0 && area_.height > 0;
+    }
+    return !force_virtual_ && area_.width > 0 && area_.height > 0;
 #else
     return !force_virtual_ && area_.content_w > 0 && area_.content_h > 0;
 #endif
@@ -440,7 +570,7 @@ namespace vibe::host_daemon {
 
   bool HostSessionDisplay::is_exclusive() const {
 #if defined(_WIN32)
-    return driver_ && driver_->isolated && (!force_virtual_ || !driver_->guard.suspended());
+    return driver_ && driver_->isolated && !driver_->guard.suspended();
 #else
     return false;
 #endif
@@ -448,10 +578,11 @@ namespace vibe::host_daemon {
 
   void HostSessionDisplay::revalidate_after_resume() noexcept {
 #if defined(_WIN32)
+    retry_virtual_after_ = {};
     if (!driver_) return;
     driver_->next_check = {};
     // Windows can reuse the same GDI name for a different target after wake.
-    if (force_virtual_) driver_->guard.revalidate(std::chrono::steady_clock::now());
+    driver_->guard.revalidate(std::chrono::steady_clock::now());
 #else
     display_refresh_at_ = {};
 #endif
@@ -470,7 +601,11 @@ namespace vibe::host_daemon {
     const auto now = std::chrono::steady_clock::now();
     if (driver_ && now >= driver_->next_check) {
       driver_->next_check = now + std::chrono::milliseconds(500);
-      (void) driver_->control(0x888);
+      if (!driver_->control(0x888)) {
+        // Unavailable hardware must not be treated as a local privacy unlock.
+        driver_->guard.observe(VirtualDisplayGuard::Observation::DriverOffline, now);
+        return true;
+      }
       if (!win_session::is_current_session_wts_active()) {
         return true;
       }
@@ -503,7 +638,14 @@ namespace vibe::host_daemon {
     requested_h_ = 0;
     requested_fps_ = 0;
     requested_mode_ = DisplayMode::Mirror;
-#if !defined(_WIN32)
+#if defined(_WIN32)
+    mode_pending_ = false;
+    resize_pending_ = false;
+    retry_virtual_after_ = {};
+    recovery_ = {};
+    previous_failures_ = 0;
+    recreates_ = 0;
+#else
     output_id_ = 0;
     resolved_output_.clear();
     display_refresh_at_ = {};
@@ -513,6 +655,7 @@ namespace vibe::host_daemon {
 #endif
     stretch_ = false;
     force_virtual_ = false;
+    virtual_failed_ = false;
   }
 
   bool HostSessionDisplay::configure(DisplayMode requested, uint32_t w, uint32_t h, uint32_t fps, bool stretch,
@@ -524,9 +667,7 @@ namespace vibe::host_daemon {
     if (driver_ && preferred_guid &&
         std::memcmp(&driver_->guid, preferred_guid->data(), sizeof(GUID)) != 0) release();
     // A lock change alone must not briefly reactivate the physical desktop.
-    // Equal-size non-private virtual sessions still return to the physical display.
-    if (is_exclusive() && requested == DisplayMode::Exclusive &&
-        (force_virtual || driver_->exclusive_without_privacy)) {
+    if (driver_ && driver_->isolated && requested == DisplayMode::Exclusive) {
       if (force_virtual_ != force_virtual) {
         platf::display_recovery::write_cross_session_display_state(
           force_virtual
@@ -540,6 +681,10 @@ namespace vibe::host_daemon {
 #endif
     bool same_output = w == requested_w_ && h == requested_h_ && requested_mode_ == requested &&
                        force_virtual_ == force_virtual;
+#if defined(_WIN32)
+    if (same_output && !needs_virtual_output(requested))
+      same_output = reuse_physical_output(area_.width, area_.height, resize_pending_, waiting_for_desktop);
+#endif
 #if !defined(_WIN32)
     (void) preferred_guid;
     if (force_virtual || w < 2 || h < 2 || w > 8192 || h > 8192) {
@@ -587,54 +732,62 @@ namespace vibe::host_daemon {
     area_ = next;
     return changed && capture_ready();
 #else
-    bool defer_rate_change = false;
-#if defined(_WIN32)
-    if (same_output && force_virtual && !driver_) {
-      if (fps == requested_fps_ && std::chrono::steady_clock::now() < retry_private_after_) return false;
+    const bool virtual_request = needs_virtual_output(requested);
+    mode_pending_ = false;
+    const bool valid_mode = w >= 320 && h >= 240 && w <= 8192 && h <= 8192 && fps >= 15 && fps <= 240;
+    const bool needs_change = !driver_ || !same_output || fps != requested_fps_;
+    if (defer_virtual_setup(virtual_request, valid_mode, needs_change, waiting_for_desktop)) {
+      // Keep this lease and restore point. A changed request must not expose
+      // the previously bound output while topology changes are unavailable.
+      mode_pending_ = true;
+      virtual_failed_ = false;
+      retry_virtual_after_ = {};
+      return false;
+    }
+    if (same_output && virtual_request && !driver_) {
+      if (fps == requested_fps_ && std::chrono::steady_clock::now() < retry_virtual_after_) return false;
       same_output = false;
     }
-    if (same_output && driver_ && fps != requested_fps_ && fps >= 15 && fps <= 240 &&
-        (!still_active || still_active())) {
-      // A rate change arriving during resume must not bypass the missing-target
-      // grace period, or apply a mode to a newly restored physical monitor.
-      defer_rate_change = force_virtual && driver_->guard.suspended();
-      bool sole = false, cloned = false;
-      const bool attached = !defer_rate_change && display_name(driver_->target, nullptr, &sole, &cloned) == device_
-                            && !cloned;
-      if (force_virtual && !defer_rate_change && (!attached || !sole || GetSystemMetrics(SM_CMONITORS) != 1)) {
-        revalidate_after_resume();
-        defer_rate_change = true;
+    std::unique_ptr<Driver> replacement;
+    bool waiting_for_target = false;
+    if (driver_ && requested_mode_ == requested && virtual_request && valid_mode &&
+        (!same_output || fps != requested_fps_)) {
+      // Reuse the same lease, monitor, scale restore point and physical
+      // topology. A switch between extended and exclusive needs a new layout.
+      VirtualOutput current;
+      const auto result = driver_->guard.suspended() || !driver_->control(0x888) ? ModeChange::Wait
+        : driver_->change_mode(w, h, fps, current, still_active);
+      if (result == ModeChange::Cancelled) {
+        mode_pending_ = true;
+        return false;
       }
-      const auto mhz = limit_virtual_display_millihertz(fps, h, windows_build_number());
-      const auto hz = std::max(15U, (mhz+500U)/1000U);
-      StreamViewport current {};
-      uint32_t active_hz = 0;
-      if (attached && !defer_rate_change && display_mode(device_.c_str(),current,&active_hz) &&
-          current.width == int(w) && current.height == int(h)) {
-        // Rounding 143.98 to 144 or a driver cap must not unplug the monitor.
-        if (active_hz+1U >= hz && active_hz <= hz+1U) {
-          requested_fps_ = fps;
-        } else {
-          DEVMODEW desired {};
-          desired.dmSize = sizeof(desired);
-          desired.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
-          desired.dmPelsWidth = w;
-          desired.dmPelsHeight = h;
-          desired.dmDisplayFrequency = hz;
-          // Only re-create if the virtual driver cannot change rate in place.
-          if (ChangeDisplaySettingsExW(device_.c_str(),&desired,nullptr,CDS_TEST,nullptr) == DISP_CHANGE_SUCCESSFUL &&
-              ChangeDisplaySettingsExW(device_.c_str(),&desired,nullptr,0,nullptr) == DISP_CHANGE_SUCCESSFUL) {
-            requested_fps_ = fps;
-            stretch_ = stretch;
-            area_.fit(int(w),int(h),stretch);
-            driver_->guard.created(std::chrono::steady_clock::now());
-            return true;
-          }
+      if (result == ModeChange::Applied) {
+        if (current.name != device_) {
+          device_ = std::move(current.name);
+          scale_ = std::make_unique<HostDisplayScale>(device_,true);
         }
+        requested_w_ = w;
+        requested_h_ = h;
+        requested_fps_ = fps;
+        stretch_ = stretch;
+        area_ = current.area;
+        area_.fit(int(w), int(h), stretch);
+        const auto changed_at = std::chrono::steady_clock::now();
+        driver_->guard.created(changed_at);
+        driver_->watch_mode(changed_at, device_);
+        driver_->next_check = changed_at + std::chrono::milliseconds(200);
+        return true;
+      }
+      if (result == ModeChange::Wait) {
+        if (!driver_->guard.suspended()) revalidate_after_resume();
+        waiting_for_target = mode_pending_ = true;
+      } else {
+        // The current EDID may not advertise this custom mode. Recreate
+        // only after checking that the attached target cannot switch.
+        same_output = false;
       }
     }
-#endif
-    if (same_output && (!driver_ || fps == requested_fps_ || defer_rate_change)) {
+    if (waiting_for_target || (same_output && (!driver_ || fps == requested_fps_))) {
       // Aspect fitting is a capture/input operation, not a monitor change.
       const bool refit = stretch_ != stretch;
       stretch_ = stretch;
@@ -643,24 +796,30 @@ namespace vibe::host_daemon {
       const auto now = std::chrono::steady_clock::now();
       if (driver_ && now >= driver_->next_check) {
         driver_->next_check = now + std::chrono::milliseconds(500);
-        driver_->control(0x888);
+        const bool responsive = driver_->control(0x888);
         if (!win_session::is_current_session_wts_active()) {
-          return refit;
+          driver_->guard.revalidate(now);
+          return false;
         }
-        bool absent = false, sole = false;
+        bool absent = false, sole = false, cloned = false;
         StreamViewport observed {};
-        auto name = display_name(driver_->target, &absent, &sole, nullptr, &observed);
+        auto name = responsive ? display_name(driver_->target, &absent, &sole, &cloned, &observed)
+                               : std::wstring {};
         using Observation = VirtualDisplayGuard::Observation;
         using Action = VirtualDisplayGuard::Action;
-        auto state = absent ? Observation::Absent :
-                     force_virtual ? Observation::Reconfiguring : Observation::Unavailable;
+        auto state = !responsive ? Observation::DriverOffline :
+                     absent ? Observation::Absent : Observation::Reconfiguring;
         auto area = area_;
         if (!name.empty()) {
           const int monitors = driver_->isolated ? GetSystemMetrics(SM_CMONITORS) : 1;
-          if (driver_->isolated && (monitors != 1 || (force_virtual && !sole))) {
-            (void)driver_->original.isolate(driver_->target);
-            state = force_virtual && (!sole || monitors > 1)
-                      ? Observation::IsolationFailed : Observation::Reconfiguring;
+          if (cloned || (driver_->isolated && (monitors != 1 || !sole)) ||
+              (!driver_->isolated && (sole || (!observed.x && !observed.y)))) {
+            if (driver_->isolated && (!still_active || still_active()))
+              (void)driver_->original.isolate(driver_->target);
+            state = Observation::IsolationFailed;
+          } else if (observed.width <= 0 || observed.height <= 0 ||
+                     (driver_->isolated && (observed.x || observed.y))) {
+            state = Observation::Reconfiguring;
           } else if (name == device_ && !driver_->guard.suspended()) {
             if (area_.needs_source_rebind(observed, driver_->isolated)) {
               area = observed;
@@ -668,19 +827,51 @@ namespace vibe::host_daemon {
             } else {
               state = Observation::Present;
             }
-          } else if (display_mode(name.c_str(),area) &&
-                     (driver_->isolated ? (!area.x && !area.y) : (area.x || area.y))) {
-            // A game may have changed the mapped monitor's source size while
-            // its GDI name was unavailable. Fit the actual source to the stream.
-            state = Observation::Renamed;
           } else {
-            state = Observation::Reconfiguring;
+            // A renamed or suspended output needs a consistent readback
+            // before either the capture path or the input mapper can use it.
+            area = {};
+            if (display_mode(name.c_str(),area) && area == observed)
+              state = Observation::Renamed;
           }
+        }
+        if (!waiting_for_target && (state == Observation::Renamed || state == Observation::Present)) {
+          // A driver reset can restore the registry timing well after startup.
+          const bool matching = area.width == int(w) && area.height == int(h);
+          using Check = VirtualModeStability::Step;
+          const bool restored = !matching && driver_->stability.saved_mode(area) && ordinary_desktop();
+          const auto check = driver_->stability.inspect(now, matching, restored);
+          if (check != Check::Accept) {
+            state = Observation::Reconfiguring;
+            driver_->next_check = now + std::chrono::milliseconds(150);
+            if (check == Check::Repair && ordinary_desktop()) {
+              VirtualOutput confirmed;
+              const auto rc = driver_->change_mode(w, h, fps, confirmed, still_active);
+              if (rc == ModeChange::Applied) {
+                area = confirmed.area;
+                name = std::move(confirmed.name);
+                state = Observation::Renamed;
+              }
+            } else if (check == Check::Failed && ordinary_desktop()) {
+              virtual_failed_ = mode_pending_ = true;
+              return false;
+            }
+          }
+        }
+        if (driver_->guard.expired(state, now, state == Observation::Reconfiguring && ordinary_desktop())) {
+          virtual_failed_ = true;
+          mode_pending_ = true;
+          return false;
         }
         switch (driver_->guard.observe(state,now)) {
           case Action::Keep: return refit;
           case Action::Wait: return false;
           case Action::Rebind:
+            virtual_failed_ = false;
+            if (waiting_for_target) {
+              // Retry with the new identity before binding the capturer.
+              return false;
+            }
             if (name != device_) {
               device_ = std::move(name);
               scale_ = std::make_unique<HostDisplayScale>(device_,true);
@@ -688,7 +879,20 @@ namespace vibe::host_daemon {
             area_ = area;
             area_.fit(int(w),int(h),stretch);
             return true;
-          case Action::Recreate: break;
+          case Action::Recreate:
+            if (!ordinary_desktop() || (still_active && !still_active())) return false;
+            // Keep the original topology and privacy lease until the driver
+            // is accepting commands again. Probe without adding any monitor.
+            switch (recovery_.attempt(now)) {
+              case VirtualDisplayRecovery::Decision::Wait: return false;
+              case VirtualDisplayRecovery::Decision::Failed:
+                virtual_failed_ = true;
+                return false;
+              case VirtualDisplayRecovery::Decision::Probe: break;
+            }
+            replacement = std::make_unique<Driver>();
+            if (!replacement->open()) return false;
+            break;
         }
       } else
 #endif
@@ -701,43 +905,69 @@ namespace vibe::host_daemon {
     requested_mode_ = requested;
     stretch_ = stretch;
     force_virtual_ = force_virtual;
+    mode_pending_ = false;
+    virtual_failed_ = false;
     scale_.reset();
     physical_.reset();
+    if (driver_ && driver_->isolated && requested == DisplayMode::Exclusive && valid_mode) {
+      // The new driver instance inherits the disconnect restore point. Do
+      // not explicitly turn the physical screens on between virtual modes.
+      if (!replacement) replacement = std::make_unique<Driver>();
+      replacement->original = std::move(driver_->original);
+      replacement->inherited_layout = true;
+      driver_->isolated = driver_->inherited_layout = false;
+    }
+    if (driver_) {
+      previous_failures_ += driver_->failures;
+      if (virtual_request) ++recreates_;
+    }
     driver_.reset();
     device_.clear();
     area_ = {};
+    resize_pending_ = false;
 #if defined(_WIN32)
     if (!display_mode(nullptr, area_)) {
-      area_.width = std::max(1, GetSystemMetrics(SM_CXSCREEN));
-      area_.height = std::max(1, GetSystemMetrics(SM_CYSCREEN));
+      area_.width = GetSystemMetrics(SM_CXSCREEN);
+      area_.height = GetSystemMetrics(SM_CYSCREEN);
+    }
+    if (!virtual_request && (area_.width <= 0 || area_.height <= 0)) {
+      area_ = {};
+      mode_pending_ = waiting_for_desktop();
+      return false;
     }
     const auto mode = choose_display_mode(requested, area_.width, area_.height, int(w), int(h), force_virtual);
     if (mode == DisplayMode::ResizePhysical) {
-      auto physical = std::make_unique<PhysicalOverride>();
-      StreamViewport resized {};
-      if (physical->resize(w, h, resized)) {
-        area_ = resized;
-        physical_ = std::move(physical);
+      if (waiting_for_desktop()) {
+        resize_pending_ = true;
+      } else {
+        auto physical = std::make_unique<PhysicalOverride>();
+        StreamViewport resized {};
+        if (physical->resize(w, h, resized)) {
+          area_ = resized;
+          physical_ = std::move(physical);
+        } else {
+          resize_pending_ = waiting_for_desktop();
+        }
       }
-    } else if (mode != DisplayMode::Mirror &&
-        w >= 320 && h >= 240 && w <= 8192 && h <= 8192 && fps >= 15 && fps <= 240) {
-      auto driver = std::make_unique<Driver>();
-      driver->exclusive_without_privacy = choose_display_mode(
-        requested, area_.width, area_.height, int(w), int(h)) == DisplayMode::Exclusive;
+    } else if (virtual_request && valid_mode) {
+      auto driver = replacement ? std::move(replacement) : std::make_unique<Driver>();
       StreamViewport virtual_area {};
       std::wstring name;
       if (driver->create(w, h, fps, mode == DisplayMode::Exclusive, force_virtual,
-                         name, virtual_area, still_active, preferred_guid)) {
+                         name, virtual_area, still_active, preferred_guid, render_adapter_)) {
         device_ = name;
         area_ = virtual_area;
         driver_ = std::move(driver);
       }
     }
-    if (force_virtual && !driver_) {
-      // A failed private target must never become a cached physical mirror.
-      // Retry without sleeping so unlock and cancellation remain immediate.
+    if (virtual_request && !driver_) {
+      // A failed virtual request must never bind the physical viewport.
       area_ = {};
-      retry_private_after_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      // The desktop can change while the driver is creating the output.
+      mode_pending_ = valid_mode && waiting_for_desktop();
+      virtual_failed_ = !mode_pending_ && (!still_active || still_active());
+      retry_virtual_after_ = mode_pending_ ? std::chrono::steady_clock::time_point{} :
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
       return false;
     }
     area_.fit(int(w), int(h), stretch);

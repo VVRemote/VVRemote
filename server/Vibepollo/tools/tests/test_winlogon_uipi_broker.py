@@ -182,7 +182,28 @@ int main() {
   BrokerResponsePacket ptr_resp {};
   assert(producer.capture_and_share(777, dxgi_resp.texture_generation, LUID{1, 0}, 0, 4, true, ptr_resp) == BrokerStatus::TimeoutNoFrame);
   assert(g_mock_duplicate_output_calls == dup_before + 1 && ptr_resp.frame_id == 1 && ptr_resp.width == 2560);
+  // A reconnect must never inherit a prior stream's duplicate-only state.
+  producer.reset_duplication();
+  BrokerResponsePacket no_base {};
+  assert(producer.capture_and_share(777, 0, LUID{1, 0}, 0, 4, true, no_base) == BrokerStatus::TimeoutNoFrame);
+  assert(no_base.frame_id == 0 && no_base.duplicated_nt_texture_handle == 0);
   g_mock_pointer_only_frame = false;
+  BrokerResponsePacket fresh {};
+  assert(producer.capture_and_share(777, 0, LUID{1, 0}, 0, 4, true, fresh) == BrokerStatus::Ok);
+  assert(fresh.frame_id == 1 && fresh.texture_generation != dxgi_resp.texture_generation);
+  {
+    auto &broker = WinlogonBrokerClient::instance();
+    ID3D11Device device;
+    broker.end_frame_stream();
+    const uint32_t emitted = g_mock.duplicate_handle_emits;
+    assert(broker.acquire_shared_frame(&device, LUID{1, 0}, 0, 1).status == BrokerStatus::Ok);
+    assert(broker.acquire_shared_frame(&device, LUID{1, 0}, 0, 1).status == BrokerStatus::Ok);
+    assert(g_mock.duplicate_handle_emits == emitted + 1);
+    broker.end_frame_stream();
+    assert(broker.acquire_shared_frame(&device, LUID{1, 0}, 0, 1).status == BrokerStatus::Ok);
+    assert(g_mock.duplicate_handle_emits == emitted + 2);
+    broker.end_frame_stream();
+  }
   platf::winlogon_agent::WinlogonDxgiSharedProducer::reclaim_leaked_client_nt_handle(777, 0x6601);
   assert(g_mock.duplicate_close_source_calls == 1);
 

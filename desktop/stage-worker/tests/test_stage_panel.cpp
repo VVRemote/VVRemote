@@ -115,6 +115,12 @@ static void check_scale_model() {
   const uint64_t flags=(1ULL<<31)|(1ULL<<30)|(225ULL<<20)|(125ULL<<10);
   StageScaleSession session;
   CHECK(!StageScale::unpack(0).output);
+  const uint64_t packed=(42ULL<<32)|flags|125;
+  const auto resized=StageScale::unpack(packed,2560,1600);
+  CHECK(resized.output==42 && resized.width==2560 && resized.height==1600);
+  CHECK(resized.awaiting_virtual(1920,1080) && !resized.awaiting_virtual(2560,1600));
+  CHECK(!StageScale::unpack(packed).width && !StageScale::unpack(packed,0,1600).height);
+  CHECK(!StageScale::unpack(packed,65536,1600).width && !StageScale::unpack(0,1280,720).height);
   CHECK(!StageScale::unpack((1ULL<<32)|flags|250).output);
   session.value=StageScale::unpack((1ULL<<32)|flags|100);
   CHECK(session.value.adjacent(-1)==100 && session.value.adjacent(1)==125);

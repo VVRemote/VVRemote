@@ -1,10 +1,14 @@
 param(
     [switch]$Uninstall,
-    [switch]$InstallerBestEffort
+    [switch]$InstallerBestEffort,
+    [switch]$ReportInstallerStatus
 )
 
 # Unicode NSIS reads redirected console output. Avoid lossy conversion of
 # installation paths on systems whose OEM code page cannot represent them.
+# Windows PowerShell 5.1 uses the parent's current console encoding when
+# reading redirected child output. Preserve it before changing our own logs.
+$script:driverOutputEncoding = [Console]::OutputEncoding
 if ($InstallerBestEffort -and [Console]::IsOutputRedirected) {
     [Console]::OutputEncoding = [System.Text.Encoding]::Unicode
 }
@@ -511,6 +515,10 @@ function Invoke-Process {
     $startInfo.CreateNoWindow = $true
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
+    if ($script:driverOutputEncoding) {
+        $startInfo.StandardOutputEncoding = $script:driverOutputEncoding
+        $startInfo.StandardErrorEncoding = $script:driverOutputEncoding
+    }
 
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $startInfo
@@ -978,6 +986,44 @@ function Invoke-SudoVdaUninstall {
     }
 }
 
+# A retained package can exist without an active device. Check the same
+# interface as HostSessionDisplay without opening it or creating a monitor.
+function Test-SudoVdaInterface {
+    if (-not ('VVSudoVdaInterface' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class VVSudoVdaInterface {
+    [DllImport("cfgmgr32.dll", ExactSpelling=true)]
+    static extern uint CM_Get_Device_Interface_List_SizeW(out uint n, ref Guid id, IntPtr device, uint flags);
+    [DllImport("cfgmgr32.dll", ExactSpelling=true, CharSet=CharSet.Unicode)]
+    static extern uint CM_Get_Device_Interface_ListW(ref Guid id, IntPtr device, [Out] char[] buffer, uint n, uint flags);
+    public static bool Present() {
+        var id = new Guid("e5bcc234-1e0c-418a-a0d4-ef8b7501414d");
+        uint n;
+        if (CM_Get_Device_Interface_List_SizeW(out n, ref id, IntPtr.Zero, 0) != 0 ||
+            n < 2 || n > 65536) return false;
+        var paths = new char[n];
+        return CM_Get_Device_Interface_ListW(ref id, IntPtr.Zero, paths, n, 0) == 0 && paths[0] != '\0';
+    }
+}
+'@
+    }
+    return [VVSudoVdaInterface]::Present()
+}
+
+# Only NSIS opts into the status protocol. Other callers retain the
+# existing optional update and reboot semantics.
+function Get-SudoVdaSetupStatus {
+    if ($script:rebootRequired) { return 3010 }
+    if ($script:driverProbeTimedOut) { return 1460 }
+    for ($attempt = 0; $attempt -lt 12; ++$attempt) {
+        if (Test-SudoVdaInterface) { return 0 }
+        if ($attempt -lt 11) { Start-Sleep -Milliseconds 250 }
+    }
+    return 2
+}
+
 if ($Uninstall) {
     Invoke-SudoVdaUninstall
     Write-Host '[SudoVDA] Driver uninstall complete.'
@@ -989,12 +1035,16 @@ if ($Uninstall) {
 }
 
 try {
-    if (-not (Test-SafeDriverInstall -InfPath $infPath -CatalogPath $catPath -HardwareId $hardwareId)) { exit 0 }
+    if (-not (Test-SafeDriverInstall -InfPath $infPath -CatalogPath $catPath -HardwareId $hardwareId)) {
+        if ($ReportInstallerStatus) { exit (Get-SudoVdaSetupStatus) }
+        exit 0
+    }
 } catch {
     # The read-only guard rejected the candidate before any driver changes.
     # MSI treats display setup as optional; direct use remains strict.
     if ($InstallerBestEffort) {
         Write-Warning "[SudoVDA] VIRTUAL_DISPLAY_DRIVER_WARNING: Optional driver update skipped; driver state unchanged; virtual display may be unavailable. $($_.Exception.Message)"
+        if ($ReportInstallerStatus) { exit 1 }
         exit 0
     }
     throw
@@ -1015,17 +1065,20 @@ Write-Host "[SudoVDA] Driver info found: $($null -ne $installedInfo)"
 
 if ($script:driverProbeTimedOut) {
     Write-Host '[SudoVDA] Driver probe timed out; skipping driver changes to avoid stalling or disrupting a working adapter.'
+    if ($ReportInstallerStatus) { exit (Get-SudoVdaSetupStatus) }
     exit 0
 }
 
 if ($installedInfo -and $installedVersionObj -and $targetVersionObj -and $installedVersionObj -ge $targetVersionObj) {
     Write-Host "[SudoVDA] Driver version $installedVersion already installed; skipping."
+    if ($ReportInstallerStatus) { exit (Get-SudoVdaSetupStatus) }
     exit 0
 }
 
 if ($installedInfo -and (-not $installedVersionObj -or -not $targetVersionObj)) {
     if (Test-DriverPresent) {
         Write-Host "[SudoVDA] Driver present but version info incomplete (installed=$installedVersion, target=$targetVersion); skipping to avoid disrupting a working driver."
+        if ($ReportInstallerStatus) { exit (Get-SudoVdaSetupStatus) }
         exit 0
     }
     Write-Host "[SudoVDA] Driver info found but device not present (installed=$installedVersion, target=$targetVersion); reinstalling."
@@ -1033,6 +1086,7 @@ if ($installedInfo -and (-not $installedVersionObj -or -not $targetVersionObj)) 
 
 if (-not $installedInfo -and (Test-DriverPresent)) {
     Write-Host '[SudoVDA] Driver detected via PnP but driver info unavailable; skipping to avoid disrupting a working driver.'
+    if ($ReportInstallerStatus) { exit (Get-SudoVdaSetupStatus) }
     exit 0
 }
 
@@ -1065,5 +1119,6 @@ if ($script:rebootRequired) {
     Write-Host '[SudoVDA] A reboot is required to finalize driver installation.'
 }
 
+if ($ReportInstallerStatus) { exit (Get-SudoVdaSetupStatus) }
 $global:LastExitCode = 0
 exit 0

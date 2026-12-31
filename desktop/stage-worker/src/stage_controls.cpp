@@ -40,7 +40,7 @@ namespace vibe::stage {
       }
     }
     prefs_.privacy_screen = transport_.remote_privacy_screen_enabled();
-    display_transition.start(host_mode_, prefs_, transport_.active_width(), transport_.active_height());
+    display_transition.start(host_mode_, prefs_);
     proposed_experiments_ = prefs_.experiments;
   }
 
@@ -214,7 +214,7 @@ namespace vibe::stage {
   void StageControls::output_changed() {
     scale_.invalidate();
     scale_retries_ = 2;
-    display_transition.start(host_mode_, prefs_, transport_.active_width(), transport_.active_height());
+    display_transition.start(host_mode_, prefs_);
     retry_scale_ = true;
     scale_retry_at_ = Clock::now() + 650ms;
   }
@@ -227,7 +227,9 @@ namespace vibe::stage {
     manual_scale_ = manual;
     scale_target_ = value;
     scaling_ = std::async(std::launch::async, [client = client_, value, output] {
-      return vibe_client_display_scale(client, value, output);
+      uint32_t desktop[2] {};
+      const auto packed = vibe_client_display_scale(client, value, output, desktop);
+      return StageScale::unpack(packed, desktop[0], desktop[1]);
     });
   }
 
@@ -244,11 +246,16 @@ namespace vibe::stage {
     const bool opening=panel_visible && !scale_panel_open_;
     scale_panel_open_=panel_visible;
     if (done(scaling_)) {
-      const StageScale reply=StageScale::unpack(scaling_.get());
+      const StageScale reply=scaling_.get();
       if (scale_revision_==scale_.revision && !retry_scale_) {
         const StageScale previous=scale_.value;
-        scale_.value=reply;
-        if (!reply.output) {
+        // A live resize can be acknowledged before Windows commits the mode.
+        // Spend only the existing retry budget, then show the actual read-back.
+        const bool waiting = !scale_target_ && !previous.output && reply.output && scale_retries_ &&
+            display_controls_available() && (prefs_.privacy_screen || prefs_.secondary || prefs_.display == "virtual") &&
+            reply.awaiting_virtual(transport_.active_width(), transport_.active_height());
+        if (!waiting) scale_.value=reply;
+        if (!reply.output || waiting) {
           if (scale_target_) notice_=::vv::ui::scale_failed();
           if (scale_retries_) {
             --scale_retries_;
@@ -284,6 +291,7 @@ namespace vibe::stage {
     auto now = Clock::now();
     if (client_ && (panel_visible || now - sample_time_ >= 1s)) {
       host_mode_ = vibe_client_host_display_mode(client_);
+      display_transition.observe_live_mode(host_mode_);
       const bool locked = host_mode_ & VSP_HOST_PRIVACY_LOCKED;
       if (locked != prefs_.privacy_screen) {
         prefs_.privacy_screen = locked;

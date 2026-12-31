@@ -250,6 +250,57 @@ int main() {
     startup.observe(startup.begin(t), t + 68ms);
     CHECK(startup.next_rate(false) == 10);
   }
+  for (const auto codec : {0U, 1U, 2U, 3U}) {
+    // Small lossless updates must not promote a slow video path. Otherwise
+    // the next P misses, triggering an IDR on every larger desktop change.
+    FrameBudget mixed(120);
+    mixed.select_encoder(codec, 2560, 1600, false, false);
+    auto now = t + 1s;
+    auto video = [&](bool key, auto work) {
+      const auto slot = mixed.begin(now, key);
+      const bool sent = slot.admits(now + work);
+      mixed.observe_video(slot, now + 500us, now + work, key, sent, false);
+      now += std::max(frame_interval(slot.fps), std::chrono::duration_cast<FrameDeadline::Clock::duration>(work));
+      return sent;
+    };
+    auto patches = [&] {
+      for (int i = 0; i < 6; ++i) {
+        const auto slot = mixed.begin(now);
+        mixed.observe_patch(slot, now + 700us);
+        now += frame_interval(slot.fps);
+      }
+    };
+    CHECK(!video(true, 34ms));
+    CHECK(video(true, 34ms));
+    for (int i = 0; i < 48; ++i) {
+      patches();
+      CHECK(mixed.next_rate(false) == 20 && video(false, 33ms));
+    }
+    CHECK(mixed.metrics().missed == 1 && mixed.metrics().admitted == 1 + 48 * 7);
+    // Sustained full video work, not the patches, allows climbing again.
+    for (int i = 0; i < 48; ++i) CHECK(video(false, 4ms));
+    CHECK(mixed.next_rate(false) == 120);
+
+    // A temporary switch to slow capture + encoding. A dropped delta must
+    // still be repaired. A failed IDR cannot commit a new predictive rate.
+    CHECK(!video(false, 33ms));
+    CHECK(!video(true, 55ms));
+    CHECK(mixed.next_rate(false) == 120);
+    CHECK(video(true, 34ms));
+    patches();
+    CHECK(mixed.next_rate(false) == 20 && video(false, 33ms));
+    CHECK(mixed.metrics().peak_accepted_permille <= 800);
+    // A single scheduling spike followed by an ordinary IDR is not overload.
+    mixed.reset(120);
+    mixed.select_encoder(codec, 2560, 1600, false, false);
+    CHECK(video(true, 4ms) && !video(false, 60ms) && video(true, 5ms));
+    CHECK(mixed.next_rate(false) == 120);
+    // Even a full window of patches cannot hide the second ordinary miss.
+    for (int i = 0; i < 6; ++i) patches();
+    CHECK(!video(false, 12ms));
+    CHECK(mixed.next_rate(false) == 60);
+    CHECK(mixed.metrics().peak_accepted_permille <= 800);
+  }
   {
     FrameBudget changing(144);
     const auto profile = [&](bool small) {
