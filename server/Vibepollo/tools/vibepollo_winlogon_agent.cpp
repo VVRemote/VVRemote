@@ -494,6 +494,9 @@ namespace {
         }
       }
 
+      // A new receiver must acquire its own initial image, even if the
+      // desktop has not repainted since the previous receiver disconnected.
+      dxgi_producer.reset_duplication();
       DisconnectNamedPipe(pipe);
     }
     CloseHandle(pipe);

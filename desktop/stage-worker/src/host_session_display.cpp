@@ -293,6 +293,15 @@ namespace vibe::host_daemon {
         }
       }
     }
+    void watch_mode(std::chrono::steady_clock::time_point now, const std::wstring &device) {
+      DEVMODEW saved {};
+      saved.dmSize = sizeof(saved);
+      if (!device.empty() && EnumDisplaySettingsW(device.c_str(), ENUM_REGISTRY_SETTINGS, &saved))
+        stability.begin(now, int(saved.dmPelsWidth), int(saved.dmPelsHeight));
+      else
+        stability.begin(now);
+    }
+
     VirtualOutput observe_output() const {
       VirtualOutput out;
       StreamViewport source {};
@@ -447,7 +456,7 @@ namespace vibe::host_daemon {
               );
             }
             guard.created(now);
-            stability.begin(now);
+            watch_mode(now, name);
             next_check = now + 200ms;
             return true;
           case Step::Wait: break;
@@ -540,10 +549,17 @@ namespace vibe::host_daemon {
   }
 #endif
 
+#if defined(_WIN32)
+  bool HostSessionDisplay::waiting_for_desktop() noexcept {
+    return !ordinary_desktop() || !win_session::is_current_session_wts_active();
+  }
+#endif
+
   bool HostSessionDisplay::capture_ready() const {
 #if defined(_WIN32)
+    if (mode_pending_) return false;
     if (needs_virtual_output(requested_mode_)) {
-      return driver_ && !mode_pending_ && driver_->isolated == (requested_mode_ == DisplayMode::Exclusive) &&
+      return driver_ && driver_->isolated == (requested_mode_ == DisplayMode::Exclusive) &&
              !driver_->guard.suspended() && !device_.empty() && area_.width > 0 && area_.height > 0;
     }
     return !force_virtual_ && area_.width > 0 && area_.height > 0;
@@ -562,6 +578,7 @@ namespace vibe::host_daemon {
 
   void HostSessionDisplay::revalidate_after_resume() noexcept {
 #if defined(_WIN32)
+    retry_virtual_after_ = {};
     if (!driver_) return;
     driver_->next_check = {};
     // Windows can reuse the same GDI name for a different target after wake.
@@ -623,6 +640,7 @@ namespace vibe::host_daemon {
     requested_mode_ = DisplayMode::Mirror;
 #if defined(_WIN32)
     mode_pending_ = false;
+    resize_pending_ = false;
     retry_virtual_after_ = {};
     recovery_ = {};
     previous_failures_ = 0;
@@ -663,6 +681,10 @@ namespace vibe::host_daemon {
 #endif
     bool same_output = w == requested_w_ && h == requested_h_ && requested_mode_ == requested &&
                        force_virtual_ == force_virtual;
+#if defined(_WIN32)
+    if (same_output && !needs_virtual_output(requested))
+      same_output = reuse_physical_output(area_.width, area_.height, resize_pending_, waiting_for_desktop);
+#endif
 #if !defined(_WIN32)
     (void) preferred_guid;
     if (force_virtual || w < 2 || h < 2 || w > 8192 || h > 8192) {
@@ -713,6 +735,15 @@ namespace vibe::host_daemon {
     const bool virtual_request = needs_virtual_output(requested);
     mode_pending_ = false;
     const bool valid_mode = w >= 320 && h >= 240 && w <= 8192 && h <= 8192 && fps >= 15 && fps <= 240;
+    const bool needs_change = !driver_ || !same_output || fps != requested_fps_;
+    if (defer_virtual_setup(virtual_request, valid_mode, needs_change, waiting_for_desktop)) {
+      // Keep this lease and restore point. A changed request must not expose
+      // the previously bound output while topology changes are unavailable.
+      mode_pending_ = true;
+      virtual_failed_ = false;
+      retry_virtual_after_ = {};
+      return false;
+    }
     if (same_output && virtual_request && !driver_) {
       if (fps == requested_fps_ && std::chrono::steady_clock::now() < retry_virtual_after_) return false;
       same_output = false;
@@ -743,7 +774,7 @@ namespace vibe::host_daemon {
         area_.fit(int(w), int(h), stretch);
         const auto changed_at = std::chrono::steady_clock::now();
         driver_->guard.created(changed_at);
-        driver_->stability.begin(changed_at);
+        driver_->watch_mode(changed_at, device_);
         driver_->next_check = changed_at + std::chrono::milliseconds(200);
         return true;
       }
@@ -805,12 +836,11 @@ namespace vibe::host_daemon {
           }
         }
         if (!waiting_for_target && (state == Observation::Renamed || state == Observation::Present)) {
-          // A remembered mode can arrive after Windows has accepted the new
-          // one. Do not cache it as a successful resize or touch game modes
-          // outside the short startup/resize settling window.
+          // A driver reset can restore the registry timing well after startup.
           const bool matching = area.width == int(w) && area.height == int(h);
           using Check = VirtualModeStability::Step;
-          const auto check = driver_->stability.inspect(now, matching);
+          const bool restored = !matching && driver_->stability.saved_mode(area) && ordinary_desktop();
+          const auto check = driver_->stability.inspect(now, matching, restored);
           if (check != Check::Accept) {
             state = Observation::Reconfiguring;
             driver_->next_check = now + std::chrono::milliseconds(150);
@@ -894,18 +924,30 @@ namespace vibe::host_daemon {
     driver_.reset();
     device_.clear();
     area_ = {};
+    resize_pending_ = false;
 #if defined(_WIN32)
     if (!display_mode(nullptr, area_)) {
-      area_.width = std::max(1, GetSystemMetrics(SM_CXSCREEN));
-      area_.height = std::max(1, GetSystemMetrics(SM_CYSCREEN));
+      area_.width = GetSystemMetrics(SM_CXSCREEN);
+      area_.height = GetSystemMetrics(SM_CYSCREEN);
+    }
+    if (!virtual_request && (area_.width <= 0 || area_.height <= 0)) {
+      area_ = {};
+      mode_pending_ = waiting_for_desktop();
+      return false;
     }
     const auto mode = choose_display_mode(requested, area_.width, area_.height, int(w), int(h), force_virtual);
     if (mode == DisplayMode::ResizePhysical) {
-      auto physical = std::make_unique<PhysicalOverride>();
-      StreamViewport resized {};
-      if (physical->resize(w, h, resized)) {
-        area_ = resized;
-        physical_ = std::move(physical);
+      if (waiting_for_desktop()) {
+        resize_pending_ = true;
+      } else {
+        auto physical = std::make_unique<PhysicalOverride>();
+        StreamViewport resized {};
+        if (physical->resize(w, h, resized)) {
+          area_ = resized;
+          physical_ = std::move(physical);
+        } else {
+          resize_pending_ = waiting_for_desktop();
+        }
       }
     } else if (virtual_request && valid_mode) {
       auto driver = replacement ? std::move(replacement) : std::make_unique<Driver>();
@@ -921,8 +963,11 @@ namespace vibe::host_daemon {
     if (virtual_request && !driver_) {
       // A failed virtual request must never bind the physical viewport.
       area_ = {};
-      virtual_failed_ = !still_active || still_active();
-      retry_virtual_after_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      // The desktop can change while the driver is creating the output.
+      mode_pending_ = valid_mode && waiting_for_desktop();
+      virtual_failed_ = !mode_pending_ && (!still_active || still_active());
+      retry_virtual_after_ = mode_pending_ ? std::chrono::steady_clock::time_point{} :
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
       return false;
     }
     area_.fit(int(w), int(h), stretch);

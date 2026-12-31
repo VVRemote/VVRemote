@@ -17,6 +17,7 @@ final class GameDisplayTransition {
     private static final long MAX_SWITCH_MS = 2800;
     private long expires, initialOutputs;
     private boolean prepared, expected;
+    private volatile boolean waitingForWindows;
     private View indicator;
     private final Runnable hide = this::checkProgress;
 
@@ -47,6 +48,26 @@ final class GameDisplayTransition {
     }
 
     boolean creating() { return prepared && expected; }
+
+    static boolean waiting(long handle) {
+        return handle > 0 && VibeQuicNativeBridge.isNativeLoaded() &&
+                (VibeQuicNativeBridge.nativeHostDisplayMode(handle) & VibeProtocolConstants.HOST_DISPLAY_WAIT) != 0;
+    }
+
+    boolean pollDisplayWait(long handle, boolean eligible) {
+        boolean next = eligible && waiting(handle);
+        if (next != waitingForWindows) {
+            waitingForWindows = next;
+            game.runOnUiThread(() -> {
+                VibeSessionCoordinator session = game.vibeSessionCoordinator;
+                if (session == null || session.isClosed() || session.getActiveVspClientHandle() != handle ||
+                        game.connectionProgress == null || game.connected || waitingForWindows != next) return;
+                game.connectionProgress.setMessage(game.getString(next ? R.string.vibe_waiting_for_windows
+                        : creating() ? R.string.vibe_creating_virtual_display : R.string.vibe_status_first_frame));
+            });
+        }
+        return next;
+    }
 
     void begin() {
         boolean switching = prepared ? expected : game.prefConfig != null && !game.isInputOnly &&
@@ -92,6 +113,7 @@ final class GameDisplayTransition {
     }
 
     void clear() {
+        waitingForWindows = false;
         prepared = expected = false;
         expires = 0;
         if (indicator != null) {

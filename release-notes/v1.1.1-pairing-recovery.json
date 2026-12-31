@@ -1,0 +1,26 @@
+[
+  [
+    "修复电脑更新或重启后，已配对设备可能被要求重新配对的问题。读取授权列表时，工作台会显示刷新提示。",
+    "Fixed an issue that could prompt paired devices to pair again after a host update or restart. The desktop app now shows when it is refreshing the authorized device list.",
+    "fixes",
+    "desktop"
+  ],
+  [
+    "修复安卓端提示重新配对后可能丢失这台电脑串流设置的问题。",
+    "Fixed an issue on Android that could erase a computer’s streaming preferences when pairing was required again.",
+    "fixes",
+    "android"
+  ],
+  [
+    "修复串流一段时间后，虚拟屏可能跳回原分辨率，导致画面变小或出现黑边的问题。",
+    "Fixed an issue that could cause the virtual display to revert to its previous resolution during a stream, making the desktop appear smaller or adding black bars.",
+    "fixes",
+    "windows"
+  ],
+  [
+    "串流中切换分辨率时，帧率选项会随当前解码器的能力调整，减少切换失败。",
+    "When you change resolution during a stream, the frame rate options now reflect what the current decoder supports.",
+    "improvements",
+    "android"
+  ]
+]

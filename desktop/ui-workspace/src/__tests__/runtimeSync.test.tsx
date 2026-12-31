@@ -176,6 +176,36 @@ describe('workbench runtime load', () => {
     expect(count('get_app_update_download_status')).toBe(1);
   });
 
+  it('keeps the last known grants during a failed read but accepts a real empty list', async () => {
+    const { invoke } = mockDesktop();
+    store.setState({ ready: true, hostStatus: fixture.host_status, pairedClients: fixture.paired_clients });
+    invoke.mockResolvedValueOnce({
+      host_status: { ...fixture.host_status, ipc_connected: true, clients_ready: false }, paired_clients: [],
+    });
+    await store.getState().pollHostRuntimeState();
+    expect(store.getState().pairedClients).toBe(fixture.paired_clients);
+    invoke.mockResolvedValueOnce({
+      host_status: { ...fixture.host_status, ipc_connected: true, clients_ready: true }, paired_clients: [],
+    });
+    await store.getState().pollHostRuntimeState();
+    expect(store.getState().pairedClients).toEqual([]);
+  });
+
+  it('does not replace a live configuration with the startup placeholder', async () => {
+    const { invoke } = mockDesktop();
+    store.setState({
+      ready: true, hostStatus: fixture.host_status, pairedClients: fixture.paired_clients,
+      hostConfig: { ipc_connected: true, max_bitrate: 123456 },
+    });
+    invoke.mockResolvedValueOnce({
+      ...fixture, host_status: { ...fixture.host_status, ipc_connected: false, clients_ready: false },
+      paired_clients: [], host_config: { ipc_connected: false, max_bitrate: 80000 },
+    });
+    await store.getState().bootstrap();
+    expect(store.getState().hostConfig.max_bitrate).toBe(123456);
+    expect(store.getState().pairedClients).toBe(fixture.paired_clients);
+  });
+
   it('coalesces host invalidations without applying stale state or rediscovering peers', async () => {
     const { invoke, count } = mockDesktop();
     store.setState({ ready: true });

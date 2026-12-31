@@ -3,6 +3,8 @@
  * @brief Windows UAC / Winlogon broker protocol, capture policy, and viewport/cursor contract tests.
  */
 #include "capture_policy.h"
+#include "virtual_display_guard.h"
+#include "host_display_input.h"
 #include "host_capture_target.h"
 #include "host_screen_capture.h"
 #include "host_win_session.h"
@@ -26,6 +28,100 @@
 
 int main() {
   using namespace platf::winlogon_broker;
+  {
+    using namespace std::chrono_literals;
+    using namespace vibe::host_daemon;
+    int probes = 0;
+    bool blocked = true;
+    const auto check = [&] { ++probes; return blocked; };
+    CHECK(!defer_virtual_setup(true, true, false, check));
+    CHECK(!defer_virtual_setup(true, false, true, check));
+    CHECK(!defer_virtual_setup(false, true, true, check));
+    CHECK(probes == 0);
+    CHECK(defer_virtual_setup(true, true, true, check));
+    blocked = false;
+    CHECK(!defer_virtual_setup(true, true, true, check));
+    CHECK(probes == 2);
+    CHECK(!reuse_physical_output(0, 0, false, check));
+    CHECK(!reuse_physical_output(1920, 0, true, check));
+    CHECK(reuse_physical_output(1920, 1080, false, check));
+    CHECK(probes == 2);
+    blocked = true;
+    CHECK(reuse_physical_output(1920, 1080, true, check));
+    blocked = false;
+    CHECK(!reuse_physical_output(1920, 1080, true, check));
+    CHECK(probes == 4);
+    auto t = std::chrono::steady_clock::now();
+    DisplayWaitReporter report;
+    int calls = 0;
+    const auto push = [&](bool) { ++calls; return true; };
+    report.update(false, t, push);
+    CHECK(!calls);
+    report.update(true, t, push);
+    for (int i = 1; i < 1000; ++i) report.update(true, t + i*1ms, push);
+    CHECK(calls == 1 && report.waiting());
+    report.update(true, t + 1s, push);
+    CHECK(calls == 2);
+    report.update(false, t + 1001ms, push);
+    report.update(false, t + 2s, push);
+    CHECK(calls == 3 && !report.waiting());
+
+    vibe::bridge::DisplayInputGate gate;
+    const auto missing = [](uint32_t) { return false; };
+    const auto received = [](uint32_t id) { return id == 42; };
+    {
+      DisplayInputRecovery picture(gate);
+      CHECK(gate.blocked());
+      CHECK(!picture.needs_anchor(false, true, t, missing));
+      picture.submitted(30, t);
+      gate.drained(gate.ticket());
+      CHECK(!gate.blocked());
+
+      // Recovery cannot be inferred from an admitted IDR or the notification TTL.
+      picture.unavailable();
+      CHECK(gate.blocked() && picture.awaiting());
+      CHECK(picture.needs_anchor(true, true, t, received));
+      picture.submitted(42, t);
+      gate.drained(gate.ticket());
+      CHECK(!picture.needs_anchor(true, false, t + 999ms, missing));
+      CHECK(!picture.missing_receipt());
+      CHECK(picture.needs_anchor(true, false, t + 1s, missing));
+      CHECK(picture.missing_receipt());
+      picture.submitted(43, t + 1s);
+      CHECK(picture.needs_anchor(true, false, t + 3s, missing));
+      CHECK(picture.needs_anchor(true, false, t + 7s, missing));
+      CHECK(!picture.needs_anchor(true, false, t + 120s, missing));
+      CHECK(gate.blocked() && picture.awaiting());
+      CHECK(!picture.needs_anchor(true, false, t + 121s, received));
+      CHECK(!picture.awaiting() && !picture.missing_receipt() && gate.blocked());
+      CHECK(picture.last_capture_was_system());
+      const auto old_drain = gate.ticket();
+
+      // The display switches again before the first input drain completes.
+      CHECK(picture.needs_anchor(false, true, t + 122s, received));
+      CHECK(!picture.last_capture_was_system());
+      picture.submitted(44, t + 122s);
+      CHECK(!picture.needs_anchor(false, false, t + 122s, received));
+      CHECK(gate.blocked() && picture.awaiting());
+      CHECK(!picture.needs_anchor(false, false, t + 122s, [](uint32_t id) { return id == 44; }));
+      gate.drained(old_drain);
+      CHECK(gate.blocked());
+      gate.drained(gate.ticket());
+      CHECK(!gate.blocked());
+
+      // A second failure on the same desktop invalidates an in-flight receipt.
+      picture.unavailable();
+      picture.submitted(42, t);
+      picture.unavailable();
+      CHECK(picture.needs_anchor(false, false, t, received));
+      CHECK(gate.blocked());
+      picture.submitted(42, t);
+      CHECK(!picture.needs_anchor(false, false, t, received));
+      gate.drained(gate.ticket());
+      CHECK(!gate.blocked());
+    }
+    CHECK(gate.blocked());
+  }
   using namespace vibe::host_daemon;
 
   // 1. Wire protocol invariants (`sizeof == 64`, cursor sentinel, daemon allowlist):
@@ -242,6 +338,12 @@ int main() {
     _putenv_s("VIBE_HOST_CONFIG_DIR", "");
     std::filesystem::remove_all(temp_dir, ec);
   }
+
+  // Video recovery only controls the stream. No extra desktop commands.
+  for (auto channel : {BrokerPipeChannel::InputOnly, BrokerPipeChannel::VramOnly, BrokerPipeChannel::Any})
+    CHECK(!is_op_allowed_on_channel(5U, channel));
+  std::size_t unexpected_payload = 0;
+  CHECK(!wire_payload_byte_size(5U, 0U, unexpected_payload));
 
   return 0;
 }

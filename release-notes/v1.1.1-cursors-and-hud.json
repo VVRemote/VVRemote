@@ -1,0 +1,20 @@
+[
+  [
+    "改善 Windows 在不同显示倍率下的系统光标识别，减少箭头和调整窗口大小时的双箭头模糊、锯齿。",
+    "Windows now recognizes system cursors more reliably at different display scales, keeping pointers and resize arrows sharper.",
+    "fixes",
+    "windows"
+  ],
+  [
+    "改善安卓端绘制的箭头、手形和等待光标的清晰度，修复斜向双箭头在部分尺寸下边缘不连贯的问题。",
+    "Pointers, hand cursors and busy indicators look sharper on Android. Diagonal resize arrows now have smoother outlines at small sizes.",
+    "improvements",
+    "android"
+  ],
+  [
+    "性能面板会根据画面明暗调整文字和底色。精简模式下，数值变化时各项位置更稳定，窄屏上标签和数值一起换行。",
+    "The performance overlay adjusts its text and background colors to the video. In compact mode, changing numbers stay aligned and each label wraps with its value on narrow screens.",
+    "improvements",
+    "android"
+  ]
+]

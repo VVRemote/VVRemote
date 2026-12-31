@@ -43,6 +43,7 @@ namespace vibe::host_daemon {
         {"requested_fps",b.requested_fps},{"active_fps",b.active_fps},{"codec",b.video_codec},
         {"width",b.coded_width},{"height",b.coded_height},{"video_frames",b.video_frames},
         {"keyframes",b.idrs},{"patches",b.patch_count},{"budget_misses",b.missed},
+        {"video_saved_in_slot",b.video_saved_in_slot},{"peak_video_overrun_us",b.peak_video_overrun_us},
         {"source_changes",e.source_changes},{"encode_failures",e.encode_failures},
         {"recovery_requests",e.recovery_requests},{"display_rebinds",e.display_rebinds},
         {"capture_failures",e.capture_failures},{"late_frames",e.late_frames},

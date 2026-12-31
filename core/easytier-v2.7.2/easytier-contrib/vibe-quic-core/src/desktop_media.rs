@@ -136,6 +136,7 @@ pub extern "C" fn vibe_server_set_desktop_media_capabilities(
         {
             server.state.revoke_mic(&active.pubkey);
         }
+        server.publish_desktop_listener();
         0
     })
 }

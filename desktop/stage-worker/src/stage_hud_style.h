@@ -131,6 +131,7 @@ namespace vibe::stage {
             display == StageDisplayTransition::Switching ? ::vv::ui::switching_display() : recovery ? ::vv::ui::reconnect() : ::vv::ui::connecting());
         if (updating) ImGui::TextDisabled(::vv::ui::await_restart(), retry_seconds);
         else if (retry_seconds > 0) ImGui::TextDisabled(::vv::ui::rebuild_session(), retry_seconds);
+        else if (!stalled && display == StageDisplayTransition::Waiting) ImGui::TextDisabled(::vv::ui::waiting_for_windows());
         else if (!stalled && display == StageDisplayTransition::Creating) ImGui::TextDisabled(::vv::ui::creating_display());
         else if (!stalled && display == StageDisplayTransition::Switching) ImGui::TextDisabled(::vv::ui::switch_display());
         else ImGui::TextDisabled("%s", detail);

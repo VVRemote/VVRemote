@@ -26,6 +26,7 @@
 #include <utility>
 
 #include "vibe_quic/vibe_quic_runtime.h"
+#include "vsp_display_input.h"
 
 namespace vibe::bridge {
 
@@ -101,6 +102,7 @@ namespace vibe::bridge {
     std::function<void(const vibe::quic::UplinkMicPacket &mic_pkt)> on_uplink_mic;
     std::function<void(const VibeCReconfigureEvent &reconf_ev)> on_reconfigure;
     std::function<void(bool enabled)> on_privacy_curtain;
+    DisplayInputGate *display_input = nullptr;
   };
 
   struct VspBridgeDrainStats {
@@ -168,6 +170,7 @@ namespace vibe::bridge {
 
     VspTransportSourceOps transport_;
     VspHostInputSinks sinks_;
+    bool discarding_input_ = false;
     std::bitset<512> held_keys_ {};
     std::array<uint8_t, 512> held_key_tracks_ {};
     std::array<uint32_t, kMaxSupportedTracks> track_mouse_buttons_ {};

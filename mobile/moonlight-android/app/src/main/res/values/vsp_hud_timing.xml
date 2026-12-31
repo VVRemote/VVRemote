@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="hud_compact_rtt">RTT</string>
+    <string name="hud_compact_jitter">Jitter</string>
+    <string name="hud_compact_decode">Decode</string>
+    <string name="hud_compact_datagrams">Datagram loss</string>
+    <string name="hud_compact_gaps">Frame gaps</string>
+    <string name="hud_compact_render">Video</string>
+    <string name="hud_compact_sent_updates">Patches submitted</string>
+    <string name="hud_compact_received_updates">Patches received</string>
+    <string name="hud_compact_swipe_touch">Max swipe gap · Touch</string>
+    <string name="hud_compact_swipe_receive">Received</string>
+    <string name="hud_compact_swipe_submit">Submitted</string>
     <string name="vsp_hud_lite_timing">%1$s (J %2$s)</string>
     <string name="vsp_hud_timing">QUIC RTT %1$s · Media jitter %2$s</string>
     <string name="vsp_hud_decoder_time">Mean decode time %1$s</string>

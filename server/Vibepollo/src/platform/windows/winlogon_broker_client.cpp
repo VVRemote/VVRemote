@@ -130,15 +130,17 @@ namespace platf::winlogon_broker {
     }
   }
 
+  void WinlogonBrokerClient::end_frame_stream() noexcept {
+    std::lock_guard<std::mutex> lk(vram_mutex_);
+    close_vram_pipe_locked();
+  }
+
   void WinlogonBrokerClient::disconnect() noexcept {
     {
       std::lock_guard<std::mutex> lk_in(input_mutex_);
       close_input_pipe_locked();
     }
-    {
-      std::lock_guard<std::mutex> lk_vr(vram_mutex_);
-      close_vram_pipe_locked();
-    }
+    end_frame_stream();
     tracker_.clear_local_state();
     win32_uipi::invalidate_all_uipi_caches();
     portable_no_service_until_tick_.store(0, std::memory_order_release);

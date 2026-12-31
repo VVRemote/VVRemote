@@ -7,10 +7,22 @@
 #include "video_engine_meter.h"
 #include "host_media_debug.h"
 #include "host_gpu_upload.h"
+#include "performance_features.h"
+#include "virtual_display_guard.h"
+#include "host_display_input.h"
+#include "host_os_bridge.h"
+#include "src/vibe_quic/vibe_quic_ffi.h"
 
 namespace vibe::host_daemon {
   // State retained across frame slots, owned by exactly one media session.
   struct DesktopStream {
+#if defined(_WIN32)
+    explicit DesktopStream(HostOsBridge &os) : input_recovery(os.display_input) {
+      capturer.on_desktop_change = [&os] { os.display_input.hold(); };
+    }
+#else
+    explicit DesktopStream(HostOsBridge &) {}
+#endif
     DisplayMode display_mode = DisplayMode::Mirror;
     bool stretch = false;
     HostScreenCapturer capturer;
@@ -45,6 +57,13 @@ namespace vibe::host_daemon {
     bool force_virtual = false;
     bool display_bound = false;
     MediaCounters events;
+    void select_budget_encoder(uint32_t width, uint32_t height) {
+      const bool hardware = gpu && encoder.uses_gpu_input() && !captured.system_desktop;
+      budget.select_encoder(hardware ? codec : 0U, width, height,
+        (features & video::experiment::fixed_center) != 0,
+        (features & video::experiment::fused_color) != 0);
+    }
+
     template<class Backend>
     void select_render_gpu(HostSessionDisplay &display, const Backend &backend) const {
 #if defined(_WIN32)
@@ -72,7 +91,67 @@ namespace vibe::host_daemon {
     }
 #if defined(_WIN32)
     HostGpuUpload upload;
+    DisplayWaitReporter display_wait;
+    // Close input before the encoder and capture devices start tearing down.
+    DisplayInputRecovery input_recovery;
+
+    void publish_wait(uint64_t server, uint64_t session) {
+      display_wait.update(input_recovery.awaiting(), std::chrono::steady_clock::now(), [&](bool value) {
+        return vibe_server_report_display_wait(server, session, value) == 0;
+      });
+    }
+
+    void wait_for_display(uint64_t server, uint64_t session) {
+      input_recovery.unavailable();
+      need_anchor = true;
+      publish_wait(server, session);
+    }
+
+    void check_display_input(uint64_t server, uint64_t session, bool allow_system) {
+      if (input_recovery.needs_anchor(captured.system_desktop, captured.source_changed,
+          std::chrono::steady_clock::now(), [&](uint32_t id) {
+            return vibe_server_peer_received_anchor(server, session, id) == 1 &&
+                   capturer.can_publish(captured, allow_system);
+          })) need_anchor = true;
+      // If the desktop switched without a failed capture, there may be no
+      // previous wait notification. Renew on the first missed receipt too.
+      if (display_wait.waiting() || input_recovery.missing_receipt()) publish_wait(server, session);
+    }
+
+    void display_unavailable(uint64_t server, uint64_t session, HostSessionDisplay &display) {
+      if (display.waiting_for_desktop()) return wait_for_display(server, session);
+      input_recovery.unavailable();
+      if (display.virtual_failed()) (void)vibe_server_fail_display(server, session);
+    }
+
+    void upload_unavailable(uint64_t server, uint64_t session) {
+      if (!upload.unavailable()) {
+        if (captured.system_desktop) wait_for_display(server, session);
+        return;
+      }
+      if (!captured.system_desktop && !HostSessionDisplay::waiting_for_desktop()) {
+        (void)vibe_server_fail_display(server, session);
+        return;
+      }
+      wait_for_display(server, session);
+      upload.reset(); // Re-arm the bounded upload backoff on the same target.
+    }
 #endif
+
+    void capture_failed(uint64_t server, uint64_t session, HostMediaDebug &media,
+                        HostSessionDisplay &display) {
+#if defined(_WIN32)
+      // Windows may be back on Default before the first ordinary frame is
+      // available. The last picture still belongs to the system desktop.
+      if (capturer.waiting_for_desktop() || input_recovery.last_capture_was_system())
+        wait_for_display(server, session);
+#else
+      (void)server;
+      (void)session;
+#endif
+      if (!captured.is_duplicate_idle) ++events.capture_failures;
+      report_stall(media, display);
+    }
 
     const CapturedDesktopFrame *encoder_input() {
       captured.stretch_to_fit = stretch;

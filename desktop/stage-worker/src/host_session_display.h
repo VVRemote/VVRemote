@@ -140,6 +140,7 @@ namespace vibe::host_daemon {
     void set_render_adapter(uint64_t id) noexcept { render_adapter_ = id; }
     uint64_t selected_adapter() const noexcept;
     unsigned render_request_status() const noexcept;
+    static bool waiting_for_desktop() noexcept;
     uint64_t driver_failures() const noexcept;
     uint32_t recreates() const noexcept { return recreates_; }
 #endif
@@ -174,6 +175,7 @@ namespace vibe::host_daemon {
     uint64_t previous_failures_ = 0;
     uint32_t recreates_ = 0;
     bool mode_pending_ = false;
+    bool resize_pending_ = false;
 #else
     std::chrono::steady_clock::time_point display_refresh_at_ {};
     std::string selected_output_, resolved_output_;

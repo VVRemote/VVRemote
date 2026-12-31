@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Video luminance, independent of the workbench or system theme. -->
+    <color name="perf_hud_dark">#AD101722</color>
+    <color name="perf_hud_light">#AFF7F9FC</color>
+    <color name="perf_hud_ink">#222831</color>
+    <style name="PerformanceOverlayText">
+        <item name="android:background">@drawable/ic_hud_bg</item>
+        <item name="android:textColor">@android:color/white</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:lineSpacingExtra">3dp</item>
+        <item name="android:paddingLeft">9dp</item>
+        <item name="android:paddingRight">9dp</item>
+        <item name="android:paddingTop">5dp</item>
+        <item name="android:paddingBottom">5dp</item>
+        <item name="android:preferKeepClear">true</item>
+    </style>
+</resources>

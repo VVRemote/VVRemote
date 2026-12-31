@@ -9,9 +9,11 @@ fn raw() -> Raw {
                 "selected_gpu":"NVIDIA GeForce RTX 4060","encoder_gpu":"Intel UHD Graphics",
                 "encoder":"hevc_qsv","capture_backend":"dxgi-d3d11","render_request":1,
                 "system":{"os_build":26000,"displays":[{"width":2560,"height":1600,"name":"PRIVATE"}]},
-                "samples":[{"sample_id":42,"age_ms":50,"keyframes":12,"driver_failures":2,"gpu_input":1,"id":"PRIVATE"}]}}),
+                "samples":[{"sample_id":42,"age_ms":50,"keyframes":12,"driver_failures":2,
+                    "video_saved_in_slot":7,"peak_video_overrun_us":525,"gpu_input":1,"id":"PRIVATE"}]}}),
         ),
-        telemetry: Some(json!({"encode_dur_us":33000,"private":"PRIVATE"})),
+        telemetry: Some(json!({"encode_dur_us":33000,"video_saved_in_slot":7,
+            "peak_video_overrun_us":525,"private":"PRIVATE"})),
         network: Some(
             json!({"available":true,"active":true,"latest":{"schema":1,"session":"PRIVATE",
             "sample":5,"utc_ms":1200,"host":{"rtt_us":111,"alias":"PRIVATE"}}}),
@@ -38,6 +40,10 @@ fn only_current_measurements_are_included_once() {
     let gpu = entry("03_media/gpu_and_capture.jsonl");
     assert_eq!(gpu.matches("\"sample_id\":42").count(), 1);
     assert!(gpu.contains("\"gpu_input\":1") && gpu.contains("\"render_request\":1"));
+    for log in [gpu, entry("03_media/frame_metrics.jsonl")] {
+        assert!(log.contains("\"video_saved_in_slot\":7"));
+        assert!(log.contains("\"peak_video_overrun_us\":525"));
+    }
     assert_eq!(
         entry("04_network/host.jsonl")
             .matches("\"rtt_us\":111")

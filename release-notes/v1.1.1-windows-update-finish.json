@@ -1,0 +1,8 @@
+[
+  [
+    "修复覆盖更新完成后，安装窗口因底部按钮不可见而无法关闭的问题。更新成功后，安装器会自动退出并重新打开 VV远程。",
+    "Fixed an issue that could leave the Windows installer stuck when its buttons were out of view. After a successful update, the installer now closes automatically and reopens VV Remote.",
+    "fixes",
+    "windows"
+  ]
+]

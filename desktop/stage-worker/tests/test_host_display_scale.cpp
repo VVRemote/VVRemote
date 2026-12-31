@@ -68,6 +68,23 @@ static bool virtual_startup() {
       stable.inspect(t+2200ms,false) != Check::Failed) return false;
   stable.begin(t+3s);
   if (stable.inspect(t+7s,false) != Check::Accept) return false;
+
+  // 3200 x 2136 session, Windows restores its saved 4K mode minutes later.
+  const StreamViewport saved {0,0,3840,2160}, game {0,0,2560,1440};
+  stable.begin(t, saved.width, saved.height);
+  if (stable.saved_mode(game) || !stable.saved_mode(saved) ||
+      stable.inspect(t+10s,false,stable.saved_mode(game)) != Check::Accept ||
+      stable.inspect(t+30s,false,true) != Check::Verify ||
+      stable.inspect(t+30150ms,true) != Check::Accept ||
+      stable.inspect(t+3min,false,true) != Check::Verify ||
+      stable.inspect(t+3min+150ms,false,true) != Check::Repair) return false;
+  for (int i=1; i<=120; ++i)
+    if (stable.inspect(t+3min+i*500ms,false,true) != Check::Accept) return false;
+  stable.begin(t+5min, saved.width, saved.height);
+  if (stable.inspect(t+6min,false,true) != Check::Verify ||
+      stable.inspect(t+6min+150ms,false,false) != Check::Accept ||
+      stable.inspect(t+7min,false,true) != Check::Verify ||
+      stable.inspect(t+7min+150ms,false,true) != Check::Repair) return false;
 #if defined(_WIN32)
   VirtualTarget target {{4,5},7};
   DISPLAYCONFIG_MODE_INFO source {};

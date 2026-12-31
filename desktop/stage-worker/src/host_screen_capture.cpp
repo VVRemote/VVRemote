@@ -697,6 +697,10 @@ namespace vibe::host_daemon {
   }
 
 #if defined(_WIN32)
+  bool HostScreenCapturer::waiting_for_desktop() const noexcept {
+    return impl_->desktop != DesktopState::Ordinary;
+  }
+
   uint64_t HostScreenCapturer::capture_adapter() const noexcept {
     return impl_->backend_label == "win32-gdi" ? 0 : impl_->adapter_id;
   }
@@ -832,6 +836,7 @@ namespace vibe::host_daemon {
     if (!c.target().valid()) return false;
     bool direct = false;
     const auto state = Impl::current_desktop(&direct);
+    if (state != c.desktop && on_desktop_change) on_desktop_change();
     c.direct_desktop = direct;
     const bool target_changed =
       options.target_mode != c.previous.target_mode ||
@@ -853,10 +858,8 @@ namespace vibe::host_daemon {
     const auto source = c.policy.select(state, options, now);
     if (hotplug || reconfigure || source != c.selected || state != c.desktop) c.transition(source, state, out);
     if (source == CaptureSource::Blocked) return false;
-    if (state == DesktopState::System) {
-      if (!c.system_retry.ready(now)) return false;
-      c.dxgi_unavailable = false;
-    }
+    if (state == DesktopState::System && !c.system_retry.ready(now)) return false;
+    if (state == DesktopState::System) c.dxgi_unavailable = false;
     out.experiments_used = 0;
     out.experiments = options.experiments;
     out.regions.clear();
@@ -913,7 +916,8 @@ namespace vibe::host_daemon {
     }
     if (state == DesktopState::System) {
       if (!ok) {
-        const bool lost = c.direct_desktop ? !c.dupl : !c.winlogon.has_viewport();
+        // Idle with a snapshot succeeds. A real failure must invalidate it.
+        const bool lost = c.have_snapshot || (c.direct_desktop ? !c.dupl : !c.winlogon.has_viewport());
         if (c.system_retry.failed(std::chrono::steady_clock::now(), lost)) {
           c.reset_dxgi();
           out = {};

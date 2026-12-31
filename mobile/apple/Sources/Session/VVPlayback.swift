@@ -220,6 +220,7 @@ final class VVPlayback {
         let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: capacity)
         defer { buffer.deallocate() }
         var started = DispatchTime.now().uptimeNanoseconds
+        let displayLimit = started + 120_000_000_000
         var nextRepair = started + 1_500_000_000
         while active {
             // Drain after every wake, including a feedback-only wake with no video.
@@ -238,6 +239,10 @@ final class VVPlayback {
                 } else if privacyRecovery.holdDeadline() {
                     // Keep requesting repair while the user decides whether to unlock the host.
                     started = now
+                } else if (vv_host_display_mode(client) & (1 << 53)) != 0 {
+                    if now >= displayLimit { return .firstFrame }
+                    started = now
+                    nextRepair = now + 1_500_000_000
                 } else if now >= started + 10_000_000_000 { return .firstFrame }
                 if now >= nextRepair {
                     requestRepair()

@@ -16,6 +16,7 @@
 
 namespace vibe::video {
   bool VideoEngineMeter::bind(ID3D11Texture2D *texture, Engine engine) {
+    last_us_.reset();
     nodes_ = 0;
 #if defined(VIBE_WDDM_COUNTERS)
     using Microsoft::WRL::ComPtr;

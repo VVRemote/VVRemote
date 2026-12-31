@@ -64,8 +64,18 @@ namespace vibe::host_daemon {
       return viewport_;
     }
 
-    [[nodiscard]] bool is_input_paused() const noexcept {
+    [[nodiscard]] bool manually_paused() const noexcept {
       return input_paused_.load(std::memory_order_acquire);
+    }
+
+#if defined(_WIN32)
+    bridge::DisplayInputGate display_input;
+#endif
+    [[nodiscard]] bool is_input_paused() const noexcept {
+#if defined(_WIN32)
+      if (display_input.blocked()) return true;
+#endif
+      return manually_paused();
     }
 
     void set_download_directory(const std::string &dir);
