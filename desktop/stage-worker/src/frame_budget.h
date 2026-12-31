@@ -92,6 +92,7 @@ namespace vibe::video {
     // zero is unprofiled (software, protected desktop or a viewer).
     std::array<uint32_t, 13> anchor_costs_ {};
     uint32_t anchor_key_ = 0, anchor_w_ = 0, anchor_h_ = 0;
+    uint64_t adapter_ = 0;
     bool have_anchor_ = false;
     bool probing_ = false;
 
@@ -152,6 +153,7 @@ namespace vibe::video {
       repair_wake_fps_ = 0;
       anchor_costs_ = {};
       anchor_key_ = anchor_w_ = anchor_h_ = 0;
+      adapter_ = 0;
       video_ = {};
       have_anchor_ = probing_ = false;
       last_motion_sample_ = last_motion_raise_ = retry_motion_after_ = {};
@@ -160,10 +162,12 @@ namespace vibe::video {
 
     // Call before pacing. A retry in the same profile must keep the
     // fallback selected by the last miss, not reload an older estimate.
-    void select_encoder(uint32_t codec, uint32_t w, uint32_t h, bool center, bool fused) noexcept {
+    void select_encoder(uint32_t codec, uint32_t w, uint32_t h, bool center, bool fused,
+                        uint64_t adapter = 0) noexcept {
       const uint32_t key = codec >= 1 && codec <= 3
           ? 1 + (codec - 1) * 4 + uint32_t(center) * 2 + uint32_t(fused) : 0;
-      if (w != anchor_w_ || h != anchor_h_) {
+      if (w != anchor_w_ || h != anchor_h_ || adapter != adapter_) {
+        adapter_ = adapter;
         anchor_costs_ = {};
         anchor_w_ = w;
         anchor_h_ = h;
@@ -171,6 +175,7 @@ namespace vibe::video {
         return;
       }
       video_ = {};
+      motion_headroom_ = 0;
       repair_wake_fps_ = 0;
       anchor_key_ = key;
       if (const auto cost = anchor_costs_[key]) recovery_fps_ = safe_rate(cost + cost / 12);

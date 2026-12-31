@@ -25,7 +25,8 @@ namespace vibe::video {
     unsigned refinements_left_ = 0, small_residuals_ = 0;
     size_t residual_bytes_ = 0;
     Time last_change_ {};
-    Time last_region_ {}, motion_until_ {}, gesture_until_ {};
+    Time last_region_ {}, motion_until_ {}, gesture_until_ {}, glide_limit_ {};
+    Us change_interval_ {};
     unsigned region_streak_ = 0;
     Time local_due_ {};
     Time window_start_ {};
@@ -74,6 +75,7 @@ namespace vibe::video {
         window_start_ = now;
       }
       if (changed_permille) {
+        const auto gap = std::chrono::duration_cast<Us>(now - last_change_);
         last_change_ = now;
         pending_area_ = std::max(pending_area_, changed_permille);
         // A scroll inside a small window is often below 15% per frame.
@@ -82,7 +84,8 @@ namespace vibe::video {
         if (!have_frame_ || recovery) {
           region_streak_ = 0;
           motion_until_ = {};
-          gesture_until_ = {};
+          gesture_until_ = glide_limit_ = {};
+          change_interval_ = {};
         } else if (changed_permille >= 4) {
           const bool adjacent = region_streak_ && now >= last_region_ &&
               now-last_region_ <= std::chrono::milliseconds(46);
@@ -93,8 +96,20 @@ namespace vibe::video {
         }
         // The last finger/wheel event can precede the inertial tail. Preserve
         // tiny text changes through that tail without encoding a still screen.
-        if (interactive) gesture_until_ = now + std::chrono::milliseconds(220);
-        motion_ = now < gesture_until_ || changed_permille >= motion_threshold_permille ||
+        // A narrow scrolling area can stay below the regional threshold.
+        // Follow its actual update cadence, but only after an input gesture.
+        // A missed beat or an unrelated periodic repaint must not keep it hot.
+        if (interactive) {
+          gesture_until_ = now + std::chrono::milliseconds(220);
+          glide_limit_ = now + std::chrono::milliseconds(800);
+        }
+        const bool continuing = !recovery && motion_ && now < glide_limit_ &&
+          change_interval_ > Us{} && gap > Us{} &&
+          gap <= std::clamp(change_interval_ * 7 / 4, Us{12'000}, Us{28'000});
+        if (now < glide_limit_ && gap > Us{} && gap <= Us{28'000})
+          change_interval_ = change_interval_ == Us{} ? gap : (3 * change_interval_ + gap) / 4;
+        else change_interval_ = {};
+        motion_ = continuing || now < gesture_until_ || changed_permille >= motion_threshold_permille ||
                   (region_streak_ && now < motion_until_);
         idle_ = false;
       }

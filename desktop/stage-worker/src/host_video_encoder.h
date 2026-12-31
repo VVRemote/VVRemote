@@ -68,6 +68,9 @@ namespace vibe::host_daemon {
     [[nodiscard]] bool refresh_due() const noexcept;
     void swap(HostVideoEncoder &other) noexcept { impl_.swap(other.impl_); }
 
+#if defined(_WIN32)
+    uint64_t prepare_snapshot(ID3D11Texture2D *source, ID3D11Texture2D *cache);
+#endif
     bool encode_bgra_frame(const CapturedDesktopFrame &src, EncodedAccessUnit &out_au);
 
     // A Linux VAAPI upload still consumes BGRA from the CPU capturer.

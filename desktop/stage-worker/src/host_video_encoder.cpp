@@ -679,6 +679,18 @@ namespace vibe::host_daemon {
 #endif
   }
 
+#if defined(_WIN32)
+  uint64_t HostVideoEncoder::prepare_snapshot(ID3D11Texture2D *source, ID3D11Texture2D *cache) {
+#if defined(VIBE_HAS_FFMPEG)
+    if (impl_->gpu && impl_->codec_ctx)
+      return impl_->gpu->prepare_snapshot(*impl_->codec_ctx, source, cache);
+#else
+    (void) source; (void) cache;
+#endif
+    return 0;
+  }
+#endif
+
   bool HostVideoEncoder::encode_bgra_frame(const CapturedDesktopFrame &raw, EncodedAccessUnit &out_au) {
     out_au.annex_b_bytes.clear();
     out_au.is_keyframe = false;
@@ -711,7 +723,7 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     if (impl_->gpu) {
       input = impl_->gpu->convert(*impl_->codec_ctx,raw.gpu_bgra,raw.stretch_to_fit,raw.sdr_white,
-                                  impl_->logical_width,impl_->logical_height);
+                                  impl_->logical_width,impl_->logical_height,raw.prepared_input);
       if (impl_->gpu->used_fusion()) out_au.experiments_used |= video::experiment::fused_color;
       if (!input) return false;
     } else

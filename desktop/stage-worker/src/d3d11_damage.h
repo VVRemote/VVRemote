@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <chrono>
 #include "desktop_rect.h"
+#include "capture_policy.h"
 #include "d3d11_scroll.h"
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -27,6 +28,13 @@ namespace vibe::host_daemon {
     bool parallel_ = false;
     unsigned motion_skip_ = 0;
     D3D11Scroll scroll_;
+    // Only one tiny readback can be in flight. It may predict the cost of
+    // the next comparison, never the next frame's bounds or equality.
+    unsigned dense_ = 0;
+    bool pending_ = false;
+    uint8_t bypass_ = 0, probe_phase_ = 0;
+    bool stagger_ = false;
+    uint32_t tile_count_ = 0;
 
     bool init(ID3D11Device *device, ID3D11Texture2D *last);
   public:
@@ -41,7 +49,8 @@ namespace vibe::host_daemon {
                       ID3D11Texture2D *last, uint32_t metadata_permille, DesktopRect *bounds = nullptr,
                       bool parallel = false, ID3D11ShaderResourceView *saved = nullptr,
                       uint32_t ref_x = 0, uint32_t ref_y = 0, DirtyRegions *regions = nullptr,
-                      bool check_repaints = false, DesktopMoves *find_scroll = nullptr);
+                      bool check_repaints = false, DesktopMoves *find_scroll = nullptr,
+                      bool sustained = false, DamageTiming *timing = nullptr);
   };
 }  // namespace vibe::host_daemon
 #endif

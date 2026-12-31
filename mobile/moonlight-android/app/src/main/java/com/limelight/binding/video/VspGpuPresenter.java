@@ -50,7 +50,10 @@ public final class VspGpuPresenter {
             + "gl_FragColor=texture2D(video,offset.xy+p.x*basis.xy+p.y*basis.zw);}";
     private final VspDesktopLayers layers = new VspDesktopLayers();
     private int patchProgram, patchTexW, patchTexH;
-    private final int[] patchTexture = new int[1];
+    private final int[] patchTexture = new int[1], atlas = new int[1];
+    private VspPatchBatch tiles;
+    private boolean atlasUnavailable;
+    private final Runnable drawPatch = this::consumePatch;
     private final MediaCodecDecoderRenderer renderer;
     private final HandlerThread thread =
             new HandlerThread("VSP-Compose", Process.THREAD_PRIORITY_URGENT_DISPLAY);
@@ -255,9 +258,11 @@ public final class VspGpuPresenter {
 
     public void offer(long handle, int base, int serial, byte[] data, int length) {
         if (closed || !layers.offer(handle, base, serial, data, length)) return;
-        handler.post(() -> {
-            if (!closed && layers.consume()) present(false);
-        });
+        handler.post(drawPatch);
+    }
+
+    private void consumePatch() {
+        if (!closed && layers.consume()) present(false);
     }
 
     static float crop(int wanted, int visible, int alignment) {
@@ -327,7 +332,9 @@ public final class VspGpuPresenter {
         }
         glViewport(0, 0, size[0], size[1]);
         drawBase();
-        VspDesktopLayers.Packet batch = layers.active();
+        // Include an update that arrived during drawBase. Its posted callback
+        // then has nothing to draw. Do not wait for a future frame or VSync.
+        VspDesktopLayers.Packet batch = layers.forPresentation();
         if (batch != null) drawUpdate(batch);
         if (EGL14.eglSwapBuffers(display, window)) {
             if (!closed && recovery.submitted(video)) {
@@ -395,6 +402,7 @@ public final class VspGpuPresenter {
             bindTexture(GL_TEXTURE_2D, patchTexture[0]);
         }
         glUseProgram(patchProgram);
+        if (drawNativeTiles(packet)) return;
         glBindTexture(GL_TEXTURE_2D, patchTexture[0]);
         int offset = 0;
         for (int i = 0; i < packet.layout.count; ++i) {
@@ -413,6 +421,40 @@ public final class VspGpuPresenter {
             }
             offset += 4 * r[0] * r[1];
         }
+    }
+
+    private boolean drawNativeTiles(VspDesktopLayers.Packet packet) {
+        if (atlasUnavailable) return false;
+        if (tiles == null) tiles = new VspPatchBatch();
+        if (!tiles.prepare(packet.layout, size[0], size[1])) return false;
+        if (atlas[0] == 0) {
+            glGenTextures(1, atlas, 0);
+            glBindTexture(GL_TEXTURE_2D, atlas[0]);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, VspPatchBatch.EDGE, VspPatchBatch.EDGE,
+                    0, GL_RGBA, GL_UNSIGNED_BYTE, null);
+            if (glGetError() != GL_NO_ERROR || atlas[0] == 0) {
+                if (atlas[0] != 0) glDeleteTextures(1, atlas, 0);
+                atlasUnavailable = true;
+                return false;
+            }
+        } else glBindTexture(GL_TEXTURE_2D, atlas[0]);
+        int offset = 0;
+        for (int i = 0; i < packet.layout.count; ++i) {
+            int[] r = packet.layout.rects[i];
+            packet.pixels.position(offset);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, tiles.x[i], tiles.y[i], r[0], r[1],
+                    GL_RGBA, GL_UNSIGNED_BYTE, packet.pixels);
+            offset += r[0] * r[1] * 4;
+        }
+        glViewport(0, 0, size[0], size[1]);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 4, GL_FLOAT, false, 0, tiles.vertices);
+        glDrawArrays(GL_TRIANGLES, 0, tiles.vertices.limit() / 4);
+        return true;
     }
 
     private static FloatBuffer floats(float[] values) {

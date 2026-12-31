@@ -99,6 +99,13 @@ final class VspDesktopLayers {
         return true;
     }
 
+    // Pull in a matching update even if its callback is still queued.
+    // Leave posted set so that callback can consume any later replacement.
+    synchronized Packet forPresentation() {
+        swapIfReady();
+        return active();
+    }
+
     // Called only by the GL thread. The writer cannot reuse this slot
     // until the next video() or consume() on the same GL thread.
     Packet active() { return shown != null && shown.base != UNKNOWN ? shown : null; }

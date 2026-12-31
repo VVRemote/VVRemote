@@ -22,6 +22,8 @@ namespace vibe::host_daemon {
   public:
     void prepare(ID3D11Device *device, ID3D11DeviceContext *ctx, ID3D11Texture2D *snapshot);
     [[nodiscard]] bool ready() const noexcept { return !disabled_ && search_ && verify_; }
+    bool cooling() const noexcept { return cooldown_ != 0; }
+    void skip_cooldown() noexcept { if (cooldown_) --cooldown_; }
     bool find(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11ShaderResourceView *now,
               ID3D11ShaderResourceView *last, DesktopRect rect, DesktopMoves &out);
   };

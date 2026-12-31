@@ -13,6 +13,9 @@ namespace vibe::host_daemon {
     uint64_t driver_failures = 0, selected_adapter = 0, capture_adapter = 0, encoder_adapter = 0;
     uint32_t recreates = 0, directive_kbps = 0;
     unsigned render_request = 0;
+    uint32_t compare_us = 0, map_us = 0, scroll_us = 0;
+    uint64_t motion_fast_frames = 0, combined_snapshots = 0, late_starts = 0;
+    uint32_t wake_late_us = 0;
     bool virtual_display = false, gpu_input = false;
   };
 
@@ -40,6 +43,9 @@ namespace vibe::host_daemon {
       return {
         {"sample_id",s.id},{"age_ms",std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-s.at).count()},
         {"capture_us",s.capture_us},{"encode_us",s.encode_us},
+        {"damage_compare_us",e.compare_us},{"damage_map_us",e.map_us},
+        {"wake_late_us",e.wake_late_us},{"late_starts",e.late_starts},{"combined_snapshots",e.combined_snapshots},
+        {"scroll_check_us",e.scroll_us},{"motion_fast_frames",e.motion_fast_frames},
         {"requested_fps",b.requested_fps},{"active_fps",b.active_fps},{"codec",b.video_codec},
         {"width",b.coded_width},{"height",b.coded_height},{"video_frames",b.video_frames},
         {"keyframes",b.idrs},{"patches",b.patch_count},{"budget_misses",b.missed},

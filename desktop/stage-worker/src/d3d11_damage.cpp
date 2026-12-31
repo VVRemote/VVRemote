@@ -130,9 +130,59 @@ namespace vibe::host_daemon {
                                  ID3D11Texture2D *now, ID3D11Texture2D *last,
                                  uint32_t metadata_permille, DesktopRect *bounds,
                                  bool parallel, ID3D11ShaderResourceView *saved, uint32_t ref_x, uint32_t ref_y,
-                                 DirtyRegions *regions, bool check_repaints, DesktopMoves *find_scroll) {
+                                 DirtyRegions *regions, bool check_repaints, DesktopMoves *find_scroll,
+                                 bool sustained, DamageTiming *timing) {
+    using Clock = std::chrono::steady_clock;
+    if (timing) *timing = {};
+    const auto stamp = Clock::now();
+    // Full invalidation alone also occurs for small window changes. Only
+    // pipeline repeated, measured majority-screen changes; use hysteresis
+    // when returning to exact per-picture comparison.
+    constexpr unsigned enter_dense = 500, exit_dense = 400;
+    const bool broad = sustained && check_repaints && metadata_permille == 1000 && !saved &&
+                       bounds && !bounds->empty() && (!find_scroll || scroll_.cooling());
+    if (!broad || stamp - last_motion_ > std::chrono::milliseconds(46)) {
+      dense_ = 0;
+      pending_ = stagger_ = false;
+      bypass_ = probe_phase_ = 0;
+    }
     if (!metadata_permille || disabled_ || !last) return metadata_permille;
-    const auto stamp = std::chrono::steady_clock::now();
+    const auto us = [](auto from, auto to) {
+      return uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(to - from).count());
+    };
+    if (pending_) {
+      pending_ = false;
+      D3D11_MAPPED_SUBRESOURCE probe {};
+      const auto hr = ctx->Map(staging_.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &probe);
+      if (SUCCEEDED(hr)) {
+        const auto count = static_cast<const uint32_t *>(probe.pData)[0];
+        ctx->Unmap(staging_.Get(), 0);
+        if (uint64_t(count) * 1000 < uint64_t(tile_count_) * exit_dense) {
+          dense_ = 0;
+          bypass_ = 0;
+        }
+      } else {
+        // Don't wait for a speculative result. Use full damage once, then
+        // require fresh evidence before trying the pipelined path again.
+        dense_ = 0;
+        bypass_ = 1;
+      }
+    }
+    const auto conservative = [&] {
+      if (regions) regions->fail();
+      if (find_scroll) scroll_.skip_cooldown();
+      last_motion_ = stamp;
+      if (timing) {
+        timing->compare_us = us(stamp, Clock::now());
+        timing->conservative = true;
+      }
+      return metadata_permille;
+    };
+    if (bypass_) {
+      --bypass_;
+      return conservative();
+    }
+    const bool defer = dense_ >= 3;
     if (!shader_) {
       parallel_ = parallel;
       support_regions_ = regions != nullptr;
@@ -159,7 +209,22 @@ namespace vibe::host_daemon {
     if (bounds && !bounds->empty() && bounds->right <= desc.Width && bounds->bottom <= desc.Height) {
       rect = *bounds;
     }
-    const bool split = regions && support_regions_ && !saved && rect.area() > 16'384;
+    if (defer) {
+      // This result can only end the dense-motion optimisation. Cycle
+      // through four bands and a complete scan instead of reading two
+      // full textures for every hint. Always publish the entire snapshot.
+      if (desc.Height >= 256 && rect == DesktopRect{0, 0, desc.Width, desc.Height}) {
+        const auto phase = probe_phase_;
+        probe_phase_ = uint8_t((phase + 1) % 5);
+        if (phase < 4) {
+          const auto rows = (desc.Height + 7) / 8;
+          rect.top = (rows * phase / 4) * 8;
+          rect.bottom = std::min(desc.Height, (rows * (phase + 1) / 4) * 8);
+        }
+      }
+      tile_count_ = ((rect.width()+7)/8) * ((rect.height()+7)/8);
+    }
+    const bool split = !defer && regions && support_regions_ && !saved && rect.area() > 16'384;
     if (last_split_ != split || last_x_ != ref_x || last_y_ != ref_y || last_region_.left != rect.left || last_region_.top != rect.top ||
         last_region_.right != rect.right || last_region_.bottom != rect.bottom) {
       // 4x4 spatial bins separate far-apart invalidations without mapping a
@@ -189,11 +254,21 @@ namespace vibe::host_daemon {
     ctx->CSSetUnorderedAccessViews(0, 1, &none, nullptr);
     ctx->CSSetShader(nullptr, nullptr, 0);
     ctx->CopyResource(staging_.Get(), counter_.Get());
+    if (defer) {
+      // Vary the interval so a 72 Hz source invalidating at 144 Hz
+      // cannot hide every duplicate on the unsampled phase.
+      pending_ = true;
+      stagger_ = !stagger_;
+      bypass_ = stagger_ ? 1 : 2;
+      return conservative();
+    }
     D3D11_MAPPED_SUBRESOURCE result {};
+    const auto before_map = timing ? Clock::now() : stamp;
     if (FAILED(ctx->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &result))) {
       disabled_ = true;
       return metadata_permille;
     }
+    if (timing) timing->map_us = us(before_map, Clock::now());
     const auto *values = static_cast<const uint32_t *>(result.pData);
     const uint32_t changed = values[0];
     if (bounds) {
@@ -218,10 +293,19 @@ namespace vibe::host_daemon {
     const uint32_t coverage = static_cast<uint32_t>((uint64_t(changed) * 1000 + tiles - 1) / tiles);
     // Reuse the two live SRVs before the previous snapshot is overwritten.
     // DXGI-provided moves take precedence, and no sampled result is sufficient.
+    const auto end = timing ? Clock::now() : stamp;
     const bool verified = find_scroll && bounds && changed && !saved && rect.contains(*bounds) &&
       scroll_.find(device, ctx, current.Get(), previous_.Get(), *bounds, *find_scroll);
-    // Exact duplicate suppression opts out of sampling. Otherwise leave
-    // sustained motion free of readbacks on 15 of 16 frames.
+    if (timing) {
+      timing->compare_us = us(stamp, end);
+      if (find_scroll) timing->scroll_us = us(end, Clock::now());
+    }
+    if (broad && !verified && coverage >= enter_dense &&
+        rect == DesktopRect{0, 0, desc.Width, desc.Height}) {
+      last_motion_ = stamp;
+      if (++dense_ >= 3) bypass_ = 1;
+    } else dense_ = 0;
+    // With reuse off keep the original 15-of-16 motion sampling policy.
     if (!saved && !check_repaints && !verified && coverage >= video::motion_threshold_permille) {
       motion_skip_ = 15;
       last_motion_ = stamp;

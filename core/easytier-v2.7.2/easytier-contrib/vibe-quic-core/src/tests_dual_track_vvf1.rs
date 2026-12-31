@@ -39,11 +39,13 @@ use crate::tests_v12::v12_bootstrap;
 
 struct DualCaptureMockChannel {
     max_dgram: AtomicUsize,
+    space: AtomicUsize,
     dgrams: Mutex<Vec<Bytes>>,
     uni_streams: Mutex<Vec<(Bytes, UniVideoStreamMeta)>>,
 }
 
 impl DatagramChannel for DualCaptureMockChannel {
+    fn datagram_space(&self) -> usize { self.space.load(Ordering::Relaxed) }
     fn max_datagram_size(&self) -> Option<usize> {
         Some(self.max_dgram.load(Ordering::Acquire))
     }
@@ -71,11 +73,46 @@ impl DatagramChannel for DualCaptureMockChannel {
 }
 
 #[test]
+fn datagram_backlog_promotes_whole_frame_before_spending_sequence() {
+    let chan = DualCaptureMockChannel {
+        space: AtomicUsize::new(usize::MAX),
+        max_dgram: AtomicUsize::new(1200),
+        dgrams: Mutex::new(Vec::new()),
+        uni_streams: Mutex::new(Vec::new()),
+    };
+    let seq = crate::packetizer::MediaSequence::new(8);
+    let data = vec![23; 62_000];
+    let send = |id| VideoPacketizer::send_frame(&chan, &seq, || 73, &PacketizeFrameInput {
+        track_id: 0, media_epoch: 1, frame_id: id, base_flags: 0, mark_slot: 0, ref_slot: 0,
+        fec_pct: 10, min_parity_shards: 1, sideband_tlvs: &[], raw_slices: &[&data],
+        host_timing_probe: None,
+    }).unwrap();
+    let first = send(1);
+    assert!(!first.used_uni_stream && first.total_parity_shards > 0);
+    let window = first.total_wire_bytes
+        + (first.total_data_shards + first.total_parity_shards - 1) * std::mem::size_of::<Bytes>();
+    chan.dgrams.lock().unwrap().clear();
+    chan.space.store(window - 1, Ordering::Relaxed);
+    assert!(send(2).used_uni_stream);
+    assert!(chan.dgrams.lock().unwrap().is_empty());
+    let frames = chan.uni_streams.lock().unwrap();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].1.frame_id, 2);
+    assert_eq!(&frames[0].0[VideoStreamFrameHeader::WIRE_LEN..], data.as_slice());
+    drop(frames);
+    chan.space.store(window, Ordering::Relaxed);
+    assert!(!send(3).used_uni_stream);
+    let next = seq.enqueue(|n| Ok::<_, ()>(n)).unwrap();
+    assert_eq!(next as usize, 8 + 2 * (first.total_data_shards + first.total_parity_shards));
+}
+
+#[test]
 fn test_dual_track_24b_headers_k64_u64_bitmask_rs_fec_and_k65_uni_stream_promotion() {
     assert_eq!(VideoStreamFrameHeader::WIRE_LEN, 24);
     assert_eq!(VideoShardHeader::WIRE_LEN, 24);
 
     let chan = DualCaptureMockChannel {
+        space: AtomicUsize::new(usize::MAX),
         max_dgram: AtomicUsize::new(1200),
         dgrams: Mutex::new(Vec::new()),
         uni_streams: Mutex::new(Vec::new()),
@@ -452,6 +489,7 @@ async fn test_round8_audit_71676_budget_cid8_gcc_stream_stats_causal_100_101_102
         *b = 0x00;
     }
     let mk_mock = || DualCaptureMockChannel {
+        space: AtomicUsize::new(usize::MAX),
         max_dgram: AtomicUsize::new(1200),
         dgrams: Mutex::new(Vec::new()),
         uni_streams: Mutex::new(Vec::new()),

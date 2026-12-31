@@ -65,7 +65,7 @@ namespace vibe::host_daemon {
       const bool hardware = gpu && encoder.uses_gpu_input() && !captured.system_desktop;
       budget.select_encoder(hardware ? codec : 0U, width, height,
         (features & video::experiment::fixed_center) != 0,
-        (features & video::experiment::fused_color) != 0);
+        (features & video::experiment::fused_color) != 0, hardware ? encoder.adapter_luid() : 0);
     }
 
     template<class Backend>
@@ -238,6 +238,9 @@ namespace vibe::host_daemon {
     void report(HostMediaDebug &media, const HostSessionDisplay &display, bool sent) {
       last_report = std::chrono::steady_clock::now();
       events.virtual_display = display.is_virtual();
+      events.compare_us = captured.damage_time.compare_us;
+      events.map_us = captured.damage_time.map_us;
+      events.scroll_us = captured.damage_time.scroll_us;
 #if defined(_WIN32)
       events.capture_adapter = display_bound ? capturer.capture_adapter() : 0;
       events.selected_adapter = display.selected_adapter();

@@ -12,11 +12,14 @@ namespace vibe::host_daemon {
       cbuffer Mapping : register(b0) {
         uint2 srcSize; uint2 dstSize;
         uint2 origin; uint2 content;
-        float scale; uint hdr; uint area6; uint probe;
+        float scale; uint hdr; uint area6; uint mode;
       };
       Texture2D<float4> fp : register(t0);
       RWTexture2D<unorm float> planeY : register(u0);
       RWTexture2D<unorm float2> planeUV : register(u1);
+#if !FIXED_CENTER
+      RWTexture2D<unorm float4> snapshot : register(u2);
+#endif
 #if FIXED_CENTER
       Texture1D<float4> xmap: register(t1);
       Texture1D<float4> ymap: register(t2);
@@ -67,14 +70,32 @@ namespace vibe::host_daemon {
       void main(uint3 tid: SV_DispatchThreadID) {
         uint2 p = tid.xy*2;
         if (any(p >= dstSize)) return;
-        if (probe || any(p < origin) || any(p >= origin+content)) {
+        if (mode == 1 || any(p < origin) || any(p >= origin+content)) {
           planeY[p] = planeY[p+uint2(1,0)] = planeY[p+uint2(0,1)] = planeY[p+uint2(1,1)] = 16.0/255.0;
           planeUV[tid.xy] = float2(128.0,128.0)/255.0;
           return;
         }
         uint2 pos=p-origin;
-        float3 a=sampleColor(pos), b=sampleColor(pos+uint2(1,0));
-        float3 c=sampleColor(pos+uint2(0,1)), d=sampleColor(pos+uint2(1,1));
+        float3 a,b,c,d;
+#if !FIXED_CENTER
+        // Four adjacent input texels already cover this NV12 block.
+        // Keep the scaling and scRGB math out of the native SDR path.
+        [branch] if (!hdr && all(srcSize == content) && all(((content | origin) & 1u) == 0u)) {
+          float4 tl=fp.Load(int3(pos,0)), tr=fp.Load(int3(pos+uint2(1,0),0));
+          float4 bl=fp.Load(int3(pos+uint2(0,1),0)), br=fp.Load(int3(pos+uint2(1,1),0));
+          [branch] if (mode == 2) {
+            snapshot[p]=tl;
+            snapshot[p+uint2(1,0)]=tr;
+            snapshot[p+uint2(0,1)]=bl;
+            snapshot[p+uint2(1,1)]=br;
+          }
+          a=tl.rgb; b=tr.rgb; c=bl.rgb; d=br.rgb;
+        } else
+#endif
+        {
+          a=sampleColor(pos); b=sampleColor(pos+uint2(1,0));
+          c=sampleColor(pos+uint2(0,1)); d=sampleColor(pos+uint2(1,1));
+        }
         planeY[p]=y8(a);
         planeY[p+uint2(1,0)]=y8(b);
         planeY[p+uint2(0,1)]=y8(c);
@@ -86,7 +107,7 @@ namespace vibe::host_daemon {
     struct Parameters {
       UINT sw, sh, dw, dh, left, top, w, h;
       float scale;
-      UINT hdr, area6, probe;
+      UINT hdr, area6, mode;
     };
     static_assert(sizeof(Parameters) == 48);
   } // namespace
@@ -168,13 +189,34 @@ namespace vibe::host_daemon {
   }
 
   bool FusedColor::convert(ID3D11Texture2D *src, ID3D11Texture2D *dst, const StreamViewport &area,
-                           float white) {
+                           float white, ID3D11Texture2D *snapshot) {
     if (!available() || !src || !dst || area.content_w <= 0 || area.content_h <= 0 ||
         (!spatial_ && (area.width > 2 * area.content_w || area.height > 2 * area.content_h)))
       return false;
     const auto dw = spatial_ ? video::FixedAxis {UINT(area.out_w)}.coded() : UINT(area.out_w);
     const auto dh = spatial_ ? video::FixedAxis {UINT(area.out_h)}.coded() : UINT(area.out_h);
-    if (input_.Get() != src) {
+    // The duplication frame is only valid inside this call. Never cache
+    // its SRV, even when the driver recycles the same surface address.
+    ComPtr<ID3D11ShaderResourceView> transient;
+    bool check_bindings = false;
+    if (snapshot) {
+      if (spatial_ || snapshot == src || area.needs_bars() || area.width != area.out_w ||
+          area.height != area.out_h || ((dw | dh) & 1U)) return false;
+      D3D11_TEXTURE2D_DESC a {}, b {};
+      src->GetDesc(&a);
+      snapshot->GetDesc(&b);
+      if (a.Width != dw || a.Height != dh || a.Format != DXGI_FORMAT_B8G8R8A8_UNORM ||
+          a.Width != b.Width || a.Height != b.Height || a.Format != b.Format ||
+          !(a.BindFlags & D3D11_BIND_SHADER_RESOURCE) || !(b.BindFlags & D3D11_BIND_UNORDERED_ACCESS))
+        return false;
+      if (cache_.Get() != snapshot) {
+        cache_ = snapshot;
+        cache_view_.Reset();
+        if (FAILED(device_->CreateUnorderedAccessView(snapshot, nullptr, &cache_view_))) return false;
+        check_bindings = true;
+      }
+      if (!cache_view_ || FAILED(device_->CreateShaderResourceView(src, nullptr, &transient))) return false;
+    } else if (input_.Get() != src) {
       if (FAILED(device_->CreateShaderResourceView(src, nullptr, source_.ReleaseAndGetAddressOf()))) {
         disabled_ = true;
         return false;
@@ -192,7 +234,7 @@ namespace vibe::host_daemon {
         return false;
       }
     }
-    if (viewport_ != area || white_ != white) {
+    if (viewport_ != area || white_ != white || writing_snapshot_ != bool(snapshot)) {
       D3D11_TEXTURE2D_DESC d {};
       src->GetDesc(&d);
       if (spatial_ &&
@@ -215,23 +257,34 @@ namespace vibe::host_daemon {
           1.f / std::max(1.f, white),
           UINT(d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT),
           UINT(area.width * 5 == area.content_w * 6 && area.height * 5 == area.content_h * 6),
-          0};
+          snapshot ? 2U : 0U};
+      writing_snapshot_ = snapshot != nullptr;
       context_->UpdateSubresource(constants_.Get(), 0, nullptr, &v, 0, 0);
       white_ = white;
       viewport_ = area;
     }
-    ID3D11UnorderedAccessView *targets[] = {out->y.Get(), out->uv.Get()};
+    ID3D11UnorderedAccessView *targets[] = {out->y.Get(), out->uv.Get(), snapshot ? cache_view_.Get() : nullptr};
+    const UINT count = snapshot ? 3U : 2U;
     context_->CSSetShader(shader_.Get(), nullptr, 0);
     context_->CSSetConstantBuffers(0, 1, constants_.GetAddressOf());
-    ID3D11ShaderResourceView *inputs[] {source_.Get(), x_.srv.Get(), y_.srv.Get()};
+    ID3D11ShaderResourceView *inputs[] {snapshot ? transient.Get() : source_.Get(), x_.srv.Get(), y_.srv.Get()};
     context_->CSSetShaderResources(0, spatial_ ? 3 : 1, inputs);
     if (spatial_) context_->CSSetSamplers(0, 1, sampler_.GetAddressOf());
-    context_->CSSetUnorderedAccessViews(0, 2, targets, nullptr);
-    context_->Dispatch((dw + 31) / 32, (dh + 15) / 16, 1);
-    ID3D11UnorderedAccessView *no_views[2] {};
+    context_->CSSetUnorderedAccessViews(0, count, targets, nullptr);
+    if (check_bindings) {
+      ID3D11UnorderedAccessView *bound[3] {};
+      context_->CSGetUnorderedAccessViews(0, count, bound);
+      for (UINT i=0; i<count; ++i) {
+        if (bound[i] != targets[i]) cache_view_.Reset();
+        if (bound[i]) bound[i]->Release();
+      }
+    }
+    const bool ready = !snapshot || cache_view_;
+    if (ready) context_->Dispatch((dw + 31) / 32, (dh + 15) / 16, 1);
+    ID3D11UnorderedAccessView *no_views[3] {};
     ID3D11Buffer *none = nullptr;
     ID3D11ShaderResourceView *empty[3] {};
-    context_->CSSetUnorderedAccessViews(0, 2, no_views, nullptr);
+    context_->CSSetUnorderedAccessViews(0, count, no_views, nullptr);
     context_->CSSetConstantBuffers(0, 1, &none);
     context_->CSSetShaderResources(0, spatial_ ? 3 : 1, empty);
     if (spatial_) {
@@ -239,7 +292,7 @@ namespace vibe::host_daemon {
       context_->CSSetSamplers(0, 1, &none_sampler);
     }
     context_->CSSetShader(nullptr, nullptr, 0);
-    return true;
+    return ready;
   }
 } // namespace vibe::host_daemon
 #endif
