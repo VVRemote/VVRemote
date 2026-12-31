@@ -17,6 +17,18 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33)
 public class VibeNegotiatedVideoTest {
+    @Test public void av1DirectRequiresAlignedVideoAndNoComposition() {
+        assertFalse(VibeVideoPlan.needsComposition(3, 0, 2560, 1440));
+        assertFalse(VibeVideoPlan.needsComposition(3, VspDecoderOptions.REUSE, 3840, 2160));
+        assertTrue(VibeVideoPlan.needsComposition(3, 0, 3200, 2136));
+        assertTrue(VibeVideoPlan.needsComposition(3, 0, 1920, 1080));
+        assertTrue(VibeVideoPlan.needsComposition(3, 0, 2558, 1440));
+        assertTrue(VibeVideoPlan.needsComposition(3, VspDecoderOptions.MOVES, 2560, 1440));
+        assertTrue(VibeVideoPlan.needsComposition(3, VspDecoderOptions.CENTER, 2560, 1440));
+        assertFalse(VibeVideoPlan.needsComposition(2, 0, 3200, 2136));
+        assertTrue(VibeVideoPlan.needsComposition(1, VspDecoderOptions.MOVES, 1920, 1080));
+    }
+
     private static class Decoder extends VideoDecoderRenderer {
         final List<Integer> units = new ArrayList<>();
         final List<byte[]> headers = new ArrayList<>();

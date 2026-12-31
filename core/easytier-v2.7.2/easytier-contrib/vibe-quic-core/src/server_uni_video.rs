@@ -44,6 +44,31 @@ pub(crate) struct ServerQuicVideoChannel<'a> {
     pub active_slots: u8,
 }
 
+// Estimate only the queued part of the writer backlog. A new burst gets
+// one frame of slack even if the current pacing estimate is very low.
+// Waiting two periods by itself is pressure, including on a stalled path.
+fn prediction_wait_exceeded(age: Duration, bytes: usize, fps_x100: u32, paced_kbps: u64) -> bool {
+    let period_us = 100_000_000 / u64::from(fps_x100.clamp(1500, 24000));
+    let waited = age.as_micros().min(u128::from(u64::MAX)) as u64;
+    if waited < period_us {
+        return false;
+    }
+    let limit = (2 * period_us).min(85_000);
+    let drain = (bytes as u64).saturating_mul(8_000)
+        .checked_div(paced_kbps).unwrap_or(0);
+    waited.saturating_add(drain) >= limit
+}
+
+// Datagram and reliable video share the same transport. Check unsent
+// datagrams too, not just jobs waiting for the reliable writer. Allow at
+// least one full FEC train and two paced frame periods before deferring.
+const TRAIN_SLACK: usize = 128 * 1024;
+
+fn datagram_pressure(queued: usize, fps_x100: u32, paced_kbps: u64) -> bool {
+    let bytes = paced_kbps.saturating_mul(25_000) / u64::from(fps_x100.clamp(1500, 24000));
+    queued as u64 >= bytes.clamp(TRAIN_SLACK as u64, DELTA_BURST_BYTES as u64)
+}
+
 // Inspect the writer BEFORE the next predicted picture is encoded.
 // Rejecting an already encoded reference otherwise forces a large IDR.
 #[unsafe(no_mangle)]
@@ -58,17 +83,44 @@ pub extern "C" fn vibe_server_prediction_backed_up(handle: u64, session: u64) ->
         if client.media_session_id.load(Ordering::Acquire) != session {
             return 0;
         }
+        let unsent = crate::congestion::DATAGRAM_TX_BYTES
+            .saturating_sub(std::mem::size_of::<Bytes>())
+            .saturating_sub(client.conn.datagram_send_buffer_space());
+        if unsent >= TRAIN_SLACK {
+            let fps = server.state.bootstrap.read().unwrap().active_fps_x100;
+            if datagram_pressure(unsent, fps, server.state.pacing_handle.effective_paced_ceiling_kbps()) {
+                return 1;
+            }
+        }
         let Some(track) = client.uni_video.get(&0) else {
             return 0;
         };
-        let queue = track.queue.lock().unwrap();
-        let mut pending = 0;
-        let mut bytes = 0;
-        for f in queue.iter().filter(|f| !f.is_keyframe) {
-            pending += 1;
-            bytes += f.vvf1_frame.len();
+        // Reserve the last of three slots for the frame being encoded.
+        let (at, bytes) = {
+            let queue = track.queue.lock().unwrap();
+            if queue.is_empty() {
+                return 0;
+            }
+            let epoch = server.state.media_epoch.load(Ordering::Acquire);
+            let mut pending = queue.iter().filter(|f| {
+                !f.is_keyframe && f.session_id == session && f.media_epoch == epoch
+            });
+            let Some(first) = pending.next() else { return 0 };
+            let bytes = first.vvf1_frame.len();
+            if bytes >= DELTA_BURST_BYTES / 2 || pending.next().is_some() {
+                return 1;
+            }
+            (first.queued_at, bytes)
+        };
+        drop(track);
+        let age = at.elapsed();
+        // Never acquire the bootstrap lock for an empty or just-fed writer.
+        if age < Duration::from_micros(4_166) {
+            return 0;
         }
-        i32::from(pending >= MAX_QUEUED_DELTAS - 1 || bytes >= DELTA_BURST_BYTES / 2)
+        let fps = server.state.bootstrap.read().unwrap().active_fps_x100;
+        let rate = server.state.pacing_handle.effective_paced_ceiling_kbps();
+        i32::from(prediction_wait_exceeded(age, bytes, fps, rate))
     })
 }
 
@@ -79,6 +131,11 @@ impl DatagramChannel for ServerQuicVideoChannel<'_> {
     #[inline]
     fn max_datagram_size(&self) -> Option<usize> {
         self.client.conn.max_datagram_size()
+    }
+
+    #[inline]
+    fn datagram_space(&self) -> usize {
+        self.client.conn.datagram_send_buffer_space()
     }
 
     #[inline]

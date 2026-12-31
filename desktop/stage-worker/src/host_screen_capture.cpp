@@ -26,6 +26,7 @@
   #include <dxgi1_6.h>
   #include <wrl/client.h>
   #include "host_capture_adapter.h"
+  #include "capture_snapshot.h"
 #elif defined(__APPLE__)
   #include "host_apple_capture.h"
 #elif defined(VIBE_HAS_X11)
@@ -39,14 +40,10 @@ namespace vibe::host_daemon {
   }  // namespace detail
 
   namespace {
-
     uint64_t now_steady_us() noexcept {
       using namespace std::chrono;
-      return static_cast<uint64_t>(
-        duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count()
-      );
+      return static_cast<uint64_t>(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
     }
-
   }  // namespace
 
   struct HostScreenCapturer::Impl {
@@ -438,7 +435,10 @@ namespace vibe::host_daemon {
           &out_frame.changed_bounds, (previous.experiments & video::experiment::parallel_damage) != 0,
           nullptr, 0, 0, (previous.experiments & video::experiment::multi_rect) ? &out_frame.regions : nullptr,
           (previous.experiments & video::experiment::frame_reuse) != 0,
-          search ? &out_frame.moves : nullptr);
+          search ? &out_frame.moves : nullptr,
+          previous.sustained_motion && desktop == DesktopState::Ordinary && !pending_reset &&
+              !masked && !pointer_only && !out_frame.moves.count,
+          &out_frame.damage_time);
         if (damage.parallel_active()) out_frame.experiments_used |= video::experiment::parallel_damage;
         out_frame.reduced_full_damage = metadata == 1000 && out_frame.changed_permille < 1000;
         if (previous.experiments & video::experiment::frame_reuse)
@@ -450,11 +450,7 @@ namespace vibe::host_daemon {
         }
       }
       if (gpu && !gpu_cache) {
-        desc.Usage = D3D11_USAGE_DEFAULT;
-        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-        desc.MiscFlags = 0;
-        desc.CPUAccessFlags = 0;
-        if (FAILED(d3d_dev->CreateTexture2D(&desc, nullptr, &gpu_cache))) {
+        if (!create_snapshot(d3d_dev.Get(), desc, gpu_cache.GetAddressOf(), desktop == DesktopState::Ordinary)) {
           if (keep_fp16) {
             texture = sdr.convert(d3d_dev.Get(), d3d_ctx.Get(), texture, color.sdr_white, {});
             if (!texture) return false;
@@ -464,38 +460,11 @@ namespace vibe::host_daemon {
         }
       }
       if (gpu) {
-        // Return ownership to DXGI immediately. Only one reusable device-local
-        // snapshot is needed on this ordered D3D11 immediate context.
-        const auto &r = out_frame.changed_bounds;
-        const uint64_t full = uint64_t(dupl_w) * dupl_h;
-        const bool use_reuse = have_snapshot && desktop == DesktopState::Ordinary &&
-                               (previous.experiments & video::experiment::frame_reuse);
-        if (use_reuse) {
-          reuse.before_write(d3d_dev.Get(), d3d_ctx.Get(), gpu_cache.Get(), r, dupl_w, dupl_h,
-                             previous.may_coalesce);
-          out_frame.experiments_used |= video::experiment::frame_reuse;
-        }
-        const auto copy = [&](DesktopRect box) {
-          const D3D11_BOX region {box.left, box.top, 0, box.right, box.bottom, 1};
-          d3d_ctx->CopySubresourceRegion(gpu_cache.Get(), 0, box.left, box.top, 0, texture, 0, &region);
-        };
-        auto &parts = out_frame.regions;
-        const bool bounded = have_snapshot && !r.empty() && r.right <= dupl_w && r.bottom <= dupl_h;
-        if (!bounded || !parts.complete || !parts.count || !r.contains(parts.bounds())) {
-          parts.clear();
-          if (bounded) parts.add(r);
-        }
-        const bool partial = bounded && r.area() < full/2;
-        const auto original_pixels = partial ? r.area() : full;
-        if (use_reuse && bounded && parts.count && parts.area() < original_pixels &&
-            (parts.area() < full/2 || parts.count == 1)) {
-          for (uint32_t i = 0; i < parts.count; ++i) copy(parts.rects[i]);
-          out_frame.avoided_copy_bytes = (keep_fp16 ? 8u : 4u) * (original_pixels - parts.area());
-        } else if (partial) {
-          copy(r);
-        } else {
-          d3d_ctx->CopyResource(gpu_cache.Get(), texture);
-        }
+        // Both DDA and WGC still own their source here. The consumer
+        // receives only our snapshot and a single-use encoder ticket.
+        update_snapshot(d3d_dev.Get(), d3d_ctx.Get(), texture, gpu_cache.Get(), out_frame,
+                        dupl_w, dupl_h, keep_fp16, have_snapshot, desktop, previous, reuse,
+                        !bake && !masked && !pending_reset && !pointer_only ? previous.snapshot_encoder : nullptr);
         out_frame.gpu_bgra = gpu_cache.Get();
       } else if (!readback(texture, out_frame)) {
         return false;
@@ -833,6 +802,8 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     auto &c = *impl_;
     const auto start = now_steady_us();
+    out.damage_time = {};
+    out.prepared_input = 0;
     if (!c.target().valid()) return false;
     bool direct = false;
     const auto state = Impl::current_desktop(&direct);
@@ -861,7 +832,6 @@ namespace vibe::host_daemon {
     if (state == DesktopState::System && !c.system_retry.ready(now)) return false;
     if (state == DesktopState::System) c.dxgi_unavailable = false;
     out.experiments_used = 0;
-    out.experiments = options.experiments;
     out.regions.clear();
     out.moves.clear();
     out.avoided_copy_bytes = 0;

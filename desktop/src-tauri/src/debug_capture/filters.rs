@@ -170,6 +170,8 @@ pub(super) fn sample(input: &Value) -> Value {
     counters(
         input,
         "sample_id age_ms capture_us encode_us active_fps requested_fps video_frames
+        damage_compare_us damage_map_us scroll_check_us motion_fast_frames
+        wake_late_us late_starts combined_snapshots
         keyframes patches budget_misses video_saved_in_slot peak_video_overrun_us
         source_changes encode_failures recovery_requests
         display_rebinds capture_failures late_frames send_failures directive_kbps codec width

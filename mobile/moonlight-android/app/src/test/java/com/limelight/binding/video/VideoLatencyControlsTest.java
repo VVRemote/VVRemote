@@ -22,6 +22,17 @@ import static org.mockito.Mockito.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33, shadows = ShadowMoonBridge.class)
 public class VideoLatencyControlsTest {
+    @Test public void outputPressureFollowsActualDisplayWithoutDelayingFreshFrames() {
+        long refresh120 = 8_333_333L;
+        assertFalse(DecodedOutputDrain.overdue(refresh120 - 1, refresh120, 144));
+        assertTrue(DecodedOutputDrain.overdue(refresh120, refresh120, 144));
+        assertFalse(DecodedOutputDrain.overdue(refresh120, refresh120, 120));
+        assertFalse(DecodedOutputDrain.overdue(refresh120, refresh120, 60));
+        assertTrue(DecodedOutputDrain.overdue(2 * refresh120, refresh120, 60));
+        assertFalse(DecodedOutputDrain.overdue(refresh120, 0, 144));
+        assertFalse(DecodedOutputDrain.overdue(6_950_000, 6_944_444, 144));
+    }
+
     private static final long PERIOD = 6_944_444L;
 
     @Test public void desktopSdrUsesTheHostRangeWithoutChangingOtherSessionPreferences() {

@@ -26,6 +26,8 @@ using DWORD = uint32_t;
 using ULONG = uint32_t;
 using LONG = int32_t;
 using ULONGLONG = uint64_t;
+struct FILETIME { DWORD dwLowDateTime, dwHighDateTime; };
+BOOL GetProcessTimes(void *, FILETIME *, FILETIME *, FILETIME *, FILETIME *);
 using HRESULT = int32_t;
 using WCHAR = wchar_t;
 using LPWSTR = wchar_t *;
@@ -40,6 +42,9 @@ using PSID = void *;
 using PSECURITY_DESCRIPTOR = void *;
 using SECURITY_INFORMATION = DWORD;
 using HSYNTHETICPOINTERDEVICE = void *;
+using WPARAM = uintptr_t;
+using LPARAM = intptr_t;
+using WNDENUMPROC = BOOL(CALLBACK *)(HWND, LPARAM);
 
 inline constexpr BOOL TRUE = 1;
 inline constexpr BOOL FALSE = 0;
@@ -116,6 +121,7 @@ inline constexpr DWORD SERVICE_CONTROL_STOP = 1;
 inline constexpr DWORD TOKEN_QUERY = 0x0008U;
 inline constexpr DWORD TOKEN_DUPLICATE = 0x0002U;
 inline constexpr DWORD TOKEN_ALL_ACCESS = 0xF01FFU;
+inline constexpr DWORD PROCESS_TERMINATE = 0x0001U;
 inline constexpr DWORD PROCESS_QUERY_LIMITED_INFORMATION = 0x1000U;
 inline constexpr DWORD PROCESS_DUP_HANDLE = 0x0040U;
 inline constexpr DWORD DUPLICATE_CLOSE_SOURCE = 0x00000001U;
@@ -151,6 +157,8 @@ inline constexpr DWORD KEYEVENTF_EXTENDEDKEY = 0x0001U;
 inline constexpr DWORD KEYEVENTF_KEYUP = 0x0002U;
 inline constexpr DWORD KEYEVENTF_UNICODE = 0x0004U;
 inline constexpr DWORD KEYEVENTF_SCANCODE = 0x0008U;
+inline constexpr WORD VK_ESCAPE = 0x1BU;
+inline constexpr UINT WM_CLOSE = 0x0010U;
 
 inline constexpr UINT32 POINTER_FLAG_NONE = 0x00000000U;
 inline constexpr UINT32 POINTER_FLAG_INRANGE = 0x00000002U;
@@ -353,6 +361,21 @@ BOOL SetThreadDesktop(HDESK);
 BOOL CloseDesktop(HDESK);
 BOOL GetUserObjectInformationW(HANDLE, int, void *, DWORD, DWORD *);
 BOOL OpenClipboard(HWND);
+UINT GetSystemDirectoryW(LPWSTR, UINT);
+BOOL PostMessageW(HWND, UINT, WPARAM, LPARAM);
+BOOL EnumDesktopWindows(HDESK, WNDENUMPROC, LPARAM);
+''',
+    "tlhelp32.h": r'''#pragma once
+#include "windows.h"
+inline constexpr DWORD TH32CS_SNAPPROCESS = 0x00000002U;
+struct PROCESSENTRY32W {
+  DWORD dwSize;
+  DWORD th32ProcessID;
+  WCHAR szExeFile[MAX_PATH];
+};
+HANDLE CreateToolhelp32Snapshot(DWORD, DWORD);
+BOOL Process32FirstW(HANDLE, PROCESSENTRY32W *);
+BOOL Process32NextW(HANDLE, PROCESSENTRY32W *);
 ''',
     "Windows.h": '#pragma once\n#include "windows.h"\n',
     "WtsApi32.h": '#pragma once\n#include "windows.h"\nBOOL WTSQueryUserToken(ULONG session_id, HANDLE *phToken);\n',

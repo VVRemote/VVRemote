@@ -20,6 +20,7 @@
   #include <atomic>
   #include <cstdint>
   #include <mutex>
+  #include <functional>
 
   #include "winlogon_broker_protocol.h"
   #include "winlogon_client_input_tracker.h"
@@ -108,6 +109,14 @@ namespace platf::winlogon_broker {
 
     bool inject_inputs(const INPUT *inputs, uint32_t count) noexcept;
     bool inject_pointers(const POINTER_TYPE_INFO *pointers, uint32_t count) noexcept;
+    // Recheck the session after acquiring the shared input pipe, including
+    // on reconnect. A locked privacy display never enables interactive input.
+    struct RecoveryGuard {
+      RecoveryScope scope;
+      std::function<bool()> still_valid;
+    };
+    [[nodiscard]] PromptIdentity inspect_uac_prompt(const RecoveryGuard &guard) noexcept;
+    bool cancel_uac_prompt_fail_safe(const RecoveryGuard &guard, PromptIdentity expected) noexcept;
 
     void record_local_injected_inputs(const INPUT *inputs, uint32_t sent_count) noexcept {
       tracker_.record_local_injected(inputs, sent_count);
@@ -142,8 +151,11 @@ namespace platf::winlogon_broker {
       bool is_input_channel,
       BrokerRequestPacket &req,
       BrokerResponsePacket &out_resp,
-      bool *out_switched_back_to_default = nullptr
+      bool *out_switched_back_to_default = nullptr,
+      const RecoveryGuard *guard = nullptr
     ) noexcept;
+    bool recovery_eligible(const RecoveryGuard &guard) const noexcept;
+    bool recovery_request(const RecoveryGuard &guard, BrokerRequestPacket &req, BrokerResponsePacket &resp) noexcept;
     void flush_pending_local_releases_locked(const wchar_t *pipe_path) noexcept;
     bool send_input_records_locked(
       const wchar_t *pipe_path,

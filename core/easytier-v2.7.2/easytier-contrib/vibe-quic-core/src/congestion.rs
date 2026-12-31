@@ -22,6 +22,7 @@ pub const QUIC_MAX_DPLPMTUD_UPPER_BOUND: u16 = VspMtuPolicy::QUIC_MAX_DPLPMTUD_U
 pub const QUIC_OVERLAY_DPLPMTUD_UPPER_BOUND: u16 = VspMtuPolicy::QUIC_OVERLAY_DPLPMTUD_UPPER_BOUND;
 pub const VSP_QUIC_CID_LEN: usize = VspMtuPolicy::VSP_QUIC_CID_LEN;
 pub const MAX_CONCURRENT_UNI_STREAMS: u32 = 256;
+pub(crate) const DATAGRAM_TX_BYTES: usize = 4 * 1024 * 1024;
 pub const MIN_CWND_BYTES: u64 = 64 * 1024;
 pub const MAX_CWND_BYTES: u64 = 16 * 1024 * 1024;
 pub const UNI_VIDEO_STREAM_RECV_WINDOW_BYTES: u32 = 4 * 1024 * 1024;
@@ -703,7 +704,7 @@ pub fn build_vsp_transport_config(
     tc.receive_window(VarInt::from_u32(CONN_STREAM_WINDOW_BYTES));
     tc.send_window(u64::from(CONN_STREAM_WINDOW_BYTES));
     tc.datagram_receive_buffer_size(Some(4 * 1024 * 1024));
-    tc.datagram_send_buffer_size(4 * 1024 * 1024);
+    tc.datagram_send_buffer_size(DATAGRAM_TX_BYTES);
     tc.congestion_controller_factory(Arc::new(VibePacedCeilingFactory::new(pacing)));
     tc.initial_mtu(QUIC_MIN_SAFE_MTU);
     tc.min_mtu(QUIC_MIN_SAFE_MTU);

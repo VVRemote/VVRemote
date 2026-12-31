@@ -376,7 +376,7 @@ public final class MediaCodecOutputRenderLoop {
             if (DecodedOutputDrain.immediate(pacingMode, lowQueue, compositor != null)) {
                 // The minimum-latency direct path already coalesces output.
                 // On GL, preserve immediate delivery unless explicitly enabled.
-                final boolean latest = compositor == null || lowQueue || r.isPreferLowerDelays();
+                final boolean latest = compositor == null || lowQueue;
                 try {
                     // Blocking dequeue wakes when a frame arrives. Waiting
                     // longer on a still desktop avoids constant short polls.

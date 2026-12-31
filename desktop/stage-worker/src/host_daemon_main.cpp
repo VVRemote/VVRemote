@@ -83,6 +83,7 @@ namespace {
     vibe::host_daemon::HostUnixActions actions {backend, displays};
 #endif
     std::optional<vibe::host_daemon::DesktopStream> stream;
+    vibe::host_daemon::UacAutoExitCoordinator privacy_uac_recovery;
     uint64_t streaming_session = 0, last_server = 0;
     while (!g_daemon_stop.load(std::memory_order_acquire)) {
 #if defined(_WIN32)
@@ -95,7 +96,9 @@ namespace {
           platf::winlogon_broker::WinlogonBrokerClient::instance().flush_pending_local_releases_if_possible(true);
         }
         persistent_display.revalidate_after_resume();
+        privacy_uac_recovery.reset();
         if (stream) {
+          stream->uac_recovery.reset();
           // The monitor name can survive a lost D3D device. Reopen both sides
           // of the texture pipeline without recycling frame IDs or the session.
           stream->display_bound = false;
@@ -135,24 +138,13 @@ namespace {
         }
         if (backend.is_session_network_owner() && coord.should_retain_session_display()) {
           displays.sync();
-          if (vibe::host_daemon::win_session::is_current_session_wts_active() &&
-              coord.is_privacy_screen_locked() && !persistent_display.is_exclusive()) {
-            (void) displays.configure(
-              vibe::host_daemon::DisplayMode::Exclusive,
-              backend.target_width(),
-              backend.target_height(),
-              backend.target_fps(),
-              false,
-              [&coord] {
-                return !g_daemon_stop.load(std::memory_order_acquire) && coord.is_privacy_screen_locked();
-              },
-              true
-            );
-          }
+          vibe::host_daemon::maintain_privacy_display(
+            displays, backend, coord, srv, g_daemon_stop, privacy_uac_recovery);
           if (!persistent_display.keep_alive()) {
             coord.restore_default_display_from_host();
           }
         } else {
+          privacy_uac_recovery.reset();
           displays.release();
 #if !defined(_WIN32)
           // The controller may leave before the first capture is bound.
@@ -164,8 +156,12 @@ namespace {
         continue;
       }
       if (streaming_session != session || last_server != srv) {
+        privacy_uac_recovery.reset();
         // Cached textures, references and delayed packets belong to one launch.
         stream.emplace(backend.os_bridge());
+#if defined(_WIN32)
+        stream->uac_recovery.bind(srv, session, backend, coord, persistent_display, g_daemon_stop);
+#endif
 #if defined(VIBE_HAS_X11)
         persistent_display.set_output_name(backend.output_name());
         backend.os_bridge().set_stream_viewport({});
@@ -186,6 +182,7 @@ namespace {
       // Keep the display without encoding rejected frames while consent is pending.
       if (vibe_server_waiting_for_relay_consent(srv) == 1) {
         if (!persistent_display.keep_alive()) coord.restore_default_display_from_host();
+        s.reset_recovery();
         s.need_anchor = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
         continue;
@@ -358,14 +355,17 @@ namespace {
         }
       }
       if (fps != s.budget.metrics().requested_fps) s.budget.reset(fps);
-      // No presenting desktop needs a 144 Hz polling loop. Return to
-      // full cadence on the very first changed snapshot.
+      // Resume full cadence on the first changed snapshot.
       if (!s.idle && s.encoder.refresh_due()) s.need_anchor = true;
       if (s.need_anchor) s.select_budget_encoder(width, height);
       const auto fps_limit = s.budget.take_wake_rate(s.need_anchor);
       const bool idle_wait = s.idle && !s.need_anchor && !backend.interaction.recent();
       s.pacer.wait_next(fps_limit, idle_wait, idle_wait ? s.capturer.frame_ready_event() : nullptr,
-                        idle_wait ? backend.interaction.wake_event() : nullptr);
+                        idle_wait ? backend.interaction.wake_event() : nullptr,
+                        !s.need_anchor && !s.idle && s.cadence.motion());
+      s.events.wake_late_us = s.pacer.wake_late_us();
+      if (!idle_wait && !s.need_anchor && s.events.wake_late_us > 200'000U / fps_limit)
+        ++s.events.late_starts;
       if (vibe_server_active_media_session_id(srv) != session) continue;
       auto deadline = s.budget.begin(Clock::now(), s.need_anchor);
       // The D3D11 encoder surface is NV12. Read the original BGRA pixels for
@@ -373,6 +373,11 @@ namespace {
       auto capture = backend.capture_options(s.gpu && !s.encoder_settings.avc444,
                                              coord.can_capture_system_desktop(), s.features);
       capture.recheck_idle_source = recheck_idle_source;
+      capture.sustained_motion = !s.need_anchor && s.cadence.motion() && !s.idle;
+#if defined(_WIN32)
+      if (capture.sustained_motion && capture.allow_gpu && s.encoder.uses_gpu_input())
+        capture.snapshot_encoder = &s.encoder;
+#endif
       capture.composite_cursor = vibe_server_cursor_mode(srv, session) == 0;
       const bool interacting = !backend.os_bridge().is_input_paused() && backend.interaction.recent(deadline.start);
       const bool fast_pan = !backend.os_bridge().is_input_paused() && backend.interaction.rapid_pan(deadline.start);
@@ -394,7 +399,11 @@ namespace {
         continue;
       }
 #if defined(_WIN32)
-      s.check_display_input(srv, session, capture.allow_system);
+      if (!s.check_display_input(srv, session, persistent_display, capture.allow_system)) continue;
+#endif
+      s.events.motion_fast_frames += s.captured.damage_time.conservative;
+#if defined(_WIN32)
+      s.events.combined_snapshots += s.captured.prepared_input != 0;
 #endif
       s.copy_bytes_saved += s.captured.avoided_copy_bytes;
       s.reduced_full_damage += s.captured.reduced_full_damage;
@@ -435,6 +444,7 @@ namespace {
       if ((s.features & vibe::video::experiment::frame_reuse) && action == Action::Send &&
           !s.need_anchor && !s.cadence.motion() && deadline.admits(Clock::now()) &&
           s.capturer.same_as_submitted(s.captured)) {
+        s.note_stream_healthy(persistent_display, capture.allow_system);
         ++s.same_frame_skipped;
         s.capturer.committed();
         s.cadence.discard_duplicate();
@@ -475,6 +485,7 @@ namespace {
             s.patch.geometry().data(), s.patch.bgra().data(), s.patch.bgra().size(),
             static_cast<uint32_t>(remaining.count()-100));
           if (admitted) {
+            s.note_stream_healthy(persistent_display, capture.allow_system);
             ++s.patch_count;
             s.patch_bytes += admitted;
             s.budget.observe_patch(deadline,Clock::now());
@@ -497,6 +508,7 @@ namespace {
         }
       }
       if (action == Action::Unchanged || action == Action::Coalesce) {
+        s.note_stream_healthy(persistent_display, capture.allow_system);
         if (action == Action::Unchanged) s.budget.skip_idle();
         if (action == Action::Unchanged && s.idle && s.scroll_path && !moving)
           s.capturer.prepare_idle_scroll();
@@ -515,8 +527,7 @@ namespace {
       if (!input) s.upload_unavailable(srv, session);
 #endif
       if (!input || !s.encoder.configure(width,height,fps,kbps,s.codec == 0 && backend.prefer_hevc(),input,s.codec,s.encoder_settings)) {
-        ++s.events.encode_failures;
-        s.report_stall(backend.media, persistent_display);
+        s.encode_stalled(backend.media, persistent_display);
         s.gpu = false;
         s.need_anchor = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -540,8 +551,7 @@ namespace {
       const bool got_unit = s.encoder.encode_bgra_frame(*input,s.encoded);
       if (!got_unit) {
         s.cadence.encoded(deadline.start, s.engine.delta_us(), s.encoded.encode_dur_us);
-        ++s.events.encode_failures;
-        s.report_stall(backend.media, persistent_display);
+        s.encode_stalled(backend.media, persistent_display);
         if (++s.encode_failures >= 3) {
           if (s.encoder.uses_gpu_input()) s.gpu = false;
           auto &avc444 = s.encoder_settings.avc444;
@@ -553,8 +563,9 @@ namespace {
       s.encode_failures = 0;
       if (vibe_server_active_media_session_id(srv) != session || coord.current_runtime() != runtime) continue;
       if (!s.capturer.can_publish(s.captured, coord.can_capture_system_desktop())) {
+        s.publish_blocked(persistent_display);
 #if defined(_WIN32)
-        s.wait_for_display(srv, session);
+        s.publish_wait(srv, session);
 #endif
 #if defined(VIBE_HAS_X11)
         backend.os_bridge().set_stream_viewport({});
@@ -589,6 +600,7 @@ namespace {
                              s.cadence.motion(), submit && !sent);
       s.need_anchor = !sent;
       if (sent) {
+        s.note_stream_healthy(persistent_display, capture.allow_system);
 #if defined(_WIN32)
         if (s.encoded.is_keyframe) s.input_recovery.submitted(s.frame_id - 1, finished);
 #endif
@@ -702,66 +714,9 @@ namespace {
         srv ? vibe_server_retained_audio_output_mode(srv) : 1
       ), session, audio_owner);
       clipboard.attach(srv);
-      if (srv != 0U) {
-        const std::string cur_dl_dir = backend.os_bridge().download_directory();
-        if (srv != bound_transfer_srv || cur_dl_dir != bound_transfer_dir) {
-          (void) vibe_server_set_file_transfer_dir(srv, cur_dl_dir.c_str());
-          bound_transfer_srv = srv;
-          bound_transfer_dir = cur_dl_dir;
-        }
-        for (int chunk_iter = 0; chunk_iter < 16; ++chunk_iter) {
-          uint64_t tid = 0;
-          uint32_t act = 0;
-          char *fname_ptr = nullptr;
-          uint64_t total_b = 0;
-          uint64_t offset_b = 0;
-          const std::ptrdiff_t n = vibe_server_pop_file_chunk(
-            srv, &tid, &act, &fname_ptr, &total_b, &offset_b,
-            file_chunk_buf.data(), file_chunk_buf.size()
-          );
-          if (n < 0) {
-            if (fname_ptr != nullptr) vibe_free_string(fname_ptr);
-            break;
-          }
-          std::string fname = fname_ptr != nullptr ? std::string(fname_ptr) : std::string("transfer.bin");
-          if (fname_ptr != nullptr) vibe_free_string(fname_ptr);
-          if (backend.os_bridge().ingest_file_chunk(
-                tid, act, fname, total_b, offset_b, file_chunk_buf.data(), static_cast<std::size_t>(n))) {
-            const uint64_t done_b = offset_b + static_cast<uint64_t>(n);
-            const bool done = (total_b == 0U || done_b >= total_b);
-            if (backend.is_session_network_owner()) {
-              const auto as_u8 = [](std::string_view s) {
-                return std::filesystem::path(
-                  std::u8string_view(reinterpret_cast<const char8_t *>(s.data()), s.size())
-                );
-              };
-              const auto u8_saved = (as_u8(cur_dl_dir) / as_u8(fname).filename()).u8string();
-              const std::string saved(reinterpret_cast<const char *>(u8_saved.data()), u8_saved.size());
-              file_toast.publish(vibe::host_daemon::FileToastSnapshot {
-                .transfer_id = tid,
-                .kind = done ? 2U : 1U,
-                .is_folder = false,
-                .title = fname,
-                .saved_path = saved,
-                .folder_path = saved,
-                .done_bytes = done_b,
-                .total_bytes = total_b,
-                .done_files = done ? 1U : 0U,
-                .total_files = 1U,
-              });
-            }
-          }
-        }
-        if (backend.is_session_network_owner()) {
-          for (int notice_iter = 0; notice_iter < 16; ++notice_iter) {
-            char *notice_js = vibe_server_pop_file_notice_json(srv);
-            if (notice_js == nullptr) break;
-            std::string payload(notice_js);
-            vibe_free_string(notice_js);
-            file_toast.notify_from_json(payload);
-          }
-        }
-      }
+      vibe::host_daemon::pump_server_file_transfers(
+        srv, backend, file_toast, file_chunk_buf, bound_transfer_dir, bound_transfer_srv
+      );
       cursor.attach(srv, session && vibe_server_cursor_mode(srv, session) == 1 ? session : 0,
                     backend.os_bridge().stream_viewport(), backend.os_bridge().take_pointer_update());
       if (!session) {

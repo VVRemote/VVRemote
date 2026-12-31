@@ -40,6 +40,15 @@ final class DecodedOutputDrain {
         return lowQueue || (tight && vsyncNs > 0 && ageNs >= vsyncNs / 2);
     }
 
+    // Keep low-age outputs immediate. When the stream exceeds the active
+    // display rate, check for an already decoded replacement one refresh
+    // earlier. Neither wait for a successor nor drop a compressed reference.
+    static boolean overdue(long ageNs, long periodNs, int fps) {
+        if (periodNs <= 0 || ageNs < periodNs) return false;
+        return ageNs / periodNs >= 2 || (fps > 0 && fps <= 240 &&
+                periodNs <= 100_000_000L && periodNs * fps > 1_050_000_000L);
+    }
+
     static int submit(MediaCodec decoder, MediaCodec.BufferInfo info, MediaCodecDecoderRenderer renderer,
                       VspGpuPresenter compositor, boolean lowQueue, boolean tight, long periodNs,
                       int waitUs) {
@@ -54,7 +63,7 @@ final class DecodedOutputDrain {
                 boolean check = count < MAX_BURST && !renderer.stopping && !renderer.backgroundSuspended
                         && (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) == 0
                         && (checkForNewer(lowQueue, tight, ageNs, periodNs)
-                            || (renderer.vspClientHandle > 0 && periodNs > 0 && ageNs >= 2 * periodNs));
+                            || (renderer.vspClientHandle > 0 && overdue(ageNs, periodNs, renderer.targetFps)));
                 int next = check ? decoder.dequeueOutputBuffer(info, 0) : MediaCodec.INFO_TRY_AGAIN_LATER;
                 if (next >= 0) {
                     int old = held;

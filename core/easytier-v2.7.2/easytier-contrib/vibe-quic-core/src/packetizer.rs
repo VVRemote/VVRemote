@@ -54,6 +54,8 @@ pub trait DatagramChannel {
     fn input_echo(&self) -> crate::input_timing::InputEcho { Default::default() }
     fn max_datagram_size(&self) -> Option<usize>;
     fn send_datagram(&self, data: Bytes) -> Result<(), SendDatagramError>;
+    // Snapshot only. Audio and input can enqueue concurrently.
+    fn datagram_space(&self) -> usize { usize::MAX }
 
     /// Returns `true` while an unvalidated path-migration clamp is active (restricting Track-B
     /// stripes to `<= VspMtuPolicy::SAFE_DGRAM_STRIPE_CAP = 1,120 B`).
@@ -62,7 +64,7 @@ pub trait DatagramChannel {
         false
     }
 
-    /// Transmits a Track-A `VVF1` single-frame unidirectional stream buffer (`KEYFRAME` or `k > 64`),
+    /// Transmits a reliable frame (anchor, large payload or datagram pressure),
     /// returning `Ok(true)` when queued/transmitted or `Ok(false)` when dropped by anti-livelock guard.
     fn send_uni_video_stream(
         &self,
@@ -81,6 +83,8 @@ pub trait DatagramChannel {
 
 impl DatagramChannel for quinn::Connection {
     #[inline]
+    fn datagram_space(&self) -> usize { self.datagram_send_buffer_space() }
+
     fn max_datagram_size(&self) -> Option<usize> {
         quinn::Connection::max_datagram_size(self)
     }
@@ -371,6 +375,16 @@ impl VideoPacketizer {
         let s_stripe = l_fec.div_ceil(k).max(1);
         let wire_stride = VideoShardHeader::WIRE_LEN + s_stripe;
         let total_shards = k + m;
+        // Check the entire train, including parity, before allocating the
+        // scatter arena or spending a sequence number. Enqueuing a prefix
+        // into a full Quinn buffer could evict an earlier reference.
+        // Quinn reports capacity for one datagram. The remaining queue
+        // entries each store another Bytes handle (quinn-proto 0.11).
+        let train_bytes = total_shards * wire_stride
+            + (total_shards - 1) * std::mem::size_of::<Bytes>();
+        if train_bytes > chan.datagram_space() {
+            return Self::emit_via_uni_stream(chan, now_us_fn(), epoch_and_ltr, clean_base, input);
+        }
 
         let mut encoded_sb = BytesMut::new();
         if sideband_bytes > 0 {

@@ -172,6 +172,53 @@ int main(int argc, char **argv) {
         regions.count != 2 || regions.bounds() != bounds || regions.area() > 128)
       return 14;
   }
+  // A full invalidation over a partially changing view is still exact.
+  {
+    host_daemon::D3D11Damage window;
+    auto pixels = ref;
+    for (unsigned y = 0; y < H; ++y)
+      for (unsigned x = 0; x < W / 4; ++x) pixels[y * W + x] ^= 0x00ffffff;
+    ctx->UpdateSubresource(now.Get(), 0, nullptr, pixels.data(), W * 4, 0);
+    for (int i = 0; i < 12; ++i) {
+      Rect b {0, 0, W, H};
+      host_daemon::DamageTiming tm {};
+      auto coverage = window.classify(dev.Get(), ctx.Get(), now.Get(), baseline.Get(), 1000,
+          &b, true, nullptr, 0, 0, nullptr, true, nullptr, true, &tm);
+      if (!coverage || coverage >= 500 || tm.conservative || b.right >= W / 2) return 19;
+    }
+  }
+  // Dense motion can defer classification. Even when an older query
+  // reports zero changes, the next one-pixel edit must be delivered.
+  for (bool fast : {false, true}) {
+    host_daemon::D3D11Damage adaptive;
+    unsigned conservative = 0;
+    auto changed = ref;
+    for (auto &value : changed) value ^= 0x00ffffff;
+    for (int i = 0; i < 18; ++i) {
+      const bool full = i < 9;
+      auto &pixels = full ? changed : ref;
+      ctx->UpdateSubresource(now.Get(), 0, nullptr, pixels.data(), W * 4, 0);
+      const bool dot = i == 11;
+      if (dot) {
+        const D3D11_BOX at {W - 1, H - 1, 0, W, H, 1};
+        uint32_t one = ref.back() ^ 1U;
+        ctx->UpdateSubresource(now.Get(), 0, &at, &one, 4, 0);
+      }
+      Rect b {0, 0, W, H};
+      host_daemon::DamageTiming tm {};
+      host_daemon::DirtyRegions parts;
+      const auto delta = adaptive.classify(dev.Get(), ctx.Get(), now.Get(), baseline.Get(), 1000,
+          &b, fast, nullptr, 0, 0, &parts, true, nullptr, true, &tm);
+      if ((dot || full) && !delta) return 16;
+      if (tm.conservative) {
+        ++conservative;
+        if (delta != 1000 || b != Rect{0, 0, W, H} || parts.complete) return 17;
+      }
+      if (i >= 13 && delta) return 18;
+    }
+    // Some software drivers take longer than the motion sampling window.
+    std::printf("motion fallback (%d) = %u\n", int(fast), conservative);
+  }
   // A page switch may be followed by repeated full-screen invalidations.
   // Exact reuse must not send 15 stale motion samples after the switch.
   for (bool fast : {false, true}) {

@@ -7,6 +7,46 @@ import java.nio.ByteOrder;
 import org.junit.Test;
 
 public class VspPresenterTest {
+    @Test public void arrivingDuringBaseDrawMergesOnlyWithMatchingFrame() {
+        VspDesktopLayers cache = new VspDesktopLayers();
+        byte[] update = new byte[16];
+        ByteBuffer b = ByteBuffer.wrap(update).order(ByteOrder.LITTLE_ENDIAN);
+        for (int v : new int[] {1,1,0,0,15,16}) b.putShort((short) v);
+        cache.noteInput(101, 17);
+        cache.video(101);
+        assertTrue(cache.offer(2L,17,8,update,16));
+        VspDesktopLayers.Packet packet = cache.forPresentation();
+        assertNotNull(packet);
+        assertEquals(8,packet.serial);
+        assertTrue(packet.markSubmitted());
+        assertFalse(cache.consume());
+        assertTrue(cache.offer(2L,18,10,update,16));
+        assertSame(packet,cache.forPresentation());
+        assertFalse(packet.markSubmitted());
+        cache.noteInput(104,18);
+        cache.video(104);
+        assertEquals(10,cache.forPresentation().serial);
+        assertFalse(cache.consume());
+    }
+
+    @Test public void nativePatchAtlasIsBoundedAndScaledUpdatesFallBack() {
+        VspPatchBatch tiles = new VspPatchBatch();
+        com.limelight.vibe.VibeDesktopUpdate update = new com.limelight.vibe.VibeDesktopUpdate();
+        update.count = 16;
+        for(int i=0;i<16;i++) {
+            int[] r = update.rects[i];
+            r[0] = 100; r[1] = 8; r[2] = 0; r[3] = 0;
+            r[4] = 6400; r[5] = 512;
+        }
+        assertTrue(tiles.prepare(update,1024,1024));
+        assertEquals(16*6*4,tiles.vertices.remaining());
+        assertEquals(8,tiles.y[5]);
+        assertEquals(0,tiles.x[5]);
+        assertFalse(tiles.prepare(update,512,1024));
+        update.rects[0][0]=4096;
+        assertFalse(tiles.prepare(update,1024,1024));
+    }
+
     @Test
     public void groupStaysOnExactDecodedFrameEvenWhenCodecDropsOutput() {
         VspDesktopLayers cache = new VspDesktopLayers();
