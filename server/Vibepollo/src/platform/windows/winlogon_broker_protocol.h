@@ -88,6 +88,21 @@ namespace platf::winlogon_broker {
     AcquireSharedFrame = 2,
     InjectInputBatch = 3,
     InjectPointerBatch = 4,
+    CancelUacPrompt = 5,
+    InspectUacPrompt = 6,
+  };
+
+  // Only for the two local UAC operations. A privacy hold cannot grant
+  // keyboard or pointer access. No process identity is sent over VSP.
+  enum class RecoveryScope : uint32_t {
+    Controller = kBrokerReqFlagAllowWinlogonDesktop,
+    PrivacyHold = 2U,
+  };
+  struct PromptIdentity {
+    uint32_t pid = 0;
+    uint64_t created = 0;
+    explicit operator bool() const noexcept { return pid && created; }
+    bool operator==(const PromptIdentity &) const noexcept = default;
   };
 
   enum class BrokerPipeChannel : uint8_t {
@@ -279,13 +294,16 @@ namespace platf::winlogon_broker {
   constexpr bool is_op_allowed_on_channel(uint16_t op, BrokerPipeChannel channel) noexcept {
     const auto bop = static_cast<BrokerOp>(op);
     if (channel == BrokerPipeChannel::InputOnly) {
-      return bop == BrokerOp::PingStatus || bop == BrokerOp::InjectInputBatch || bop == BrokerOp::InjectPointerBatch;
+      return bop == BrokerOp::PingStatus || bop == BrokerOp::InjectInputBatch ||
+             bop == BrokerOp::InjectPointerBatch || bop == BrokerOp::CancelUacPrompt ||
+             bop == BrokerOp::InspectUacPrompt;
     }
     if (channel == BrokerPipeChannel::VramOnly) {
       return bop == BrokerOp::PingStatus || bop == BrokerOp::AcquireSharedFrame;
     }
     return bop == BrokerOp::PingStatus || bop == BrokerOp::AcquireSharedFrame ||
-           bop == BrokerOp::InjectInputBatch || bop == BrokerOp::InjectPointerBatch;
+           bop == BrokerOp::InjectInputBatch || bop == BrokerOp::InjectPointerBatch ||
+           bop == BrokerOp::CancelUacPrompt || bop == BrokerOp::InspectUacPrompt;
   }
 
   constexpr bool wire_payload_byte_size(uint16_t op, uint32_t input_count, std::size_t &out_bytes) noexcept {
@@ -293,6 +311,8 @@ namespace platf::winlogon_broker {
     switch (static_cast<BrokerOp>(op)) {
       case BrokerOp::PingStatus:
       case BrokerOp::AcquireSharedFrame:
+      case BrokerOp::CancelUacPrompt:
+      case BrokerOp::InspectUacPrompt:
         return input_count == 0;
       case BrokerOp::InjectInputBatch:
         if (input_count > kMaxInputBatchRecords) return false;
@@ -364,6 +384,18 @@ namespace platf::winlogon_broker {
   static_assert(FILE_FLAG_FIRST_PIPE_INSTANCE == kBrokerFirstPipeInstanceFlag);
   static_assert(PIPE_ACCESS_DUPLEX == kBrokerPipeAccessDuplex);
   static_assert(FILE_FLAG_OVERLAPPED == kBrokerFileFlagOverlapped);
+
+  inline bool is_active_input_desktop_default() noexcept {
+    HDESK cur = OpenInputDesktop(DF_ALLOWOTHERACCOUNTHOOK, FALSE, DESKTOP_READOBJECTS);
+    if (cur == nullptr) {
+      return false;
+    }
+    wchar_t dname[64] {};
+    DWORD needed = 0;
+    const bool got = GetUserObjectInformationW(cur, UOI_NAME, dname, sizeof(dname), &needed) != FALSE;
+    CloseDesktop(cur);
+    return got && _wcsicmp(dname, L"Default") == 0;
+  }
 
   inline void format_broker_input_pipe_path(DWORD session_id, wchar_t (&out)[96]) noexcept {
     std::swprintf(out, 96, L"\\\\.\\pipe\\vibepollo_winlogon_input_v3_s%lu", static_cast<unsigned long>(session_id));

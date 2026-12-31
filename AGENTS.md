@@ -16,6 +16,7 @@
 
 - 桌面程序管理设备、配对、托盘和设置。播放器负责串流、输入、解码与呈现。被控服务负责显示、采集与编码。在播放器就绪后，工作台可能销毁网页窗口。需要跨会话保存的状态交给原生层，重建窗口时读取。详见[桌面架构](docs/unified-desktop-ui-fusion-architecture.md)。
 - 用户设备身份按已验证的公钥区分。发现地址、主机名和线路会变化，不能单独代表信任关系。授权被明确拒绝时停用旧记录，回到未配对卡片并提示重新配对。网络超时、主机更新、主动断开和自连接各自处理。切勿在后台自动信任新身份。
+- Windows 无人值守恢复与远程键鼠授权是两套判断。只读串流和手动暂停输入时仍可触发 UAC 自动取消。无媒体会话时仅在隐私屏锁定、Windows 会话活跃且尝试恢复独占屏仍失败等条件成立时才进入恢复判断。核对 [恢复规则](docs/VSP1_NEXTGEN_STREAMING_STANDARD.md#media)、`host_uac_failsafe.h`、`host_desktop_stream.h` 和对应测试。文档与用户确认的行为冲突时修正文档，不要据此反改触发条件。空观测和慢查询只能中断连续计时，不能返还同一提示的已用次数。
 - 全局偏好和设备偏好属于控制端。被控端提供能力，会话按双方能力协商。设备发现、状态查询和预热不应抢占串流。修改显示策略、光标、触控、文件或组网时，核对[输入、显示与网络](docs/INPUT_DISPLAY_NETWORK.md)。
 - 改动线格式时交叉检查 Rust、C ABI、C++、JNI 和 Java 声明、字段位序、长度与单位。版本号与协议号分开维护。查阅[VSP 规范](docs/VSP1_NEXTGEN_STREAMING_STANDARD.md)，执行 [verify_contracts.py](.github/ci/verify_contracts.py) 和 JNI 导出比对。
 - 保留帧工作预算的 20% 余量。效率看每个有效画面的资源消耗，性能看持续吞吐、延迟与停顿。数据报缺口、视频帧号缺口与呈现丢弃分别统计。参考[性能验收](docs/STREAMING_PERFORMANCE.md)与[实验记录](docs/STREAMING_EXPERIMENTS_BATE.md)。记录硬件、网络、分辨率、目标和实际帧率、码率、采样时长及测量边界。

@@ -26,6 +26,7 @@
 #include "src/platform/windows/winlogon_broker_protocol.h"
 #include "tools/winlogon_agent_dxgi_producer.h"
 #include "tools/winlogon_agent_input_state.h"
+#include "tools/winlogon_agent_uac_cancel.h"
 #ifdef _MSC_VER
   #include <shellapi.h>
   #include "src/platform/windows/win32_display_recovery.h"
@@ -156,7 +157,7 @@ namespace {
     wchar_t fresh_name[64] {};
     DWORD needed = 0;
     (void) GetUserObjectInformationW(fresh, UOI_NAME, fresh_name, sizeof(fresh_name), &needed);
-    const bool fresh_wl = (_wcsicmp(fresh_name, L"Winlogon") == 0 || _wcsicmp(fresh_name, L"SAD") == 0);
+    const bool fresh_wl = (fresh_name[0] != L'\0' && _wcsicmp(fresh_name, L"Default") != 0);
 
     if (!force_rebind && cache.owned_desk != nullptr && cache.desk_name[0] != L'\0' &&
         _wcsicmp(cache.desk_name, fresh_name) == 0) {
@@ -367,6 +368,32 @@ namespace {
             }
             resp.injected_count = sent;
             resp.status = static_cast<uint16_t>(sent > 0 ? BrokerStatus::Ok : BrokerStatus::DeviceOrDuplicationError);
+            break;
+          }
+          case BrokerOp::InspectUacPrompt:
+          case BrokerOp::CancelUacPrompt: {
+            resp.status = static_cast<uint16_t>(BrokerStatus::AccessDeniedOrNoBroker);
+            const bool inspect = static_cast<BrokerOp>(req.op) == BrokerOp::InspectUacPrompt;
+            const bool permitted = req.output_index == static_cast<uint32_t>(RecoveryScope::Controller) ||
+                                   req.output_index == static_cast<uint32_t>(RecoveryScope::PrivacyHold);
+            PromptIdentity prompt {req.target_adapter_luid_low, req.client_known_generation};
+            if (!permitted || (!inspect && !prompt) || self_session_id != client_session_id ||
+                !is_agent_session_still_active(self_session_id) ||
+                !sync_input_thread_desktop_cached(desk_cache, true, is_winlogon, release_before_switch) ||
+                !is_winlogon || desk_cache.desk_name[0] == L'\0') break;
+            resp.on_winlogon_desktop = 1;
+            const auto outcome = cancel_active_uac_consent_on_winlogon(
+              self_session_id, desk_cache.owned_desk, prompt, inspect);
+            if (inspect && outcome == UacCancelOutcome::Observed) {
+              resp.texture_generation = prompt.pid;
+              resp.frame_id = prompt.created;
+              resp.status = static_cast<uint16_t>(BrokerStatus::Ok);
+            } else if (!inspect && outcome == UacCancelOutcome::Cancelled &&
+                       sync_input_thread_desktop_cached(desk_cache, true, is_winlogon, release_before_switch) &&
+                       !is_winlogon && _wcsicmp(desk_cache.desk_name, L"Default") == 0) {
+              resp.on_winlogon_desktop = 0;
+              resp.status = static_cast<uint16_t>(BrokerStatus::Ok);
+            }
             break;
           }
           default:

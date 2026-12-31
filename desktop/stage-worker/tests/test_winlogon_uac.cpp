@@ -10,6 +10,7 @@
 #include "host_win_session.h"
 #include "host_winlogon_capture.h"
 #include "host_capture_adapter.h"
+#include "host_uac_failsafe.h"
 #include "src/platform/windows/win32_display_recovery.h"
 #include "src/platform/windows/winlogon_broker_client.h"
 #include "src/platform/windows/winlogon_broker_protocol.h"
@@ -323,11 +324,157 @@ int main() {
     std::filesystem::remove_all(temp_dir, ec);
   }
 
-  // Video recovery only controls the stream. No extra desktop commands.
-  for (auto channel : {BrokerPipeChannel::InputOnly, BrokerPipeChannel::VramOnly, BrokerPipeChannel::Any})
-    CHECK(!is_op_allowed_on_channel(5U, channel));
-  std::size_t unexpected_payload = 0;
-  CHECK(!wire_payload_byte_size(5U, 0U, unexpected_payload));
+  // 5. A time gap, a different prompt (including PID reuse), a healthy
+  // interval or a new owner cannot inherit a previous wait.
+  {
+    using namespace std::chrono_literals;
+    using Policy = UacStreamFailSafe;
+    const Policy::TimePoint t0 {};
+    const PromptIdentity a {17, 100}, b {18, 100}, reused {17, 101};
+    Policy policy;
+    const auto fill = [&](PromptIdentity p, Policy::TimePoint start) {
+      for (int i = 0; i < 10; ++i)
+        if (policy.observe(p, start + i * 200ms)) return false;
+      return true;
+    };
+    CHECK(!policy.observe({}, t0) && !policy.armed());
+    CHECK(fill(a, t0));
+    CHECK(!policy.observe(a, t0 + 1999ms));
+    CHECK(policy.observe(a, t0 + 2s));
+    for (int i = 2100; i <= 6500; i += 100)
+      CHECK(policy.observe(a, t0 + i * 1ms) == (i == 3500 || i == 5000));
+    CHECK(policy.attempts() == 3);
+    CHECK(!policy.observe(a, t0 + 12s));
+    CHECK(fill(a, t0 + 12s));
+    CHECK(!policy.observe(a, t0 + 14s) && policy.attempts() == 3);
+    CHECK(!policy.observe({}, t0 + 15s) && !policy.armed());
+    CHECK(fill(a, t0 + 16s));
+    CHECK(!policy.observe(reused, t0 + 18s));
+    CHECK(fill(reused, t0 + 18s));
+    CHECK(!policy.observe(b, t0 + 20s));
+    CHECK(!policy.observe(b, t0 + 32s));
+    CHECK(fill(b, t0 + 32s));
+    CHECK(policy.observe(b, t0 + 34s));
+    policy.reset();
+    CHECK(fill(a, t0 + 35s));
+    CHECK(!policy.observe(a, t0 + 34s));  // backwards clock
+    CHECK(!policy.observe(a, t0 + 37s));
+    CHECK(!policy.observe({}, t0 + 38s));
+    CHECK(!policy.observe(a, t0 + 39s));
+
+    unsigned configured = 0;
+    bool exclusive = true, active = true, available = false;
+    auto blocked_after_attempt = [&](bool locked) {
+      return privacy_restore_blocked(locked, [&] { return exclusive; }, [&] { return active; },
+        [&] { ++configured; exclusive = available; });
+    };
+    CHECK(!blocked_after_attempt(true) && configured == 0);  // working exclusive output
+    exclusive = false;
+    CHECK(!blocked_after_attempt(false) && configured == 0);
+    active = false;
+    CHECK(!blocked_after_attempt(true) && configured == 0);
+    active = true;
+    CHECK(blocked_after_attempt(true) && configured == 1);
+    available = true;
+    CHECK(!blocked_after_attempt(true) && configured == 2 && exclusive);
+
+    constexpr auto full = VSP_PERM_LAUNCH | VSP_PERM_INPUT;
+    CHECK(recovery_allowed(7, 7, true, 1, full, false, true));
+    CHECK(recovery_allowed(7, 7, true, 1, VSP_PERM_LAUNCH, true, false));
+    CHECK(!recovery_allowed(7, 7, true, 1, VSP_PERM_PRESENCE, true, false));
+    CHECK(!recovery_allowed(7, 7, false, 1, full, true, false));
+    CHECK(!recovery_allowed(7, 7, true, 0, full, true, false));
+    CHECK(!recovery_allowed(7, 8, true, 1, full, true, false));
+    CHECK(!recovery_allowed(7, 0, false, 0, 0, true, false));
+    CHECK(recovery_allowed(0, 0, false, 0, 0, true, false));
+    CHECK(!recovery_allowed(0, 0, false, 0, 0, true, true));
+    CHECK(!recovery_allowed(0, 0, false, 0, 0, false, false));
+    CHECK(!recovery_allowed(0, 0, true, 0, 0, true, false));
+    CHECK(!recovery_allowed(0, 0, false, 1, VSP_PERM_LAUNCH, true, false));
+    CHECK(!recovery_allowed(0, 1, false, 0, 0, true, false));
+    CHECK(!recovery_allowed(0, 0, false, -1, 0, true, false));
+    static_assert(!is_uac_prompt_unreachable_on_stream(true, true, false, false, false));
+    static_assert(!is_uac_prompt_unreachable_on_stream(true, true, false, true, true));
+    static_assert(is_uac_prompt_unreachable_on_stream(true, true, false, true, false));
+    static_assert(is_uac_prompt_unreachable_on_stream(true, false, false, false, false));
+    static_assert(is_uac_prompt_unreachable_on_stream(true, true, true, true, true));
+    static_assert(is_uac_prompt_unreachable_on_stream(false, true, false, false, false));
+
+    UacAutoExitCoordinator recovery;
+    int probes = 0, tries = 0;
+    auto act = [&](PromptIdentity p) { ++tries; return p == a; };
+    const auto sample = [&](auto ms, auto delay) {
+      const auto now = t0 + ms;
+      return recovery.sample(now, [&] { ++probes; return std::pair {a, now + delay}; }, act);
+    };
+    for (int i = 0; i < 2000; ++i)
+      CHECK(!sample(i * 1ms, 0ms));
+    CHECK(probes == 10 && tries == 0);
+    recovery.reset();
+    CHECK(!recovery.checking());
+    for (int i = 2000; i < 4000; ++i)
+      CHECK(!sample(i * 1ms, 0ms));
+    CHECK(sample(4s, 0ms));
+    CHECK(probes == 21 && tries == 1 && !recovery.checking());
+    CHECK(!sample(5s, 500ms));
+    for (int i = 5500; i < 7500; i += 100) CHECK(!sample(i * 1ms, 0ms));
+    CHECK(tries == 1);
+    CHECK(!sample(7500ms, 1200ms));  // a blocked reply breaks continuity
+    CHECK(!sample(9s, 0ms) && tries == 1);
+
+    // A failed inspection interrupts continuity, but cannot give an
+    // unchanged prompt another three attempts. Run the real sampling loop.
+    for (int interruption = 0; interruption < 4; ++interruption) {
+      UacAutoExitCoordinator guard;
+      unsigned decisions = 0;
+      auto count = [&](PromptIdentity) { ++decisions; return false; };
+      for (int ms = 0; ms <= 12000; ms += 200) {
+        const auto now = t0 + ms * 1ms;
+        if (ms == 6000 && interruption == 3) guard.reset();
+        const auto observed = ms == 6000 && interruption == 1 ? PromptIdentity{} : a;
+        const auto delay = ms == 6000 && interruption == 2 ? 700ms : 0ms;
+        CHECK(!guard.sample(now, [&] { return std::pair {observed, now + delay}; }, count));
+      }
+      CHECK(decisions == 3);
+      // A verified replacement, even with the same PID, starts a new budget.
+      for (int ms = 12200; ms <= 18200; ms += 200) {
+        const auto now = t0 + ms * 1ms;
+        CHECK(!guard.sample(now, [&] { return std::pair {reused, now}; }, count));
+      }
+      CHECK(decisions == 6);
+    }
+
+    policy.reset();
+    CHECK(fill(a, t0));
+    CHECK(policy.observe(a, t0 + 2s));
+    CHECK(!policy.observe({}, t0 + 2200ms) && !policy.armed() && policy.attempts() == 1);
+    CHECK(fill(a, t0 + 2400ms));
+    CHECK(!policy.observe(a, t0 + 4399ms));
+    CHECK(policy.observe(a, t0 + 4400ms) && policy.attempts() == 2);
+
+    // Wire channel & authentication tag contract for `BrokerOp::CancelUacPrompt`:
+    constexpr uint16_t cancel_op = static_cast<uint16_t>(BrokerOp::CancelUacPrompt);
+    CHECK(is_op_allowed_on_channel(cancel_op, BrokerPipeChannel::InputOnly));
+    CHECK(is_op_allowed_on_channel(cancel_op, BrokerPipeChannel::Any));
+    CHECK(!is_op_allowed_on_channel(cancel_op, BrokerPipeChannel::VramOnly));
+    std::size_t payload_bytes = 99U;
+    CHECK(wire_payload_byte_size(cancel_op, 0U, payload_bytes) && payload_bytes == 0U);
+    CHECK(!wire_payload_byte_size(cancel_op, 1U, payload_bytes));
+
+    const auto inspect = static_cast<uint16_t>(BrokerOp::InspectUacPrompt);
+    CHECK(!is_op_allowed_on_channel(inspect, BrokerPipeChannel::VramOnly));
+    CHECK(wire_payload_byte_size(inspect, 0U, payload_bytes) && payload_bytes == 0U);
+    CHECK(!wire_payload_byte_size(inspect, 1U, payload_bytes));
+    BrokerRequestPacket cancel_a {}, cancel_b {}, ping_a {};
+    cancel_a.op = cancel_b.op = cancel_op;
+    ping_a.op = static_cast<uint16_t>(BrokerOp::PingStatus);
+    cancel_a.output_index = kBrokerReqFlagAllowWinlogonDesktop;
+    cancel_b.output_index = 0U;
+    ping_a.output_index = kBrokerReqFlagAllowWinlogonDesktop;
+    CHECK(compute_request_auth_tag(cancel_a, 1U, 0x99ULL) != compute_request_auth_tag(ping_a, 1U, 0x99ULL));
+    CHECK(compute_request_auth_tag(cancel_a, 1U, 0x99ULL) != compute_request_auth_tag(cancel_b, 1U, 0x99ULL));
+    CHECK(compute_request_auth_tag(cancel_a, 1U, 0x99ULL) != compute_request_auth_tag(cancel_a, 1U, 0x98ULL));
+  }
 
   return 0;
 }

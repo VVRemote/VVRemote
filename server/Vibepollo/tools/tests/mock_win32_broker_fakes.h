@@ -18,6 +18,16 @@ namespace {
     bool write_closed = false;
   };
 
+  struct MockProcessRecord {
+    DWORD pid = 0;
+    DWORD session_id = 1;
+    std::wstring exe_name;
+    std::wstring full_path;
+    bool alive = true;
+    bool exits_on_close_or_esc = true;
+    uint64_t created = 101;
+  };
+
   struct MockState {
     DWORD last_err = 0;
     bool is_admin_caller = false, service_installed = true;
@@ -64,6 +74,16 @@ namespace {
     uintptr_t next_anon_pipe_id = 0xA100U;
     std::unordered_map<uintptr_t, std::shared_ptr<AnonPipeChannel>> anon_read_handles;
     std::unordered_map<uintptr_t, std::shared_ptr<AnonPipeChannel>> anon_write_handles;
+    std::vector<MockProcessRecord> uac_processes;
+    std::size_t snapshot_cursor = 0;
+    uint32_t uac_terminate_calls = 0;
+    bool desktop_return_pending = false;
+    bool deny_desktop_query = false;
+    bool reject_process_times = false;
+    bool broker_still_secure = false;
+    bool lose_prompt_reply = false;
+    uint32_t uac_wm_close_calls = 0;
+    uint32_t delayed_pipe_ready_probes = 0;
   } g_mock;
 
   struct FakeSid { UCHAR count = 1; DWORD rid = 0x2000U; };
@@ -98,7 +118,16 @@ BOOL QueryPerformanceCounter(LARGE_INTEGER *out) { out->QuadPart = 123456; retur
 void Sleep(DWORD) {}
 DWORD GetCurrentProcessId() { return 777; }
 HANDLE GetCurrentProcess() { return reinterpret_cast<HANDLE>(777); }
-BOOL ProcessIdToSessionId(DWORD, DWORD *out) { *out = 1; return TRUE; }
+BOOL ProcessIdToSessionId(DWORD pid, DWORD *out) {
+  for (const auto &p : g_mock.uac_processes) {
+    if (p.pid == pid) {
+      *out = p.session_id;
+      return TRUE;
+    }
+  }
+  *out = 1;
+  return TRUE;
+}
 DWORD WTSGetActiveConsoleSessionId() { return 1; }
 BOOL CloseHandle(HANDLE h) {
   const uintptr_t id = reinterpret_cast<uintptr_t>(h);
@@ -200,6 +229,10 @@ DWORD GetFileAttributesW(LPCWSTR) { return 0x20U; }
 DWORD WaitForSingleObject(HANDLE h, DWORD) {
   if (h == kGracefulStopEventHandle) return g_mock.graceful_stop_signaled.load(std::memory_order_acquire) ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
   if (h == reinterpret_cast<HANDLE>(901)) return (g_mock.agent_exit_code == STILL_ACTIVE) ? WAIT_TIMEOUT : WAIT_OBJECT_0;
+  const uintptr_t hid = reinterpret_cast<uintptr_t>(h);
+  for (const auto &p : g_mock.uac_processes) {
+    if (p.pid == hid) return p.alive ? WAIT_TIMEOUT : WAIT_OBJECT_0;
+  }
   return WAIT_OBJECT_0;
 }
 DWORD WaitForMultipleObjects(DWORD cnt, const HANDLE *hs, BOOL, DWORD) {
@@ -366,7 +399,21 @@ BOOL CreateProcessAsUserW(HANDLE, LPCWSTR, LPWSTR cmdline, SECURITY_ATTRIBUTES *
 }
 BOOL AssignProcessToJobObject(HANDLE, HANDLE) { return TRUE; }
 DWORD ResumeThread(HANDLE) { return 1; }
-BOOL TerminateProcess(HANDLE, UINT) { ++g_mock.agent_terminate_calls; g_mock.agent_exit_code = 0; return TRUE; }
+BOOL TerminateProcess(HANDLE h, UINT code) {
+  const uintptr_t hid = reinterpret_cast<uintptr_t>(h);
+  for (auto &p : g_mock.uac_processes) {
+    if (p.pid == hid) {
+      assert(code == ERROR_CANCELLED);
+      p.alive = false;
+      ++g_mock.uac_terminate_calls;
+      g_mock_secure_desktop = false;
+      return TRUE;
+    }
+  }
+  ++g_mock.agent_terminate_calls;
+  g_mock.agent_exit_code = 0;
+  return TRUE;
+}
 
 HANDLE CreateNamedPipeW(LPCWSTR, DWORD open_mode, DWORD, DWORD, DWORD, DWORD, DWORD, SECURITY_ATTRIBUTES *) {
   assert((open_mode & FILE_FLAG_FIRST_PIPE_INSTANCE) != 0 && (open_mode & FILE_FLAG_OVERLAPPED) != 0);
@@ -391,7 +438,15 @@ BOOL ConnectNamedPipe(HANDLE, OVERLAPPED *ov) {
 }
 BOOL DisconnectNamedPipe(HANDLE) { ++g_mock.disconnect_named_pipe_calls; return TRUE; }
 BOOL GetNamedPipeClientProcessId(HANDLE, ULONG *pid) { *pid = 777; return TRUE; }
-BOOL QueryFullProcessImageNameW(HANDLE, DWORD, LPWSTR buf, DWORD *len) {
+BOOL QueryFullProcessImageNameW(HANDLE h, DWORD, LPWSTR buf, DWORD *len) {
+  const uintptr_t hid = reinterpret_cast<uintptr_t>(h);
+  for (const auto &p : g_mock.uac_processes) {
+    if (p.pid == hid) {
+      std::wcscpy(buf, p.full_path.c_str());
+      *len = static_cast<DWORD>(std::wcslen(buf));
+      return TRUE;
+    }
+  }
   std::wcscpy(buf, g_mock.mock_client_image_path.c_str()); *len = static_cast<DWORD>(std::wcslen(buf)); return TRUE;
 }
 HANDLE CreateFileW(LPCWSTR path, DWORD access, DWORD, SECURITY_ATTRIBUTES *, DWORD, DWORD flags, HANDLE) {
@@ -401,6 +456,10 @@ HANDLE CreateFileW(LPCWSTR path, DWORD access, DWORD, SECURITY_ATTRIBUTES *, DWO
     return INVALID_HANDLE_VALUE;
   }
   ++g_mock.create_file_pipe_probes;
+  if (g_mock.delayed_pipe_ready_probes > 0 && g_mock.service_state == SERVICE_RUNNING) {
+    --g_mock.delayed_pipe_ready_probes;
+    if (g_mock.delayed_pipe_ready_probes == 0) g_mock.broker_pipe_available = true;
+  }
   if (!g_mock.broker_pipe_available) { g_mock.last_err = 2; return INVALID_HANDLE_VALUE; }
   wchar_t in_s1[96] {}, vr_s1[96] {};
   platf::winlogon_broker::format_broker_input_pipe_path(1, in_s1);
@@ -506,9 +565,29 @@ BOOL ReadFile(HANDLE h, void *buf, DWORD len, DWORD *got, OVERLAPPED *ov) {
   resp.cursor_x = resp.on_winlogon_desktop ? static_cast<int16_t>(g_mock.cursor_pt.x) : platf::winlogon_broker::kInvalidWinlogonCursorCoord;
   resp.cursor_y = resp.on_winlogon_desktop ? static_cast<int16_t>(g_mock.cursor_pt.y) : platf::winlogon_broker::kInvalidWinlogonCursorCoord;
   resp.injected_count = g_mock.force_broker_dup_error ? 0U : static_cast<uint16_t>(tl_last_req.input_count);
+  if (tl_last_req.op == static_cast<uint16_t>(platf::winlogon_broker::BrokerOp::CancelUacPrompt)) {
+    assert(tl_last_req.input_count == 0U);
+    if (g_mock.lose_prompt_reply) {
+      g_mock.lose_prompt_reply = false;
+      return FALSE;
+    }
+    if (!g_mock.force_broker_dup_error) {
+      g_mock_secure_desktop = false;
+      resp.on_winlogon_desktop = 0;
+      resp.injected_count = 0U;
+    }
+  }
+  if (tl_last_req.op == static_cast<uint16_t>(platf::winlogon_broker::BrokerOp::InspectUacPrompt)) {
+    resp.texture_generation = 530;
+    resp.frame_id = 101;
+  }
+  if (g_mock.broker_still_secure) {
+    resp.on_winlogon_desktop = 1;
+    g_mock_secure_desktop = true;
+  }
   resp.width = 2560; resp.height = 1440; resp.dxgi_format = DXGI_FORMAT_B8G8R8A8_UNORM;
-  resp.texture_generation = static_cast<uint32_t>(g_mock.server_tex_generation);
   if (tl_last_req.op == static_cast<uint16_t>(platf::winlogon_broker::BrokerOp::AcquireSharedFrame)) {
+    resp.texture_generation = static_cast<uint32_t>(g_mock.server_tex_generation);
     if (tl_last_req.client_known_generation != g_mock.server_tex_generation || tl_last_req.client_known_generation == 0) {
       ++g_mock.duplicate_handle_emits;
       resp.duplicated_nt_texture_handle = 0xCAFEULL + g_mock.duplicate_handle_emits;
@@ -544,9 +623,63 @@ HDESK OpenInputDesktop(DWORD, BOOL, DWORD) { g_mock.open_input_desktop_calls.fet
 BOOL SetThreadDesktop(HDESK) { return TRUE; }
 BOOL CloseDesktop(HDESK) { return TRUE; }
 BOOL GetUserObjectInformationW(HANDLE, int, void *buf, DWORD, DWORD *) {
+  if (g_mock.deny_desktop_query) return FALSE;
   std::wcscpy(static_cast<wchar_t *>(buf), g_mock_secure_desktop ? L"Winlogon" : L"Default"); return TRUE;
 }
 BOOL OpenClipboard(HWND) {
   if (g_mock.clipboard_fail_budget > 0) { --g_mock.clipboard_fail_budget; return FALSE; }
+  return TRUE;
+}
+UINT GetSystemDirectoryW(LPWSTR buf, UINT cap) {
+  constexpr wchar_t kSys[] = L"C:\\Windows\\System32";
+  if (!buf || cap <= std::wcslen(kSys)) return 0;
+  std::wcscpy(buf, kSys);
+  return static_cast<UINT>(std::wcslen(kSys));
+}
+BOOL GetProcessTimes(HANDLE h, FILETIME *birth, FILETIME *, FILETIME *, FILETIME *) {
+  if (g_mock.reject_process_times) return FALSE;
+  for (const auto &p : g_mock.uac_processes) {
+    if (p.pid != reinterpret_cast<uintptr_t>(h)) continue;
+    *birth = {static_cast<DWORD>(p.created), static_cast<DWORD>(p.created >> 32)};
+    return TRUE;
+  }
+  return FALSE;
+}
+BOOL PostMessageW(HWND h, UINT msg, WPARAM, LPARAM) {
+  if (msg == WM_CLOSE) {
+    ++g_mock.uac_wm_close_calls;
+    const auto pid = static_cast<DWORD>(reinterpret_cast<uintptr_t>(h));
+    for (auto &p : g_mock.uac_processes) {
+      if (p.pid == pid && p.exits_on_close_or_esc) {
+        p.alive = false;
+        if (!g_mock.desktop_return_pending) g_mock_secure_desktop = false;
+      }
+    }
+  }
+  return TRUE;
+}
+BOOL EnumDesktopWindows(HDESK, WNDENUMPROC fn, LPARAM lp) {
+  for (const auto &p : g_mock.uac_processes) {
+    if (p.alive && !fn(reinterpret_cast<HWND>(static_cast<uintptr_t>(p.pid)), lp)) break;
+  }
+  return TRUE;
+}
+HANDLE CreateToolhelp32Snapshot(DWORD, DWORD) {
+  g_mock.snapshot_cursor = 0;
+  return reinterpret_cast<HANDLE>(0x7700);
+}
+BOOL Process32FirstW(HANDLE, PROCESSENTRY32W *pe) {
+  if (!pe || g_mock.uac_processes.empty()) return FALSE;
+  const auto &p = g_mock.uac_processes[0];
+  pe->th32ProcessID = p.pid;
+  wcsncpy_s(pe->szExeFile, p.exe_name.c_str(), _TRUNCATE);
+  g_mock.snapshot_cursor = 1;
+  return TRUE;
+}
+BOOL Process32NextW(HANDLE, PROCESSENTRY32W *pe) {
+  if (!pe || g_mock.snapshot_cursor >= g_mock.uac_processes.size()) return FALSE;
+  const auto &p = g_mock.uac_processes[g_mock.snapshot_cursor++];
+  pe->th32ProcessID = p.pid;
+  wcsncpy_s(pe->szExeFile, p.exe_name.c_str(), _TRUNCATE);
   return TRUE;
 }

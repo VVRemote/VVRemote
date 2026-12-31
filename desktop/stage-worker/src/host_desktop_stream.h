@@ -11,13 +11,17 @@
 #include "virtual_display_guard.h"
 #include "host_display_input.h"
 #include "host_os_bridge.h"
+#include "host_uac_failsafe.h"
 #include "src/vibe_quic/vibe_quic_ffi.h"
+#if defined(_WIN32)
+  #include "src/platform/windows/winlogon_broker_client.h"
+#endif
 
 namespace vibe::host_daemon {
   // State retained across frame slots, owned by exactly one media session.
   struct DesktopStream {
 #if defined(_WIN32)
-    explicit DesktopStream(HostOsBridge &os) : input_recovery(os.display_input) {
+    explicit DesktopStream(HostOsBridge &os) : os_bridge(&os), input_recovery(os.display_input) {
       capturer.on_desktop_change = [&os] { os.display_input.hold(); };
     }
 #else
@@ -74,10 +78,30 @@ namespace vibe::host_daemon {
 #endif
     }
 #if defined(_WIN32)
+    const HostOsBridge *os_bridge = nullptr;
     HostGpuUpload upload;
     DisplayWaitReporter display_wait;
     // Close input before the encoder and capture devices start tearing down.
     DisplayInputRecovery input_recovery;
+    UacAutoExitCoordinator uac_recovery;
+
+    bool is_uac_unrecoverable(const HostSessionDisplay &display, bool allow_system) const noexcept {
+      return is_uac_prompt_unreachable_on_stream(
+        allow_system,
+        platf::winlogon_broker::WinlogonBrokerClient::instance().is_winlogon_desktop_input_authorized(),
+        os_bridge && os_bridge->manually_paused(),
+        display.is_virtual(),
+        display.is_exclusive()
+      );
+    }
+
+    void try_uac_failsafe_exit(HostSessionDisplay &display) noexcept {
+      if (uac_recovery.try_recover(display)) {
+        input_recovery.unavailable();
+        display_bound = false;
+        need_anchor = true;
+      }
+    }
 
     void publish_wait(uint64_t server, uint64_t session) {
       display_wait.update(input_recovery.awaiting(), std::chrono::steady_clock::now(), [&](bool value) {
@@ -91,7 +115,26 @@ namespace vibe::host_daemon {
       publish_wait(server, session);
     }
 
-    void check_display_input(uint64_t server, uint64_t session, bool allow_system) {
+    [[nodiscard]] bool check_display_input(
+      uint64_t server,
+      uint64_t session,
+      HostSessionDisplay &display,
+      bool allow_system
+    ) {
+      if (!captured.system_desktop && captured.source_changed) {
+        auto &broker = WinlogonBrokerClient::instance();
+        if (broker.has_pending_local_releases() && platf::winlogon_broker::is_active_input_desktop_default())
+          broker.flush_pending_local_releases_if_possible(true);
+      }
+      if (captured.system_desktop && is_uac_unrecoverable(display, allow_system)) {
+        try_uac_failsafe_exit(display);
+        // A successful transition invalidates this capture. Rebind before
+        // publishing a new reference or accepting its receipt.
+        if (!display_bound) {
+          publish_wait(server, session);
+          return false;
+        }
+      }
       if (input_recovery.needs_anchor(captured.system_desktop, captured.source_changed,
           std::chrono::steady_clock::now(), [&](uint32_t id) {
             return vibe_server_peer_received_anchor(server, session, id) == 1 &&
@@ -100,10 +143,15 @@ namespace vibe::host_daemon {
       // If the desktop switched without a failed capture, there may be no
       // previous wait notification. Renew on the first missed receipt too.
       if (display_wait.waiting() || input_recovery.missing_receipt()) publish_wait(server, session);
+      return true;
     }
 
     void display_unavailable(uint64_t server, uint64_t session, HostSessionDisplay &display) {
-      if (display.waiting_for_desktop()) return wait_for_display(server, session);
+      if (display.waiting_for_desktop()) {
+        try_uac_failsafe_exit(display);
+        return wait_for_display(server, session);
+      }
+      uac_recovery.reset();
       input_recovery.unavailable();
       if (display.virtual_failed()) (void)vibe_server_fail_display(server, session);
     }
@@ -122,9 +170,45 @@ namespace vibe::host_daemon {
     }
 #endif
 
+    void reset_recovery() noexcept {
+#if defined(_WIN32)
+      uac_recovery.reset();
+#endif
+    }
+
+    void note_stream_healthy(const HostSessionDisplay &display, bool allow_system) noexcept {
+#if defined(_WIN32)
+      if (uac_recovery.checking() && (!captured.system_desktop || !is_uac_unrecoverable(display, allow_system)))
+        uac_recovery.reset();
+#else
+      (void)display;
+      (void)allow_system;
+#endif
+    }
+
+    void encode_stalled(HostMediaDebug &media, HostSessionDisplay &display) {
+      ++events.encode_failures;
+#if defined(_WIN32)
+      if (captured.system_desktop) try_uac_failsafe_exit(display);
+      else uac_recovery.reset();
+#endif
+      report_stall(media, display);
+    }
+
+    void publish_blocked(HostSessionDisplay &display) noexcept {
+#if defined(_WIN32)
+      input_recovery.unavailable();
+      try_uac_failsafe_exit(display);
+#else
+      (void)display;
+#endif
+    }
+
     void capture_failed(uint64_t server, uint64_t session, HostMediaDebug &media,
                         HostSessionDisplay &display) {
 #if defined(_WIN32)
+      if (!captured.is_duplicate_idle && capturer.waiting_for_desktop()) try_uac_failsafe_exit(display);
+      else if (!capturer.waiting_for_desktop()) uac_recovery.reset();
       // Windows may be back on Default before the first ordinary frame is
       // available. The last picture still belongs to the system desktop.
       if (capturer.waiting_for_desktop() || input_recovery.last_capture_was_system())
@@ -200,4 +284,65 @@ namespace vibe::host_daemon {
       return m;
     }
   };
+
+  template<class Backend, class Toast>
+  void pump_server_file_transfers(
+    uint64_t srv,
+    Backend &backend,
+    Toast &file_toast,
+    std::vector<uint8_t> &file_chunk_buf,
+    std::string &bound_transfer_dir,
+    uint64_t &bound_transfer_srv
+  ) {
+    if (srv == 0U) return;
+    const std::string cur_dl_dir = backend.os_bridge().download_directory();
+    if (srv != bound_transfer_srv || cur_dl_dir != bound_transfer_dir) {
+      (void) vibe_server_set_file_transfer_dir(srv, cur_dl_dir.c_str());
+      bound_transfer_srv = srv;
+      bound_transfer_dir = cur_dl_dir;
+    }
+    for (int chunk_iter = 0; chunk_iter < 16; ++chunk_iter) {
+      uint64_t tid = 0, total_b = 0, offset_b = 0;
+      uint32_t act = 0;
+      char *fname_ptr = nullptr;
+      const std::ptrdiff_t n = vibe_server_pop_file_chunk(
+        srv, &tid, &act, &fname_ptr, &total_b, &offset_b,
+        file_chunk_buf.data(), file_chunk_buf.size()
+      );
+      if (n < 0) {
+        if (fname_ptr != nullptr) vibe_free_string(fname_ptr);
+        break;
+      }
+      std::string fname = fname_ptr != nullptr ? std::string(fname_ptr) : std::string("transfer.bin");
+      if (fname_ptr != nullptr) vibe_free_string(fname_ptr);
+      if (backend.os_bridge().ingest_file_chunk(
+            tid, act, fname, total_b, offset_b, file_chunk_buf.data(), static_cast<std::size_t>(n)) &&
+          backend.is_session_network_owner()) {
+        const uint64_t done_b = offset_b + static_cast<uint64_t>(n);
+        const bool done = (total_b == 0U || done_b >= total_b);
+        const auto as_u8 = [](std::string_view s) {
+          return std::filesystem::path(
+            std::u8string_view(reinterpret_cast<const char8_t *>(s.data()), s.size())
+          );
+        };
+        const auto u8_saved = (as_u8(cur_dl_dir) / as_u8(fname).filename()).u8string();
+        const std::string saved(reinterpret_cast<const char *>(u8_saved.data()), u8_saved.size());
+        file_toast.publish({
+          .transfer_id = tid, .kind = done ? 2U : 1U, .is_folder = false,
+          .title = fname, .saved_path = saved, .folder_path = saved,
+          .done_bytes = done_b, .total_bytes = total_b,
+          .done_files = done ? 1U : 0U, .total_files = 1U,
+        });
+      }
+    }
+    if (backend.is_session_network_owner()) {
+      for (int notice_iter = 0; notice_iter < 16; ++notice_iter) {
+        char *notice_js = vibe_server_pop_file_notice_json(srv);
+        if (notice_js == nullptr) break;
+        std::string payload(notice_js);
+        vibe_free_string(notice_js);
+        file_toast.notify_from_json(payload);
+      }
+    }
+  }
 }

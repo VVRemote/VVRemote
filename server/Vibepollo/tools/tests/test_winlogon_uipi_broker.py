@@ -466,6 +466,12 @@ int main() {
     assert(r_denied.status == static_cast<uint16_t>(BrokerStatus::AccessDeniedOrNoBroker) &&
            r_denied.on_winlogon_desktop == 1 && r_denied.injected_count == 0);
 
+    // An unattended display hold cannot be reused as a keyboard grant.
+    unauth_wl_req.output_index = static_cast<uint32_t>(RecoveryScope::PrivacyHold);
+    const auto r_idle_denied = run_one_agent_input_req(unauth_wl_req, 0xCAFEBABE11223344ULL);
+    assert(r_idle_denied.status == static_cast<uint16_t>(BrokerStatus::AccessDeniedOrNoBroker) &&
+           r_idle_denied.injected_count == 0);
+
     // 3) Valid `auth_secret` AND `kBrokerReqFlagAllowWinlogonDesktop` -> `BrokerStatus::Ok` (`injected_count == 1`):
     const auto r_allowed = run_one_agent_input_req(wl_req, 0xCAFEBABE11223344ULL);
     assert(r_allowed.status == static_cast<uint16_t>(BrokerStatus::Ok) &&
@@ -501,6 +507,264 @@ int main() {
       g_mock_secure_desktop = false;
       assert(WinlogonBrokerClient::instance().is_broker_reachable());
       assert(!WinlogonBrokerClient::instance().latest_winlogon_cursor_pos(wl_pt));
+    }
+
+    // 9E. Unattended recovery is scoped to verified display failures. A
+    // view-only stream and an idle privacy hold are separate states.
+    {
+      using Guard = WinlogonBrokerClient::RecoveryGuard;
+      constexpr PromptIdentity prompt {530, 101};
+      auto &broker = WinlogonBrokerClient::instance();
+      const Guard controller {RecoveryScope::Controller, [] { return true; }};
+      const Guard invalid_ctrl {RecoveryScope::Controller, [] { return false; }};
+      const Guard locked {RecoveryScope::PrivacyHold, [] { return true; }};
+      const Guard expired {RecoveryScope::PrivacyHold, [] { return false; }};
+      BrokerRequestPacket bad_cancel_on_vram {}, parsed_req {};
+      bad_cancel_on_vram.op = static_cast<uint16_t>(BrokerOp::CancelUacPrompt);
+      g_mock.loopback_wire_bytes.clear();
+      assert(write_broker_request(kLoopbackPipeHandle, bad_cancel_on_vram, 1));
+      assert(!read_broker_request(kLoopbackPipeHandle, parsed_req, BrokerPipeChannel::VramOnly));
+      g_mock.loopback_wire_bytes.clear();
+
+      broker.disconnect();
+      broker.set_winlogon_desktop_input_authorized(false);
+      g_mock.service_installed = true;
+      g_mock.service_state = SERVICE_STOPPED;
+      g_mock.broker_pipe_available = false;
+      g_mock.delayed_pipe_ready_probes = 6;
+      g_mock_secure_desktop = true;
+      const uint32_t starts_before_cancel = g_mock.start_service_calls;
+      const auto calls = g_mock.create_file_pipe_probes;
+      assert(!broker.inspect_uac_prompt(invalid_ctrl));
+      assert(!broker.cancel_uac_prompt_fail_safe(invalid_ctrl, prompt));
+      assert(!broker.cancel_uac_prompt_fail_safe(expired, prompt));
+      assert(!broker.cancel_uac_prompt_fail_safe(locked, {}));
+      assert(g_mock.start_service_calls == starts_before_cancel && g_mock.create_file_pipe_probes == calls);
+      // A cold pipe may miss its first probe. Only successful observations count.
+      // Even a view-only / input-paused controller (`winlogon_desktop_input_authorized == false`)
+      // with a valid `RecoveryScope::Controller` guard can observe and recover UAC.
+      PromptIdentity seen;
+      for (int i = 0; i < 8 && !seen; ++i) {
+        g_fake_tick.fetch_add(500);
+        seen = broker.inspect_uac_prompt(controller);
+      }
+      assert(seen == prompt && g_mock.broker_pipe_available && g_mock_secure_desktop);
+      assert(g_mock.start_service_calls >= starts_before_cancel + 1);
+      int checks = 0;
+      const Guard changed {RecoveryScope::PrivacyHold, [&] { return ++checks == 1; }};
+      assert(!broker.cancel_uac_prompt_fail_safe(changed, prompt));
+      assert(checks == 2 && g_mock_secure_desktop);
+      broker.set_winlogon_desktop_input_authorized(true);
+      assert(!broker.cancel_uac_prompt_fail_safe(locked, prompt));
+      const auto written = g_mock.wire_write_lengths.size();
+      g_mock.lose_prompt_reply = true;
+      assert(!broker.cancel_uac_prompt_fail_safe(controller, prompt));
+      assert(g_mock.wire_write_lengths.size() == written + 1 && g_mock_secure_desktop);
+      g_mock.broker_still_secure = true;
+      assert(!broker.cancel_uac_prompt_fail_safe(controller, prompt));
+      g_mock.broker_still_secure = false;
+      broker.set_winlogon_desktop_input_authorized(false);
+      assert(broker.cancel_uac_prompt_fail_safe(controller, prompt) && !g_mock_secure_desktop);
+      g_mock_secure_desktop = true;
+      assert(broker.cancel_uac_prompt_fail_safe(locked, prompt) && !g_mock_secure_desktop);
+
+      g_agent_auth_secret.store(0xCAFEBABE11223344ULL);
+      g_mock.caller_is_system_agent = true;
+
+      BrokerRequestPacket cancel_req {};
+      cancel_req.op = static_cast<uint16_t>(BrokerOp::CancelUacPrompt);
+      cancel_req.client_pid = 777;
+      cancel_req.target_adapter_luid_low = prompt.pid;
+      cancel_req.client_known_generation = prompt.created;
+      cancel_req.output_index = 0U;  // No explicit recovery scope: refuse `kBrokerReqFlagAllowWinlogonDesktop`
+
+      // 1) Wrong `auth_secret` -> refused (`InvalidRequest`):
+      g_mock_secure_desktop = true;
+      const auto r_forged_cancel = run_one_agent_input_req(cancel_req, 0x2222ULL);
+      assert(r_forged_cancel.status == static_cast<uint16_t>(BrokerStatus::InvalidRequest) &&
+             r_forged_cancel.injected_count == 0);
+
+      const auto denied = [&](const auto &request) {
+        const auto reply = run_one_agent_input_req(request, 0xCAFEBABE11223344ULL);
+        return reply.status != static_cast<uint16_t>(BrokerStatus::Ok) && reply.injected_count == 0;
+      };
+      assert(denied(cancel_req));
+      cancel_req.output_index = static_cast<uint32_t>(RecoveryScope::Controller);
+      assert(denied(BrokerRequestPacket { .op = cancel_req.op, .client_pid = 777,
+                                         .output_index = cancel_req.output_index }));
+
+      // 2) Lock Screen (`LogonUI.exe` in foreground OR headless `fg_pid == 0`) -> refused even if `consent.exe` exists:
+      g_mock_secure_desktop = true;
+      g_mock.fg_pid = 510;
+      g_mock.uac_terminate_calls = 0;
+      g_mock.uac_processes = {
+        {510, 1, L"LogonUI.exe", L"C:\\Windows\\System32\\LogonUI.exe", true, false},
+        {511, 1, L"consent.exe", L"C:\\Windows\\System32\\consent.exe", true, true},
+      };
+      const auto r_lock = run_one_agent_input_req(cancel_req, 0xCAFEBABE11223344ULL);
+      assert(r_lock.status == static_cast<uint16_t>(BrokerStatus::AccessDeniedOrNoBroker) && r_lock.injected_count == 0);
+      assert(g_mock.uac_processes[1].alive && g_mock.uac_terminate_calls == 0);
+
+      g_mock.fg_pid = 0;  // Sleeping/headless monitor while session is locked (`LogonUI.exe` alive)
+      const auto r_headless_lock = run_one_agent_input_req(cancel_req, 0xCAFEBABE11223344ULL);
+      assert(r_headless_lock.status == static_cast<uint16_t>(BrokerStatus::AccessDeniedOrNoBroker) &&
+             r_headless_lock.injected_count == 0 && g_mock.uac_processes[1].alive);
+
+      g_mock.fg_pid = 100;  // Unfocused non-consent foreground while `LogonUI.exe` is alive -> still refused
+      const auto r_unfocused_lock = run_one_agent_input_req(cancel_req, 0xCAFEBABE11223344ULL);
+      assert(r_unfocused_lock.status == static_cast<uint16_t>(BrokerStatus::AccessDeniedOrNoBroker) &&
+             r_unfocused_lock.injected_count == 0 && g_mock.uac_processes[1].alive);
+
+      // 3) Spoofed non-System32 `consent.exe` or wrong session -> refused:
+      g_mock_secure_desktop = true;
+      g_mock.fg_pid = 520;
+      g_mock.uac_processes = {
+        {520, 1, L"consent.exe", L"C:\\Users\\Public\\consent.exe", true, true},
+        {521, 2, L"consent.exe", L"C:\\Windows\\System32\\consent.exe", true, true},
+      };
+      const auto r_spoof = run_one_agent_input_req(cancel_req, 0xCAFEBABE11223344ULL);
+      assert(r_spoof.status == static_cast<uint16_t>(BrokerStatus::AccessDeniedOrNoBroker) && r_spoof.injected_count == 0);
+
+      // A missing target, an unrelated foreground owner, a second prompt or
+      // a recycled PID cannot spend the previous prompt's elapsed time.
+      g_mock.uac_processes.clear();
+      g_mock_secure_desktop = false;
+      assert(denied(cancel_req));
+      g_mock_secure_desktop = true;
+      g_mock.fg_pid = 530;
+      g_mock.uac_terminate_calls = 0;
+      g_mock.uac_wm_close_calls = 0;
+      g_mock.uac_processes = {
+        {530, 1, L"consent.exe", L"C:\\Windows\\System32\\consent.exe", true, true},
+      };
+      g_mock.deny_desktop_query = true;
+      assert(denied(cancel_req));
+      g_mock.deny_desktop_query = false;
+      g_mock.reject_process_times = true;
+      assert(denied(cancel_req));
+      g_mock.reject_process_times = false;
+      auto inspect = cancel_req;
+      inspect.op = static_cast<uint16_t>(BrokerOp::InspectUacPrompt);
+      inspect.client_known_generation = 0;
+      inspect.target_adapter_luid_low = 0;
+      const auto reported = run_one_agent_input_req(inspect, 0xCAFEBABE11223344ULL);
+      assert(reported.status == static_cast<uint16_t>(BrokerStatus::Ok));
+      assert(reported.frame_id == prompt.created && reported.texture_generation == prompt.pid);
+      auto stale = cancel_req;
+      ++stale.client_known_generation;
+      assert(denied(stale));
+      stale = cancel_req;
+      ++stale.target_adapter_luid_low;
+      assert(denied(stale));
+      // Unfocused `consent.exe` on `Winlogon` with NO `LogonUI.exe` (`fg_pid = 100`):
+      // must be observable AND recoverable via `WM_CLOSE` without sending `VK_ESCAPE` to `pid 100`!
+      g_mock.fg_pid = 100;
+      const auto reported_unfocused = run_one_agent_input_req(inspect, 0xCAFEBABE11223344ULL);
+      assert(reported_unfocused.status == static_cast<uint16_t>(BrokerStatus::Ok) &&
+             reported_unfocused.frame_id == prompt.created &&
+             reported_unfocused.texture_generation == prompt.pid);
+      const auto send_before_unfocused = g_mock.direct_sendinput_calls.load();
+      const auto r_unfocused_cancel = run_one_agent_input_req(cancel_req, 0xCAFEBABE11223344ULL);
+      assert(r_unfocused_cancel.status == static_cast<uint16_t>(BrokerStatus::Ok) &&
+             r_unfocused_cancel.on_winlogon_desktop == 0 &&
+             g_mock.direct_sendinput_calls.load() == send_before_unfocused &&
+             g_mock.uac_wm_close_calls >= 1);
+      g_mock_secure_desktop = true;
+      g_mock.uac_processes[0].alive = true;
+      g_mock.uac_wm_close_calls = 0;
+      g_mock.fg_pid = 530;
+      auto other = g_mock.uac_processes.front();
+      ++other.pid;
+      g_mock.uac_processes.push_back(other);
+      assert(denied(cancel_req));
+      g_mock.uac_processes.pop_back();
+      assert(g_mock.uac_processes[0].alive && !g_mock.uac_wm_close_calls && !g_mock.uac_terminate_calls);
+      g_mock.desktop_return_pending = true;
+      assert(denied(cancel_req));
+      assert(!g_mock.uac_processes[0].alive && g_mock_secure_desktop);
+      g_mock.desktop_return_pending = false;
+      g_mock.uac_processes[0].alive = true;
+      const auto r_graceful = run_one_agent_input_req(cancel_req, 0xCAFEBABE11223344ULL);
+      assert(r_graceful.status == static_cast<uint16_t>(BrokerStatus::Ok) &&
+             r_graceful.injected_count == 0 && r_graceful.on_winlogon_desktop == 0 &&
+             g_mock.uac_wm_close_calls >= 1 && g_mock.uac_terminate_calls == 0);
+
+      // 6) Unresponsive/unfocused `<System32>\consent.exe` -> hard fail-safe `TerminateProcess(ERROR_CANCELLED)`:
+      g_mock_secure_desktop = true;
+      g_mock.fg_pid = 0;
+      g_mock.uac_processes = {
+        {540, 1, L"consent.exe", L"C:\\Windows\\System32\\consent.exe", true, false},
+      };
+      cancel_req.output_index = static_cast<uint32_t>(RecoveryScope::PrivacyHold);
+      cancel_req.target_adapter_luid_low = 540;
+      const auto r_term = run_one_agent_input_req(cancel_req, 0xCAFEBABE11223344ULL);
+      assert(r_term.status == static_cast<uint16_t>(BrokerStatus::Ok) &&
+             r_term.injected_count == 0 && r_term.on_winlogon_desktop == 0 &&
+             g_mock.uac_terminate_calls == 1);
+
+      g_mock.uac_processes.clear();
+      g_mock.fg_pid = 100;
+      g_mock.route_loopback_writes_to_resp = false;
+      g_mock.caller_is_system_agent = false;
+      g_agent_auth_secret.store(0ULL);
+
+      // 7) The first broker reply already reports the ordinary desktop.
+      // Release exactly once without requiring an intervening input RPC.
+      WinlogonBrokerClient::instance().disconnect();
+      WinlogonBrokerClient::instance().set_winlogon_desktop_input_authorized(false);
+      g_mock_secure_desktop = false;
+      platf::win32_uipi::invalidate_all_uipi_caches();
+      assert(dispatch_input_uipi_safe(w_dn));
+      g_mock_secure_desktop = true;
+      platf::win32_uipi::invalidate_all_uipi_caches();
+      assert(!dispatch_input_uipi_safe(w_up) && WinlogonBrokerClient::instance().has_pending_local_releases());
+      const auto before = g_mock.direct_sendinput_calls.load();
+      const auto brk = g_mock.broker_injected_inputs.load();
+      assert(!broker.cancel_uac_prompt_fail_safe(invalid_ctrl, prompt));
+      assert(broker.has_pending_local_releases() && g_mock_secure_desktop);
+      assert(broker.cancel_uac_prompt_fail_safe(locked, prompt));
+      assert(!g_mock_secure_desktop && !broker.has_pending_local_releases());
+      broker.flush_pending_local_releases_if_possible(true);
+      assert(g_mock.direct_sendinput_calls.load() == before + 1 && g_mock.broker_injected_inputs.load() == brk);
+      assert(g_mock.captured_sendinputs.back().type == INPUT_KEYBOARD);
+      assert((g_mock.captured_sendinputs.back().ki.dwFlags & KEYEVENTF_KEYUP) != 0);
+      assert(g_mock.captured_sendinputs.back().ki.wScan == w_up.ki.wScan);
+
+      // High-IL UIPI foreground window on `Default` desktop after UAC cancel:
+      // local `SendInput` is blocked by UIPI, so broker fallback MUST flush the pending key release!
+      broker.disconnect();
+      broker.set_winlogon_desktop_input_authorized(true);
+      g_mock_secure_desktop = false;
+      g_mock.block_local_sendinput_uipi = false;
+      platf::win32_uipi::invalidate_all_uipi_caches();
+      assert(dispatch_input_uipi_safe(w_dn));
+      g_mock_secure_desktop = true;
+      broker.set_winlogon_desktop_input_authorized(false);
+      platf::win32_uipi::invalidate_all_uipi_caches();
+      assert(!dispatch_input_uipi_safe(w_up) && broker.has_pending_local_releases());
+      g_mock.block_local_sendinput_uipi = true;
+      g_mock.fg_pid = 200;
+      g_mock.hit_pid = 200;
+      const auto brk_uipi = g_mock.broker_injected_inputs.load();
+      assert(broker.cancel_uac_prompt_fail_safe(controller, prompt));
+      assert(!g_mock_secure_desktop && !broker.has_pending_local_releases() &&
+             g_mock.broker_injected_inputs.load() == brk_uipi + 1);
+      g_mock.block_local_sendinput_uipi = false;
+      g_mock.fg_pid = 100;
+      g_mock.hit_pid = 100;
+      // A local user can also finish the prompt without a prior broker
+      // observation. A failed desktop query must leave the release queued.
+      broker.disconnect();
+      assert(dispatch_input_uipi_safe(w_dn));
+      g_mock_secure_desktop = true;
+      platf::win32_uipi::invalidate_all_uipi_caches();
+      assert(!dispatch_input_uipi_safe(w_up) && broker.has_pending_local_releases());
+      g_mock_secure_desktop = false;
+      g_mock.deny_desktop_query = true;
+      assert(broker.is_broker_reachable() && broker.has_pending_local_releases());
+      g_mock.deny_desktop_query = false;
+      assert(broker.is_broker_reachable() && !broker.has_pending_local_releases());
+      broker.set_winlogon_desktop_input_authorized(true);
     }
   }
 
