@@ -674,9 +674,8 @@ final class GameSessionBootstrapHelper {
                         game.controlFacade.applyVideoScaleMode(game.prefConfig.videoScaleMode);
                     }
                     if (resize || rateChanged) {
-                        game.displayModeHelper.refreshDisplayRequest();
-                        coord.videoPlan.resize(game.decoderRenderer, next);
-                        game.displayScale.onOutputChanging();
+                        onComplete.accept(GameExperimentSwitch.resizeOutput(game, coord, next, resize));
+                        return;
                     }
                 }
                 if (resize) coord.attachStandaloneVideoSink(coord.videoPlan.sink(game.decoderRenderer));

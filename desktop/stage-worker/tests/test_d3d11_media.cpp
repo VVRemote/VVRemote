@@ -5,6 +5,7 @@
 #include "d3d11_sdr.h"
 #include "desktop_patch.h"
 #include "d3d11_fused_color.h"
+#include "capture_snapshot.h"
 #include "performance_features.h"
 #include <string_view>
 #include <DirectXPackedVector.h>
@@ -13,6 +14,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <vector>
 extern "C" {
@@ -57,6 +59,122 @@ namespace {
     ctx->Unmap(staging.Get(), 0);
     std::cout << "maximum test bar RGB error = " << worst << "/255\n";
     return worst <= 18;
+  }
+
+  // Non-multiple of the compute group, alternating colours and one-pixel
+  // edges. Check both NV12 planes, including the last chroma sample.
+  bool check_native_sdr(ID3D11Device *device, ID3D11DeviceContext *ctx) {
+    host_daemon::FusedColor converter;
+    if (!converter.open(device)) return true; // unsupported drivers use VideoProcessor
+    constexpr unsigned w = 66, h = 34;
+    std::array<uint32_t, w*h> pixels {};
+    for (unsigned y=0; y<h; ++y) for (unsigned x=0; x<w; ++x)
+      pixels[y*w+x] = x+1==w ? 0xffffffff : y+1==h ? 0xff000000 : bars[(x+3*y)%bars.size()];
+    D3D11_TEXTURE2D_DESC desc {};
+    desc.Width=w; desc.Height=h;
+    desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    const D3D11_SUBRESOURCE_DATA input {pixels.data(),w*4,0};
+    ComPtr<ID3D11Texture2D> source,nv12,readback;
+    if (FAILED(device->CreateTexture2D(&desc,&input,&source))) return false;
+    desc.Format=DXGI_FORMAT_NV12;
+    desc.BindFlags=D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
+    if (FAILED(device->CreateTexture2D(&desc,nullptr,&nv12))) return false;
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.BindFlags=0;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if (FAILED(device->CreateTexture2D(&desc,nullptr,&readback))) return false;
+    host_daemon::StreamViewport viewport {0,0,w,h};
+    viewport.fit(w,h);
+    if (!converter.convert(source.Get(),nv12.Get(),viewport,1.f)) return false;
+    ctx->CopyResource(readback.Get(),nv12.Get());
+    D3D11_MAPPED_SUBRESOURCE m {};
+    if (FAILED(ctx->Map(readback.Get(),0,D3D11_MAP_READ,0,&m))) return false;
+    const auto *p=static_cast<const uint8_t*>(m.pData);
+    int error=0;
+    const auto check=[&](unsigned x,unsigned y,double code){
+      error=std::max(error,std::abs(int(p[y*m.RowPitch+x])-int(std::lround(code))));
+    };
+    for (unsigned y=0; y<h; y+=2) for (unsigned x=0; x<w; x+=2) {
+      double u=0, v=0;
+      for (unsigned i=0; i<4; ++i) {
+        const uint32_t rgb=pixels[(y+i/2)*w+x+i%2];
+        const double r=(rgb>>16)&255, g=(rgb>>8)&255, b=rgb&255;
+        const double luma=0.2126*r+0.7152*g+0.0722*b;
+        check(x+i%2,y+i/2,16+219*luma/255);
+        u+=b-luma;
+        v+=r-luma;
+      }
+      check(x,h+y/2,128+224*u/(4*255*1.8556));
+      check(x+1,h+y/2,128+224*v/(4*255*1.5748));
+    }
+    ctx->Unmap(readback.Get(),0);
+    std::cout << "Native NV12 maximum Y/UV error = " << error << "\n";
+    return error <= 1;
+  }
+
+  // Exercise the capture snapshot itself without opening a desktop. The
+  // producer may reuse its texture immediately after update_snapshot.
+  bool check_snapshot(ID3D11Device *device, ID3D11DeviceContext *ctx) {
+    using namespace host_daemon;
+    constexpr UINT w=1280, h=720;
+    D3D11_TEXTURE2D_DESC desc {};
+    desc.Width=w; desc.Height=h;
+    desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> source, cache, readback;
+    if (FAILED(device->CreateTexture2D(&desc,nullptr,&source)) ||
+        !create_snapshot(device,desc,cache.GetAddressOf())) return false;
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.BindFlags=0;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if (FAILED(device->CreateTexture2D(&desc,nullptr,&readback))) return false;
+    CapturedDesktopFrame f {};
+    f.width=w; f.height=h; f.gpu_bgra=cache.Get();
+    f.experiments=video::experiment::frame_reuse | video::experiment::fused_color;
+    FrameReuse reuse;
+    StreamCaptureOptions options {};
+    options.experiments=f.experiments;
+    options.sustained_motion=true;
+    HostVideoEncoder encoder;
+    EncodedAccessUnit unit;
+    if (!encoder.configure(w,h,144,50000,false,&f,1) || !encoder.uses_gpu_input()) return true;
+    std::vector<uint32_t> source_bytes(w*h), cleared(w*h,0);
+    uint64_t combined=0;
+    for (unsigned i=0; i<9; ++i) {
+      const bool single=i==5;
+      if (single) source_bytes.back()^=0x00ffffff;
+      else for (unsigned j=0; j<w*h; ++j) source_bytes[j]=0x43210000u + 31*i + j*137u;
+      ctx->UpdateSubresource(source.Get(),0,nullptr,source_bytes.data(),4*w,0);
+      f.changed_bounds=single?DesktopRect{w-1,h-1,w,h}:DesktopRect{0,0,w,h};
+      f.regions.clear();
+      f.damage_time.conservative=!single;
+      f.avoided_copy_bytes=0;
+      update_snapshot(device,ctx,source.Get(),cache.Get(),f,w,h,false,i!=0,
+                      DesktopState::Ordinary,options,reuse,i==6 ? nullptr : &encoder);
+      if ((!i || single || i==6) && f.prepared_input) return false;
+      if (f.prepared_input && f.avoided_copy_bytes != uint64_t(w)*h*4) return false;
+      combined+=f.prepared_input!=0;
+      ctx->UpdateSubresource(source.Get(),0,nullptr,cleared.data(),4*w,0);
+      ctx->CopyResource(readback.Get(),cache.Get());
+      D3D11_MAPPED_SUBRESOURCE mapped {};
+      if (FAILED(ctx->Map(readback.Get(),0,D3D11_MAP_READ,0,&mapped))) return false;
+      bool same=true;
+      for (unsigned y=0; y<h; ++y)
+        if (std::memcmp(static_cast<const uint8_t*>(mapped.pData)+y*mapped.RowPitch,
+                        source_bytes.data()+y*w,4*w)!=0) same=false;
+      ctx->Unmap(readback.Get(),0);
+      if (!same) return false;
+      if (i==4) continue; // no admission, next change is only the final pixel
+      if (!encoder.encode_bgra_frame(f,unit) || unit.annex_b_bytes.empty()) return false;
+      reuse.committed();
+    }
+    f.prepared_input=0;
+    encoder.request_idr();
+    std::cout<<"combined GPU snapshots = "<<combined<<" (including one deferred frame)\n";
+    return encoder.encode_bgra_frame(f,unit) && unit.is_keyframe;
   }
 
   bool check_hdr(ID3D11Device *device, ID3D11DeviceContext *ctx) {
@@ -148,6 +266,8 @@ namespace {
         presenter.prepare_video(4096, 4096)) return 22;
     const bool prewarmed = presenter.prepare_video(1280, 720);
     std::cout << "D3D11 NV12 initialization = " << (prewarmed ? "prepared" : "lazy") << "\n";
+    if (fused && !check_native_sdr(presenter.device(), presenter.context())) return 18;
+    if (fused && !check_snapshot(presenter.device(), presenter.context())) return 24;
     if (!check_hdr(presenter.device(), presenter.context())) return 17;
     host_daemon::HostVideoEncoder enc;
     stage::StageFfmpegVideoDecoder dec;

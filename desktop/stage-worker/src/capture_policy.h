@@ -16,6 +16,12 @@ namespace vibe::host_daemon {
     return CapturePreference::Auto;
   }
 
+  // CPU wall time inside capture, including any synchronization with the driver.
+  struct DamageTiming {
+    uint32_t compare_us = 0, map_us = 0, scroll_us = 0;
+    bool conservative = false;
+  };
+
   struct StreamCaptureOptions {
     CapturePreference preference = CapturePreference::Auto;
     uint32_t fps = 60;
@@ -27,6 +33,10 @@ namespace vibe::host_daemon {
     bool composite_cursor = false;
     bool recheck_idle_source = false;
     bool hdr10 = false;
+    bool sustained_motion = false;
+#if defined(_WIN32)
+    class HostVideoEncoder *snapshot_encoder = nullptr;
+#endif
   };
 
   // A temporary GDI picture can be taken while Windows is still switching

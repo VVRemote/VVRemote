@@ -1,0 +1,20 @@
+[
+  [
+    "高码率串流时，发送端会根据网络积压情况调整画面发送节奏，减少短时拥堵造成的卡顿。",
+    "High-bitrate streams now adapt to queued network traffic to reduce stutter during brief bursts of congestion.",
+    "improvements",
+    "general"
+  ],
+  [
+    "优化高刷新率串流的画面采集，减少快速滚动和大面积画面变化时的延迟。",
+    "Improved high-refresh-rate capture on Windows to reduce delays during fast scrolling and full-screen motion.",
+    "improvements",
+    "windows"
+  ],
+  [
+    "优化安卓端的画面显示，让多处内容同时更新时更流畅，并减少画面积压。",
+    "Android now displays simultaneous updates across the desktop more smoothly and catches up faster when frames fall behind.",
+    "improvements",
+    "android"
+  ]
+]

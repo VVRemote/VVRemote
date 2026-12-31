@@ -1,4 +1,5 @@
 #include "frame_budget.h"
+#include "frame_pacer.h"
 #include <iostream>
 
 using namespace std::chrono_literals;
@@ -9,6 +10,29 @@ using Time = FrameDeadline::Time;
 
 int main() {
   const auto t = Time{} + 1s;
+  for (unsigned hz=15; hz<=240; ++hz) {
+    CHECK(FramePacer::guard_us(hz, true, true)==0);
+    CHECK(FramePacer::guard_us(hz, false, false)==0);
+    const auto margin=FramePacer::guard_us(hz, true, false);
+    CHECK(margin*hz<=30000 && margin<=200 && (hz>=100 || !margin));
+  }
+  {
+    // The calibrated cost is local to this device, even if a replacement
+    // encoder serves the same codec, display geometry and refresh rate.
+    FrameBudget b(144);
+    b.select_encoder(3, 3200, 2136, false, true, 1);
+    auto now = t;
+    for (int i = 0; i < 8; ++i) {
+      auto frame = b.begin(now);
+      b.observe_video(frame, now + 300us, now + 4800us, false, true, true);
+      now += frame_interval(frame.fps);
+    }
+    auto switched = b;
+    switched.select_encoder(3, 3200, 2136, false, true, 2);
+    CHECK(!switched.defer_delta(switched.begin(now), now + 2ms));
+    b.select_encoder(3, 3200, 2136, false, true, 1);
+    CHECK(b.defer_delta(b.begin(now), now + 2ms));
+  }
   for (unsigned fps = 15; fps <= 240; ++fps) {
     FrameBudget budget(fps);
     auto first = budget.begin(t, true);

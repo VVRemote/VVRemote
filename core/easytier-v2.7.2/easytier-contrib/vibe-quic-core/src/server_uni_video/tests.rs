@@ -296,3 +296,33 @@ async fn one_replacement_wakes_at_grace_and_preserves_its_own_predictions() {
     );
     assert_eq!(server.poll_track_recovery_action(0), LossRecoveryAction::None);
 }
+
+#[test]
+fn pre_encode_pressure_protects_fresh_bursts_and_scales_with_rate() {
+    let check = |us, bytes, fps: u32, kbps| {
+        prediction_wait_exceeded(Duration::from_micros(us), bytes, fps * 100, kbps)
+    };
+    // One 96 KiB prediction drains in ~7.9ms at 100 Mbps, ~39ms at 20 Mbps.
+    assert!(!check(6_000, 96 * 1024, 144_u32, 20_000));
+    assert!(!check(10_000, 96 * 1024, 120, 150_000));
+    assert!(check(10_000, 96 * 1024, 120, 20_000));
+    assert!(!check(10_000, 96 * 1024, 60, 20_000));
+    assert!(check(20_000, 96 * 1024, 60, 20_000));
+    assert!(!check(10_000, 96 * 1024, 120, 0));
+    assert!(check(18_000, 1, 120, 0));
+    assert!(!check(33_000, 120 * 1024, 30, 5_000));
+    assert!(check(85_000, 1, 15, 0));
+}
+
+#[test]
+fn datagram_pressure_is_bounded_and_releases_on_drain() {
+    assert!(!datagram_pressure(0, 14400, 0));
+    assert!(!datagram_pressure(115_200, 14400, 10_000));
+    // 115.2 Mbps at 144 fps corresponds to 100000 bytes per frame.
+    assert!(!datagram_pressure(199_999, 14400, 115_200));
+    assert!(datagram_pressure(200_000, 14400, 115_200));
+    assert!(!datagram_pressure(200_000, 6000, 115_200));
+    assert!(datagram_pressure(200_000, 14400, 50_000));
+    assert!(!datagram_pressure(100_000, 14400, 50_000));
+    assert!(datagram_pressure(DELTA_BURST_BYTES, 1500, 250_000));
+}

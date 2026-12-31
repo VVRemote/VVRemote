@@ -41,7 +41,20 @@ namespace vibe::host_daemon {
     bool advance(const DesktopMoves &next, DesktopRect canvas) noexcept {
       if (!pixels.complete || !next.pixels.complete || next.count > next.items.size()) return false;
       DesktopMoves result;
-      result.pixels = pixels;
+      // A reversed pan can overwrite the entire exposed strip from the
+      // previous update. Retain every partially covered edit. The loop over
+      // sources below still propagates any original pixels moved elsewhere.
+      for (unsigned i = 0; i < pixels.count; ++i) {
+        const auto edit = pixels.rects[i];
+        bool overwritten = false;
+        for (unsigned j = 0; j < next.count; ++j) {
+          if (next.items[j].to.contains(edit)) {
+            overwritten = true;
+            break;
+          }
+        }
+        if (!overwritten) result.pixels.add(edit);
+      }
       for (unsigned i = 0; i < next.pixels.count; ++i) {
         const auto r = next.pixels.rects[i];
         if (!canvas.contains(r)) return false;

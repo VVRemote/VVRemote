@@ -135,8 +135,37 @@ namespace vibe::host_daemon {
            desc.Format == format_;
   }
 
+  uint64_t D3D11EncoderInput::prepare_snapshot(AVCodecContext &ctx, ID3D11Texture2D *src,
+                                                ID3D11Texture2D *snapshot) {
+    pending_ = nullptr;
+    if (!snapshot || !src || !fused_.available() || spatial_ || hdr10_ || !d3d11_frames_ ||
+        format_ != DXGI_FORMAT_B8G8R8A8_UNORM || ctx.width != int(width_) || ctx.height != int(height_) ||
+        !matches(src) || !matches(snapshot)) return 0;
+    StreamViewport area {0, 0, int(width_), int(height_)};
+    area.fit(ctx.width, ctx.height);
+    for (auto &slot : slots_) {
+      auto *frame = prepare_slot(ctx, slot);
+      if (!frame) return 0;
+      if (!av_frame_is_writable(frame)) continue;
+      auto *dst = reinterpret_cast<ID3D11Texture2D *>(slot.texture->data[0]);
+      if (!fused_.convert(src, dst, area, 1.f, snapshot)) return 0;
+      prepared_snapshot_ = snapshot;
+      pending_ = frame;
+      if (++serial_ == 0) ++serial_;
+      return serial_;
+    }
+    return 0;
+  }
+
   AVFrame *D3D11EncoderInput::convert(AVCodecContext &ctx, ID3D11Texture2D *src, bool stretch, float white,
-                                     uint32_t logical_width,uint32_t logical_height) {
+                                     uint32_t logical_width,uint32_t logical_height, uint64_t prepared) {
+    auto *ready = pending_;
+    pending_ = nullptr;
+    if (prepared && ready && prepared == serial_ && src == prepared_snapshot_ &&
+        logical_width == width_ && logical_height == height_ && av_frame_is_writable(ready)) {
+      used_fusion_ = true;
+      return ready;
+    }
     used_fusion_ = false;
     if (!src || !d3d11_frames_) return nullptr;
     // Never overwrite a live reference or grow an unlimited surface queue.

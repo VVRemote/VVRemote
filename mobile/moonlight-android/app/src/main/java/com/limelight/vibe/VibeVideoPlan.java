@@ -74,14 +74,27 @@ public final class VibeVideoPlan {
                 || VspDecoderOptions.supports(codec(), coded(next.width), coded(next.height), next.fpsX100);
     }
 
+    // This host's unaligned AV1 may have extra visible rows (e.g. 2138
+    // for a 2136-line desktop). Keep the OES crop for those streams. A
+    // direct surface can still receive ordinary rectangles via the overlay.
+    static boolean needsComposition(int codec, long options, int w, int h) {
+        if ((options & (VspDecoderOptions.MOVES | VspDecoderOptions.CENTER)) != 0) return true;
+        return codec == VibeMediaCapCatalog.CODEC_AV1 && (w <= 0 || h <= 0 ||
+                (w & 63) != 0 || (h & 15) != 0);
+    }
+
+    public synchronized boolean resizeNeedsPresenter() {
+        return activeRenderer != null && presenter == null &&
+                needsComposition(codec(), packed, width(), height());
+    }
+
     public synchronized int setup(
             MediaCodecDecoderRenderer renderer, VibeStreamProfile profile, Surface output) {
         if (codec() > 3 || width() <= 0 || height() <= 0) return -1;
         if (enabled(VspDecoderOptions.CODEC | VspDecoderOptions.CENTER)
                 && !VspDecoderOptions.select(renderer, codec(), width(), height(), profile.fpsX100))
             return -2;
-        if (codec() == VibeMediaCapCatalog.CODEC_AV1
-                || enabled(VspDecoderOptions.MOVES | VspDecoderOptions.CENTER)) {
+        if (needsComposition(codec(), packed, width(), height())) {
             presenter =
                     VspGpuPresenter.create(renderer, output, width(), height(), profile.width, profile.height);
             if (presenter == null) return -3;

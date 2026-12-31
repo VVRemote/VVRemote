@@ -30,6 +30,7 @@ namespace vibe::host_daemon {
     uint32_t height = 0;
     uint32_t stride_bytes = 0;
     uint32_t capture_dur_us = 0;
+    DamageTiming damage_time {};
     bool is_duplicate_idle = false;
     bool stretch_to_fit = false;
     bool source_changed = false;
@@ -53,6 +54,7 @@ namespace vibe::host_daemon {
     // while this is non-null. No DXGI acquisition is held across calls.
     // BGRA8, or scRGB FP16 while the fused SDR conversion is requested.
     ID3D11Texture2D *gpu_bgra = nullptr;
+    uint64_t prepared_input = 0;
     std::span<const uint8_t> gdi_bgra;
 #elif defined(__APPLE__)
     // An owned CVPixelBufferRef, in 420v format at the negotiated size.

@@ -15,7 +15,7 @@ namespace {
   using Meter = video::VideoEngineMeter;
   using Action = video::DesktopCadence::Action;
   constexpr uint32_t exact = xp::parallel_damage | xp::frame_reuse;
-  enum class Kind { Idle, Page, Local, Multi, Scroll, Motion, Pointer, Pane, Drag, LanPointer, PaneScroll, FastScroll };
+  enum class Kind { Idle, Page, Local, Multi, Scroll, ReversePan, Motion, Pointer, Pane, Drag, LanPointer, PaneScroll, FastScroll };
   struct Mode {
     const char *name;
     Kind kind;
@@ -24,7 +24,7 @@ namespace {
     bool old_policy = false;
   };
   constexpr bool via_lan(Kind kind) {
-    return kind == Kind::Multi || kind == Kind::Scroll || kind == Kind::LanPointer ||
+    return kind == Kind::Multi || kind == Kind::Scroll || kind == Kind::ReversePan || kind == Kind::LanPointer ||
            kind == Kind::PaneScroll || kind == Kind::FastScroll;
   }
   constexpr std::array modes {
@@ -36,6 +36,8 @@ namespace {
       Mode {"multi", Kind::Multi, exact | xp::multi_rect | xp::detail_refine},
       Mode {"scroll", Kind::Scroll, exact | xp::move_rect | xp::multi_rect},
       Mode {"scroll-av1", Kind::Scroll, exact | xp::move_rect | xp::multi_rect | xp::codec_auto, 3},
+      Mode {"reverse-pan-av1", Kind::ReversePan, exact | xp::move_rect | xp::multi_rect |
+            xp::fused_color | xp::codec_auto, 3},
       Mode {"motion-base", Kind::Motion, 0},
       Mode {"motion-exact", Kind::Motion, exact},
       Mode {"motion-fused", Kind::Motion, exact | xp::fused_color},
@@ -140,6 +142,8 @@ namespace {
     const bool multi = m.options & xp::multi_rect;
     const bool lan = via_lan(m.kind);
     const bool pointer = m.kind == Kind::Pointer || m.kind == Kind::LanPointer;
+    const bool reversing = m.kind == Kind::ReversePan;
+    const bool scroll_image = reversing || m.kind == Kind::Scroll;
     const bool pane_scroll = m.kind == Kind::PaneScroll || m.kind == Kind::FastScroll;
     const unsigned step = m.kind == Kind::FastScroll ? 16 : 2;
     const bool infer = pane_scroll && (m.options & xp::move_rect);
@@ -198,11 +202,11 @@ namespace {
         if (!test.count) return 73;
       }
     }
-    if (m.kind == Kind::Scroll) {
+    if (scroll_image) {
       D3D11_TEXTURE2D_DESC d {};
       snapshot->GetDesc(&d);
       if (FAILED(dev->CreateTexture2D(&d, nullptr, &input))) return 6;
-      d.Height += samples;
+      d.Height += reversing ? 16U : samples;
       std::vector<uint32_t> cells(size_t(width) * d.Height);
       for (unsigned y = 0; y < d.Height; ++y)
         for (unsigned x = 0; x < width; ++x)
@@ -223,7 +227,7 @@ namespace {
     }
     bool need_idr = false;
     budget.select_encoder(m.codec, width, height, (m.options & xp::fixed_center) != 0,
-                          (m.options & xp::fused_color) != 0);
+                          (m.options & xp::fused_color) != 0, enc.adapter_luid());
     (void)scene.meter.delta_us();
     cadence.submitted_video(Clock::now(), Action::Refresh, au.annex_b_bytes.size());
     cadence.confirm_detail();
@@ -264,17 +268,20 @@ namespace {
         }
         current = input.Get();
       }
-      if (m.kind == Kind::Scroll) {
-        const D3D11_BOX box {0, i, 0, width, height + i, 1};
+      if (scroll_image) {
+        const unsigned rows = reversing ? 16 : 1;
+        const unsigned y = reversing ? rows * (i % 2) : i;
+        const D3D11_BOX box {0, y, 0, width, height + y, 1};
         ctx->CopySubresourceRegion(input.Get(), 0, 0, 0, 0, scroll.Get(), 0, &box);
         current = input.Get();
-        if (!frame.moves.add({0, 1, width, height}, {0, 0, width, height - 1}, frame.changed_bounds))
-          return 7;
-        frame.moves.pixels.add({0, height - 1, width, height});
+        const Rect high {0, 0, width, height - rows}, low {0, rows, width, height};
+        if (!frame.moves.add(y ? low : high, y ? high : low, frame.changed_bounds)) return 7;
+        frame.moves.pixels.add(y ? Rect{0, height - rows, width, height} : Rect{0, 0, width, rows});
       }
       const auto delta = damage.classify(dev, ctx, current, snapshot, 1000, &frame.changed_bounds, parallel,
                                          nullptr, 0, 0, multi ? &frame.regions : nullptr, checking,
-                                         infer && !need_idr ? &frame.moves : nullptr);
+                                         infer && !need_idr ? &frame.moves : nullptr,
+                                         !need_idr && cadence.motion() && !frame.moves.count, &frame.damage_time);
       frame.changed_permille = delta;
       if (!delta) ++measure.repeats;
       if (delta) {

@@ -30,13 +30,17 @@ namespace vibe::host_daemon {
     float white_ = 0;
     unsigned next_ = 0;
     bool disabled_ = false;
+    bool writing_snapshot_ = false;
+    ComPtr<ID3D11Texture2D> cache_;
+    ComPtr<ID3D11UnorderedAccessView> cache_view_;
 
     bool bind_target(ID3D11Texture2D *dst, Views &view);
     bool probe();
 
   public:
     bool open(ID3D11Device *device, bool spatial = false, bool hdr10 = false);
-    bool convert(ID3D11Texture2D *src, ID3D11Texture2D *dst, const StreamViewport &area, float white);
+    bool convert(ID3D11Texture2D *src, ID3D11Texture2D *dst, const StreamViewport &area, float white,
+                 ID3D11Texture2D *snapshot = nullptr);
     [[nodiscard]] bool available() const noexcept { return shader_ && !disabled_; }
     [[nodiscard]] bool hdr10() const noexcept { return hdr10_; }
   };

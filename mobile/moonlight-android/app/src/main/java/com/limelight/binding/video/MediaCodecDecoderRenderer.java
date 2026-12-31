@@ -99,7 +99,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private volatile boolean hasRenderedFrame;
     private volatile Runnable firstPicture;
     public void onFirstPicture(Runnable ready) { firstPicture = ready; }
-    int targetFps = 0;
+    volatile int targetFps = 0;
     volatile StreamDisplayRate.Request displayRequest = StreamDisplayRate.Request.NONE;
     final SnapdragonPerfHintController perfHintController;
     final MediaCodecOutputRenderLoop renderLoop;

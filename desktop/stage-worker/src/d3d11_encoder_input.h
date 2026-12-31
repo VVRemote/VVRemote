@@ -21,7 +21,10 @@ namespace vibe::host_daemon {
               bool qsv = false, bool hdr10 = false);
     bool matches(ID3D11Texture2D *src, bool hdr10 = false) const noexcept;
     AVFrame *convert(AVCodecContext &ctx, ID3D11Texture2D *src, bool stretch, float white,
-                     uint32_t logical_width,uint32_t logical_height);
+                     uint32_t logical_width,uint32_t logical_height, uint64_t prepared = 0);
+    // Record both the capture-owned snapshot and a writable encoder slot
+    // while the producer still owns the source. A ticket is consumed once.
+    uint64_t prepare_snapshot(AVCodecContext &ctx, ID3D11Texture2D *src, ID3D11Texture2D *snapshot);
     [[nodiscard]] bool used_fusion() const noexcept { return used_fusion_; }
     [[nodiscard]] uint64_t adapter_luid() const noexcept { return adapter_luid_; }
 
@@ -34,6 +37,9 @@ namespace vibe::host_daemon {
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     uint64_t adapter_luid_ = 0;
+    uint64_t serial_ = 0;
+    AVFrame *pending_ = nullptr;
+    ID3D11Texture2D *prepared_snapshot_ = nullptr;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
     DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;

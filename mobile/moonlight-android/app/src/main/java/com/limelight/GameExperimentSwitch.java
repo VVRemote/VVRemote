@@ -117,6 +117,35 @@ final class GameExperimentSwitch {
         }
     }
 
+    static boolean resizeOutput(Game game, VibeSessionCoordinator session,
+                                com.limelight.vibe.VibeStreamProfile next, boolean resize) {
+        game.displayModeHelper.refreshDisplayRequest();
+        if (resize && session.videoPlan.resizeNeedsPresenter()) {
+            game.displayScale.onOutputChanging();
+            return new GameExperimentSwitch(game).rebuildForResize();
+        }
+        session.videoPlan.resize(game.decoderRenderer, next);
+        game.displayScale.onOutputChanging();
+        if (resize) session.attachStandaloneVideoSink(session.videoPlan.sink(game.decoderRenderer));
+        return true;
+    }
+
+    // The profile RPC already detached the receiver and queued a new
+    // keyframe. Rebuild the output only when direct AV1 now needs cropping.
+    private boolean rebuildForResize() {
+        if (!current()) return false;
+        game.bootstrapHelper.changingProfile = true;
+        repairingOutput = true;
+        try {
+            if (rebuild(before)) return true;
+        } catch (RuntimeException ex) {
+            com.limelight.LimeLog.warning("Rebuilding AV1 output after resize: " + ex);
+        }
+        finish(0);
+        if (current()) session.recoverUnresponsiveSession(handle);
+        return false;
+    }
+
     private boolean rebuild(long plan) {
         Surface target = game.streamContainer.getSurface();
         if (target == null || !target.isValid()) return false;

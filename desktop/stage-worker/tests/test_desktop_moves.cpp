@@ -76,6 +76,31 @@ int main() {
   }
   CHECK(ok >= 10000 && fallbacks > 0);
 
+  // A forward/back pair exposes opposite strips. The overwritten one
+  // must not force a full encode. Apply the last update alone to the base.
+  {
+    constexpr DesktopRect screen {0, 0, 3200, 2136};
+    DesktopMoves combined;
+    for (unsigned i = 0; i < 32; ++i) {
+      DesktopMoves next;
+      const DesktopRect low {0, 16, 3200, 2136}, high {0, 0, 3200, 2120};
+      CHECK(next.add(i % 2 ? high : low, i % 2 ? low : high, screen));
+      const DesktopRect edit = i % 2 ? DesktopRect{0, 0, 3200, 16} : DesktopRect{0, 2120, 3200, 2136};
+      next.pixels.add(edit);
+      CHECK(combined.advance(next, screen));
+      CHECK(combined.pixels.count == 1 && combined.pixels.rects[0] == edit);
+    }
+  }
+  // A destination can also be a source in this update. Dropping the edit
+  // at the old location cannot erase its new, translated location.
+  {
+    DesktopMoves cumulative, step;
+    const DesktopRect left {0, 0, 16, 8}, right {16, 0, 32, 8};
+    cumulative.pixels.add(left);
+    CHECK(step.add(left, right, canvas) && step.add(right, left, canvas));
+    CHECK(cumulative.advance(step, canvas));
+    CHECK(cumulative.pixels.count == 1 && cumulative.pixels.rects[0] == right);
+  }
   CapturedDesktopFrame f {};
   f.width = 1920;
   f.height = 1080;

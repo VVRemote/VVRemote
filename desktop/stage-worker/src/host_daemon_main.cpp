@@ -361,14 +361,17 @@ namespace {
         }
       }
       if (fps != s.budget.metrics().requested_fps) s.budget.reset(fps);
-      // No presenting desktop needs a 144 Hz polling loop. Return to
-      // full cadence on the very first changed snapshot.
+      // Resume full cadence on the first changed snapshot.
       if (!s.idle && s.encoder.refresh_due()) s.need_anchor = true;
       if (s.need_anchor) s.select_budget_encoder(width, height);
       const auto fps_limit = s.budget.take_wake_rate(s.need_anchor);
       const bool idle_wait = s.idle && !s.need_anchor && !backend.interaction.recent();
       s.pacer.wait_next(fps_limit, idle_wait, idle_wait ? s.capturer.frame_ready_event() : nullptr,
-                        idle_wait ? backend.interaction.wake_event() : nullptr);
+                        idle_wait ? backend.interaction.wake_event() : nullptr,
+                        !s.need_anchor && !s.idle && s.cadence.motion());
+      s.events.wake_late_us = s.pacer.wake_late_us();
+      if (!idle_wait && !s.need_anchor && s.events.wake_late_us > 200'000U / fps_limit)
+        ++s.events.late_starts;
       if (vibe_server_active_media_session_id(srv) != session) continue;
       auto deadline = s.budget.begin(Clock::now(), s.need_anchor);
       // The D3D11 encoder surface is NV12. Read the original BGRA pixels for
@@ -377,6 +380,11 @@ namespace {
                                              coord.can_capture_system_desktop(), s.features);
       capture.hdr10 = hdr.stream_hdr10 && !s.encoder_settings.avc444;
       capture.recheck_idle_source = recheck_idle_source;
+      capture.sustained_motion = !s.need_anchor && s.cadence.motion() && !s.idle;
+#if defined(_WIN32)
+      if (capture.sustained_motion && capture.allow_gpu && s.encoder.uses_gpu_input())
+        capture.snapshot_encoder = &s.encoder;
+#endif
       capture.composite_cursor = vibe_server_cursor_mode(srv, session) == 0;
       const bool interacting = !backend.os_bridge().is_input_paused() && backend.interaction.recent(deadline.start);
       const bool fast_pan = !backend.os_bridge().is_input_paused() && backend.interaction.rapid_pan(deadline.start);
@@ -399,6 +407,10 @@ namespace {
       }
 #if defined(_WIN32)
       if (!s.check_display_input(srv, session, persistent_display, capture.allow_system)) continue;
+#endif
+      s.events.motion_fast_frames += s.captured.damage_time.conservative;
+#if defined(_WIN32)
+      s.events.combined_snapshots += s.captured.prepared_input != 0;
 #endif
       s.copy_bytes_saved += s.captured.avoided_copy_bytes;
       s.reduced_full_damage += s.captured.reduced_full_damage;

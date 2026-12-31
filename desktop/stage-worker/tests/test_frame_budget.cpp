@@ -590,6 +590,22 @@ int main() {
     }
   }
   {
+    // A 0.2% scrolling pane after touch-up must remain interactive when
+    // presented regularly, with no work manufactured on a still screen.
+    for (auto interval : {7ms, 10ms, 16ms}) {
+      DesktopCadence glide;
+      CHECK(glide.select(start, 1000, true) == Action::Refresh);
+      glide.submitted_video(start, Action::Refresh, 80000);
+      for (int i = 1; i * interval <= 690ms; ++i) {
+        auto now = start + interval * i;
+        CHECK(glide.select(now, 2, false, i <= 3) == Action::Send);
+        glide.encoded(now, 4000, 4700);
+        glide.submitted_video(now, Action::Send, 4000);
+      }
+      CHECK(glide.select(start + 700ms, 0, false) == Action::Unchanged);
+      CHECK(glide.select(start + 725ms, 2, false) != Action::Refresh);
+      CHECK(!glide.motion());
+    }
     DesktopCadence inertia;
     CHECK(inertia.select(start,1000,true)==Action::Refresh);
     inertia.submitted_video(start, Action::Refresh, 80000);
