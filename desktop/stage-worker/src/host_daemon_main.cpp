@@ -19,6 +19,7 @@
 #include "host_display_owner.h"
 #include "host_uplink_mic.h"
 #include "host_daemon_backend.h"
+#include "host_vdd_hooks.h"
 #include "host_unix_actions.h"
 #if !defined(_WIN32)
   #include "host_unix_recovery.h"
@@ -66,7 +67,7 @@ namespace {
   std::atomic<bool> g_refresh_display {false};
 #endif
 
-  void run_media_loop(vibe::host_daemon::LiveHostDaemonBackend &backend) {
+  void run_media_loop(vibe::host_daemon::LiveHostDaemonBackend &backend, vibe::host_daemon::VddPlatformHookState &vdd_hooks) {
     using Clock = std::chrono::steady_clock;
 #if !defined(_WIN32)
     // Acquire only after the IPC endpoint and session ownership are confirmed.
@@ -85,6 +86,7 @@ namespace {
     std::optional<vibe::host_daemon::DesktopStream> stream;
     vibe::host_daemon::UacAutoExitCoordinator privacy_uac_recovery;
     uint64_t streaming_session = 0, last_server = 0;
+    uint64_t observed_release_epoch = vdd_hooks.pending_release_epoch.load(std::memory_order_acquire);
     while (!g_daemon_stop.load(std::memory_order_acquire)) {
 #if defined(_WIN32)
       if (g_refresh_display.load(std::memory_order_acquire) &&
@@ -107,6 +109,11 @@ namespace {
         }
       }
 #endif
+      if (vdd_hooks.consume_release(observed_release_epoch)) {
+        displays.release();
+        persistent_display.release();
+        if (stream) stream->display_bound = false;
+      }
       const auto runtime = coord.current_runtime();
       const uint64_t srv = runtime ? runtime->raw_server_handle() : 0U;
 #if !defined(_WIN32)
@@ -632,7 +639,7 @@ namespace {
 
   // File writes and client persistence can block. Run them
   // on the otherwise idle daemon main thread, never in the capture budget.
-  void run_sidechannels(vibe::host_daemon::LiveHostDaemonBackend &backend) {
+  void run_sidechannels(vibe::host_daemon::LiveHostDaemonBackend &backend, vibe::host_daemon::VddPlatformHookState &vdd_hooks) {
     std::vector<uint8_t> file_chunk_buf(256U * 1024U);
     uint64_t streaming_session = 0;
     vibe::host_daemon::HostClipboard clipboard;
@@ -718,7 +725,8 @@ namespace {
         locked,
         locked || (!waiting && coord.should_retain_session_display()),
         session ? vibe_server_audio_output_mode(srv, session) : 0,
-        srv ? vibe_server_retained_audio_output_mode(srv) : 1
+        srv ? vibe_server_retained_audio_output_mode(srv) : 1,
+        vdd_hooks.host_speakers_muted.load(std::memory_order_acquire)
       ), session, audio_owner);
       clipboard.attach(srv);
       vibe::host_daemon::pump_server_file_transfers(
@@ -768,44 +776,25 @@ int main(int argc, char **argv) {
   std::signal(SIGINT, &on_term_signal);
   std::signal(SIGTERM, &on_term_signal);
 
-  bool self_test = false;
-  bool allow_any_peer = false;
-  bool run_as_service = false;
-  bool run_as_winlogon_agent = false;
-  bool grant_service_dacl = false;
+  bool self_test = false, allow_any_peer = false, run_as_service = false;
+  bool run_as_winlogon_agent = false, grant_service_dacl = false;
   std::string custom_ipc_endpoint;
-
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg(argv[i]);
     if (arg == "--version") {
       std::cout << "vv-host-daemon " VV_PRODUCT_VERSION "\n";
       return 0;
     }
-    if (arg == "--service") {
-      run_as_service = true;
-    } else if (arg == "--winlogon-agent") {
-      run_as_winlogon_agent = true;
-    } else if (arg == "--grant-service-start-dacl") {
-      grant_service_dacl = true;
-    } else if (arg == "--self-test") {
-      self_test = true;
-      allow_any_peer = true;
-    } else if (arg == "--allow-any-local-peer") {
-      allow_any_peer = true;
-    } else if (arg == "--ipc-endpoint" && i + 1 < argc) {
-      custom_ipc_endpoint = argv[++i];
-    }
+    if (arg == "--service") run_as_service = true;
+    else if (arg == "--winlogon-agent") run_as_winlogon_agent = true;
+    else if (arg == "--grant-service-start-dacl") grant_service_dacl = true;
+    else if (arg == "--self-test") self_test = allow_any_peer = true;
+    else if (arg == "--allow-any-local-peer") allow_any_peer = true;
+    else if (arg == "--ipc-endpoint" && i + 1 < argc) custom_ipc_endpoint = argv[++i];
   }
-
-  if (run_as_winlogon_agent) {
-    return vibe::host_daemon::win_service::run_winlogon_agent_cli();
-  }
-  if (grant_service_dacl) {
-    return vibe::host_daemon::win_service::grant_service_user_start_dacl_cli();
-  }
-  if (run_as_service && vibe::host_daemon::win_service::try_run_windows_host_service(g_daemon_stop)) {
-    return 0;
-  }
+  if (run_as_winlogon_agent) return vibe::host_daemon::win_service::run_winlogon_agent_cli();
+  if (grant_service_dacl) return vibe::host_daemon::win_service::grant_service_user_start_dacl_cli();
+  if (run_as_service && vibe::host_daemon::win_service::try_run_windows_host_service(g_daemon_stop)) return 0;
 
   vibe::host_daemon::win_service::register_host_daemon_with_winlogon_broker(self_test);
 
@@ -913,14 +902,14 @@ int main(int argc, char **argv) {
     }
   }
 #endif
-  std::thread media_worker([&backend]() {
-    run_media_loop(*backend);
-  });
+  vibe::host_daemon::VddPlatformHookState vdd_hooks;
+  vibe::host_daemon::ScopedVddPlatformHooks vdd_hook_guard(vibe::coordinator::VspHostCoordinator::instance(), vdd_hooks);
+  std::thread media_worker([&] { run_media_loop(*backend, vdd_hooks); });
 
 #if defined(__APPLE__)
   std::atomic<bool> channels_done {false};
   std::thread channels([&] {
-    run_sidechannels(*backend);
+    run_sidechannels(*backend, vdd_hooks);
     channels_done.store(true, std::memory_order_release);
   });
   run_mac_host_events(channels_done, [&backend]() noexcept {
@@ -928,26 +917,19 @@ int main(int argc, char **argv) {
   });
   channels.join();
 #else
-  run_sidechannels(*backend);
+  run_sidechannels(*backend, vdd_hooks);
 #endif
 
   g_daemon_stop.store(true, std::memory_order_release);
+  vdd_hook_guard.reset();
 #if defined(_WIN32)
-  if (session_stop_ev != nullptr) {
-    SetEvent(session_stop_ev);
-  }
-  if (stop_watcher.joinable()) {
-    stop_watcher.join();
-  }
-  if (session_stop_ev != nullptr) {
-    CloseHandle(session_stop_ev);
-  }
+  if (session_stop_ev != nullptr) SetEvent(session_stop_ev);
+  if (stop_watcher.joinable()) stop_watcher.join();
+  if (session_stop_ev != nullptr) CloseHandle(session_stop_ev);
   if (update_ev != nullptr) CloseHandle(update_ev);
 #endif
   ipc_server.stop();
-  if (media_worker.joinable()) {
-    media_worker.join();
-  }
+  if (media_worker.joinable()) media_worker.join();
   backend->stop_all();
 #if defined(__linux__)
   if (restart_installed_host) return installed_host.restart(argv);

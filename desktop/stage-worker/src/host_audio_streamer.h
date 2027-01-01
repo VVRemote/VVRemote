@@ -52,7 +52,8 @@ namespace vibe::host_daemon {
     bool privacy_screen_locked,
     bool retain_display_across_disconnect,
     int active_audio_output_mode,
-    int retained_audio_output_mode
+    int retained_audio_output_mode,
+    bool host_speakers_muted = true
   ) noexcept {
     if (!is_session_owner) {
       return HostAudioRoutingTarget::StandbyRestore;
@@ -69,13 +70,14 @@ namespace vibe::host_daemon {
       if (!stream_audio_enabled || active_audio_output_mode == 1) {
         return HostAudioRoutingTarget::ActiveHostOnly;
       }
-      if (active_audio_output_mode == 2) {
+      if (active_audio_output_mode == 2 || !host_speakers_muted) {
         return HostAudioRoutingTarget::ActiveBoth;
       }
       return HostAudioRoutingTarget::ActiveControllerOnly;
     }
     if (retain_display_across_disconnect &&
-        (privacy_screen_locked || (stream_audio_enabled && retained_audio_output_mode == 0))) {
+        (privacy_screen_locked ||
+         (stream_audio_enabled && host_speakers_muted && retained_audio_output_mode == 0))) {
       return HostAudioRoutingTarget::HoldHostMuteOnly;
     }
     return HostAudioRoutingTarget::StandbyRestore;

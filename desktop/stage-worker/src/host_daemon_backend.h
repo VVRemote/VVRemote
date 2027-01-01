@@ -869,7 +869,7 @@ namespace vibe::host_daemon {
       coord.configure_privacy_and_vdd_policy(
         supports_privacy_curtain && config_store_.value("vsp_privacy_curtain_enabled", false),
         config_store_.value("vsp_vdd_disconnect_grace_sec", 300U),
-        false
+        config_store_.value("vsp_auto_mute_host_speakers", vibe::policy::kDefaultVspAutoMuteHostSpeakers)
       );
       coord.configure_gateway_port_mapper(!is_self_test() && config_store_.value("easytier_enable_upnp", false), 3600U);
       coord.configure_manual_wan_endpoint(is_self_test() ? std::string{} : host_setting_text(config_store_, "vsp_external_wan_host"),

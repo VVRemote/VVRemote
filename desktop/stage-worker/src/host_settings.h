@@ -50,6 +50,7 @@ namespace vibe::host_daemon {
         {"vsp_duplex_mic_aec", true},
         {"vsp_privacy_curtain_enabled", false},
         {"vsp_vdd_disconnect_grace_sec", 300},
+        {"vsp_auto_mute_host_speakers", vibe::policy::kDefaultVspAutoMuteHostSpeakers},
         {"upnp", false},
         {"vsp_external_wan_host", ""},
         {"vsp_external_wan_port", 0},

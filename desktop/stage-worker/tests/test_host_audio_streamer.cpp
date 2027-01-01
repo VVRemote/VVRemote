@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "host_audio_streamer.h"
+#include "host_session_display.h"
 #include "stage_ffmpeg_decoder.h"
 #include "stage_preferences.h"
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
@@ -112,6 +113,49 @@ namespace {
       resolve_host_audio_routing_target(true, true, 0, false, false, 0, 0) ==
         HostAudioRoutingTarget::StandbyRestore,
       "idle session without grace must restore standby"
+    );
+
+    // VDD auto-mute hook integration: respect host_speakers_muted while keeping Privacy Screen lock muted
+    require_true(
+      resolve_host_audio_routing_target(true, true, 42, false, false, 0, 0, false) ==
+        HostAudioRoutingTarget::ActiveBoth,
+      "auto_mute_host_speakers=false must keep host speakers unmuted (ActiveBoth) during controller-only streaming"
+    );
+    require_true(
+      resolve_host_audio_routing_target(true, true, 42, false, false, 0, 0, true) ==
+        HostAudioRoutingTarget::ActiveControllerOnly,
+      "auto_mute_host_speakers=true must mute physical speakers (ActiveControllerOnly)"
+    );
+    require_true(
+      resolve_host_audio_routing_target(true, true, 42, true, true, 0, 0, false) ==
+        HostAudioRoutingTarget::ActiveControllerOnly,
+      "privacy screen lock must still mute host speakers even when host_speakers_muted=false"
+    );
+    require_true(
+      resolve_host_audio_routing_target(true, true, 0, false, true, 0, 0, false) ==
+        HostAudioRoutingTarget::StandbyRestore,
+      "disconnect with host_speakers_muted=false and no privacy lock must restore speakers via StandbyRestore"
+    );
+    require_true(
+      resolve_host_audio_routing_target(true, true, 0, true, true, 0, 0, false) ==
+        HostAudioRoutingTarget::HoldHostMuteOnly,
+      "disconnect with privacy screen lock must keep HoldHostMuteOnly even when host_speakers_muted=false"
+    );
+
+    // Per-client SudoVDA GUID comparison in HostSessionDisplay::configure
+    const std::array<uint8_t, 16> guid_a {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    const std::array<uint8_t, 16> guid_b {16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1};
+    require_true(
+      vibe::host_daemon::virtual_display_guid_matches(guid_a, nullptr),
+      "null preferred_guid must match existing virtual display"
+    );
+    require_true(
+      vibe::host_daemon::virtual_display_guid_matches(guid_a, &guid_a),
+      "identical client GUID must match for seamless rebind"
+    );
+    require_true(
+      !vibe::host_daemon::virtual_display_guid_matches(guid_a, &guid_b),
+      "different client GUID must mismatch to trigger a fresh SudoVDA monitor"
     );
   }
 

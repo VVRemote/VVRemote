@@ -123,7 +123,12 @@ int main() {
   CHECK(display.released == 8 && display.created == 8);
 
   using Target = HostAudioRoutingTarget;
-  const auto route = resolve_host_audio_routing_target;
+  const auto route = [](bool owner, bool stream_audio, uint64_t session, bool locked,
+                        bool retain, int active_mode, int retained_mode) noexcept {
+    return resolve_host_audio_routing_target(
+      owner, stream_audio, session, locked, retain, active_mode, retained_mode
+    );
+  };
   // The async desktop driver never pretends to mute a physical endpoint.
   // Audio policy still owns controller-only playback, including during grace.
   lifecycle.configure_policy(60, false);

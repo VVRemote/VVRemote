@@ -650,11 +650,17 @@ namespace vibe::host_daemon {
                                      const std::array<uint8_t, 16> *preferred_guid) {
     if (force_virtual) requested = DisplayMode::Exclusive;
 #if defined(_WIN32)
+    static_assert(sizeof(GUID) == 16);
+    bool guid_matches = true;
+    if (driver_ && preferred_guid != nullptr) {
+      std::array<uint8_t, 16> active_guid {};
+      std::memcpy(active_guid.data(), &driver_->guid, sizeof(active_guid));
+      guid_matches = virtual_display_guid_matches(active_guid, preferred_guid);
+    }
     // Same mode and geometry do not authorize reuse across controllers.
-    if (driver_ && preferred_guid &&
-        std::memcmp(&driver_->guid, preferred_guid->data(), sizeof(GUID)) != 0) release();
+    if (!guid_matches) release();
     // A lock change alone must not briefly reactivate the physical desktop.
-    if (driver_ && driver_->isolated && requested == DisplayMode::Exclusive) {
+    if (guid_matches && driver_ && driver_->isolated && requested == DisplayMode::Exclusive) {
       if (force_virtual_ != force_virtual) {
         platf::display_recovery::write_cross_session_display_state(
           force_virtual
@@ -669,8 +675,11 @@ namespace vibe::host_daemon {
     bool same_output = w == requested_w_ && h == requested_h_ && requested_mode_ == requested &&
                        force_virtual_ == force_virtual;
 #if defined(_WIN32)
-    if (same_output && !needs_virtual_output(requested))
+    if (!guid_matches) {
+      same_output = false;
+    } else if (same_output && !needs_virtual_output(requested)) {
       same_output = reuse_physical_output(area_.width, area_.height, resize_pending_, waiting_for_desktop);
+    }
 #endif
 #if !defined(_WIN32)
     (void) preferred_guid;
