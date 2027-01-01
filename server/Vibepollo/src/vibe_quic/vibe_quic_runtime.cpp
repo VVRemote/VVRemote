@@ -228,6 +228,12 @@ namespace vibe::quic {
     }
   }
 
+  bool VspServerRuntime::set_mic_uplink_capable(bool capable) noexcept {
+    std::shared_lock<std::shared_mutex> slock(ffi_rw_mutex_);
+    const uint64_t srv = server_handle_.load(std::memory_order_acquire);
+    return srv != 0 && vibe_server_set_mic_uplink_capable(srv, capable ? 1U : 0U) == 0;
+  }
+
   uint32_t VspServerRuntime::relay_dropped_video_shards() const noexcept {
     std::shared_lock<std::shared_mutex> slock(ffi_rw_mutex_);
     const uint64_t srv = server_handle_.load(std::memory_order_acquire);
@@ -638,6 +644,7 @@ namespace vibe::quic {
   std::optional<std::string> VspServerRuntime::arm_one_time_enrollment_uri(const std::string &) noexcept { return std::nullopt; }
   void VspServerRuntime::update_peer_route_cost(uint8_t) noexcept {}
   void VspServerRuntime::set_desktop_idle(bool) noexcept {}
+  bool VspServerRuntime::set_mic_uplink_capable(bool) noexcept { return false; }
   uint32_t VspServerRuntime::relay_dropped_video_shards() const noexcept { return 0; }
   uint32_t VspServerRuntime::active_client_permissions() const noexcept { return 0; }
   ActiveClientEd25519Status VspServerRuntime::query_active_client_ed25519() const noexcept { return {}; }

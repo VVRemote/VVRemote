@@ -189,6 +189,37 @@ pub extern "C" fn vibe_server_set_virtual_display_capable(server_handle: u64, ca
     })
 }
 
+/// Toggle `bootstrap.capabilities.media_catalog.audio.uplink_mic` to match host virtual
+/// microphone backend readiness before any media session is active.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_set_mic_uplink_capable(server_handle: u64, capable: u8) -> c_int {
+    ffi_catch!(-1, || {
+        use crate::media_caps::MediaCapabilityCatalog;
+        let Some(srv) = get_server(server_handle) else { return -1 };
+        let active = srv.state.active_connection.read().unwrap();
+        if active.is_some() || capable > 1 { return -1; }
+        let mut bootstrap = srv.state.bootstrap.write().unwrap();
+        let catalog = bootstrap
+            .capabilities
+            .media_catalog
+            .get_or_insert_with(MediaCapabilityCatalog::default_desktop_host_catalog);
+        if capable != 0 {
+            let default_audio = MediaCapabilityCatalog::default_desktop_host_catalog().audio;
+            let default_uplink = default_audio.as_ref().and_then(|a| a.uplink_mic.clone());
+            if let Some(audio) = catalog.audio.as_mut() {
+                if audio.uplink_mic.is_none() {
+                    audio.uplink_mic = default_uplink;
+                }
+            } else {
+                catalog.audio = default_audio;
+            }
+        } else if let Some(audio) = catalog.audio.as_mut() {
+            audio.uplink_mic = None;
+        }
+        0
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_server_set_desktop_mode(server_handle: u64, w: u32, h: u32, fps_x100: u32) -> c_int {
     ffi_catch!(-1, || {

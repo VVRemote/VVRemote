@@ -115,7 +115,9 @@ namespace vibe::host_daemon {
       };
       if (!complete(pa_context_get_server_info(context_,find_sink,&server)) || !server.found) return false;
       sink_.server = server.cookie;
-      if (keep_muted && recovery_.pending() && recovery_.pending()->name == server.name) {
+      const bool is_virtual_mic_sink =
+        server.name == "vvremote_virtual_mic_sink" || server.name.rfind("vvremote_virtual_mic", 0) == 0;
+      if (!is_virtual_mic_sink && keep_muted && recovery_.pending() && recovery_.pending()->name == server.name) {
         // A rapid reconnect or retained privacy route must not briefly
         // unmute the very same output while reopening the monitor.
         pulse::Sink live;
@@ -129,7 +131,7 @@ namespace vibe::host_daemon {
       }
       // Recover the old named sink even when the default has since changed.
       if (!restore()) return false;
-      return restore_only || (!server.name.empty() && lookup(server.name, sink_, original_mute_));
+      return restore_only || (!server.name.empty() && !is_virtual_mic_sink && lookup(server.name, sink_, original_mute_));
     }
     void stop_recording() {
       if (!stream_) return;

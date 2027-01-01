@@ -71,6 +71,9 @@ namespace confighttp {
       {"vdd_disconnect_grace_sec", coord_status.vdd_disconnect_grace_sec},
       {"vdd_phase", coord_status.vdd_phase},
       {"uplink_mic_frames_decoded", coord_status.uplink_mic_frames_decoded},
+      {"uplink_mic_backend_ready", coord_status.uplink_mic_backend_ready},
+      {"uplink_mic_backend_name", coord_status.uplink_mic_backend_name},
+      {"uplink_mic_device_name", coord_status.uplink_mic_device_name},
       {"wire_e2e_timestamps_active", vibe::telemetry::HostObservabilityGate::instance().is_enabled()},
     };
     send_response(response, out);

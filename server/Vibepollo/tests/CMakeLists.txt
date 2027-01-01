@@ -2415,6 +2415,7 @@ if(DEFINED EASYTIER_FFI_STATIC_LIB AND EXISTS "${EASYTIER_FFI_STATIC_LIB}")
             "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/easytier/easytier_runtime.cpp"
             "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/vibe_abr/vibe_target_abr.cpp"
             "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/vibe_quic/vibe_quic_runtime.cpp"
+            "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/vibe_quic/vsp_virtual_mic_backend.cpp"
             "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/vsp_session_bridge.cpp"
             "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/vsp_host_coordinator.cpp"
         DEFINITIONS
@@ -2436,6 +2437,7 @@ if(DEFINED EASYTIER_FFI_STATIC_LIB AND EXISTS "${EASYTIER_FFI_STATIC_LIB}")
             "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/easytier/easytier_runtime.cpp"
             "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/vibe_abr/vibe_target_abr.cpp"
             "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/vibe_quic/vibe_quic_runtime.cpp"
+            "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/vibe_quic/vsp_virtual_mic_backend.cpp"
             "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/vsp_session_bridge.cpp"
             "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/vsp_host_coordinator.cpp"
             "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/vsp_local_ipc_server.cpp"

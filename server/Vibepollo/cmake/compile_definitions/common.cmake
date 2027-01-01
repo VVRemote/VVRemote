@@ -139,6 +139,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/vibe_quic/vibe_quic_runtime.cpp"
         "${CMAKE_SOURCE_DIR}/src/vibe_quic/vibe_quic_runtime.h"
         "${CMAKE_SOURCE_DIR}/src/vibe_quic/vsp_uplink_mic_decoder.h"
+        "${CMAKE_SOURCE_DIR}/src/vibe_quic/vsp_virtual_mic_backend.h"
+        "${CMAKE_SOURCE_DIR}/src/vibe_quic/vsp_virtual_mic_backend.cpp"
         "${CMAKE_SOURCE_DIR}/src/vsp_session_bridge.cpp"
         "${CMAKE_SOURCE_DIR}/src/vsp_session_bridge.h"
         "${CMAKE_SOURCE_DIR}/src/vsp_host_coordinator.cpp"

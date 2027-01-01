@@ -147,6 +147,7 @@ namespace vibe::quic {
 
     void update_peer_route_cost(uint8_t route_cost) noexcept;
     void set_desktop_idle(bool is_idle) noexcept;
+    bool set_mic_uplink_capable(bool capable) noexcept;
     [[nodiscard]] uint32_t relay_dropped_video_shards() const noexcept;
     [[nodiscard]] uint32_t active_client_permissions() const noexcept;
     [[nodiscard]] ActiveClientEd25519Status query_active_client_ed25519() const noexcept;

@@ -8,6 +8,7 @@
 #pragma once
 
 #include "host_audio_streamer.h"
+#include "src/vibe_quic/vsp_virtual_mic_backend.h"
 
 #if defined(_WIN32)
   #ifndef NOMINMAX
@@ -410,16 +411,19 @@ namespace vibe::host_daemon::win_audio {
       std::wstring fallback_id;
       std::wstring fallback_name;
       DWORD fallback_state = 0;
+      const std::wstring excluded_mic_id = utf8_to_wide(vibe::audio::active_virtual_mic_device_id());
       for (UINT i = 0; i < count; ++i) {
         ComPtr<IMMDevice> dev;
         if (FAILED(coll->Item(i, &dev)) || !dev) continue;
         bool is_steam = false;
         const std::wstring fname = read_endpoint_friendly_name(dev.Get());
         if (!is_virtual_sink_name(fname, &is_steam) || is_microphone_cable(dev.Get())) continue;
+        const std::wstring fname_low = to_lower_wide(fname);
+        if (fname_low.find(L"steam streaming microphone") != std::wstring::npos) continue;
         DWORD st = 0;
         (void) dev->GetState(&st);
         const std::wstring id = read_endpoint_id(dev.Get());
-        if (id.empty()) continue;
+        if (id.empty() || (!excluded_mic_id.empty() && id == excluded_mic_id)) continue;
         if (is_steam) {
           out_id = id;
           out_is_steam = true;

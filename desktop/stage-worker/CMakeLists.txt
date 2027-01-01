@@ -398,7 +398,8 @@ if(WIN32)
     endif()
 elseif(APPLE)
     list(APPEND VIBE_FFI_PLATFORM_LIBS pthread dl m "-framework CoreFoundation" "-framework Security"
-        "-framework SystemConfiguration" "-framework IOKit" "-framework Foundation" "-framework Network")
+        "-framework SystemConfiguration" "-framework IOKit" "-framework Foundation" "-framework Network"
+        "-framework CoreAudio")
 elseif(UNIX)
     list(APPEND VIBE_FFI_PLATFORM_LIBS pthread dl m)
 endif()
@@ -619,6 +620,7 @@ set(VIBEPOLLO_VSP_PRODUCT_SOURCES
     "${VIBEPOLLO_ROOT}/src/easytier/easytier_runtime.cpp"
     "${VIBEPOLLO_ROOT}/src/vibe_abr/vibe_target_abr.cpp"
     "${VIBEPOLLO_ROOT}/src/vibe_quic/vibe_quic_runtime.cpp"
+    "${VIBEPOLLO_ROOT}/src/vibe_quic/vsp_virtual_mic_backend.cpp"
     "${VIBEPOLLO_ROOT}/src/vsp_session_bridge.cpp"
     "${VIBEPOLLO_ROOT}/src/vsp_host_coordinator.cpp"
     "${VIBEPOLLO_ROOT}/src/vsp_local_ipc_server.cpp"
@@ -667,6 +669,10 @@ if(VIBE_BUILD_HOST_DAEMON AND DEFINED EASYTIER_FFI_STATIC_LIB AND EXISTS "${EASY
     if(VIBE_X11_FOUND)
         target_compile_definitions(vv-host-daemon PRIVATE VIBE_HAS_X11=1)
         target_link_libraries(vv-host-daemon PRIVATE ${VIBE_X11_LIBS})
+    endif()
+    if(TARGET PkgConfig::PULSE_AUDIO)
+        target_compile_definitions(vv-host-daemon PRIVATE VIBE_HAS_PULSE=1)
+        target_link_libraries(vv-host-daemon PRIVATE PkgConfig::PULSE_AUDIO)
     endif()
     if(MSVC)
         target_compile_options(vv-host-daemon PRIVATE /W4 /utf-8)
@@ -723,7 +729,11 @@ if(VIBE_BUILD_VIBEPOLLO_IPC_AND_E2E_TESTS AND DEFINED EASYTIER_FFI_STATIC_LIB AN
         "${EASYTIER_FFI_STATIC_LIB}"
         ${VIBE_FFI_PLATFORM_LIBS}
         $<$<BOOL:${WIN32}>:vibe_winlogon_broker_client>
+        $<$<TARGET_EXISTS:PkgConfig::PULSE_AUDIO>:PkgConfig::PULSE_AUDIO>
     )
+    if(TARGET PkgConfig::PULSE_AUDIO)
+        target_compile_definitions(test_vsp_local_ipc_server PRIVATE VIBE_HAS_PULSE=1)
+    endif()
     add_test(NAME test_vsp_local_ipc_server COMMAND test_vsp_local_ipc_server)
 
     add_executable(test_vibe_vsp1_e2e
@@ -745,7 +755,11 @@ if(VIBE_BUILD_VIBEPOLLO_IPC_AND_E2E_TESTS AND DEFINED EASYTIER_FFI_STATIC_LIB AN
         "${EASYTIER_FFI_STATIC_LIB}"
         ${VIBE_FFI_PLATFORM_LIBS}
         $<$<BOOL:${WIN32}>:vibe_winlogon_broker_client>
+        $<$<TARGET_EXISTS:PkgConfig::PULSE_AUDIO>:PkgConfig::PULSE_AUDIO>
     )
+    if(TARGET PkgConfig::PULSE_AUDIO)
+        target_compile_definitions(test_vibe_vsp1_e2e PRIVATE VIBE_HAS_PULSE=1)
+    endif()
     add_test(NAME test_vibe_vsp1_e2e COMMAND test_vibe_vsp1_e2e)
 endif()
 

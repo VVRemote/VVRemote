@@ -550,8 +550,81 @@ int main() {
     assert(ustats.host_aec_attenuated_frames == 1);
     assert(unit_sink.buffered_samples_48khz() == 1200U && ustats.ring_overflow_samples_dropped == 7U);
 
-    // 5D. Live QUIC E2E through VspHostCoordinator:
+    // 5D. Live QUIC E2E through VspHostCoordinator + VirtualMicPlaybackPump:
+    class MockVirtualMicBackend final : public vibe::audio::IVirtualMicBackend {
+    public:
+      explicit MockVirtualMicBackend(bool should_open) : should_open_(should_open) {}
+
+      bool open(const vibe::audio::VirtualMicConfig &cfg) noexcept override {
+        std::lock_guard<std::mutex> lk(mu_);
+        opened_ = should_open_;
+        cfg_ = cfg;
+        return opened_;
+      }
+
+      void close() noexcept override {
+        std::lock_guard<std::mutex> lk(mu_);
+        opened_ = false;
+      }
+
+      [[nodiscard]] bool is_ready() const noexcept override {
+        std::lock_guard<std::mutex> lk(mu_);
+        return opened_;
+      }
+
+      bool write_pcm_48khz_mono(std::span<const int16_t> samples) noexcept override {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!opened_) return false;
+        written_.insert(written_.end(), samples.begin(), samples.end());
+        return true;
+      }
+
+      void flush_silence() noexcept override {
+        std::lock_guard<std::mutex> lk(mu_);
+        ++flush_calls_;
+      }
+
+      [[nodiscard]] vibe::audio::VirtualMicStatus status() const noexcept override {
+        std::lock_guard<std::mutex> lk(mu_);
+        return {
+          opened_,
+          "mock-virtual-mic",
+          opened_ ? "Mock Virtual Mic" : "",
+          opened_ ? "mock-virtual-mic-id" : "",
+          opened_ ? "" : "mock virtual mic unavailable",
+        };
+      }
+
+      std::size_t total_samples_written() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return written_.size();
+      }
+
+      bool has_nonzero_sample() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (int16_t s : written_) {
+          if (s != 0) return true;
+        }
+        return false;
+      }
+
+      std::uint64_t flush_silence_calls() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return flush_calls_;
+      }
+
+    private:
+      bool should_open_ = true;
+      mutable std::mutex mu_;
+      bool opened_ = false;
+      vibe::audio::VirtualMicConfig cfg_ {};
+      std::vector<int16_t> written_;
+      std::uint64_t flush_calls_ = 0;
+    };
+
+    auto mock_mic = std::make_shared<MockVirtualMicBackend>(true);
     auto &host_coord = vibe::coordinator::VspHostCoordinator::instance();
+    host_coord.set_virtual_mic_backend_override(mock_mic);
     host_coord.configure_feature_flags(true, true, true);
     assert(!host_coord.can_inject_winlogon_secure_desktop());
     vibe::quic::VspServerConfig c_cfg {};
@@ -559,6 +632,12 @@ int main() {
     c_cfg.host_name = "Vibepollo-Coord-E2E";
     assert(host_coord.start_or_reload(true, c_cfg, {}, false));
     assert(host_coord.bound_port() > 0);
+    {
+      const auto st_ready = host_coord.status();
+      assert(st_ready.uplink_mic_backend_ready);
+      assert(st_ready.uplink_mic_backend_name == "mock-virtual-mic");
+      assert(st_ready.uplink_mic_device_name == "Mock Virtual Mic");
+    }
     const auto manual_srv = host_coord.current_runtime()->raw_server_handle();
     assert(vibe_server_wait_host_pump(manual_srv, 1) == 0);
     vibe_server_wake_host_pump(manual_srv);
@@ -598,6 +677,7 @@ int main() {
       R"({"requestMicUplink":true,"supportsDuplexMicVm":true,"videoProfiles":[{"codec":1}]})", &init_br2
     );
     assert(sess2 != 0);
+    assert(vibe_client_mic_uplink_active(sess2) == 1);
     assert(vibe_server_wait_host_pump(manual_srv, 0) == 1);
 
     std::vector<float> host_pcm(480 * 2, 0.5f);
@@ -624,9 +704,7 @@ int main() {
     assert(observed_mic.matched_downlink_rms_q15 == dl_rms_q15);
     const uint64_t mic_session = vibe_server_mic_uplink_session(manual_srv);
     assert(mic_session && mic_session == observed_mic.session_id);
-    std::array<int16_t, 480> consumed {};
-    assert(host_coord.uplink_mic_sink().pop_pcm_48khz(consumed, mic_session) == consumed.size());
-    assert(consumed.front() == mulaw_to_linear16(linear16_to_mulaw(6000)) / 4);
+    assert(observed_mic.pcm_48k.front() == mulaw_to_linear16(linear16_to_mulaw(6000)) / 4);
     assert(!host_coord.is_desktop_idle_sleeping());
 
     // Packet 78: client_hw_aec_active = 1 -> bypass_host_software_aec == true!
@@ -641,6 +719,28 @@ int main() {
       host_coord.step_once(500000ULL + static_cast<uint64_t>(iter) * 5000ULL);
     }
     assert(got_consumer_cb && observed_mic.mic_seq == 78 && observed_mic.bypass_host_software_aec);
+
+    // Send 4 more steady 10ms frames and verify VirtualMicPlaybackPump drains all 6*480=2880 samples with 0 overflow:
+    for (uint32_t seq = 79; seq <= 82; ++seq) {
+      got_consumer_cb = false;
+      assert(
+        vibe_client_send_uplink_mic(
+          sess2, seq, 1, static_cast<uint32_t>(dl_seq), 2400U, vm.data(), vm.size()
+        ) == 0
+      );
+      for (int iter = 0; iter < 40 && !got_consumer_cb; ++iter) {
+        std::this_thread::sleep_for(5ms);
+        host_coord.step_once(600000ULL + static_cast<uint64_t>(seq) * 10000ULL + static_cast<uint64_t>(iter) * 2000ULL);
+      }
+      assert(got_consumer_cb && observed_mic.mic_seq == seq);
+    }
+    for (int iter = 0; iter < 50 && mock_mic->total_samples_written() < 6U * 480U; ++iter) {
+      std::this_thread::sleep_for(5ms);
+    }
+    assert(mock_mic->total_samples_written() == 6U * 480U);
+    assert(mock_mic->has_nonzero_sample());
+    assert(host_coord.uplink_mic_sink().stats().ring_overflow_samples_dropped == 0U);
+    assert(host_coord.status().uplink_mic_ring_overflow_samples == 0U);
 
     vibe::telemetry::HostFrameStageTimings st {420, 80, 1400, 35, true};
     assert(host_coord.on_encoded_video_access_unit(0, 29, true, false, sample_nal, sizeof(sample_nal), &st) > 0);
@@ -676,9 +776,40 @@ int main() {
     receive_desktop(31);
 
     vibe_client_close(sess2);
+    for (int iter = 0; iter < 40 && host_coord.is_client_connected(); ++iter) {
+      std::this_thread::sleep_for(5ms);
+      host_coord.step_once(1500000ULL + static_cast<uint64_t>(iter) * 5000ULL);
+    }
+    assert(mock_mic->flush_silence_calls() >= 1U);
     host_coord.uplink_mic_sink().set_frame_consumer({});
     host_coord.stop();
     assert(vibe_server_wait_host_pump(manual_srv, 0) == -1);
+
+    // 5D-2. Fail-closed virtual mic gating when OS virtual mic backend is unavailable:
+    auto unavailable_mic = std::make_shared<MockVirtualMicBackend>(false);
+    host_coord.set_virtual_mic_backend_override(unavailable_mic);
+    host_coord.configure_feature_flags(true, true, true);
+    assert(host_coord.start_or_reload(true, c_cfg, {}, false));
+    assert(!host_coord.status().uplink_mic_backend_ready);
+    const std::string closed_addr = "127.0.0.1:" + std::to_string(host_coord.bound_port());
+    uint32_t init_br_closed = 0;
+    uint64_t sess_closed = vibe_client_connect_and_launch_with_catalog(
+      closed_addr.c_str(), cli_id2, host_coord.host_ed25519_pubkey_hex().c_str(),
+      1, 1920, 1080, 6000, 30000,
+      R"({"requestMicUplink":true,"supportsDuplexMicVm":true,"videoProfiles":[{"codec":1}]})", &init_br_closed
+    );
+    assert(sess_closed != 0);
+    assert(vibe_client_mic_uplink_active(sess_closed) == 0);
+    assert(vibe_client_send_uplink_mic(sess_closed, 90, 0, 0, 0, vm.data(), vm.size()) != 0);
+    for (int iter = 0; iter < 20; ++iter) {
+      std::this_thread::sleep_for(5ms);
+      host_coord.step_once(2000000ULL + static_cast<uint64_t>(iter) * 5000ULL);
+    }
+    assert(host_coord.status().uplink_mic_frames_decoded == 0U);
+    assert(unavailable_mic->total_samples_written() == 0U);
+    vibe_client_close(sess_closed);
+    host_coord.stop();
+    host_coord.set_virtual_mic_backend_override(nullptr);
 
     // 5E. No manual steps: a real launch interrupts the parked worker. A still
     // desktop must still drain input and a disconnect must release held keys.
