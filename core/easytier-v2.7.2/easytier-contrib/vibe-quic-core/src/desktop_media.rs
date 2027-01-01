@@ -3,8 +3,9 @@
 
 use crate::media_caps::{
     AUDIO_LAYOUT_STEREO_2_0, AudioCapabilityCatalog, CHROMA_420, CHROMA_444, CODEC_AV1, CODEC_H264,
-    CODEC_HEVC, DownlinkAudioCap, MediaCapabilityCatalog, NegotiatedAudioFormat, PRIMARIES_BT709,
-    TRANSFER_BT709_SDR, UplinkMicCap, VideoFormatProfile,
+    CODEC_HEVC, DownlinkAudioCap, DynamicHdrCap, MediaCapabilityCatalog, NegotiatedAudioFormat,
+    PRIMARIES_BT709, PRIMARIES_BT2020, TRANSFER_BT709_SDR, TRANSFER_ST2084_PQ, UplinkMicCap,
+    VideoFormatProfile,
 };
 use crate::performance_options as opt;
 use crate::protocol::{HostCapabilities, ReconfigureSessionRequest, StartSessionRequest};
@@ -75,7 +76,7 @@ pub extern "C" fn vibe_server_set_desktop_media_capabilities(
         let Some(server) = get_server(handle) else {
             return -1;
         };
-        if options & !(0x700ff | HARDWARE_AVC_444) != 0
+        if options & !(0x6700ff | HARDWARE_AVC_444) != 0
             || software_codecs & !(CODECS | AVC_444) != 0
             || uplink_mic > 1
             || !matches!(
@@ -86,6 +87,7 @@ pub extern "C" fn vibe_server_set_desktop_media_capabilities(
             return -1;
         }
         let hardware = (options >> 16) & CODECS;
+        let hdr10 = ((options >> 20) & 6) & hardware;
         let available = hardware | (software_codecs & CODECS);
         let mut media = catalog(
             hardware,
@@ -103,18 +105,31 @@ pub extern "C" fn vibe_server_set_desktop_media_capabilities(
                 ..opt::profile(CODEC_H264)
             });
         }
+        if hdr10 != 0 {
+            for codec in [CODEC_HEVC, CODEC_AV1] {
+                if hdr10 & (1 << (codec - 1)) != 0 {
+                    media.video_profiles.push(opt::hdr10_profile(codec));
+                }
+            }
+            media.dynamic_hdr = Some(DynamicHdrCap {
+                hdr10_static_st2086: true,
+                hdr10_plus_st2094_40: false,
+                dolby_vision_profiles_mask: 0,
+                prefer_out_of_band_sideband: false,
+            });
+        }
         let options = options & !HARDWARE_AVC_444;
         let options = if available == 0 {
             0
         } else if hardware == 0 {
             options & opt::PATCH_MODES
         } else {
-            options
+            (options & 0x700ff) | (hdr10 << 20)
         };
         let mut boot = server.state.bootstrap.write().unwrap();
         let caps = &mut boot.capabilities;
         caps.video_codecs_mask = available;
-        caps.hdr10_capable = false;
+        caps.hdr10_capable = hdr10 != 0;
         caps.ltr_frame_repair_capable = false;
         caps.media_catalog = Some(media);
         for app in &mut boot.apps {
@@ -161,6 +176,25 @@ pub(crate) fn supports(
     })
 }
 
+pub(crate) fn supports_hdr10(
+    catalog: &MediaCapabilityCatalog,
+    codec: u32,
+    width: u32,
+    height: u32,
+    fps_x100: u32,
+) -> bool {
+    catalog.video_profiles.iter().any(|p| {
+        p.codec == codec
+            && p.bit_depth >= 10
+            && p.chroma_subsampling == CHROMA_420
+            && p.color_transfers.contains(&TRANSFER_ST2084_PQ)
+            && p.color_primaries.contains(&PRIMARIES_BT2020)
+            && p.max_width >= width
+            && p.max_height >= height
+            && p.max_fps_x100 >= fps_x100
+    })
+}
+
 /// A resize is not an encoder replacement. The native media loop keeps the
 /// current codec until a prepared switch can commit at a frame boundary.
 pub(crate) fn constrain_resize(
@@ -170,6 +204,7 @@ pub(crate) fn constrain_resize(
 ) -> bool {
     let boot = state.bootstrap.read().unwrap();
     let host = state.performance_options.load(Ordering::Acquire);
+    let hdr10_capable = boot.capabilities.hdr10_capable;
     let active_codec = ((plan >> 8) & 255) as u32;
     let chroma = if plan & opt::YUV444 != 0 {
         CHROMA_444
@@ -181,11 +216,17 @@ pub(crate) fn constrain_resize(
         let w = keep(req.width, boot.active_width);
         let h = keep(req.height, boot.active_height);
         let fps = keep(req.fps_x100, boot.active_fps_x100);
+        let want_hdr10 = hdr10_capable && req.enable_hdr10;
         let permitted = boot
             .capabilities
             .media_catalog
             .as_ref()
-            .is_some_and(|cat| supports(cat, active_codec, chroma, w, h, fps));
+            .is_some_and(|cat| {
+                supports(cat, active_codec, chroma, w, h, fps)
+                    || (want_hdr10
+                        && chroma == CHROMA_420
+                        && supports_hdr10(cat, active_codec, w, h, fps))
+            });
         // The experiment owner takes the offer lock before reading bootstrap.
         drop(boot);
         if !permitted
@@ -197,12 +238,22 @@ pub(crate) fn constrain_resize(
         {
             return false;
         }
+        if want_hdr10 && active_codec >= CODEC_HEVC {
+            req.codec = active_codec;
+            req.enable_hdr10 = true;
+            req.bit_depth = 10;
+            req.chroma_subsampling = CHROMA_420;
+            return true;
+        }
         active_codec
-    } else if plan & u64::from(opt::CODEC) != 0 || (plan != 0 && host >> 16 != 0) {
+    } else if plan & u64::from(opt::CODEC) != 0
+        || (plan != 0 && host >> 16 != 0 && (!hdr10_capable || !req.enable_hdr10))
+    {
         active_codec
     } else if boot.capabilities.video_codecs_mask == 1 << (CODEC_H264 - 1) {
         CODEC_H264
     } else {
+        req.enable_hdr10 &= hdr10_capable;
         return true;
     };
     req.codec = codec;
@@ -245,6 +296,24 @@ pub(crate) fn choose(
                     |cat| supports(cat, codec, CHROMA_420, req.width, req.height, req.fps_x100),
                 )
     };
+    if req.enable_hdr10 && caps.hdr10_capable {
+        let hdr_compatible = |codec: u32| {
+            (CODEC_HEVC..=CODEC_AV1).contains(&codec)
+                && caps.video_codecs_mask & (1 << (codec - 1)) != 0
+                && supports_hdr10(host, codec, req.width, req.height, req.fps_x100)
+                && peer.filter(|cat| !cat.video_profiles.is_empty()).map_or_else(
+                    || codec == req.codec,
+                    |cat| supports_hdr10(cat, codec, req.width, req.height, req.fps_x100),
+                )
+        };
+        let preferred = u32::from(opt::offer_bytes(peer)[1]);
+        if let Some(codec) = [req.codec, preferred, CODEC_HEVC, CODEC_AV1]
+            .into_iter()
+            .find(|codec| hdr_compatible(*codec))
+        {
+            return Some((codec, true));
+        }
+    }
     if let Some(codec) = opt::choose_codec(policy, req).filter(|codec| compatible(*codec)) {
         return Some((codec, true));
     }

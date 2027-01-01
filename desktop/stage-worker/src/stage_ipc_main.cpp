@@ -30,7 +30,7 @@
 #include "secure_memory.h"
 #include "stage_ffmpeg_decoder.h"
 #include "stage_live_window.h"
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
 #include "stage_media_catalog.h"
 #endif
 #include "vsp_stream_transport.h"
@@ -82,7 +82,7 @@ namespace {
       out_cfg.target_max_bitrate_kbps = j.value("target_max_bitrate_kbps", 80000U);
       out_cfg.display_index = j.value("display_index", 0U);
       out_cfg.enable_hdr10 = j.value("enable_hdr10", false);
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
       // Check the selected display before connecting. The media catalog
       // may subsequently be generated on a reconnect worker.
       const bool request_hdr = out_cfg.enable_hdr10;
@@ -112,6 +112,10 @@ namespace {
 #endif
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
       }
+#endif
+#if defined(_WIN32) && defined(VIBE_HAS_FFMPEG)
+      out_cfg.enable_hdr10 = request_hdr &&
+        vibe::stage::win_hdr10_supported(out_cfg.display_index, out_cfg.preferences.codec);
 #endif
 
       if (j.contains("client_pkcs8_hex") && j["client_pkcs8_hex"].is_string()) {

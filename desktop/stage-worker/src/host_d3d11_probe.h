@@ -76,6 +76,31 @@ namespace vibe::host_daemon::render_adapter {
       if (fusion.open(device.Get())) support.transforms |= xp::fused_color;
       SpatialInput projection;
       if (projection.map(frame, 320, 240)) support.transforms |= xp::fixed_center;
+      D3D11_TEXTURE2D_DESC dh = d;
+      dh.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+      Microsoft::WRL::ComPtr<ID3D11Texture2D> blank_hdr;
+      Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view_hdr;
+      if (SUCCEEDED(device->CreateTexture2D(&dh, nullptr, &blank_hdr)) &&
+          SUCCEEDED(device->CreateRenderTargetView(blank_hdr.Get(), nullptr, &view_hdr))) {
+        context->ClearRenderTargetView(view_hdr.Get(), black);
+        CapturedDesktopFrame hdr_frame {};
+        hdr_frame.width = dh.Width;
+        hdr_frame.height = dh.Height;
+        hdr_frame.hdr10 = true;
+        hdr_frame.gpu_bgra = blank_hdr.Get();
+        for (uint32_t codec : {2U, 3U}) {
+          if (!(support.codecs & (1U << (codec - 1)))) continue;
+          HostVideoEncoder probe;
+          EncodedAccessUnit au;
+          if (probe.configure(dh.Width, dh.Height, 60, 10000, false, &hdr_frame, codec, settings, true) &&
+              probe.uses_gpu_input() && probe.encode_bgra_frame(hdr_frame, au) && au.is_keyframe &&
+              probe.encode_bgra_frame(hdr_frame, au)) {
+            probe.request_idr();
+            if (probe.encode_bgra_frame(hdr_frame, au) && au.is_keyframe)
+              support.hdr10_codecs |= 1U << (codec - 1);
+          }
+        }
+      }
     }
     return support;
   }

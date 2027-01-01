@@ -167,6 +167,7 @@ namespace {
         backend.os_bridge().set_stream_viewport({});
 #endif
         backend.interaction.clear();
+        backend.clear_stream_hdr10();
         const auto plan = vibe_server_performance_plan(srv, session);
         stream->encoder_settings = backend.stream_encoder_settings((plan & (1ULL << 57)) != 0);
         stream->features = uint32_t(plan & 255u);
@@ -203,6 +204,7 @@ namespace {
       }
       if (auto reconf = coord.consume_pending_session_reconfigure()) {
         backend.apply_session_reconfigure(*reconf);
+        if (reconf->codec >= 1U && reconf->codec <= 3U) s.codec = reconf->codec;
         s.need_anchor = true;
         if (s.budget.metrics().requested_fps != backend.target_fps()) s.budget.reset(backend.target_fps());
       }
@@ -315,13 +317,17 @@ namespace {
           s.need_anchor = true;
         }
       }
+      const auto hdr = backend.hdr_policy(s.codec);
+      if (s.display_bound && vibe::host_daemon::win_session::is_current_session_wts_active()) {
+        persistent_display.set_hdr_policy(hdr.request_display_hdr, hdr.force_display_sdr);
+      }
       // DisplayConfig must be called by the session that owns this output,
       // outside the video deadline. No monitor work is done without a request.
       if (const auto now = Clock::now(); now >= s.next_scale_check) {
         s.next_scale_check = now + std::chrono::milliseconds(50);
         // Only spend time searching for motion on an eligible direct path.
         // The actual send still rechecks loss, address, session and budget.
-        s.scroll_path = (s.features & vibe::video::experiment::move_rect) &&
+        s.scroll_path = !hdr.stream_hdr10 && (s.features & vibe::video::experiment::move_rect) &&
                         vibe_server_desktop_patch_limit(srv, session) > 0;
         const auto applied = vibe_server_pump_display_scale(srv, session, &persistent_display,
           [](void *context, int32_t percent, uint32_t output, VibeDisplayScaleInfo *reply) -> int32_t {
@@ -375,6 +381,7 @@ namespace {
       // both verified 444 encoders, even after a display rebind resets s.gpu.
       auto capture = backend.capture_options(s.gpu && !s.encoder_settings.avc444,
                                              coord.can_capture_system_desktop(), s.features);
+      capture.hdr10 = hdr.stream_hdr10 && !s.encoder_settings.avc444;
       capture.recheck_idle_source = recheck_idle_source;
       capture.sustained_motion = !s.need_anchor && s.cadence.motion() && !s.idle;
 #if defined(_WIN32)
@@ -478,7 +485,7 @@ namespace {
       const bool update = !fast_pan && !s.captured.system_desktop &&
                           (action == Action::Send || action == Action::Coalesce) &&
                           s.captured.changed_permille && s.patch.eligible(s.features);
-      if ((update || detail) && vibe_server_desktop_patch_limit(srv, session) &&
+      if (!hdr.stream_hdr10 && (update || detail) && vibe_server_desktop_patch_limit(srv, session) &&
           deadline.admits(Clock::now()) &&
           (detail ? s.patch.prepare_detail(s.captured, persistent_display.viewport(), s.features)
                   : s.patch.prepare(s.captured, persistent_display.viewport(), s.features)) &&
@@ -533,7 +540,8 @@ namespace {
 #if defined(_WIN32)
       if (!input) s.upload_unavailable(srv, session);
 #endif
-      if (!input || !s.encoder.configure(width,height,fps,kbps,s.codec == 0 && backend.prefer_hevc(),input,s.codec,s.encoder_settings)) {
+      if (!input || !s.encoder.configure(width,height,fps,kbps,s.codec == 0 && backend.prefer_hevc(),
+                                         input,s.codec,s.encoder_settings,hdr.stream_hdr10)) {
         s.encode_stalled(backend.media, persistent_display);
         s.gpu = false;
         s.need_anchor = true;
@@ -797,15 +805,9 @@ int main(int argc, char **argv) {
     }
   }
 
-  if (run_as_winlogon_agent) {
-    return vibe::host_daemon::win_service::run_winlogon_agent_cli();
-  }
-  if (grant_service_dacl) {
-    return vibe::host_daemon::win_service::grant_service_user_start_dacl_cli();
-  }
-  if (run_as_service && vibe::host_daemon::win_service::try_run_windows_host_service(g_daemon_stop)) {
-    return 0;
-  }
+  if (run_as_winlogon_agent) return vibe::host_daemon::win_service::run_winlogon_agent_cli();
+  if (grant_service_dacl) return vibe::host_daemon::win_service::grant_service_user_start_dacl_cli();
+  if (run_as_service && vibe::host_daemon::win_service::try_run_windows_host_service(g_daemon_stop)) return 0;
 
   vibe::host_daemon::win_service::register_host_daemon_with_winlogon_broker(self_test);
 
@@ -933,21 +935,13 @@ int main(int argc, char **argv) {
 
   g_daemon_stop.store(true, std::memory_order_release);
 #if defined(_WIN32)
-  if (session_stop_ev != nullptr) {
-    SetEvent(session_stop_ev);
-  }
-  if (stop_watcher.joinable()) {
-    stop_watcher.join();
-  }
-  if (session_stop_ev != nullptr) {
-    CloseHandle(session_stop_ev);
-  }
+  if (session_stop_ev != nullptr) SetEvent(session_stop_ev);
+  if (stop_watcher.joinable()) stop_watcher.join();
+  if (session_stop_ev != nullptr) CloseHandle(session_stop_ev);
   if (update_ev != nullptr) CloseHandle(update_ev);
 #endif
   ipc_server.stop();
-  if (media_worker.joinable()) {
-    media_worker.join();
-  }
+  if (media_worker.joinable()) media_worker.join();
   backend->stop_all();
 #if defined(__linux__)
   if (restart_installed_host) return installed_host.restart(argv);

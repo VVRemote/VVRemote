@@ -25,7 +25,7 @@ namespace vibe::host_daemon {
   }
 
   bool D3D11EncoderInput::open(AVCodecContext &ctx, ID3D11Texture2D *src, bool fuse, bool spatial,
-                               bool qsv) {
+                               bool qsv, bool hdr10) {
     if (!src || device_ || ctx.hw_frames_ctx) return false;
     D3D11_TEXTURE2D_DESC desc {};
     src->GetDesc(&desc);
@@ -39,11 +39,19 @@ namespace vibe::host_daemon {
     DXGI_ADAPTER_DESC adapter {};
     if (SUCCEEDED(device_.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&owner)) &&
         SUCCEEDED(owner->GetDesc(&adapter))) adapter_luid_ = std::bit_cast<uint64_t>(adapter.AdapterLuid);
-    spatial_ = spatial;
-    if (!converter_.open(device_.Get(), spatial ? ctx.width : width_, spatial ? ctx.height : height_,
-                         ctx.width, ctx.height,
-                         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12)) return false;
-    if (fuse) (void) fused_.open(device_.Get(), spatial);
+    hdr10_ = hdr10;
+    spatial_ = spatial && !hdr10;
+    if (hdr10_) {
+      if (fuse) (void) fused_.open(device_.Get(), false, true);
+      const bool vp_ok = converter_.open(device_.Get(), width_, height_, ctx.width, ctx.height,
+                                         format_, DXGI_FORMAT_P010, true, false, true, true);
+      if (!fused_.available() && !vp_ok) return false;
+    } else {
+      if (!converter_.open(device_.Get(), spatial_ ? ctx.width : width_, spatial_ ? ctx.height : height_,
+                           ctx.width, ctx.height,
+                           DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12)) return false;
+      if (fuse) (void) fused_.open(device_.Get(), spatial_, false);
+    }
 
     AVBufferRef *device = video::share_device(device_.Get());
     if (!device) return false;
@@ -52,7 +60,7 @@ namespace vibe::host_daemon {
     if (!d3d11_frames_) return false;
     auto *frames = reinterpret_cast<AVHWFramesContext *>(d3d11_frames_->data);
     frames->format = AV_PIX_FMT_D3D11;
-    frames->sw_format = AV_PIX_FMT_NV12;
+    frames->sw_format = hdr10_ ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
     // Match the 16-pixel backing allocation used by FFmpeg's QSV child
     // device. Keep the visible crop in the codec and submitted frame.
     frames->width = qsv ? (ctx.width + 15) & ~15 : ctx.width;
@@ -79,7 +87,8 @@ namespace vibe::host_daemon {
       if (!ctx.hw_frames_ctx) return false;
       ctx.pix_fmt = AV_PIX_FMT_D3D11;
     }
-    set_desktop_sdr(ctx);
+    if (hdr10_) set_desktop_hdr10(ctx);
+    else set_desktop_sdr(ctx);
     return true;
   }
 
@@ -90,7 +99,8 @@ namespace vibe::host_daemon {
         av_frame_free(&slot.texture);
         return nullptr;
       }
-      set_desktop_sdr(*slot.texture);
+      if (hdr10_) set_desktop_hdr10(*slot.texture);
+      else set_desktop_sdr(*slot.texture);
     }
     if (ctx.pix_fmt != AV_PIX_FMT_QSV) return slot.texture;
 
@@ -108,14 +118,15 @@ namespace vibe::host_daemon {
       }
       view->width = ctx.width;
       view->height = ctx.height;
-      set_desktop_sdr(*view);
+      if (hdr10_) set_desktop_hdr10(*view);
+      else set_desktop_sdr(*view);
       slot.mapped = view;
     }
     return slot.mapped;
   }
 
-  bool D3D11EncoderInput::matches(ID3D11Texture2D *src) const noexcept {
-    if (!src) return false;
+  bool D3D11EncoderInput::matches(ID3D11Texture2D *src, bool hdr10) const noexcept {
+    if (!src || hdr10_ != hdr10) return false;
     D3D11_TEXTURE2D_DESC desc {};
     src->GetDesc(&desc);
     Microsoft::WRL::ComPtr<ID3D11Device> device;
@@ -127,7 +138,7 @@ namespace vibe::host_daemon {
   uint64_t D3D11EncoderInput::prepare_snapshot(AVCodecContext &ctx, ID3D11Texture2D *src,
                                                 ID3D11Texture2D *snapshot) {
     pending_ = nullptr;
-    if (!snapshot || !src || !fused_.available() || spatial_ || !d3d11_frames_ ||
+    if (!snapshot || !src || !fused_.available() || spatial_ || hdr10_ || !d3d11_frames_ ||
         format_ != DXGI_FORMAT_B8G8R8A8_UNORM || ctx.width != int(width_) || ctx.height != int(height_) ||
         !matches(src) || !matches(snapshot)) return 0;
     StreamViewport area {0, 0, int(width_), int(height_)};
@@ -169,7 +180,7 @@ namespace vibe::host_daemon {
         used_fusion_ = true;
         return output;
       }
-      if (format_ == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+      if (!hdr10_ && format_ == DXGI_FORMAT_R16G16B16A16_FLOAT) {
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
         device_->GetImmediateContext(&context);
         src = fallback_sdr_.convert(device_.Get(), context.Get(), src, white, {});

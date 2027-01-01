@@ -73,6 +73,7 @@ namespace vibe::host_daemon {
     EncoderRateControl rate_control;
     bool reopen_pending = false;
     bool prefer_hevc = false;
+    bool hdr10 = false;
     HostEncoderSettings settings;
     bool hardware_only = false;
     uint32_t conversion_flags = 0;
@@ -112,19 +113,10 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
       replacement.reset();
 #endif
-      if (sws_ctx != nullptr) {
-        sws_freeContext(sws_ctx);
-        sws_ctx = nullptr;
-      }
-      if (pkt != nullptr) {
-        av_packet_free(&pkt);
-      }
-      if (yuv_frame != nullptr) {
-        av_frame_free(&yuv_frame);
-      }
-      if (codec_ctx != nullptr) {
-        avcodec_free_context(&codec_ctx);
-      }
+      if (sws_ctx != nullptr) { sws_freeContext(sws_ctx); sws_ctx = nullptr; }
+      if (pkt != nullptr) av_packet_free(&pkt);
+      if (yuv_frame != nullptr) av_frame_free(&yuv_frame);
+      if (codec_ctx != nullptr) avcodec_free_context(&codec_ctx);
 #if defined(_WIN32)
       gpu.reset();
 #elif defined(__APPLE__)
@@ -153,14 +145,9 @@ namespace vibe::host_daemon {
     }
 
     bool try_open_named_encoder(
-      const char *name,
-      uint32_t w,
-      uint32_t h,
-      uint32_t target_fps,
-      uint32_t kbps,
-      const CapturedDesktopFrame *source,
-      const HostEncoderSettings &options,
-      [[maybe_unused]] bool prepare_rate = false
+      const char *name, uint32_t w, uint32_t h, uint32_t target_fps, uint32_t kbps,
+      const CapturedDesktopFrame *source, const HostEncoderSettings &options,
+      bool use_hdr10 = false, [[maybe_unused]] bool prepare_rate = false
     ) {
       if (!options.accepts(name) || (hardware_only && !hardware_candidate(name))) return false;
       const AVCodec *codec = avcodec_find_encoder_by_name(name);
@@ -168,7 +155,7 @@ namespace vibe::host_daemon {
 #if defined(__linux__)
       for (const auto &device : linux_encoder_devices(name)) {
         if (std::find(failed.begin(), failed.end(), device) != failed.end()) continue;
-        if (open_codec(codec, name, w, h, target_fps, kbps, source, options, device.node)) {
+        if (open_codec(codec, name, w, h, target_fps, kbps, source, options, use_hdr10, device.node)) {
           active = device;
           recovering = false;
           return true;
@@ -176,19 +163,25 @@ namespace vibe::host_daemon {
       }
       return false;
 #else
-      return open_codec(codec, name, w, h, target_fps, kbps, source, options, {}, prepare_rate);
+      return open_codec(codec, name, w, h, target_fps, kbps, source, options, use_hdr10, {}, prepare_rate);
 #endif
     }
 
     bool open_codec(const AVCodec *codec, const char *name, uint32_t w, uint32_t h, uint32_t target_fps,
                     uint32_t kbps, const CapturedDesktopFrame *source, const HostEncoderSettings &options,
-                    [[maybe_unused]] const std::string &render_node = {}, bool prepare_rate = false) {
+                    bool use_hdr10 = false, [[maybe_unused]] const std::string &render_node = {},
+                    bool prepare_rate = false) {
 #if defined(_WIN32)
       const auto *device_input = source && source->gpu_bgra ? source : nullptr;
       if (options.adapter_luid && !device_input) return false;
       const bool is_qsv = std::string_view(name).ends_with("_qsv");
       if (device_input && !std::string_view(name).ends_with("_amf") &&
           !std::string_view(name).ends_with("_nvenc") && !is_qsv) return false;
+      if (use_hdr10 && (!device_input || !codec ||
+          (codec->id != AV_CODEC_ID_HEVC && codec->id != AV_CODEC_ID_AV1))) return false;
+#else
+      (void)source;
+      if (use_hdr10) return false;
 #endif
       AVCodecContext *ctx = avcodec_alloc_context3(codec);
       if (ctx == nullptr) {
@@ -202,7 +195,8 @@ namespace vibe::host_daemon {
       ctx->time_base = AVRational {1, safe_fps};
       ctx->framerate = AVRational {safe_fps, 1};
       ctx->pix_fmt = AV_PIX_FMT_YUV420P;
-      set_desktop_sdr(*ctx);
+      if (use_hdr10) set_desktop_hdr10(*ctx);
+      else set_desktop_sdr(*ctx);
       const AVPixelFormat *supported_fmts = nullptr;
 #if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
       int num_fmts = 0;
@@ -263,9 +257,9 @@ namespace vibe::host_daemon {
         hw = std::make_unique<D3D11EncoderInput>();
         const bool supports_hw = is_qsv ? supports_qsv : supports_d3d11;
         if (!supports_hw || !hw->open(*ctx, device_input->gpu_bgra,
-            (device_input->experiments & video::experiment::fused_color) != 0,
-            (device_input->experiments & video::experiment::fixed_center) != 0,
-            is_qsv) || (options.adapter_luid && hw->adapter_luid() != options.adapter_luid)) {
+            use_hdr10 || (device_input->experiments & video::experiment::fused_color) != 0,
+            !use_hdr10 && (device_input->experiments & video::experiment::fixed_center) != 0,
+            is_qsv, use_hdr10) || (options.adapter_luid && hw->adapter_luid() != options.adapter_luid)) {
           avcodec_free_context(&ctx);
           return false;
         }
@@ -328,7 +322,7 @@ namespace vibe::host_daemon {
           if (options.qp && av_opt_set_int(ctx->priv_data, "qmin", *options.qp, 0) < 0)
             ctx->qmin = *options.qp;
         } else if (sv.find("amf") != std::string_view::npos) {
-          configure_amf(ctx, options, w, h, safe_fps, bps, constrained);
+          configure_amf(ctx, options, w, h, safe_fps, bps, constrained, use_hdr10);
         } else if (sv.find("qsv") != std::string_view::npos) {
           (void) av_opt_set(ctx->priv_data, "preset", options.qsv_preset.c_str(), 0);
           (void) av_opt_set(ctx->priv_data, "async_depth", "1", 0);
@@ -337,6 +331,7 @@ namespace vibe::host_daemon {
             ctx->qmax = 51;
           }
         }
+        if (use_hdr10) configure_hdr10_profile(*ctx);
       }
 
 #if defined(_WIN32)
@@ -363,7 +358,8 @@ namespace vibe::host_daemon {
         avcodec_free_context(&ctx);
         return false;
       }
-      set_desktop_sdr(*frm);
+      if (use_hdr10) set_desktop_hdr10(*frm);
+      else set_desktop_sdr(*frm);
       frm->format = ctx->pix_fmt == AV_PIX_FMT_VAAPI ? AV_PIX_FMT_NV12 : ctx->pix_fmt;
       frm->width = ctx->width;
       frm->height = ctx->height;
@@ -382,6 +378,7 @@ namespace vibe::host_daemon {
       codec_ctx = ctx;
       yuv_frame = frm;
       conversion_flags = source ? source->experiments & conversion_options : 0;
+      hdr10 = use_hdr10;
       pkt = packet;
       width = static_cast<uint32_t>(ctx->width);
       height = static_cast<uint32_t>(ctx->height);
@@ -531,19 +528,14 @@ namespace vibe::host_daemon {
   }
 
   bool HostVideoEncoder::configure(
-    uint32_t width,
-    uint32_t height,
-    uint32_t fps,
-    uint32_t bitrate_kbps,
-    bool prefer_hevc,
-    const CapturedDesktopFrame *source,
-    uint32_t negotiated_codec,
-    const HostEncoderSettings &settings
+    uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate_kbps, bool prefer_hevc,
+    const CapturedDesktopFrame *source, uint32_t negotiated_codec, const HostEncoderSettings &settings, bool hdr10
   ) {
     if (negotiated_codec > 3) return false;
+    if (hdr10 && (negotiated_codec == 1 || settings.avc444)) return false;
     if (settings.avc444 && (negotiated_codec != 1 || (source && source->experiments))) return false;
     const auto logical_w=std::max(160U,width & ~1U),logical_h=std::max(120U,height & ~1U);
-    const bool center=source && (source->experiments & video::experiment::fixed_center);
+    const bool center=!hdr10 && source && (source->experiments & video::experiment::fixed_center);
     if (center && (logical_w<320 || logical_h<240 || logical_w>8192 || logical_h>8192)) return false;
     const uint32_t even_w = center ? video::FixedAxis{logical_w}.coded() : logical_w;
     const uint32_t even_h = center ? video::FixedAxis{logical_h}.coded() : logical_h;
@@ -556,7 +548,7 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     auto *texture = source ? source->gpu_bgra : nullptr;
     if (settings.avc444 && texture) return false;
-    matching_source = matching_source && (impl_->gpu ? impl_->gpu->matches(texture) : !texture);
+    matching_source = matching_source && (impl_->gpu ? impl_->gpu->matches(texture, hdr10) : (!texture && !hdr10));
 #elif defined(__linux__)
     if (!matching_source || impl_->logical_width != logical_w || impl_->logical_height != logical_h ||
         impl_->negotiated_codec != negotiated_codec) impl_->failed.clear();
@@ -590,7 +582,7 @@ namespace vibe::host_daemon {
 #endif
     // AMF and several other backends only read rate control and time_base
     // at open. Keep the user's requested cap separate from transient ABR.
-    matching_source = matching_source && impl_->conversion_flags ==
+    matching_source = matching_source && impl_->hdr10 == hdr10 && impl_->conversion_flags ==
       (source ? source->experiments & Impl::conversion_options : 0) &&
       impl_->logical_width == logical_w && impl_->logical_height == logical_h;
     if (matching_source && impl_->codec_ctx != nullptr && impl_->width == even_w && impl_->height == even_h &&
@@ -622,7 +614,8 @@ namespace vibe::host_daemon {
           impl_->next_pts = 0;
         } else if (step == AmfReplacement::Result::Failed ||
                    (step == AmfReplacement::Result::Idle && needed && !impl_->try_open_named_encoder(
-                     impl_->encoder_name.c_str(), even_w, even_h, fps, bitrate_kbps, source, clean_settings, true))) {
+                     impl_->encoder_name.c_str(), even_w, even_h, fps, bitrate_kbps, source, clean_settings,
+                     hdr10, true))) {
           impl_->rate_control.failed(now);
         }
         return true;
@@ -646,7 +639,7 @@ namespace vibe::host_daemon {
         // The original encoder and its references remain live until the
         // replacement, including its D3D11 input surfaces, has opened.
         const auto name = impl_->encoder_name;
-        if (!impl_->try_open_named_encoder(name.c_str(), even_w, even_h, fps, bitrate_kbps, source, clean_settings)) {
+        if (!impl_->try_open_named_encoder(name.c_str(), even_w, even_h, fps, bitrate_kbps, source, clean_settings, hdr10)) {
           impl_->reopen_pending = false;
           impl_->rate_control.failed(now);
         }
@@ -656,7 +649,7 @@ namespace vibe::host_daemon {
 
     const auto open = [&](uint32_t codec) {
       for (const auto *name : encoder_candidates(codec)) {
-        if (!impl_->try_open_named_encoder(name, even_w, even_h, fps, bitrate_kbps, source, clean_settings)) continue;
+        if (!impl_->try_open_named_encoder(name, even_w, even_h, fps, bitrate_kbps, source, clean_settings, hdr10)) continue;
         impl_->logical_width = logical_w;
         impl_->logical_height = logical_h;
         impl_->negotiated_codec = negotiated_codec;
@@ -668,13 +661,7 @@ namespace vibe::host_daemon {
     if (negotiated_codec) return open(negotiated_codec);
     return (prefer_hevc && open(2)) || open(1);
 #else
-    (void) even_w;
-    (void) even_h;
-    (void) fps;
-    (void) bitrate_kbps;
-    (void) prefer_hevc;
-    (void) source;
-    (void) settings;
+    (void)even_w; (void)even_h; (void)fps; (void)bitrate_kbps; (void)prefer_hevc; (void)source; (void)settings;
     return false;
 #endif
   }
@@ -703,7 +690,8 @@ namespace vibe::host_daemon {
     if (!is_open()) {
       if (!configure(impl_->logical_width ? impl_->logical_width : raw.width,
                      impl_->logical_height ? impl_->logical_height : raw.height, impl_->fps,
-                     impl_->rate.current(), impl_->prefer_hevc, &raw, impl_->negotiated_codec, impl_->settings)) {
+                     impl_->rate.current(), impl_->prefer_hevc, &raw, impl_->negotiated_codec, impl_->settings,
+                     impl_->hdr10)) {
         return false;
       }
     }
@@ -799,6 +787,7 @@ namespace vibe::host_daemon {
     const bool refresh = impl_->force_next_idr;
     if (refresh) {
       input->pict_type = AV_PICTURE_TYPE_I;
+      if (impl_->hdr10) attach_hdr10_static_metadata(*input);
     } else {
       input->pict_type = AV_PICTURE_TYPE_NONE;
     }
@@ -972,9 +961,8 @@ namespace vibe::host_daemon {
     if (frame.apple_pixel && probe.configure(frame.width, frame.height, 60, 10000, prefer_hevc, &frame, 0, settings))
       return probe.active_encoder_name();
 #endif
-    if (probe.configure(640U, 360U, 60U, 10000U, prefer_hevc, nullptr, 0, settings)) {
+    if (probe.configure(640U, 360U, 60U, 10000U, prefer_hevc, nullptr, 0, settings))
       return probe.active_encoder_name();
-    }
     return "unavailable";
 #endif
   }

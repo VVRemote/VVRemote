@@ -84,6 +84,7 @@ namespace vibe::host_daemon::render_adapter {
       if (!added) continue;
       support.transforms = support.codecs ? support.transforms & caps.transforms : caps.transforms;
       support.codecs |= added;
+      support.hdr10_codecs |= caps.hdr10_codecs & added;
       if (devices.size() > 1) {
         for (unsigned bit = 0; bit < 3; ++bit)
           if (added & (1u << bit)) support.render_adapters[bit] = device.id;

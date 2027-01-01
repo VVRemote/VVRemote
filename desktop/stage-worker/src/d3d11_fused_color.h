@@ -21,6 +21,7 @@ namespace vibe::host_daemon {
     ComPtr<ID3D11SamplerState> sampler_;
     video::SpatialFilter::Map x_, y_;
     bool spatial_ = false;
+    bool hdr10_ = false;
     ComPtr<ID3D11Buffer> constants_;
     ComPtr<ID3D11ShaderResourceView> source_;
     ComPtr<ID3D11Texture2D> input_;
@@ -37,10 +38,11 @@ namespace vibe::host_daemon {
     bool probe();
 
   public:
-    bool open(ID3D11Device *device, bool spatial = false);
+    bool open(ID3D11Device *device, bool spatial = false, bool hdr10 = false);
     bool convert(ID3D11Texture2D *src, ID3D11Texture2D *dst, const StreamViewport &area, float white,
                  ID3D11Texture2D *snapshot = nullptr);
     [[nodiscard]] bool available() const noexcept { return shader_ && !disabled_; }
+    [[nodiscard]] bool hdr10() const noexcept { return hdr10_; }
   };
 } // namespace vibe::host_daemon
 #endif

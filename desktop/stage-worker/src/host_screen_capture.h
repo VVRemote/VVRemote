@@ -38,6 +38,7 @@ namespace vibe::host_daemon {
     uint32_t experiments_used = 0;
     uint32_t experiments = 0;
     float sdr_white = 1.0f;
+    bool hdr10 = false;
     uint64_t avoided_copy_bytes = 0;
     bool repeated_redraw = false;
     bool reduced_full_damage = false;

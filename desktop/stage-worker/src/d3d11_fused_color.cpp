@@ -17,7 +17,7 @@ namespace vibe::host_daemon {
       Texture2D<float4> fp : register(t0);
       RWTexture2D<unorm float> planeY : register(u0);
       RWTexture2D<unorm float2> planeUV : register(u1);
-#if !FIXED_CENTER
+#if !FIXED_CENTER && !HDR10_PQ
       RWTexture2D<unorm float4> snapshot : register(u2);
 #endif
 #if FIXED_CENTER
@@ -37,6 +37,26 @@ namespace vibe::host_daemon {
         return a*x.w*y.w;
       }
 #else
+#if HDR10_PQ
+      float3 toLinear709(float3 c) {
+        return lerp(c / 12.92, pow((c + 0.055) / 1.055, 2.4), step(0.04045, c));
+      }
+      float3 toPq2020(float3 rgb709Nits) {
+        float3 rgb2020 = float3(
+          dot(rgb709Nits, float3(0.6274039, 0.3292830, 0.0433131)),
+          dot(rgb709Nits, float3(0.0690973, 0.9195404, 0.0113623)),
+          dot(rgb709Nits, float3(0.0163914, 0.0880133, 0.8955953))
+        );
+        float3 y = clamp(rgb2020 / 10000.0, 0.0, 1.0);
+        float3 ym1 = pow(y, 0.1593017578125);
+        return pow((0.8359375 + 18.8515625 * ym1) / (1.0 + 18.6875 * ym1), 78.84375);
+      }
+      float3 rgbAt(int2 p) {
+        float3 value = fp.Load(int3(clamp(p, 0, int2(srcSize)-1), 0)).rgb;
+        float3 nits = hdr ? max(0.0, value) * 80.0 : toLinear709(saturate(value)) * (80.0 / max(scale, 1e-4));
+        return toPq2020(nits);
+      }
+#else
       float3 rgbAt(int2 p) {
         float3 value = fp.Load(int3(clamp(p, 0, int2(srcSize)-1), 0)).rgb;
         if (!hdr) return value;
@@ -48,6 +68,7 @@ namespace vibe::host_daemon {
         }
         return lerp(rgb * 12.92, 1.055 * pow(rgb, 1.0/2.4) - 0.055, step(0.0031308, rgb));
       }
+#endif
       float3 sampleColor(uint2 p) {
         if (all(srcSize == content)) return rgbAt(p);
         int2 xy;
@@ -64,20 +85,34 @@ namespace vibe::host_daemon {
                     lerp(rgbAt(xy+int2(0,1)), rgbAt(xy+int2(1,1)), f.x), f.y);
       }
 #endif
+#if HDR10_PQ
+      float luma(float3 rgb) { return dot(rgb,float3(.2627,.6780,.0593)); }
+      float yOut(float3 rgb) { return round(clamp(64.0+876.0*luma(rgb), 64.0, 940.0))*(64.0/65535.0); }
+      float2 uvOut(float3 avg) {
+        float2 uv = round(clamp(512.0+896.0*(avg.br-luma(avg))/float2(1.8814,1.4746), 64.0, 960.0));
+        return uv*(64.0/65535.0);
+      }
+      float yBlack() { return 4096.0/65535.0; }
+      float2 uvNeutral() { return float2(32768.0,32768.0)/65535.0; }
+#else
       float luma(float3 rgb) { return dot(rgb,float3(.2126,.7152,.0722)); }
-      float y8(float3 rgb) { return (16.0+219.0*luma(rgb))/255.0; }
+      float yOut(float3 rgb) { return (16.0+219.0*luma(rgb))/255.0; }
+      float2 uvOut(float3 avg) { return (128.0+224.0*(avg.br-luma(avg))/float2(1.8556,1.5748))/255.0; }
+      float yBlack() { return 16.0/255.0; }
+      float2 uvNeutral() { return float2(128.0,128.0)/255.0; }
+#endif
       [numthreads(16,8,1)]
       void main(uint3 tid: SV_DispatchThreadID) {
         uint2 p = tid.xy*2;
         if (any(p >= dstSize)) return;
         if (mode == 1 || any(p < origin) || any(p >= origin+content)) {
-          planeY[p] = planeY[p+uint2(1,0)] = planeY[p+uint2(0,1)] = planeY[p+uint2(1,1)] = 16.0/255.0;
-          planeUV[tid.xy] = float2(128.0,128.0)/255.0;
+          planeY[p] = planeY[p+uint2(1,0)] = planeY[p+uint2(0,1)] = planeY[p+uint2(1,1)] = yBlack();
+          planeUV[tid.xy] = uvNeutral();
           return;
         }
         uint2 pos=p-origin;
         float3 a,b,c,d;
-#if !FIXED_CENTER
+#if !FIXED_CENTER && !HDR10_PQ
         // Four adjacent input texels already cover this NV12 block.
         // Keep the scaling and scRGB math out of the native SDR path.
         [branch] if (!hdr && all(srcSize == content) && all(((content | origin) & 1u) == 0u)) {
@@ -96,12 +131,12 @@ namespace vibe::host_daemon {
           a=sampleColor(pos); b=sampleColor(pos+uint2(1,0));
           c=sampleColor(pos+uint2(0,1)); d=sampleColor(pos+uint2(1,1));
         }
-        planeY[p]=y8(a);
-        planeY[p+uint2(1,0)]=y8(b);
-        planeY[p+uint2(0,1)]=y8(c);
-        planeY[p+uint2(1,1)]=y8(d);
+        planeY[p]=yOut(a);
+        planeY[p+uint2(1,0)]=yOut(b);
+        planeY[p+uint2(0,1)]=yOut(c);
+        planeY[p+uint2(1,1)]=yOut(d);
         float3 avg=(a+b+c+d)*.25;
-        planeUV[tid.xy]=(128.0+224.0*(avg.br-luma(avg))/float2(1.8556,1.5748))/255.0;
+        planeUV[tid.xy]=uvOut(avg);
       }
     )";
     struct Parameters {
@@ -112,13 +147,14 @@ namespace vibe::host_daemon {
     static_assert(sizeof(Parameters) == 48);
   } // namespace
 
-  bool FusedColor::open(ID3D11Device *device, bool spatial) {
+  bool FusedColor::open(ID3D11Device *device, bool spatial, bool hdr10) {
     disabled_ = true;
     if (!device || device->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0) return false;
     device_ = device;
     device_->GetImmediateContext(&context_);
-    spatial_ = spatial;
-    if (spatial) {
+    spatial_ = spatial && !hdr10;
+    hdr10_ = hdr10;
+    if (spatial_) {
       D3D11_SAMPLER_DESC sd {};
       sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
       sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -127,7 +163,10 @@ namespace vibe::host_daemon {
       sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
       if (FAILED(device_->CreateSamplerState(&sd, &sampler_))) return false;
     }
-    const D3D_SHADER_MACRO defines[] = {{"FIXED_CENTER", spatial ? "1" : "0"}, {nullptr, nullptr}};
+    const D3D_SHADER_MACRO defines[] = {
+        {"FIXED_CENTER", spatial_ ? "1" : "0"},
+        {"HDR10_PQ", hdr10_ ? "1" : "0"},
+        {nullptr, nullptr}};
     if (!d3d11::create_compute_shader(device_.Get(), program, "main", shader_, "cs_5_0", defines))
       return false;
     D3D11_BUFFER_DESC cb {};
@@ -141,10 +180,10 @@ namespace vibe::host_daemon {
   bool FusedColor::bind_target(ID3D11Texture2D *dst, Views &view) {
     D3D11_UNORDERED_ACCESS_VIEW_DESC d {};
     d.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-    d.Format = DXGI_FORMAT_R8_UNORM;
+    d.Format = hdr10_ ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
     view = {};
     if (FAILED(device_->CreateUnorderedAccessView(dst, &d, &view.y))) return false;
-    d.Format = DXGI_FORMAT_R8G8_UNORM;
+    d.Format = hdr10_ ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;
     if (FAILED(device_->CreateUnorderedAccessView(dst, &d, &view.uv))) return false;
     view.target = dst;
     return true;
@@ -156,11 +195,11 @@ namespace vibe::host_daemon {
     D3D11_TEXTURE2D_DESC d {};
     d.Width = d.Height = 16;
     d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
-    d.Format = DXGI_FORMAT_NV12;
+    d.Format = hdr10_ ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
     d.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
-    ComPtr<ID3D11Texture2D> nv12, check;
+    ComPtr<ID3D11Texture2D> surface, check;
     Views view;
-    if (FAILED(device_->CreateTexture2D(&d, nullptr, &nv12)) || !bind_target(nv12.Get(), view))
+    if (FAILED(device_->CreateTexture2D(&d, nullptr, &surface)) || !bind_target(surface.Get(), view))
       return false;
     d.Usage = D3D11_USAGE_STAGING;
     d.BindFlags = 0;
@@ -178,12 +217,18 @@ namespace vibe::host_daemon {
     context_->CSSetUnorderedAccessViews(0, 2, no_views, nullptr);
     context_->CSSetConstantBuffers(0, 1, &none);
     context_->CSSetShader(nullptr, nullptr, 0);
-    context_->CopyResource(check.Get(), nv12.Get());
+    context_->CopyResource(check.Get(), surface.Get());
     D3D11_MAPPED_SUBRESOURCE mapped {};
     if (FAILED(context_->Map(check.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
     const auto *data = static_cast<const uint8_t *>(mapped.pData);
-    const bool ok =
-        data[0] == 16 && data[16 * mapped.RowPitch] == 128 && data[16 * mapped.RowPitch + 1] == 128;
+    bool ok = false;
+    if (hdr10_) {
+      const auto y0 = *reinterpret_cast<const uint16_t *>(data);
+      const auto *uv = reinterpret_cast<const uint16_t *>(data + 16 * mapped.RowPitch);
+      ok = y0 == (64U << 6) && uv[0] == (512U << 6) && uv[1] == (512U << 6);
+    } else {
+      ok = data[0] == 16 && data[16 * mapped.RowPitch] == 128 && data[16 * mapped.RowPitch + 1] == 128;
+    }
     context_->Unmap(check.Get(), 0);
     return ok;
   }
@@ -200,7 +245,7 @@ namespace vibe::host_daemon {
     ComPtr<ID3D11ShaderResourceView> transient;
     bool check_bindings = false;
     if (snapshot) {
-      if (spatial_ || snapshot == src || area.needs_bars() || area.width != area.out_w ||
+      if (hdr10_ || spatial_ || snapshot == src || area.needs_bars() || area.width != area.out_w ||
           area.height != area.out_h || ((dw | dh) & 1U)) return false;
       D3D11_TEXTURE2D_DESC a {}, b {};
       src->GetDesc(&a);

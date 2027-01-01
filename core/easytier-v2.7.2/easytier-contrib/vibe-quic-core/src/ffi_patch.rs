@@ -5,8 +5,9 @@ use std::ffi::c_int;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-/// Bits 0..7 declare available features. Bits 16..18 are probed hardware
-/// codecs. The controller alone supplies the requested options.
+/// Bits 0..7 declare available features. Bits 16..18 are probed 8-bit hardware
+/// codecs; bits 20..22 encode probed 10-bit HDR10 PQ hardware codecs (bit 21=HEVC,
+/// bit 22=AV1). The controller alone supplies the requested options.
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_server_set_performance_options(handle: u64, options: u32) -> c_int {
     ffi_catch!(-1, || {
@@ -19,16 +20,32 @@ pub extern "C" fn vibe_server_set_performance_options(handle: u64, options: u32)
         let desktop = s.state.performance_options.load(Ordering::Acquire)
             & crate::desktop_media::DESKTOP;
         let mask = (options >> 16) & 7;
-        if mask != 0 || desktop != 0 {
+        let hdr10_mask = (options >> 20) & 6;
+        if mask != 0 || hdr10_mask != 0 || desktop != 0 {
             let caps = &mut boot.capabilities;
-            caps.video_codecs_mask = mask;
-            caps.hdr10_capable = false;
+            caps.video_codecs_mask = mask | hdr10_mask;
+            caps.hdr10_capable = hdr10_mask != 0;
             if let Some(catalog) = caps.media_catalog.as_mut() {
-                catalog.video_profiles = (1..=3)
+                let mut profiles: Vec<_> = (1..=3)
                     .filter(|c| mask & (1 << (c - 1)) != 0)
                     .map(crate::performance_options::profile)
                     .collect();
-                catalog.dynamic_hdr = None;
+                for c in [crate::media_caps::CODEC_HEVC, crate::media_caps::CODEC_AV1] {
+                    if hdr10_mask & (1 << (c - 1)) != 0 {
+                        profiles.push(crate::performance_options::hdr10_profile(c));
+                    }
+                }
+                catalog.video_profiles = profiles;
+                catalog.dynamic_hdr = if hdr10_mask != 0 {
+                    Some(crate::media_caps::DynamicHdrCap {
+                        hdr10_static_st2086: true,
+                        hdr10_plus_st2094_40: false,
+                        dolby_vision_profiles_mask: 0,
+                        prefer_out_of_band_sideband: false,
+                    })
+                } else {
+                    None
+                };
                 catalog.slice_caps.clear();
             }
             for app in &mut boot.apps {
@@ -36,7 +53,7 @@ pub extern "C" fn vibe_server_set_performance_options(handle: u64, options: u32)
             }
         }
         s.state.performance_options.store(
-            (options & 0x700ff) | crate::performance_options::HOST_PROBED | desktop,
+            (options & 0x6700ff) | crate::performance_options::HOST_PROBED | desktop,
             Ordering::Release,
         );
         0

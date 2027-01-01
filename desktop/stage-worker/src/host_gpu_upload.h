@@ -182,6 +182,7 @@ namespace vibe::host_daemon {
       view_.stretch_to_fit = frame.stretch_to_fit;
       view_.experiments = frame.experiments;
       view_.sdr_white = frame.sdr_white;
+      view_.hdr10 = frame.hdr10;
       view_.system_desktop = frame.system_desktop;
       return &view_;
     }

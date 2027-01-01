@@ -40,7 +40,8 @@ namespace vibe::host_daemon {
       bool prefer_hevc = false,
       const CapturedDesktopFrame *source = nullptr,
       uint32_t negotiated_codec = 0,
-      const HostEncoderSettings &settings = {}
+      const HostEncoderSettings &settings = {},
+      bool hdr10 = false
     );
 
     // VSP codec ids 1, 2 and 3 map to mask bits 0, 1 and 2 respectively.
@@ -52,6 +53,7 @@ namespace vibe::host_daemon {
       // Hardware encoders that have also passed the CPU upload path.
       uint32_t cpu_input_codecs = 0;
       Avc444Support avc444 {};
+      uint32_t hdr10_codecs = 0;
       // Per-codec verified D3D11 adapter hints. Never persist or transmit LUIDs.
       std::array<uint64_t, 3> render_adapters {};
     };

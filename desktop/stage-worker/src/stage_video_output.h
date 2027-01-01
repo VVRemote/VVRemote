@@ -30,6 +30,7 @@ namespace vibe::stage {
     uint32_t mesh_w_ = 0, mesh_h_ = 0;
     bool hud_ready_ = false;
     bool yuv444_ = false;
+    bool hdr10_ = false;
     bool patch_visible_ = false;
     struct PatchTexture {
       video::PatchRect geometry {};
@@ -61,7 +62,7 @@ namespace vibe::stage {
     ~StageVideoOutput() { close(); }
 
     bool open(SDL_Window *window, StageFfmpegVideoDecoder &decoder,
-              uint32_t video_width = 0, uint32_t video_height = 0, uint64_t plan = 0);
+              uint32_t video_width = 0, uint32_t video_height = 0, uint64_t plan = 0, bool hdr10 = false);
     bool restart_stream(StageFfmpegVideoDecoder &decoder, uint64_t plan);
     void close();
     void invalidate_hud_fonts();

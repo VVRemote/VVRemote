@@ -32,6 +32,7 @@ namespace vibe::host_daemon {
     bool find_scroll = false;
     bool composite_cursor = false;
     bool recheck_idle_source = false;
+    bool hdr10 = false;
     bool sustained_motion = false;
 #if defined(_WIN32)
     class HostVideoEncoder *snapshot_encoder = nullptr;

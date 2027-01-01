@@ -1,4 +1,5 @@
 #include "host_experiments.h"
+#include "host_hdr_policy.h"
 #include "win_render_adapter.h"
 #include "stream_telemetry.h"
 #include <chrono>
@@ -154,7 +155,31 @@ int main() {
   });
   CHECK(uploaded.video_codecs() == 3 && uploaded.hardware_codecs() == 2);
   CHECK(!(uploaded.options & (xp::parallel_damage | xp::frame_reuse | xp::fused_color | xp::fixed_center)));
+  HostExperiments hdr_policy;
+  nlohmann::json hdr_cfg = {};
+  const auto hdr_probe = [](const auto &) { return Support {7u, xp::all, 0u, 0u, {}, 6u}; };
+  const auto hdr_offer = hdr_policy.offer(hdr_cfg, automatic, true, true, hdr_probe).options;
+  CHECK(!(hdr_offer & 0xff00ff00U));
+  CHECK(((hdr_offer >> 16) & 7u) == 7u && ((hdr_offer >> 20) & 6u) == 6u && hdr_policy.hdr10_capable());
+  hdr_cfg["hevc_mode"] = "1";
+  const auto av1_only = hdr_policy.offer(hdr_cfg, automatic, true, true, hdr_probe).options;
+  CHECK(((av1_only >> 20) & 6u) == 4u && hdr_policy.hdr10_capable());
+  hdr_cfg["av1_mode"] = "1";
+  const auto no_hdr = hdr_policy.offer(hdr_cfg, automatic, true, true, hdr_probe).options;
+  CHECK(((no_hdr >> 20) & 6u) == 0u && !hdr_policy.hdr10_capable());
 #endif
+  using host_daemon::DdHdrOption;
+  CHECK(host_daemon::parse_dd_hdr_option("auto") == DdHdrOption::Auto);
+  CHECK(host_daemon::parse_dd_hdr_option("on") == DdHdrOption::AlwaysOn);
+  CHECK(host_daemon::parse_dd_hdr_option("off") == DdHdrOption::AlwaysOff);
+  const auto auto_hevc = host_daemon::resolve_host_hdr_policy(true, true, 2u, DdHdrOption::Auto, false);
+  CHECK(auto_hevc.stream_hdr10 && auto_hevc.request_display_hdr && !auto_hevc.force_display_sdr);
+  const auto auto_avc = host_daemon::resolve_host_hdr_policy(true, true, 1u, DdHdrOption::Auto, false);
+  CHECK(!auto_avc.stream_hdr10 && !auto_avc.request_display_hdr && !auto_avc.force_display_sdr);
+  const auto forced_off = host_daemon::resolve_host_hdr_policy(true, true, 2u, DdHdrOption::AlwaysOff, true);
+  CHECK(!forced_off.stream_hdr10 && !forced_off.request_display_hdr && forced_off.force_display_sdr);
+  const auto forced_on = host_daemon::resolve_host_hdr_policy(false, true, 1u, DdHdrOption::AlwaysOn, false);
+  CHECK(!forced_on.stream_hdr10 && forced_on.request_display_hdr && !forced_on.force_display_sdr);
   video::BudgetMetrics metrics {};
   metrics.active_fps = 120;
   metrics.peak_accepted_permille = 797;

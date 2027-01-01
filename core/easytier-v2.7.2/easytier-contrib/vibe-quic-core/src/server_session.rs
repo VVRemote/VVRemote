@@ -9,7 +9,9 @@ use crate::crypto_pair::DeviceGrant;
 use crate::desktop_media;
 use crate::ffi_types::VibeCReconfigureEvent;
 use crate::gcc::{LossRecoveryAction, VibeGccController};
-use crate::media_caps::{CHROMA_420, CODEC_H264, negotiate_media_capabilities};
+use crate::media_caps::{
+    CHROMA_420, CODEC_H264, TRANSFER_ST2084_PQ, negotiate_media_capabilities,
+};
 use crate::net_policy::VspMtuPolicy;
 use crate::protocol::{
     HostPresencePushEvent, PERM_MIC_UPLINK, RECONFIG_TIER_ADAPTIVE_CSD_IDR,
@@ -43,6 +45,7 @@ impl VibeQuicServer {
         let requested_hdr = req.enable_hdr10;
         let desktop = host & desktop_media::DESKTOP != 0;
         let (host_cat, accelerated) = if desktop {
+            req.enable_hdr10 &= caps.hdr10_capable;
             let Some((codec, chroma, accelerated)) = desktop_media::launch_format(&caps, policy, &req) else {
                 return StartSessionResponse {
                     error_message: "no shared desktop video format".into(),
@@ -50,13 +53,19 @@ impl VibeQuicServer {
                 };
             };
             req.codec = codec;
-            req.enable_hdr10 = false;
             let mut catalog = caps.media_catalog.unwrap();
             catalog.video_profiles.retain(|p| p.codec == codec && p.chroma_subsampling == chroma);
+            if !req.enable_hdr10 {
+                catalog.video_profiles.retain(|p| p.bit_depth == 8);
+            }
             (catalog, accelerated)
         } else {
             let chosen = crate::performance_options::choose_codec(policy, &req);
-            if chosen.is_none() && (caps.video_codecs_mask == 1 << (CODEC_H264 - 1) || policy >> 16 != 0) {
+            req.enable_hdr10 &= caps.hdr10_capable;
+            if !req.enable_hdr10
+                && chosen.is_none()
+                && (caps.video_codecs_mask == 1 << (CODEC_H264 - 1) || policy >> 16 != 0)
+            {
                 if req.client_media_catalog.as_ref().is_some_and(|cat| {
                     !cat.video_profiles.is_empty() && !cat.video_profiles.iter().any(|p| {
                         p.codec == CODEC_H264 && p.bit_depth == 8 && p.chroma_subsampling == CHROMA_420
@@ -69,12 +78,13 @@ impl VibeQuicServer {
                 }
                 req.codec = CODEC_H264;
             }
-            req.enable_hdr10 &= caps.hdr10_capable;
             let mut catalog = caps.media_catalog.unwrap_or_default();
-            if let Some(codec) = chosen.or_else(|| (policy >> 16 != 0).then_some(CODEC_H264)) {
-                req.codec = codec;
-                req.enable_hdr10 = false;
-                catalog.video_profiles = vec![crate::performance_options::profile(codec)];
+            if !req.enable_hdr10 {
+                if let Some(codec) = chosen.or_else(|| (policy >> 16 != 0).then_some(CODEC_H264)) {
+                    req.codec = codec;
+                    req.enable_hdr10 = false;
+                    catalog.video_profiles = vec![crate::performance_options::profile(codec)];
+                }
             }
             (catalog, chosen.is_some())
         };
@@ -110,6 +120,9 @@ impl VibeQuicServer {
             req.enable_hdr10,
             mic_allowed,
         );
+        req.enable_hdr10 = req.enable_hdr10
+            && neg_video.bit_depth >= 10
+            && neg_video.color_transfer == TRANSFER_ST2084_PQ;
         if desktop {
             desktop_media::match_downlink(&host_cat, req.client_media_catalog.as_ref(), &mut neg_audio);
             state.active_downlink_frame_us.store(neg_audio.downlink_frame_duration_us, Ordering::Release);

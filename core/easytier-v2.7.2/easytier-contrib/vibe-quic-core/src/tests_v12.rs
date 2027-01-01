@@ -964,4 +964,70 @@ fn test_ffi_audio_output_mode_and_privacy_screen_interlock() {
     }
 }
 
+#[test]
+fn test_v12_hdr10_p010_negotiation_and_sdr_fallback() {
+    let (mut out_srv_hex, mut out_cli_hex) = (std::ptr::null_mut(), std::ptr::null_mut());
+    let (cn_s, cn_c) = (CString::new("hdr10-srv").unwrap(), CString::new("hdr10-cli").unwrap());
+    let bind_c = CString::new("127.0.0.1:0").unwrap();
+    unsafe {
+        let sh_id = vibe_identity_generate(cn_s.as_ptr(), &mut out_srv_hex);
+        let ch_id = vibe_identity_generate(cn_c.as_ptr(), &mut out_cli_hex);
+        let mut port = 0u16;
+        let srv_h = vibe_server_start(bind_c.as_ptr(), sh_id, cn_s.as_ptr(), &mut port);
+        assert!(srv_h != 0 && vibe_server_authorize_ed25519(srv_h, out_cli_hex, 0) == 0);
+        // Host probed 8-bit H.264/HEVC/AV1 (bits 16..18 = 7) and 10-bit HDR10 HEVC/AV1 (bits 20..22 = 6).
+        let opts = 0x0000_00ffu32 | (7u32 << 16) | (6u32 << 20);
+        assert_eq!(crate::vibe_server_set_performance_options(srv_h, opts), 0);
+        assert!(crate::get_server(srv_h).unwrap().state.bootstrap.read().unwrap().capabilities.hdr10_capable);
+
+        let addr_c = CString::new(format!("127.0.0.1:{}", port)).unwrap();
+        let mut init_kbps = 0u32;
+
+        // 1. Client advertises 10-bit HEVC + AV1 PQ profiles and requests HDR10 -> negotiates 10-bit HDR10.
+        let hdr_hevc_cat = CString::new(
+            r#"{"requestHdr10":true,"preferredCodec":"hevc","supportsDesktopPatches":false,"desktopOptions":0,"maxWidth":8192,"maxHeight":8192,"maxFps":240,"videoProfiles":[{"codec":1,"bitDepth":8},{"codec":2,"bitDepth":8},{"codec":2,"bitDepth":10},{"codec":3,"bitDepth":10}]}"#,
+        ).unwrap();
+        let cli_h = vibe_client_connect_and_launch_with_catalog(
+            addr_c.as_ptr(), ch_id, out_srv_hex, 1, 2560, 1440, 12_000, 60_000, hdr_hevc_cat.as_ptr(), &mut init_kbps,
+        );
+        assert_ne!(cli_h, 0);
+        let launch = crate::get_server(srv_h).unwrap().pop_reconfigure_event().unwrap();
+        assert_eq!((launch.enable_hdr10, launch.bit_depth, launch.chroma_subsampling), (1, 10, CHROMA_420));
+        assert!(launch.codec == CODEC_HEVC || launch.codec == CODEC_AV1);
+        let session = crate::ffi::vibe_server_active_media_session_id(srv_h);
+        assert_eq!(crate::vibe_server_desktop_patch_limit(srv_h, session), 0);
+        vibe_client_close(cli_h);
+
+        // 2. Client advertises 10-bit AV1 PQ profile -> negotiates 10-bit AV1 HDR10.
+        let hdr_av1_cat = CString::new(
+            r#"{"requestHdr10":true,"preferredCodec":"av1","supportsDesktopPatches":false,"desktopOptions":0,"maxWidth":8192,"maxHeight":8192,"maxFps":240,"videoProfiles":[{"codec":1,"bitDepth":8},{"codec":3,"bitDepth":10}]}"#,
+        ).unwrap();
+        let cli_h = vibe_client_connect_and_launch_with_catalog(
+            addr_c.as_ptr(), ch_id, out_srv_hex, 1, 2560, 1440, 12_000, 60_000, hdr_av1_cat.as_ptr(), &mut init_kbps,
+        );
+        assert_ne!(cli_h, 0);
+        let launch = crate::get_server(srv_h).unwrap().pop_reconfigure_event().unwrap();
+        assert_eq!((launch.codec, launch.bit_depth, launch.enable_hdr10), (CODEC_AV1, 10, 1));
+        vibe_client_close(cli_h);
+
+        // 3. Client lacks 10-bit HDR10 support (8-bit SDR only) -> falls back cleanly to 8-bit SDR.
+        let sdr_only_cat = CString::new(
+            r#"{"requestHdr10":true,"supportsDesktopPatches":false,"desktopOptions":0,"maxWidth":8192,"maxHeight":8192,"maxFps":240,"videoProfiles":[{"codec":1,"bitDepth":8},{"codec":2,"bitDepth":8}]}"#,
+        ).unwrap();
+        let cli_h = vibe_client_connect_and_launch_with_catalog(
+            addr_c.as_ptr(), ch_id, out_srv_hex, 1, 1920, 1080, 6_000, 30_000, sdr_only_cat.as_ptr(), &mut init_kbps,
+        );
+        assert_ne!(cli_h, 0);
+        let launch = crate::get_server(srv_h).unwrap().pop_reconfigure_event().unwrap();
+        assert_eq!((launch.bit_depth, launch.enable_hdr10), (8, 0));
+        vibe_client_close(cli_h);
+
+        vibe_server_stop(srv_h);
+        vibe_identity_destroy(sh_id);
+        vibe_identity_destroy(ch_id);
+        crate::vibe_free_string(out_srv_hex);
+        crate::vibe_free_string(out_cli_hex);
+    }
+}
+
 

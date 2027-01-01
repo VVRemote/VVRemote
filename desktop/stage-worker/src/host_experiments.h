@@ -12,6 +12,7 @@ namespace vibe::host_daemon {
   class HostExperiments {
     std::optional<HostEncoderSettings> settings_;
     HostVideoEncoder::HardwareSupport support_ {};
+    bool hdr10_capable_ = false;
 
   public:
     const auto &render_adapters() const noexcept { return support_.render_adapters; }
@@ -33,6 +34,8 @@ namespace vibe::host_daemon {
       return false;
     }
 
+    [[nodiscard]] bool hdr10_capable() const noexcept { return hdr10_capable_; }
+
     template <class Probe>
     Offer offer(const nlohmann::json &config, const HostEncoderSettings &settings,
                 bool direct, bool capture, Probe probe, [[maybe_unused]] bool x11_damage = false) {
@@ -42,6 +45,7 @@ namespace vibe::host_daemon {
         // select a different adapter. Never reuse the disconnected probe.
         settings_.reset();
         support_ = {};
+        hdr10_capable_ = false;
         return {};
       }
       if (!settings_ || *settings_ != settings) {
@@ -77,20 +81,27 @@ namespace vibe::host_daemon {
       if (!host_codec_allowed(config, "av1_mode")) mask &= ~4u;
       hardware &= mask;
       const uint32_t software = soft & mask;
-      if (!(hardware | software)) return {0, 0, available};
+      if (!(hardware | software)) {
+        hdr10_capable_ = false;
+        return {0, 0, available};
+      }
       if (!hardware) options &= ~xp::codec_auto;
+      uint32_t hdr10_mask = 0;
 #if defined(_WIN32)
       if (!(support_.codecs & mask))
         options &= ~(xp::parallel_damage | xp::frame_reuse | xp::fused_color | xp::fixed_center);
+      else if (direct && settings.vendor != "sw")
+        hdr10_mask = support_.hdr10_codecs & 6u & mask & hardware;
 #endif
       if (settings.vendor != "auto")
         options &= ~(xp::codec_auto | xp::multi_rect | xp::move_rect | xp::detail_refine);
+      hdr10_capable_ = hdr10_mask != 0;
       Avc444Support avc444 {};
 #if defined(_WIN32) || defined(__linux__)
       avc444.software = (software & 1u) && support_.avc444.software;
       avc444.nvenc = !settings.adapter_luid && (hardware & 1u) && support_.avc444.nvenc;
 #endif
-      return {options | (hardware << 16), software, available, avc444};
+      return {options | (hardware << 16) | (hdr10_mask << 20), software, available, avc444};
     }
   };
 } // namespace vibe::host_daemon

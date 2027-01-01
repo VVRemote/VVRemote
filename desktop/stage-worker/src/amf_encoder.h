@@ -27,7 +27,8 @@ namespace vibe::host_daemon {
   // A replacement must honor the same normalized quality and QP settings
   // as the initial session, even when only the congestion target changes.
   inline void configure_amf(AVCodecContext *ctx, const HostEncoderSettings &options,
-                            uint32_t w, uint32_t h, int safe_fps, int64_t bps, bool constrained) {
+                            uint32_t w, uint32_t h, int safe_fps, int64_t bps, bool constrained,
+                            bool use_hdr10 = false) {
     const bool av1 = ctx->codec_id == AV_CODEC_ID_AV1;
     const bool detail = amf_desktop_detail(av1, w, h, safe_fps, bps);
     if (!detail || av_opt_set(ctx->priv_data, "usage", "lowlatency", 0) < 0) {
@@ -51,6 +52,7 @@ namespace vibe::host_daemon {
     } else if (ctx->codec_id == AV_CODEC_ID_HEVC) {
       (void) av_opt_set(ctx->priv_data, "header_insertion_mode", "idr", 0);
     }
+    if (use_hdr10) (void) av_opt_set(ctx->priv_data, "bitdepth", "10", 0);
   }
 }
 #endif

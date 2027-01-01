@@ -14,6 +14,7 @@
 #include <cfgmgr32.h>
 #include <winioctl.h>
 #include <objbase.h>
+#include "host_advanced_color.h"
 #include "host_win_session.h"
 #include "virtual_display_path.h"
 #include "win_render_adapter.h"
@@ -448,11 +449,13 @@ namespace vibe::host_daemon {
       return false;
     }
   };
+  struct HostSessionDisplay::AdvancedColorOverride : WinAdvancedColorOverride {};
 #else
   struct HostSessionDisplay::PhysicalOverride : unix_display::Override {
     using unix_display::Override::Override;
   };
   struct HostSessionDisplay::Driver {};
+  struct HostSessionDisplay::AdvancedColorOverride {};
 #endif
 
   HostSessionDisplay::HostSessionDisplay() = default;
@@ -612,7 +615,21 @@ namespace vibe::host_daemon {
     return true;
   }
 
+  void HostSessionDisplay::set_hdr_policy(bool request_hdr, bool force_sdr) noexcept {
+#if defined(_WIN32)
+    if (!request_hdr && !force_sdr) {
+      hdr_override_.reset();
+      return;
+    }
+    if (!hdr_override_) hdr_override_ = std::make_unique<AdvancedColorOverride>();
+    hdr_override_->apply(device_, request_hdr, force_sdr);
+#else
+    (void)request_hdr; (void)force_sdr;
+#endif
+  }
+
   void HostSessionDisplay::release() noexcept {
+    hdr_override_.reset();
     if (!requested_w_ && !requested_h_ && !driver_ && !physical_) {
       return;
     }
@@ -888,6 +905,7 @@ namespace vibe::host_daemon {
     requested_mode_ = requested;
     stretch_ = stretch;
     force_virtual_ = force_virtual;
+    hdr_override_.reset();
     mode_pending_ = false;
     virtual_failed_ = false;
     scale_.reset();

@@ -36,9 +36,10 @@ namespace vibe::stage {
   }
 
   bool StageVideoOutput::open(SDL_Window *window, StageFfmpegVideoDecoder &decoder,
-                              uint32_t video_width, uint32_t video_height, uint64_t plan) {
+                              uint32_t video_width, uint32_t video_height, uint64_t plan, bool hdr10) {
     window_ = window;
     yuv444_ = plan_uses_yuv444(plan);
+    hdr10_ = hdr10 && !yuv444_;
     if (yuv444_) {
 #if defined(_WIN32)
       decoder.set_render_device(nullptr);
@@ -52,7 +53,12 @@ namespace vibe::stage {
     SDL_VERSION(&wm.version);
     if (SDL_GetWindowWMInfo(window, &wm) && wm.subsystem == SDL_SYSWM_WINDOWS) {
       native_ = std::make_unique<D3D11Presenter>();
-      if (native_->open(wm.info.win.window) && ImGui_ImplSDL2_InitForD3D(window)) {
+      bool opened = native_->open(wm.info.win.window, hdr10);
+      if (!opened && hdr10) {
+        native_ = std::make_unique<D3D11Presenter>();
+        opened = native_->open(wm.info.win.window, false);
+      }
+      if (opened && ImGui_ImplSDL2_InitForD3D(window)) {
         if (ImGui_ImplDX11_Init(native_->device(), native_->context())) {
           (void) native_->prepare_video(video_width, video_height);
           decoder.set_render_device(native_->device());
@@ -64,7 +70,7 @@ namespace vibe::stage {
       native_.reset();
     }
 #elif defined(__APPLE__) && defined(VIBE_HAS_FFMPEG)
-    (void)video_width; (void)video_height;
+    (void)video_width; (void)video_height; (void)hdr10;
     native_ = std::make_unique<MetalPresenter>();
     if (native_->open(window)) {
       decoder.set_metal_output(true);
@@ -77,6 +83,7 @@ namespace vibe::stage {
     (void)decoder;
     (void)video_width;
     (void)video_height;
+    (void)hdr10;
 #endif
     return open_sdl();
   }
@@ -87,7 +94,7 @@ namespace vibe::stage {
     decoder.restart_stream();
     if (plan_uses_yuv444(plan) == yuv444_) return true;
     close();
-    return open(window_, decoder, 0, 0, plan);
+    return open(window_, decoder, 0, 0, plan, hdr10_);
   }
 
   void StageVideoOutput::close() {
