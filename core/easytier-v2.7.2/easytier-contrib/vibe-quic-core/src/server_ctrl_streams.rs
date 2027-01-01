@@ -379,6 +379,14 @@ impl VibeQuicServer {
                             };
                             client.audio_mode.store(eff_audio_mode, Ordering::Release);
                             state.last_effective_audio_mode.store(eff_audio_mode, Ordering::Release);
+                            let eff_audio_layout = resp
+                                .negotiated_audio
+                                .as_ref()
+                                .map_or(
+                                    crate::media_caps::AUDIO_LAYOUT_STEREO_2_0,
+                                    |a| a.downlink_channel_layout,
+                                );
+                            client.downlink_audio_layout.store(eff_audio_layout, Ordering::Release);
                             client.local_cursor.store(local_cursor, Ordering::Release);
                             let plan = crate::desktop_media::yuv444::launch_plan(
                                 &resp, requested_size.0, requested_size.1,

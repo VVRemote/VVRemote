@@ -81,6 +81,44 @@ namespace vibe::host_daemon {
     return HostAudioRoutingTarget::StandbyRestore;
   }
 
+  inline constexpr uint16_t kAudioMaskStereo = 0x0003U;
+  inline constexpr uint16_t kAudioMask51 = 0x003FU;
+  inline constexpr uint16_t kAudioMask71 = 0x063FU;
+
+  [[nodiscard]] inline uint16_t normalize_audio_channels_mask(uint16_t mask) noexcept {
+    if (mask == kAudioMask71) return kAudioMask71;
+    if (mask == kAudioMask51) return kAudioMask51;
+    return kAudioMaskStereo;
+  }
+
+  [[nodiscard]] inline uint32_t audio_channels_from_mask(uint16_t mask) noexcept {
+    if (mask == kAudioMask71) return 8U;
+    if (mask == kAudioMask51) return 6U;
+    return 2U;
+  }
+
+  [[nodiscard]] inline uint16_t audio_mask_from_channels(uint32_t channels) noexcept {
+    if (channels >= 8U) return kAudioMask71;
+    if (channels >= 6U) return kAudioMask51;
+    return kAudioMaskStereo;
+  }
+
+  [[nodiscard]] inline uint16_t audio_mask_from_vsp_layout(int vsp_layout) noexcept {
+    if (vsp_layout == 4) return kAudioMask71;
+    if (vsp_layout == 2) return kAudioMask51;
+    return kAudioMaskStereo;
+  }
+
+  [[nodiscard]] inline uint16_t clamp_host_audio_mask(
+    uint16_t negotiated_mask,
+    bool surround_enabled,
+    const std::string &audio_format
+  ) noexcept {
+    if (!surround_enabled || audio_format == "opus_stereo") return kAudioMaskStereo;
+    if (audio_format == "opus_5_1" && negotiated_mask == kAudioMask71) return kAudioMask51;
+    return normalize_audio_channels_mask(negotiated_mask);
+  }
+
   using EncodedAudioPacketCallback = std::function<void(
     uint16_t channels_mask,
     uint16_t rms_energy_q15,
@@ -89,7 +127,7 @@ namespace vibe::host_daemon {
     std::size_t opus_len
   )>;
 
-  /// 48 kHz stereo FFmpeg Opus encoder (`libopus` low-delay or native `opus` fallback).
+  /// 48 kHz stereo/5.1/7.1 FFmpeg Opus multistream encoder (`libopus` low-delay or native `opus` fallback).
   class HostOpusAudioEncoder {
   public:
     HostOpusAudioEncoder();
@@ -97,6 +135,16 @@ namespace vibe::host_daemon {
 
     HostOpusAudioEncoder(const HostOpusAudioEncoder &) = delete;
     HostOpusAudioEncoder &operator=(const HostOpusAudioEncoder &) = delete;
+
+    bool configure(uint16_t channels_mask);
+    [[nodiscard]] uint32_t channels() const noexcept;
+    [[nodiscard]] uint16_t channels_mask() const noexcept;
+
+    bool encode_interleaved_f32(
+      const float *interleaved_pcm,
+      std::size_t frame_count,
+      const EncodedAudioPacketCallback &on_packet
+    );
 
     bool encode_interleaved_stereo_f32(
       const float *interleaved_stereo,
@@ -126,7 +174,12 @@ namespace vibe::host_daemon {
     HostAudioStreamer(const HostAudioStreamer &) = delete;
     HostAudioStreamer &operator=(const HostAudioStreamer &) = delete;
 
-    void set_target(HostAudioRoutingTarget target, uint64_t session = 0, bool owner = true) noexcept;
+    void set_target(
+      HostAudioRoutingTarget target,
+      uint64_t session = 0,
+      bool owner = true,
+      uint16_t channels_mask = kAudioMaskStereo
+    ) noexcept;
     void stop_and_restore() noexcept;
 
   private:

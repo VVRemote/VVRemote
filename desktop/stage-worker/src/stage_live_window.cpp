@@ -4,6 +4,7 @@
  */
 #include "ui_messages.h"
 #include "stage_live_window.h"
+#include "stage_audio_output.h"
 #include "stage_decode_recovery.h"
 #include "stage_video_output.h"
 #include "stage_controls.h"
@@ -90,19 +91,8 @@ namespace vibe::stage {
       return VIBE_ERR_EINVAL;
     }
 
-    SDL_AudioDeviceID audio_dev = 0U;
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
-      SDL_AudioSpec want {};
-      SDL_AudioSpec have {};
-      want.freq = 48000;
-      want.format = AUDIO_F32SYS;
-      want.channels = 2;
-      want.samples = 480;  // 10 ms @ 48 kHz
-      audio_dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-      if (audio_dev != 0U) {
-        SDL_PauseAudioDevice(audio_dev, 0);
-      }
-    }
+    StageAudioOutput audio_output;
+    (void) audio_output.init();
 
     auto monitor = monitor_pixels(int(launch_cfg.display_index)).stream_size();
     if (!monitor.valid()) monitor = {launch_cfg.width, launch_cfg.height};
@@ -123,7 +113,7 @@ namespace vibe::stage {
       SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
     );
     if (window == nullptr) {
-      if (audio_dev != 0U) SDL_CloseAudioDevice(audio_dev);
+      audio_output.close();
       SDL_Quit();
       return VIBE_ERR_EINVAL;
     }
@@ -184,7 +174,7 @@ namespace vibe::stage {
       output.close();
       ImGui::DestroyContext();
       SDL_DestroyWindow(window);
-      if (audio_dev != 0U) SDL_CloseAudioDevice(audio_dev);
+      audio_output.close();
       SDL_Quit();
       return VIBE_ERR_EINVAL;
     }
@@ -218,7 +208,7 @@ namespace vibe::stage {
     HudTelemetryModel hud_model = hud.telemetry();
 #if defined(VIBE_WITH_VSP_QUIC_FFI)
     StageControls controls(transport, launch_cfg);
-    StageAudioPlayback audio(audio_dev);
+    StageAudioPlayback audio(audio_output);
     StageCaptureControls capture(video_decoder, transport, controls.preferences());
     StagePrivacyRecovery privacy;
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
@@ -987,7 +977,7 @@ namespace vibe::stage {
     output.close();
     ImGui::DestroyContext();
     SDL_DestroyWindow(window);
-    if (audio_dev != 0U) SDL_CloseAudioDevice(audio_dev);
+    audio_output.close();
     SDL_Quit();
     return result;
 #endif

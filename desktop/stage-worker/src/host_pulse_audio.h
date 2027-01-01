@@ -20,6 +20,8 @@ namespace vibe::host_daemon {
     pulse::Sink sink_;
     bool muted_by_us_ = false;
     bool original_mute_ = false;
+    uint32_t active_channels_ = 2U;
+    uint32_t requested_channels_ = 2U;
     HostOpusAudioEncoder encoder_;
     const EncodedAudioPacketCallback &send_;
 
@@ -150,25 +152,50 @@ namespace vibe::host_daemon {
       sink_ = {};
       original_mute_=muted_by_us_=false;
     }
-    bool capture() {
-      if (!stream_) {
-        pa_sample_spec format { PA_SAMPLE_FLOAT32NE,48000,2 };
-        stream_ = pa_stream_new(context_,"Remote desktop audio",&format,nullptr);
-        pa_buffer_attr attrs {UINT32_MAX,UINT32_MAX,UINT32_MAX,UINT32_MAX,480*2*sizeof(float)};
-        if (!stream_ || pa_stream_connect_record(stream_,sink_.monitor.c_str(),&attrs,
-             static_cast<pa_stream_flags_t>(PA_STREAM_ADJUST_LATENCY|PA_STREAM_DONT_MOVE)) < 0 ||
-            !wait_for([&]{return !PA_STREAM_IS_GOOD(pa_stream_get_state(stream_)) ||
-                              pa_stream_get_state(stream_)==PA_STREAM_READY;})) return false;
+    bool connect_stream(uint32_t channels) {
+      pa_sample_spec format { PA_SAMPLE_FLOAT32NE, 48000, static_cast<uint8_t>(channels) };
+      pa_channel_map map {};
+      const pa_channel_map *map_ptr = pa_channel_map_init_auto(&map, channels, PA_CHANNEL_MAP_WAVEEX);
+      stream_ = pa_stream_new(context_, "Remote desktop audio", &format, map_ptr);
+      pa_buffer_attr attrs {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,
+                            static_cast<uint32_t>(480U * channels * sizeof(float))};
+      if (!stream_ || pa_stream_connect_record(stream_, sink_.monitor.c_str(), &attrs,
+           static_cast<pa_stream_flags_t>(PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE)) < 0 ||
+          !wait_for([&]{ return !PA_STREAM_IS_GOOD(pa_stream_get_state(stream_)) ||
+                                pa_stream_get_state(stream_) == PA_STREAM_READY; })) {
+        stop_recording();
+        return false;
       }
-      if (!poll_once() || pa_stream_get_state(stream_)!=PA_STREAM_READY) return false;
+      active_channels_ = channels;
+      (void) encoder_.configure(audio_mask_from_channels(channels));
+      encoder_.reset();
+      return true;
+    }
+    bool capture(uint32_t desired_channels) {
+      if (stream_ && desired_channels != requested_channels_) {
+        stop_recording();
+      }
+      if (!stream_) {
+        requested_channels_ = desired_channels;
+        if (!connect_stream(desired_channels)) {
+          if (desired_channels <= 2U || !connect_stream(2U)) return false;
+        }
+      }
+      if (!poll_once() || pa_stream_get_state(stream_) != PA_STREAM_READY) return false;
+      const std::size_t frame_bytes = static_cast<std::size_t>(active_channels_) * sizeof(float);
       while (true) {
-        const void *data=nullptr;
-        size_t bytes=0;
-        if (pa_stream_peek(stream_,&data,&bytes)<0) return false;
+        const void *data = nullptr;
+        size_t bytes = 0;
+        if (pa_stream_peek(stream_, &data, &bytes) < 0) return false;
         if (!bytes) break;
-        if (data) (void)encoder_.encode_interleaved_stereo_f32(static_cast<const float *>(data),
-             static_cast<uint32_t>(bytes/(2*sizeof(float))),send_);
-        if (pa_stream_drop(stream_)<0) return false;
+        if (data && bytes >= frame_bytes) {
+          (void) encoder_.encode_interleaved_f32(
+            static_cast<const float *>(data),
+            bytes / frame_bytes,
+            send_
+          );
+        }
+        if (pa_stream_drop(stream_) < 0) return false;
       }
       return true;
     }
@@ -176,13 +203,21 @@ namespace vibe::host_daemon {
     PulseMonitor(const std::filesystem::path &config, const EncodedAudioPacketCallback &send)
         : recovery_(config), send_(send) {}
     ~PulseMonitor() { close(); }
-    void run(const std::atomic<bool> &stop, const std::atomic<uint8_t> &route, const std::atomic<bool> &owner) {
+    void run(
+      const std::atomic<bool> &stop,
+      const std::atomic<uint8_t> &route,
+      const std::atomic<bool> &owner,
+      const std::atomic<uint16_t> &channels_mask
+    ) {
       using T = HostAudioRoutingTarget;
       using namespace std::chrono_literals;
       auto next_recovery = std::chrono::steady_clock::now();
       if (recovery_.busy()) return;
       while (!stop.load(std::memory_order_acquire) && owner.load(std::memory_order_acquire)) {
         const auto mode = static_cast<T>(route.load(std::memory_order_acquire));
+        const uint32_t desired_ch = audio_channels_from_mask(
+          normalize_audio_channels_mask(channels_mask.load(std::memory_order_acquire))
+        );
         if (mode == T::StandbyRestore || mode == T::ActiveHostOnly) {
           if (loop_) close();
           if (recovery_.pending() && std::chrono::steady_clock::now() >= next_recovery) {
@@ -202,7 +237,7 @@ namespace vibe::host_daemon {
         if (mode == T::HoldHostMuteOnly) {
           stop_recording();
           if (!poll_once()) close();
-        } else if (!capture()) {
+        } else if (!capture(desired_ch)) {
           close();
           std::this_thread::sleep_for(180ms);
         }

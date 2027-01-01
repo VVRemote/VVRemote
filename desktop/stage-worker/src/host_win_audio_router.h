@@ -16,6 +16,9 @@
   #include <windows.h>
   #include <objbase.h>
   #include <mmdeviceapi.h>
+  #include <mmreg.h>
+  #include <ks.h>
+  #include <ksmedia.h>
   #include <audioclient.h>
   #include <audioclientactivationparams.h>
   #include <endpointvolume.h>
@@ -197,6 +200,8 @@ namespace vibe::host_daemon::win_audio {
     ComPtr<IAudioCaptureClient> capture;
     HANDLE sample_event = nullptr;
     bool is_process_loopback = false;
+    uint32_t active_channels = 2U;
+    uint16_t active_channels_mask = kAudioMaskStereo;
     std::wstring bound_endpoint_id;
 
     ~WasapiCaptureStream() { close(); }
@@ -210,42 +215,74 @@ namespace vibe::host_daemon::win_audio {
         sample_event = nullptr;
       }
       is_process_loopback = false;
+      active_channels = 2U;
+      active_channels_mask = kAudioMaskStereo;
       bound_endpoint_id.clear();
     }
 
-    bool init_format_and_start(IAudioClient *ac) {
-      WAVEFORMATEX fmt {};
-      fmt.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
-      fmt.nChannels = 2;
-      fmt.nSamplesPerSec = 48000;
-      fmt.wBitsPerSample = 32;
-      fmt.nBlockAlign = static_cast<WORD>(fmt.nChannels * (fmt.wBitsPerSample / 8));
-      fmt.nAvgBytesPerSec = fmt.nSamplesPerSec * fmt.nBlockAlign;
-      fmt.cbSize = 0;
+    bool try_initialize_format(IAudioClient *ac, uint32_t channels) {
+      WAVEFORMATEXTENSIBLE wfxe {};
+      wfxe.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+      wfxe.Format.nChannels = static_cast<WORD>(channels);
+      wfxe.Format.nSamplesPerSec = 48000;
+      wfxe.Format.wBitsPerSample = 32;
+      wfxe.Format.nBlockAlign = static_cast<WORD>(channels * (wfxe.Format.wBitsPerSample / 8U));
+      wfxe.Format.nAvgBytesPerSec = wfxe.Format.nSamplesPerSec * wfxe.Format.nBlockAlign;
+      wfxe.Format.cbSize = static_cast<WORD>(sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX));
+      wfxe.Samples.wValidBitsPerSample = 32;
+      wfxe.dwChannelMask = audio_mask_from_channels(channels);
+      wfxe.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
 
+      if (sample_event != nullptr) {
+        CloseHandle(sample_event);
+        sample_event = nullptr;
+      }
       sample_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
       const DWORD base_flags = AUDCLNT_STREAMFLAGS_LOOPBACK |
                                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
                                AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
       HRESULT hr = E_FAIL;
       if (sample_event != nullptr) {
-        hr = ac->Initialize(AUDCLNT_SHAREMODE_SHARED, base_flags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 200000, 0, &fmt, nullptr);
+        hr = ac->Initialize(
+          AUDCLNT_SHAREMODE_SHARED,
+          base_flags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+          200000,
+          0,
+          &wfxe.Format,
+          nullptr
+        );
         if (SUCCEEDED(hr) && FAILED(ac->SetEventHandle(sample_event))) hr = E_FAIL;
         if (FAILED(hr)) {
           CloseHandle(sample_event);
           sample_event = nullptr;
         }
       }
-      if (FAILED(hr) && FAILED(ac->Initialize(AUDCLNT_SHAREMODE_SHARED, base_flags, 200000, 0, &fmt, nullptr))) {
-        return false;
+      if (FAILED(hr)) {
+        hr = ac->Initialize(AUDCLNT_SHAREMODE_SHARED, base_flags, 200000, 0, &wfxe.Format, nullptr);
+      }
+      return SUCCEEDED(hr);
+    }
+
+    bool init_format_and_start(IAudioClient *ac, uint32_t requested_channels = 2U) {
+      uint32_t target_ch = (requested_channels >= 8U) ? 8U : (requested_channels >= 6U ? 6U : 2U);
+      if (!try_initialize_format(ac, target_ch)) {
+        if (target_ch <= 2U || !try_initialize_format(ac, 2U)) {
+          return false;
+        }
+        target_ch = 2U;
       }
       if (FAILED(ac->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void **>(capture.GetAddressOf())))) {
         return false;
       }
-      return SUCCEEDED(ac->Start());
+      if (FAILED(ac->Start())) {
+        return false;
+      }
+      active_channels = target_ch;
+      active_channels_mask = audio_mask_from_channels(target_ch);
+      return true;
     }
 
-    bool open_process_loopback() {
+    bool open_process_loopback(uint32_t requested_channels = 2U) {
       close();
       using FnActivateAsync = HRESULT(STDAPICALLTYPE *)(
         LPCWSTR, REFIID, PROPVARIANT *, IActivateAudioInterfaceCompletionHandler *, IActivateAudioInterfaceAsyncOperation **
@@ -279,7 +316,7 @@ namespace vibe::host_daemon::win_audio {
       handler->Release();
       if (!activated) return false;
       client = std::move(activated);
-      if (!init_format_and_start(client.Get())) {
+      if (!init_format_and_start(client.Get(), requested_channels)) {
         close();
         return false;
       }
@@ -287,7 +324,11 @@ namespace vibe::host_daemon::win_audio {
       return true;
     }
 
-    bool open_endpoint_loopback(IMMDeviceEnumerator *enumerator, const std::wstring &preferred_id) {
+    bool open_endpoint_loopback(
+      IMMDeviceEnumerator *enumerator,
+      const std::wstring &preferred_id,
+      uint32_t requested_channels = 2U
+    ) {
       close();
       if (enumerator == nullptr) return false;
       ComPtr<IMMDevice> dev;
@@ -299,7 +340,7 @@ namespace vibe::host_daemon::win_audio {
         close();
         return false;
       }
-      if (!init_format_and_start(client.Get())) {
+      if (!init_format_and_start(client.Get(), requested_channels)) {
         close();
         return false;
       }

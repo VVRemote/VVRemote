@@ -187,6 +187,19 @@ pub extern "C" fn vibe_server_audio_output_mode(server_handle: u64, session_id: 
     })
 }
 
+/// Queries the active media session's negotiated downlink audio channel layout bitmask
+/// (`AUDIO_LAYOUT_STEREO_2_0 = 1`, `AUDIO_LAYOUT_SURROUND_5_1 = 2`, `AUDIO_LAYOUT_SURROUND_7_1 = 4`),
+/// returning `-1` when `session_id` is inactive.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_audio_channel_layout(server_handle: u64, session_id: u64) -> c_int {
+    ffi_catch!(-1, || {
+        get_server(server_handle)
+            .and_then(|srv| srv.state.streaming_client())
+            .filter(|c| session_id != 0 && c.media_session_id.load(std::sync::atomic::Ordering::Acquire) == session_id)
+            .map_or(-1, |c| c.downlink_audio_layout.load(std::sync::atomic::Ordering::Acquire) as c_int)
+    })
+}
+
 /// Queries the retained host audio output mode across reconnect grace or persistent Privacy Screen lock
 /// (`0` = keep host muted for controller-only/privacy-screen, `1` = host, `2` = both).
 #[unsafe(no_mangle)]

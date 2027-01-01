@@ -706,6 +706,15 @@ namespace {
         }
       }
 #endif
+      const uint16_t negotiated_audio_mask = vibe::host_daemon::audio_mask_from_vsp_layout(
+        session ? vibe_server_audio_channel_layout(srv, session) : static_cast<int>(VSP_AUDIO_LAYOUT_STEREO_2_0)
+      );
+      const uint16_t host_cap_mask = backend.max_audio_channels_mask();
+      const uint16_t audio_channels_mask =
+        (vibe::host_daemon::audio_channels_from_mask(negotiated_audio_mask) <=
+         vibe::host_daemon::audio_channels_from_mask(host_cap_mask))
+          ? negotiated_audio_mask
+          : host_cap_mask;
       const bool audio_owner = backend.is_session_network_owner() && !backend.is_self_test();
       const bool waiting = session && vibe_server_waiting_for_relay_consent(srv) == 1;
       const bool locked = coord.is_privacy_screen_locked() || (srv && vibe_server_is_privacy_screen_locked(srv) == 1);
@@ -719,7 +728,7 @@ namespace {
         locked || (!waiting && coord.should_retain_session_display()),
         session ? vibe_server_audio_output_mode(srv, session) : 0,
         srv ? vibe_server_retained_audio_output_mode(srv) : 1
-      ), session, audio_owner);
+      ), session, audio_owner, audio_channels_mask);
       clipboard.attach(srv);
       vibe::host_daemon::pump_server_file_transfers(
         srv, backend, file_toast, file_chunk_buf, bound_transfer_dir, bound_transfer_srv

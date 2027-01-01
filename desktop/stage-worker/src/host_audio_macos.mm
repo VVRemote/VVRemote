@@ -22,6 +22,7 @@ namespace vibe::host_daemon::mac_audio {
       std::condition_variable wake;
       StereoPcmQueue pcm;
       std::atomic<bool> capture {false};
+      std::atomic<uint32_t> channels {2U};
       bool output_changed = false;
     };
 
@@ -173,7 +174,8 @@ namespace vibe::host_daemon::mac_audio {
   void configure(SCStreamConfiguration *config) noexcept {
     config.capturesAudio = enabled();
     config.sampleRate = 48000;
-    config.channelCount = 2;
+    const uint32_t ch = state().channels.load(std::memory_order_acquire);
+    config.channelCount = (ch >= 8U) ? 8 : ((ch >= 6U) ? 6 : 2);
     config.excludesCurrentProcessAudio = YES;
   }
 
@@ -200,9 +202,11 @@ namespace vibe::host_daemon::mac_audio {
     [stream removeStreamOutput:output() type:SCStreamOutputTypeAudio error:nullptr];
   }
 
-  void set_target(HostAudioRoutingTarget mode, uint64_t session) noexcept {
+  void set_target(HostAudioRoutingTarget mode, uint64_t session, uint32_t channels) noexcept {
     auto &s = state();
     std::lock_guard lock(s.mutex);
+    const uint32_t norm_ch = (channels >= 8U) ? 8U : ((channels >= 6U) ? 6U : 2U);
+    s.channels.store(norm_ch, std::memory_order_release);
     if (!s.pcm.route(mode, session)) return;
 #if defined(VIBE_HAS_FFMPEG)
     s.capture.store(s.pcm.enabled(), std::memory_order_release);
@@ -258,7 +262,7 @@ namespace vibe::host_daemon::mac_audio {
       if (audible) tail = 25;
       else if (!tail) continue;
       if (!encoder) encoder = std::make_unique<HostOpusAudioEncoder>();
-      encoder->encode_interleaved_stereo_f32(block.data(), StereoPcmQueue::frames, emit);
+      encoder->encode_interleaved_f32(block.data(), StereoPcmQueue::frames, emit);
       if (!audible && --tail == 0) encoder->reset();
     }
   }

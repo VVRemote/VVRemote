@@ -45,7 +45,9 @@ namespace vibe::host_daemon {
     AVFrame *frm = nullptr;
     AVPacket *pkt = nullptr;
     int64_t next_pts = 0;
-    uint32_t frame_size = 960U;
+    uint32_t frame_size = 480U;
+    uint16_t active_mask = kAudioMaskStereo;
+    uint32_t active_channels = 2U;
     std::vector<float> pending_interleaved;
     std::size_t pending_read_offset = 0U;
 
@@ -60,6 +62,15 @@ namespace vibe::host_daemon {
       pending_read_offset = 0U;
     }
 
+    bool configure(uint16_t requested_mask) {
+      const uint16_t norm = normalize_audio_channels_mask(requested_mask);
+      if (ctx != nullptr && active_mask == norm) return true;
+      close();
+      active_mask = norm;
+      active_channels = audio_channels_from_mask(norm);
+      return ensure_open();
+    }
+
     bool ensure_open() {
       if (ctx != nullptr) return true;
       const AVCodec *codec = avcodec_find_encoder_by_name("libopus");
@@ -69,9 +80,17 @@ namespace vibe::host_daemon {
       ctx = avcodec_alloc_context3(codec);
       if (ctx == nullptr) return false;
       ctx->sample_rate = 48000;
-      ctx->bit_rate = 128000;
       ctx->time_base = AVRational {1, 48000};
-      av_channel_layout_default(&ctx->ch_layout, 2);
+      if (active_mask == kAudioMask71) {
+        ctx->bit_rate = 448000;
+        (void) av_channel_layout_from_mask(&ctx->ch_layout, AV_CH_LAYOUT_7POINT1);
+      } else if (active_mask == kAudioMask51) {
+        ctx->bit_rate = 320000;
+        (void) av_channel_layout_from_mask(&ctx->ch_layout, AV_CH_LAYOUT_5POINT1_BACK);
+      } else {
+        ctx->bit_rate = 128000;
+        (void) av_channel_layout_from_mask(&ctx->ch_layout, AV_CH_LAYOUT_STEREO);
+      }
 
       AVSampleFormat chosen_fmt = is_libopus ? AV_SAMPLE_FMT_FLT : AV_SAMPLE_FMT_FLTP;
       const AVSampleFormat *fmts = nullptr;
@@ -111,6 +130,7 @@ namespace vibe::host_daemon {
       if (is_libopus && ctx->priv_data != nullptr) {
         (void) av_opt_set(ctx->priv_data, "application", "lowdelay", 0);
         (void) av_opt_set_double(ctx->priv_data, "frame_duration", 10.0, 0);
+        (void) av_opt_set_int(ctx->priv_data, "mapping_family", active_channels > 2U ? 1 : 0, 0);
       }
       if (avcodec_open2(ctx, codec, nullptr) < 0) {
         avcodec_free_context(&ctx);
@@ -131,14 +151,35 @@ namespace vibe::host_daemon {
         close();
         return false;
       }
-      pending_interleaved.reserve(static_cast<std::size_t>(frame_size) * 10U);
+      pending_interleaved.reserve(static_cast<std::size_t>(frame_size) * active_channels * 5U);
       return true;
     }
+#else
+    uint16_t active_mask = kAudioMaskStereo;
+    uint32_t active_channels = 2U;
 #endif
   };
 
   HostOpusAudioEncoder::HostOpusAudioEncoder() : impl_(std::make_unique<Impl>()) {}
   HostOpusAudioEncoder::~HostOpusAudioEncoder() = default;
+
+  bool HostOpusAudioEncoder::configure(uint16_t channels_mask) {
+#if defined(VIBE_HAS_FFMPEG)
+    return impl_->configure(channels_mask);
+#else
+    impl_->active_mask = normalize_audio_channels_mask(channels_mask);
+    impl_->active_channels = audio_channels_from_mask(impl_->active_mask);
+    return false;
+#endif
+  }
+
+  uint32_t HostOpusAudioEncoder::channels() const noexcept {
+    return impl_->active_channels;
+  }
+
+  uint16_t HostOpusAudioEncoder::channels_mask() const noexcept {
+    return impl_->active_mask;
+  }
 
   uint32_t HostOpusAudioEncoder::probe_frame_duration_us() {
 #if defined(VIBE_HAS_FFMPEG) && (defined(_WIN32) || defined(__APPLE__) || defined(VIBE_HAS_PULSE))
@@ -158,7 +199,6 @@ namespace vibe::host_daemon {
     return 0U;
 #endif
   }
-
   void HostOpusAudioEncoder::reset() noexcept {
 #if defined(VIBE_HAS_FFMPEG)
     impl_->pending_interleaved.clear();
@@ -174,19 +214,20 @@ namespace vibe::host_daemon {
 #endif
   }
 
-  bool HostOpusAudioEncoder::encode_interleaved_stereo_f32(
-    const float *interleaved_stereo,
-    std::size_t stereo_frames,
+  bool HostOpusAudioEncoder::encode_interleaved_f32(
+    const float *interleaved_pcm,
+    std::size_t frame_count,
     const EncodedAudioPacketCallback &on_packet
   ) {
-    if (interleaved_stereo == nullptr || stereo_frames == 0U || !on_packet) return false;
+    if (interleaved_pcm == nullptr || frame_count == 0U || !on_packet) return false;
 #if defined(VIBE_HAS_FFMPEG)
     if (!impl_->ensure_open()) return false;
+    const std::size_t ch = impl_->active_channels;
     const std::size_t chunk_frames = impl_->frame_size;
-    const std::size_t chunk_floats = chunk_frames * 2U;
+    const std::size_t chunk_floats = chunk_frames * ch;
     const std::size_t unread = impl_->pending_interleaved.size() - impl_->pending_read_offset;
-    if (stereo_frames > (impl_->pending_interleaved.max_size() - unread) / 2U) return false;
-    const std::size_t add_len = stereo_frames * 2U;
+    if (frame_count > (impl_->pending_interleaved.max_size() - unread) / ch) return false;
+    const std::size_t add_len = frame_count * ch;
 
     // Compact only when appending would grow the vector or after a large burst.
     if (impl_->pending_read_offset > 0U &&
@@ -205,10 +246,9 @@ namespace vibe::host_daemon {
     impl_->pending_interleaved.resize(prev_len + add_len);
     float *dst_pending = impl_->pending_interleaved.data() + prev_len;
     for (std::size_t i = 0U; i < add_len; ++i) {
-      const float v = interleaved_stereo[i];
+      const float v = interleaved_pcm[i];
       dst_pending[i] = std::isfinite(v) ? std::clamp(v, -1.0f, 1.0f) : 0.0f;
     }
-
     const uint32_t dur_us = static_cast<uint32_t>((chunk_frames * 1000000ULL) / 48000ULL);
     bool emitted = false;
 
@@ -227,17 +267,14 @@ namespace vibe::host_daemon {
           sum_sq += v * v;
         }
       } else if (impl_->ctx->sample_fmt == AV_SAMPLE_FMT_FLTP) {
-        auto *l = reinterpret_cast<float *>(impl_->frm->data[0]);
-        auto *r = reinterpret_cast<float *>(impl_->frm->data[1]);
-        for (std::size_t i = 0U; i < chunk_frames; ++i) {
-          const float sl = src[i * 2U + 0U];
-          const float sr = src[i * 2U + 1U];
-          l[i] = sl;
-          r[i] = sr;
-          const double vl = static_cast<double>(sl);
-          const double vr = static_cast<double>(sr);
-          sum_sq += vl * vl;
-          sum_sq += vr * vr;
+        for (std::size_t c = 0U; c < ch; ++c) {
+          auto *dst = reinterpret_cast<float *>(impl_->frm->extended_data[c]);
+          for (std::size_t i = 0U; i < chunk_frames; ++i) {
+            const float s = src[i * ch + c];
+            dst[i] = s;
+            const double v = static_cast<double>(s);
+            sum_sq += v * v;
+          }
         }
       } else if (impl_->ctx->sample_fmt == AV_SAMPLE_FMT_S16) {
         auto *dst = reinterpret_cast<int16_t *>(impl_->frm->data[0]);
@@ -248,17 +285,14 @@ namespace vibe::host_daemon {
           sum_sq += v * v;
         }
       } else if (impl_->ctx->sample_fmt == AV_SAMPLE_FMT_S16P) {
-        auto *l = reinterpret_cast<int16_t *>(impl_->frm->data[0]);
-        auto *r = reinterpret_cast<int16_t *>(impl_->frm->data[1]);
-        for (std::size_t i = 0U; i < chunk_frames; ++i) {
-          const float sl = src[i * 2U + 0U];
-          const float sr = src[i * 2U + 1U];
-          l[i] = static_cast<int16_t>(std::lround(sl * 32767.0f));
-          r[i] = static_cast<int16_t>(std::lround(sr * 32767.0f));
-          const double vl = static_cast<double>(sl);
-          const double vr = static_cast<double>(sr);
-          sum_sq += vl * vl;
-          sum_sq += vr * vr;
+        for (std::size_t c = 0U; c < ch; ++c) {
+          auto *dst = reinterpret_cast<int16_t *>(impl_->frm->extended_data[c]);
+          for (std::size_t i = 0U; i < chunk_frames; ++i) {
+            const float s = src[i * ch + c];
+            dst[i] = static_cast<int16_t>(std::lround(s * 32767.0f));
+            const double v = static_cast<double>(s);
+            sum_sq += v * v;
+          }
         }
       } else {
         // A reused frame must never be submitted with old or unwritten PCM.
@@ -272,7 +306,7 @@ namespace vibe::host_daemon {
       if (avcodec_send_frame(impl_->ctx, impl_->frm) == 0) {
         while (avcodec_receive_packet(impl_->ctx, impl_->pkt) == 0) {
           if (impl_->pkt->data != nullptr && impl_->pkt->size > 0) {
-            on_packet(0x0003U, rms_q15, dur_us, impl_->pkt->data, static_cast<std::size_t>(impl_->pkt->size));
+            on_packet(impl_->active_mask, rms_q15, dur_us, impl_->pkt->data, static_cast<std::size_t>(impl_->pkt->size));
             emitted = true;
           }
           av_packet_unref(impl_->pkt);
@@ -288,10 +322,20 @@ namespace vibe::host_daemon {
 #endif
   }
 
+  bool HostOpusAudioEncoder::encode_interleaved_stereo_f32(
+    const float *interleaved_stereo,
+    std::size_t stereo_frames,
+    const EncodedAudioPacketCallback &on_packet
+  ) {
+    if (impl_->active_mask != kAudioMaskStereo && !configure(kAudioMaskStereo)) return false;
+    return encode_interleaved_f32(interleaved_stereo, stereo_frames, on_packet);
+  }
+
   struct HostAudioStreamer::Impl {
     std::filesystem::path config_dir;
     EncodedAudioPacketCallback send_cb;
     std::atomic<uint8_t> target_raw {static_cast<uint8_t>(HostAudioRoutingTarget::StandbyRestore)};
+    std::atomic<uint16_t> channels_mask_raw {kAudioMaskStereo};
     std::atomic<bool> owner {false};
     std::atomic<bool> stop {false};
     std::thread worker;
@@ -319,17 +363,20 @@ namespace vibe::host_daemon {
         std::unique_ptr<win_audio::WinHostAudioRouter> owned_router;
         win_audio::WasapiCaptureStream cap;
         HostOpusAudioEncoder encoder;
-        const std::vector<float> zero_chunk(960U * 2U, 0.0f);
+        std::vector<float> zero_chunk(960U * 2U, 0.0f);
         const auto encode_silence = [&](std::size_t frames) {
+          const std::size_t ch = std::max<std::size_t>(encoder.channels(), 2U);
           while (frames > 0U) {
-            const std::size_t slice = std::min(frames, zero_chunk.size() / 2U);
-            (void) encoder.encode_interleaved_stereo_f32(zero_chunk.data(), slice, send_cb);
+            const std::size_t slice = std::min(frames, zero_chunk.size() / ch);
+            if (slice == 0U) break;
+            (void) encoder.encode_interleaved_f32(zero_chunk.data(), slice, send_cb);
             frames -= slice;
           }
         };
         std::vector<float> pcm_scratch;
         pcm_scratch.reserve(1920U * 2U);
         uint32_t silent_tail_remaining = 0U;
+        uint32_t requested_channels = 2U;
         auto last_silence_tick = std::chrono::steady_clock::now();
 
         while (!stop.load(std::memory_order_acquire)) {
@@ -344,6 +391,10 @@ namespace vibe::host_daemon {
           if (!owned_router) owned_router = std::make_unique<win_audio::WinHostAudioRouter>(config_dir);
           auto &router = *owned_router;
           const auto target = static_cast<HostAudioRoutingTarget>(target_raw.load(std::memory_order_acquire));
+          const uint16_t desired_mask = normalize_audio_channels_mask(
+            channels_mask_raw.load(std::memory_order_acquire)
+          );
+          const uint32_t desired_ch = audio_channels_from_mask(desired_mask);
           router.apply_target(target);
 
           const bool want_capture = (target == HostAudioRoutingTarget::ActiveControllerOnly ||
@@ -358,26 +409,35 @@ namespace vibe::host_daemon {
             continue;
           }
 
+          if (cap.client && desired_ch != requested_channels) {
+            cap.close();
+            encoder.reset();
+            silent_tail_remaining = 0U;
+          }
+
           if (cap.client && !cap.is_process_loopback) {
             const std::wstring desired_id = router.desired_fallback_capture_endpoint_id();
             if (cap.bound_endpoint_id != desired_id) cap.close();
           }
 
           if (!cap.client) {
-            bool opened = cap.open_process_loopback();
+            requested_channels = desired_ch;
+            bool opened = cap.open_process_loopback(requested_channels);
             if (!opened) {
               Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enum_dev;
               if (SUCCEEDED(CoCreateInstance(
                     __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                     __uuidof(IMMDeviceEnumerator), reinterpret_cast<void **>(enum_dev.GetAddressOf())))) {
-                opened = cap.open_endpoint_loopback(enum_dev.Get(), router.active_virtual_sink_id());
+                opened = cap.open_endpoint_loopback(enum_dev.Get(), router.active_virtual_sink_id(), requested_channels);
               }
             }
             if (!opened) {
               std::this_thread::sleep_for(std::chrono::milliseconds(200));
               continue;
             }
+            (void) encoder.configure(cap.active_channels_mask);
             encoder.reset();
+            zero_chunk.assign(static_cast<std::size_t>(encoder.frame_samples()) * cap.active_channels, 0.0f);
             last_silence_tick = std::chrono::steady_clock::now();
           }
 
@@ -385,6 +445,11 @@ namespace vibe::host_daemon {
             (void) WaitForSingleObject(cap.sample_event, 12);
           } else {
             std::this_thread::sleep_for(std::chrono::milliseconds(8));
+          }
+
+          const std::size_t active_ch = cap.active_channels;
+          if (zero_chunk.size() != static_cast<std::size_t>(encoder.frame_samples()) * active_ch) {
+            zero_chunk.assign(static_cast<std::size_t>(encoder.frame_samples()) * active_ch, 0.0f);
           }
 
           bool any_non_silent = false;
@@ -407,7 +472,7 @@ namespace vibe::host_daemon {
               const float *pcm_ptr = nullptr;
               bool pkt_non_silent = false;
               if (!buf_silent) {
-                const std::size_t n_floats = static_cast<std::size_t>(num_frames) * 2U;
+                const std::size_t n_floats = static_cast<std::size_t>(num_frames) * active_ch;
                 if ((reinterpret_cast<std::uintptr_t>(data) % alignof(float)) == 0U) {
                   pcm_ptr = reinterpret_cast<const float *>(data);
                 } else {
@@ -429,7 +494,7 @@ namespace vibe::host_daemon {
               }
               if (silent_tail_remaining > 0U) {
                 if (buf_silent) encode_silence(num_frames);
-                else (void) encoder.encode_interleaved_stereo_f32(pcm_ptr, num_frames, send_cb);
+                else (void) encoder.encode_interleaved_f32(pcm_ptr, num_frames, send_cb);
                 if (!pkt_non_silent && --silent_tail_remaining == 0U) {
                   encode_silence(encoder.frame_samples());
                   encoder.reset();
@@ -466,7 +531,7 @@ namespace vibe::host_daemon {
       while (!stop.load(std::memory_order_acquire)) {
         if (owner.load(std::memory_order_acquire)) {
           PulseMonitor monitor(config_dir, send_cb);
-          monitor.run(stop, target_raw, owner);
+          monitor.run(stop, target_raw, owner, channels_mask_raw);
         }
         if (!stop.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(100));
       }
@@ -483,12 +548,18 @@ namespace vibe::host_daemon {
 
   HostAudioStreamer::~HostAudioStreamer() = default;
 
-  void HostAudioStreamer::set_target(HostAudioRoutingTarget target, [[maybe_unused]] uint64_t session,
-                                     bool owner) noexcept {
+  void HostAudioStreamer::set_target(
+    HostAudioRoutingTarget target,
+    [[maybe_unused]] uint64_t session,
+    bool owner,
+    uint16_t channels_mask
+  ) noexcept {
+    const uint16_t norm_mask = normalize_audio_channels_mask(channels_mask);
+    impl_->channels_mask_raw.store(norm_mask, std::memory_order_release);
     impl_->target_raw.store(static_cast<uint8_t>(target), std::memory_order_release);
     impl_->owner.store(owner, std::memory_order_release);
 #if defined(__APPLE__)
-    mac_audio::set_target(target, session);
+    mac_audio::set_target(target, session, audio_channels_from_mask(norm_mask));
 #endif
   }
 
