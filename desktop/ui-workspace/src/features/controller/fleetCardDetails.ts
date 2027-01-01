@@ -43,7 +43,7 @@ export interface FleetGridProps {
   activeSessions?: StageSessionEntry[];
   launches?: StageLaunchTarget[];
   onSettings: (device: FleetDeviceCard) => void;
-  onOpenSubView: (deviceId: string, mode: 'apps' | 'transfer') => void;
+  onOpenSubView: (deviceId: string, mode: 'apps' | 'transfer' | 'terminal') => void;
   onConnect: (device: FleetDeviceCard) => void;
   onFocusSession?: (sessionId: string) => void;
   onDisconnectSession?: (sessionId: string) => void;

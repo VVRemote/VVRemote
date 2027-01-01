@@ -95,6 +95,7 @@ fn build_test_state(
         cached_nat: Arc::new(Mutex::new(None)),
         update_cache: Default::default(),
         update_download: Default::default(),
+        terminals: vibe_desktop_lib::controller_terminal::TerminalSessionManager::new(),
         file_sessions: pool,
     }
 }

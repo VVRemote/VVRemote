@@ -42,7 +42,7 @@ describe('VV Remote theme and multi-DPI workbench', () => {
     expect(
       3 * (WEAK_NET_MIGRATION_PROBE_BYTES + MIN_QUIC_1RTT_PROBE_OVERHEAD_BYTES),
     ).toBeGreaterThanOrEqual(1200);
-    expect(VSP_PERM_ALL_DEFAULT).toBe(0xbf);
+    expect(VSP_PERM_ALL_DEFAULT).toBe(0x1bf);
     expect(VSP_PERM_ALL_DEFAULT & VSP_PERM_RESERVED).toBe(0);
     expect(VSP_CONNECT_ERR_SECURITY_PIN_REJECTED).toBe(-403);
     expect(VSP_CONNECT_ERR_SELF_LOOPBACK).toBe(-409);

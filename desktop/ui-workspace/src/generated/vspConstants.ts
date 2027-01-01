@@ -38,7 +38,8 @@ export const VSP_PERM_CLIPBOARD = 0x10 as const;
 export const VSP_PERM_FILE = 0x20 as const;
 export const VSP_PERM_RESERVED = 0x40 as const;
 export const VSP_PERM_MIC_UPLINK = 0x80 as const;
-export const VSP_PERM_ALL_DEFAULT = 0xBF as const;
+export const VSP_PERM_TERMINAL = 0x100 as const;
+export const VSP_PERM_ALL_DEFAULT = 0x1BF as const;
 
 export const VSP_VIDEO_FLAG_KEYFRAME = 0x01 as const;
 export const VSP_VIDEO_FLAG_END_OF_FRAME = 0x02 as const;

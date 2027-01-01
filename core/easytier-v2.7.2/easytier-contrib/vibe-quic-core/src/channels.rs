@@ -20,12 +20,21 @@ pub const CHANNEL_CLIPBOARD: &str = "vsp.clipboard.v1";
 pub const CHANNEL_CURSOR: &str = "vsp.cursor.v1";
 pub const CHANNEL_FILE: &str = "vsp.file.v1";
 pub const CHANNEL_TOUCH: &str = "vsp.touch.v1";
+pub const CHANNEL_TERMINAL: &str = "vsp.terminal.v1";
 
 pub const EXT_FRAME_IME: u8 = 0x31;
 pub const EXT_FRAME_CLIPBOARD: u8 = 0x32;
 pub const EXT_FRAME_CURSOR: u8 = 0x33;
 pub const EXT_FRAME_FILE: u8 = 0x34;
 pub const EXT_FRAME_TOUCH: u8 = 0x35;
+pub const EXT_FRAME_TERMINAL: u8 = 0x36;
+
+// Cross-repository SSOT `vsp.terminal.v1` action discriminators
+pub const VSP_TERMINAL_ACTION_OPEN: u32 = 1;
+pub const VSP_TERMINAL_ACTION_DATA: u32 = 2;
+pub const VSP_TERMINAL_ACTION_RESIZE: u32 = 3;
+pub const VSP_TERMINAL_ACTION_CLOSE: u32 = 4;
+pub const VSP_TERMINAL_ACTION_ERROR: u32 = 5;
 
 // Cross-repository SSOT `vsp.ime.v1` action discriminators (`vibe_quic_ffi.h::VSP_IME_ACTION_*`)
 pub const VSP_IME_ACTION_PREEDIT_COMPOSITION: u32 = 1;
@@ -91,6 +100,7 @@ pub fn default_supported_channels() -> Vec<String> {
         CHANNEL_CURSOR.to_string(),
         CHANNEL_FILE.to_string(),
         CHANNEL_TOUCH.to_string(),
+        CHANNEL_TERMINAL.to_string(),
     ]
 }
 
@@ -531,6 +541,21 @@ pub struct FileTransferMessage {
     pub sha256: Vec<u8>,
     #[prost(bytes = "vec", tag = "7")]
     pub chunk_bytes: Vec<u8>,
+}
+
+/// `vsp.terminal.v1`: Interactive Remote PTY / ConPTY Shell Channel Message.
+#[derive(Clone, PartialEq, Message, Serialize, Deserialize)]
+pub struct TerminalMessage {
+    #[prost(uint32, tag = "1")]
+    pub action: u32,
+    #[prost(uint32, tag = "2")]
+    pub cols: u32,
+    #[prost(uint32, tag = "3")]
+    pub rows: u32,
+    #[prost(bytes = "vec", tag = "4")]
+    pub data: Vec<u8>,
+    #[prost(int32, tag = "5")]
+    pub exit_code: i32,
 }
 
 pub async fn send_extension_message<W, M>(

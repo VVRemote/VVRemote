@@ -970,5 +970,18 @@
   "errorBoundary.title": "界面发生意外错误",
   "errorBoundary.description": "工作台界面遇到未预期的异常，重新加载窗口即可恢复。",
   "errorBoundary.reload": "重新加载界面",
-  "errorBoundary.diagnosticDetail": "诊断详情"
+  "errorBoundary.diagnosticDetail": "诊断详情",
+  "devices.terminalFor": "打开 {0} 的远程终端",
+  "nav.terminal": "远程终端",
+  "access.terminal": "远程终端",
+  "terminal.connecting": "正在连接…",
+  "terminal.connected": "已连接",
+  "terminal.disconnected": "已断开",
+  "terminal.exited": "已退出 ({0})",
+  "terminal.error": "连接异常",
+  "terminal.reconnect": "重新连接",
+  "terminal.disconnect": "断开连接",
+  "terminal.clear": "清屏",
+  "terminal.noDevice": "请选择已配对设备以打开远程终端。",
+  "terminal.demoBanner": "已连接到 {0}（预览终端 · 输入命令或按回车体验）"
 }

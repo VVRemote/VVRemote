@@ -584,6 +584,7 @@ impl VibeQuicServer {
             ALPN_VIBE_STREAM.to_vec(), ALPN_VIBE_PAIR.to_vec(), crate::protocol::ALPN_VIBE_STATUS.to_vec(),
             crate::protocol::ALPN_VIBE_CLIPBOARD.to_vec(),
             crate::protocol::ALPN_VIBE_FILE.to_vec(),
+            crate::protocol::ALPN_VIBE_TERMINAL.to_vec(),
         ];
         tls_server.max_early_data_size = 0;
 

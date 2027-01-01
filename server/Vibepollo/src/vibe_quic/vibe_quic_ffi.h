@@ -62,9 +62,10 @@ inline constexpr uint32_t VSP_PERM_CLIPBOARD = 0x10U;
 inline constexpr uint32_t VSP_PERM_FILE = 0x20U;
 inline constexpr uint32_t VSP_PERM_RESERVED = 0x40U;
 inline constexpr uint32_t VSP_PERM_MIC_UPLINK = 0x80U;
+inline constexpr uint32_t VSP_PERM_TERMINAL = 0x100U;
 inline constexpr uint32_t VSP_PERM_ALL_DEFAULT =
   VSP_PERM_PRESENCE | VSP_PERM_LAUNCH | VSP_PERM_INPUT | VSP_PERM_IME |
-  VSP_PERM_CLIPBOARD | VSP_PERM_FILE | VSP_PERM_MIC_UPLINK;
+  VSP_PERM_CLIPBOARD | VSP_PERM_FILE | VSP_PERM_MIC_UPLINK | VSP_PERM_TERMINAL;
 
 // Aligned dual-track (`VVF1` stream + `0x01` datagram) video flags (`protocol.rs` `VIDEO_FLAG_*` parity).
 inline constexpr uint8_t VSP_VIDEO_FLAG_KEYFRAME = 0x01U;

@@ -17,6 +17,8 @@ const DeviceAppListView = lazy(() => import('@/features/controller/DeviceDetailV
   .then(m => ({ default: m.DeviceAppListView })));
 const DeviceTransferView = lazy(() => import('@/features/controller/ScreenWallAndToolsView')
   .then(m => ({ default: m.DeviceTransferView })));
+const DeviceTerminalView = lazy(() => import('@/features/controller/DeviceTerminalView')
+  .then(m => ({ default: m.DeviceTerminalView })));
 const ControllerSettingsCard = lazy(() => import('@/features/controller/ControllerSettingsCard')
   .then(m => ({ default: m.ControllerSettingsCard })));
 const HostCenterView = lazy(() => import('@/features/host/HostCenterView')
@@ -285,6 +287,9 @@ export function App() {
                 )}
                 {activeSection === 'controller' && deviceSubView.mode === 'transfer' && (
                   <DeviceTransferView />
+                )}
+                {activeSection === 'controller' && deviceSubView.mode === 'terminal' && (
+                  <DeviceTerminalView />
                 )}
                 {activeSection === 'controller' && deviceSubView.mode === 'settings' && (
                   <ControllerSettingsCard key={deviceSubView.deviceId} />

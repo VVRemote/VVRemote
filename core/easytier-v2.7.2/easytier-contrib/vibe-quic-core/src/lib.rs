@@ -107,6 +107,8 @@ mod server_session;
 mod server_uni_video;
 mod server_video_tail;
 pub mod stun_mux;
+pub mod terminal;
+pub mod terminal_client;
 pub mod transport;
 mod transport_os_bundle;
 mod media_receive_window;
@@ -197,6 +199,8 @@ mod tests_v12_audit;
 mod tests_p2p_breakout;
 #[cfg(test)]
 mod tests_desktop_ltr;
+#[cfg(test)]
+mod tests_terminal;
 #[cfg(test)]
 mod tests_desktop_media;
 #[cfg(test)]

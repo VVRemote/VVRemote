@@ -34,6 +34,7 @@ export interface DesktopCommandArgs {
   cancel_app_update_download: EmptyArgs;
   cancel_remote_file_transfer: { deviceId: string; transferId: string };
   check_app_update: { manual?: boolean | null; previews?: boolean | null };
+  close_remote_terminal: { sessionId: string };
   disconnect_stage_session: { sessionId: string };
   dismiss_stage_security_banner: EmptyArgs;
   cancel_stage_launch: { sessionId?: string };
@@ -75,6 +76,7 @@ export interface DesktopCommandArgs {
   list_remote_files: { deviceId: string; path: string };
   macos_host_permissions: { request?: 'screen' | 'input' | null };
   open_release_download_page: { url?: string | null };
+  open_remote_terminal: { deviceId: string; cols: number; rows: number };
   pair_remote_host: {
     deviceId: string;
     endpoint: string;
@@ -112,6 +114,7 @@ export interface DesktopCommandArgs {
   };
   remove_remote_host: { deviceId: string };
   request_desktop_exit: EmptyArgs;
+  resize_remote_terminal: { sessionId: string; cols: number; rows: number };
   reveal_host_debug_bundle: EmptyArgs;
   save_controller_network: { preferences: NetworkPreferences };
   save_controller_settings: { hostKey?: string | null; settings: Record<string, unknown> };
@@ -145,6 +148,7 @@ export interface DesktopCommandArgs {
   };
   test_controller_network: { preferences: NetworkPreferences };
   validate_easytier_uris: { rawUris: string };
+  write_remote_terminal: { sessionId: string; data: string };
 }
 
 export type DesktopCommandName = keyof DesktopCommandArgs;

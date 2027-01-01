@@ -113,6 +113,8 @@ text!(choose_paired, "请选择已配对的远程设备", "Select a paired compu
 text!(invalid_identity, "设备身份无效", "Invalid device identity.");
 text!(file_timeout, "连接文件通道超时", "File connection timed out.");
 text!(directory_timeout, "读取目录超时", "Reading the folder timed out.");
+text!(terminal_timeout, "连接远程终端超时", "Terminal connection timed out.");
+text!(terminal_not_found, "远程终端会话已关闭或不存在", "Terminal session is closed or not found.");
 text!(invalid_remote_folder, "请在远端目录中输入单个文件夹名称。", "Enter one folder name in a remote directory.");
 text!(create_folder_timeout, "创建文件夹超时，请刷新目录确认结果。", "Creating the folder timed out. Refresh to check the result.");
 text!(invalid_transfer_id, "传输任务已存在或无效。", "This transfer already exists or has an invalid ID.");

@@ -33,7 +33,7 @@ export interface CustomRemoteAppEntry {
 }
 
 export interface DeviceSubViewState {
-  mode: 'none' | 'apps' | 'transfer' | 'settings';
+  mode: 'none' | 'apps' | 'transfer' | 'terminal' | 'settings';
   deviceId: string | null;
 }
 
@@ -148,7 +148,7 @@ export interface WorkbenchStore {
   setActiveSection: (section: WorkbenchSection) => void;
   setSettingsTab: (tab: SettingsTab) => void;
   setFleetViewMode: (mode: FleetViewMode) => void;
-  openDeviceSubView: (deviceId: string, mode: 'apps' | 'transfer') => void;
+  openDeviceSubView: (deviceId: string, mode: 'apps' | 'transfer' | 'terminal') => void;
   closeDeviceSubView: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setTheme: (theme: ThemeChoice) => void;

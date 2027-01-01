@@ -8,6 +8,7 @@ import {
   VSP_PERM_FILE,
   VSP_PERM_INPUT,
   VSP_PERM_MIC_UPLINK,
+  VSP_PERM_TERMINAL,
 } from '@/generated/vspConstants';
 import { type HostAppEntry, type PairedClientRecord } from '@/lib/tauriBridge';
 import { cn, formatEd25519Fingerprint } from '@/lib/utils';
@@ -19,6 +20,7 @@ const PERM_PILLS: Array<{ bit: number; readonly label: string }> = [
   { bit: VSP_PERM_CLIPBOARD, get label() { return tr('access.clipboard'); } },
   { bit: VSP_PERM_FILE, get label() { return tr('transfer.heading'); } },
   { bit: VSP_PERM_MIC_UPLINK, get label() { return tr('access.voice'); } },
+  { bit: VSP_PERM_TERMINAL, get label() { return tr('access.terminal'); } },
 ];
 
 type PendingHostAction =

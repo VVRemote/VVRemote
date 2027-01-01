@@ -33,7 +33,7 @@ export function WorkspaceTopbar() {
   const launchingSession = useStageLaunches().find(l => activeDevice && matchesDevice(activeDevice, l.pinnedEd25519Hex));
   const { closeDeviceSubView, connectToRemoteDevice, bootstrap } = useWorkbenchStore.getState();
   const page = deviceSubView.mode === 'none' ? sectionTitle(activeSection)
-    : { apps: tr('nav.applications'), transfer: tr('nav.files'), settings: tr('nav.streamSettings') }[deviceSubView.mode];
+    : { apps: tr('nav.applications'), transfer: tr('nav.files'), terminal: tr('nav.terminal'), settings: tr('nav.streamSettings') }[deviceSubView.mode];
   const heading = activeDevice ? tr('nav.devicePage', page, activeDevice.display_name) : page;
   const title = tr('nav.pageTitle', page, tr('nav.brand'));
   useEffect(() => { document.title = title; }, [title]);

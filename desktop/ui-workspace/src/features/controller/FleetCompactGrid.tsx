@@ -12,6 +12,7 @@ import {
   QrCode,
   RefreshCw,
   SlidersHorizontal,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import { Badge, Button, Card } from '@/components/ui/Primitives';
@@ -81,7 +82,7 @@ export function PairedDeviceActions({
   compact?: boolean;
   activeSession?: StageSessionEntry;
   onSettings: (device: FleetDeviceCard) => void;
-  onOpenSubView: (deviceId: string, mode: 'apps' | 'transfer') => void;
+  onOpenSubView: (deviceId: string, mode: 'apps' | 'transfer' | 'terminal') => void;
   onRemoveCustomHost?: (device: FleetDeviceCard) => void;
   onBuildShortcut: (device: FleetDeviceCard) => void;
   onConnect: (device: FleetDeviceCard) => void;
@@ -143,6 +144,21 @@ export function PairedDeviceActions({
         {!compact && (
           <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-[max-width,opacity,margin] duration-120 ease-out group-hover:ml-1.5 group-hover:max-w-24 group-hover:opacity-100 group-focus-visible:ml-1.5 group-focus-visible:max-w-24 group-focus-visible:opacity-100">
             {tr('nav.files')}
+          </span>
+        )}
+      </button>
+      <button
+        type="button"
+        aria-label={tr('devices.terminalFor', device.display_name)}
+        title={tr('nav.terminal')}
+        disabled={!device.connectable || device.online === false}
+        onClick={() => onOpenSubView(device.device_id, 'terminal')}
+        className={cn(compact ? iconBtnCls : expandBtnCls, 'disabled:pointer-events-none disabled:opacity-45')}
+      >
+        <Terminal className="h-3.5 w-3.5 shrink-0" />
+        {!compact && (
+          <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-[max-width,opacity,margin] duration-120 ease-out group-hover:ml-1.5 group-hover:max-w-24 group-hover:opacity-100 group-focus-visible:ml-1.5 group-focus-visible:max-w-24 group-focus-visible:opacity-100">
+            {tr('nav.terminal')}
           </span>
         )}
       </button>

@@ -970,5 +970,18 @@
   "errorBoundary.title": "Something went wrong",
   "errorBoundary.description": "An unexpected interface error occurred. Reload the window to restore the workspace.",
   "errorBoundary.reload": "Reload interface",
-  "errorBoundary.diagnosticDetail": "Technical details"
+  "errorBoundary.diagnosticDetail": "Technical details",
+  "devices.terminalFor": "Terminal on {0}",
+  "nav.terminal": "Terminal",
+  "access.terminal": "Terminal",
+  "terminal.connecting": "Connecting…",
+  "terminal.connected": "Connected",
+  "terminal.disconnected": "Disconnected",
+  "terminal.exited": "Exited ({0})",
+  "terminal.error": "Error",
+  "terminal.reconnect": "Reconnect",
+  "terminal.disconnect": "Disconnect",
+  "terminal.clear": "Clear",
+  "terminal.noDevice": "Select a paired device to open a remote terminal.",
+  "terminal.demoBanner": "Connected to {0} (preview shell · type a command or press Enter)"
 }
