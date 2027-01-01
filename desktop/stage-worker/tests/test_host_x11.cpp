@@ -120,6 +120,75 @@ int main() {
   CHECK(vibe::clipboard::read_text(false).value_or("") == "remote");
   CHECK(test_x11_input(display, root, bridge, view) == 0);
   CHECK(test_x11_selection(display, root) == 0);
+
+  // Binary image/png read & write, including ICCCM INCR transfer (> 512 KiB).
+  auto make_png = [](std::size_t size) {
+    static constexpr uint8_t kMagic[8] {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    std::vector<uint8_t> bytes(size);
+    std::memcpy(bytes.data(), kMagic, sizeof(kMagic));
+    for (std::size_t i = sizeof(kMagic); i < size; ++i) {
+      bytes[i] = static_cast<uint8_t>((i * 73u + 19u) & 0xffu);
+    }
+    return bytes;
+  };
+  auto write_file = [](const char *path, const std::vector<uint8_t> &bytes) {
+    FILE *f = std::fopen(path, "wb");
+    if (!f) return false;
+    const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    std::fclose(f);
+    return ok;
+  };
+  auto read_file = [](const char *path) {
+    std::vector<uint8_t> out;
+    FILE *f = std::fopen(path, "rb");
+    if (!f) return out;
+    std::fseek(f, 0, SEEK_END);
+    const long sz = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    if (sz > 0) {
+      out.resize(static_cast<std::size_t>(sz));
+      if (std::fread(out.data(), 1, out.size(), f) != out.size()) out.clear();
+    }
+    std::fclose(f);
+    return out;
+  };
+
+  // 1. Small PNG read (xclip -> read_payload) and write (write_payload -> xclip).
+  const auto small_png = make_png(4096);
+  CHECK(write_file("/tmp/vv_test_small_in.png", small_png));
+  const auto before_small = changes.load();
+  CHECK(std::system("xclip -selection clipboard -t image/png -in /tmp/vv_test_small_in.png") == 0);
+  CHECK(until([&]{return changes.load() > before_small;}));
+  auto got_small = vibe::clipboard::read_payload(true);
+  CHECK(got_small && got_small->is_png() && got_small->data == small_png);
+
+  // 2. Large PNG (> 512 KiB) ICCCM INCR transfer: xclip -> read_payload, and write_payload -> xclip.
+  const auto big_png = make_png(600u * 1024u + 137u);
+  CHECK(write_file("/tmp/vv_test_big_in.png", big_png));
+  const auto before_big = changes.load();
+  CHECK(std::system("xclip -selection clipboard -t image/png -in /tmp/vv_test_big_in.png") == 0);
+  CHECK(until([&]{return changes.load() > before_big;}));
+  auto got_big = vibe::clipboard::read_payload(true);
+  CHECK(got_big && got_big->is_png() && got_big->data == big_png);
+
+  const auto count_before_write = changes.load();
+  CHECK(vibe::clipboard::write_payload(
+    vibe::clipboard::ClipboardPayload {std::string(vibe::clipboard::mime_image_png), big_png}, true));
+  CHECK(!vibe::clipboard::read_payload(true).has_value() && changes.load() == count_before_write);
+  auto manual_big = vibe::clipboard::read_payload(false);
+  CHECK(manual_big && manual_big->is_png() && manual_big->data == big_png);
+  CHECK(std::system("xclip -selection clipboard -t image/png -out > /tmp/vv_test_big_out.png") == 0);
+  CHECK(read_file("/tmp/vv_test_big_out.png") == big_png);
+
+  // 3. File-list clipboard (text/uri-list) must be rejected.
+  const auto before_uri = changes.load();
+  CHECK(std::system("printf 'file:///tmp/vv_test_big_in.png\\r\\n' | xclip -selection clipboard -t text/uri-list -in") == 0);
+  CHECK(until([&]{return changes.load() > before_uri;}));
+  CHECK(!vibe::clipboard::read_payload(true).has_value());
+
+  std::remove("/tmp/vv_test_small_in.png");
+  std::remove("/tmp/vv_test_big_in.png");
+  std::remove("/tmp/vv_test_big_out.png");
   XCloseDisplay(display);
-  std::puts("[PASS] Linux capture, retry, cursor, viewport, touch cancellation, keyboard, wheel and clipboard");
+  std::puts("[PASS] Linux capture, retry, cursor, viewport, touch cancellation, keyboard, wheel and clipboard (UTF-8 + PNG INCR)");
 }

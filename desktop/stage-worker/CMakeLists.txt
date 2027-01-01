@@ -356,7 +356,7 @@ if(TARGET PkgConfig::GIO_THEME)
     target_compile_definitions(vibe_stage_core PRIVATE VV_WITH_DESKTOP_SETTINGS=1)
     target_link_libraries(vibe_stage_core PRIVATE PkgConfig::GIO_THEME)
 elseif(WIN32)
-    target_link_libraries(vibe_stage_core PRIVATE advapi32 shell32 ole32 uuid)
+    target_link_libraries(vibe_stage_core PRIVATE advapi32 shell32 ole32 uuid windowscodecs)
 endif()
 
 if(NOT VIBE_FFMPEG_FOUND AND TARGET PkgConfig::AVCODEC)
@@ -390,7 +390,7 @@ set(VIBE_FFI_PLATFORM_LIBS "")
 if(WIN32)
     list(APPEND VIBE_FFI_PLATFORM_LIBS
         ws2_32 userenv bcrypt ntdll advapi32 user32 gdi32 wtsapi32
-        iphlpapi secur32 crypt32 ole32 shell32 pdh netapi32 rpcrt4
+        iphlpapi secur32 crypt32 ole32 windowscodecs shell32 pdh netapi32 rpcrt4
         d3d11 dxgi delayimp
     )
     if(EXISTS "${EASYTIER_WIN_PACKET_LIB}")

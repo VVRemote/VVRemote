@@ -1,5 +1,6 @@
 #include "stage_clipboard.h"
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <chrono>
 #include <condition_variable>
@@ -17,6 +18,10 @@ namespace {
   int g_started = 0;
   int g_return_code = 0;
   std::vector<std::string> g_sent;
+  std::optional<vibe::clipboard::ClipboardPayload> g_local_payload;
+  std::vector<vibe::clipboard::ClipboardPayload> g_sent_payloads;
+  std::optional<vibe::clipboard::ClipboardPayload> g_remote_payload;
+  std::vector<vibe::clipboard::ClipboardPayload> g_written_payloads;
 }
 
 namespace vibe::clipboard {
@@ -26,6 +31,15 @@ namespace vibe::clipboard {
   bool Listener::ready() const noexcept { return false; }
   std::optional<std::string> read_text(bool) { return std::nullopt; }
   bool write_text(std::string_view, bool) { return false; }
+  std::optional<ClipboardPayload> read_payload(bool) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    return g_local_payload;
+  }
+  bool write_payload(const ClipboardPayload &payload, bool) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_written_payloads.push_back(payload);
+    return true;
+  }
 }
 
 extern "C" {
@@ -38,8 +52,46 @@ extern "C" {
     return g_return_code;
   }
 
+  int vibe_client_send_clipboard_payload(
+    uint64_t, const char *mime_type, const uint8_t *data, size_t len
+  ) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    if (!mime_type || !data || len == 0) return -1;
+    vibe::clipboard::ClipboardPayload payload;
+    payload.mime_type = mime_type;
+    payload.data.assign(data, data + len);
+    g_sent_payloads.push_back(std::move(payload));
+    return g_return_code;
+  }
+
   int32_t vibe_client_clipboard_subscribe(uint64_t, int32_t) { return 0; }
   char *vibe_client_receive_clipboard(uint64_t, int32_t) { return nullptr; }
+
+  int32_t vibe_client_receive_clipboard_payload(
+    uint64_t, int32_t, VibeClipboardPayload *out_payload
+  ) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    if (!out_payload || !g_remote_payload || g_remote_payload->data.empty()) return -1;
+    const auto &src = *g_remote_payload;
+    auto *mime = new char[src.mime_type.size() + 1];
+    std::memcpy(mime, src.mime_type.c_str(), src.mime_type.size() + 1);
+    auto *bytes = new uint8_t[src.data.size()];
+    std::memcpy(bytes, src.data.data(), src.data.size());
+    out_payload->mime_type = mime;
+    out_payload->data = bytes;
+    out_payload->len = src.data.size();
+    return 0;
+  }
+
+  void vibe_free_clipboard_payload(VibeClipboardPayload *payload) {
+    if (!payload) return;
+    delete[] payload->mime_type;
+    delete[] payload->data;
+    payload->mime_type = nullptr;
+    payload->data = nullptr;
+    payload->len = 0;
+  }
+
   void vibe_free_string(char *) {}
 }
 
@@ -108,5 +160,43 @@ int main() {
   CHECK(g_sent.size() == 2);
   CHECK(g_sent[0] == "first-payload");
   CHECK(g_sent[1] == "second-payload");
+
+  // Manual binary PNG upload and download via payload FFI.
+  {
+    const std::vector<uint8_t> png_bytes {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x01, 0x02};
+    {
+      std::lock_guard<std::mutex> lock(g_mu);
+      g_return_code = 0;
+      g_local_payload = vibe::clipboard::ClipboardPayload {
+        std::string(vibe::clipboard::mime_image_png), png_bytes
+      };
+      g_remote_payload = vibe::clipboard::ClipboardPayload {
+        std::string(vibe::clipboard::mime_image_png), png_bytes
+      };
+    }
+
+    vibe::stage::StageClipboard clip(42U);
+    clip.transfer(true);
+    const auto upload_deadline = Clock::now() + 2s;
+    while (clip.result() == 0 && Clock::now() < upload_deadline) {
+      std::this_thread::sleep_for(2ms);
+    }
+    CHECK(clip.result() == 1);
+
+    clip.transfer(false);
+    const auto download_deadline = Clock::now() + 2s;
+    while (clip.result() == 0 && Clock::now() < download_deadline) {
+      std::this_thread::sleep_for(2ms);
+    }
+    CHECK(clip.result() == 2);
+
+    std::lock_guard<std::mutex> lock(g_mu);
+    CHECK(g_sent_payloads.size() == 1);
+    CHECK(g_sent_payloads[0].mime_type == vibe::clipboard::mime_image_png);
+    CHECK(g_sent_payloads[0].data == png_bytes);
+    CHECK(g_written_payloads.size() == 1);
+    CHECK(g_written_payloads[0].mime_type == vibe::clipboard::mime_image_png);
+    CHECK(g_written_payloads[0].data == png_bytes);
+  }
   return 0;
 }

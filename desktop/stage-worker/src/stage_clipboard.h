@@ -37,9 +37,20 @@ namespace vibe::stage {
     }
 
     bool send(uint64_t cli, bool automatic) {
-      const auto text = clipboard::read_text(automatic);
-      return cli != 0U && cli == client_.load() && text && !closing_ && (!automatic || requested_) &&
-             vibe_client_send_clipboard_utf8(cli, text->c_str()) == 0;
+      const auto payload = clipboard::read_payload(automatic);
+      return cli != 0U && cli == client_.load() && payload && !payload->data.empty() && !closing_ &&
+             (!automatic || requested_) &&
+             vibe_client_send_clipboard_payload(
+               cli, payload->mime_type.c_str(), payload->data.data(), payload->data.size()
+             ) == 0;
+    }
+
+    static bool apply_remote(const VibeClipboardPayload &raw) {
+      if (!raw.mime_type || !raw.data || raw.len == 0) return false;
+      clipboard::ClipboardPayload payload;
+      payload.mime_type = raw.mime_type;
+      payload.data.assign(raw.data, raw.data + raw.len);
+      return clipboard::write_payload(payload, true);
     }
 
     void listen() {
@@ -52,10 +63,10 @@ namespace vibe::stage {
         if (changes.ready()) {
           receiving_ = true;
           while (requested_) {
-            char *text = vibe_client_receive_clipboard(cli, 1);
-            if (!text) break;
-            if (requested_ && !closing_ && !clipboard::write_text(text, true)) result_ = -2;
-            vibe_free_string(text);
+            VibeClipboardPayload raw {};
+            if (vibe_client_receive_clipboard_payload(cli, 1, &raw) != 0) break;
+            if (requested_ && !closing_ && !apply_remote(raw)) result_ = -2;
+            vibe_free_clipboard_payload(&raw);
           }
         }
       }
@@ -100,9 +111,10 @@ namespace vibe::stage {
     void transfer(bool upload) {
       start_manual([this, upload](uint64_t cli) {
         if (upload) return send(cli, false) ? 1 : -2;
-        char *text = vibe_client_receive_clipboard(cli, 0);
-        const bool copied = text && !closing_ && cli == client_.load() && clipboard::write_text(text, true);
-        if (text) vibe_free_string(text);
+        VibeClipboardPayload raw {};
+        const bool ok = vibe_client_receive_clipboard_payload(cli, 0, &raw) == 0;
+        const bool copied = ok && !closing_ && cli == client_.load() && apply_remote(raw);
+        if (ok) vibe_free_clipboard_payload(&raw);
         return copied ? 2 : -2;
       });
     }

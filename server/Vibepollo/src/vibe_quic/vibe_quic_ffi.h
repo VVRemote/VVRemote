@@ -709,7 +709,21 @@ extern "C" {
   );
   using VibeClipboardRead = std::ptrdiff_t (*)(uint8_t *, std::size_t, int32_t);
   using VibeClipboardWrite = int32_t (*)(const uint8_t *, std::size_t);
+  struct VibeClipboardPayload {
+    char *mime_type;
+    uint8_t *data;
+    std::size_t len;
+  };
+  using VibeClipboardPayloadRead = std::ptrdiff_t (*)(
+    char *mime_buf, std::size_t mime_cap, uint8_t *data_buf, std::size_t data_cap, int32_t automatic
+  );
+  using VibeClipboardPayloadWrite = int32_t (*)(
+    const char *mime_type, const uint8_t *data, std::size_t len
+  );
   int32_t vibe_server_bind_clipboard_io(uint64_t server_handle, VibeClipboardRead read, VibeClipboardWrite write);
+  int32_t vibe_server_bind_clipboard_payload_io(
+    uint64_t server_handle, VibeClipboardPayloadRead read, VibeClipboardPayloadWrite write
+  );
   int32_t vibe_server_clipboard_changed(uint64_t server_handle);
   std::ptrdiff_t vibe_server_pop_file_chunk(
     uint64_t server_handle, uint64_t *out_transfer_id, uint32_t *out_action,
@@ -753,9 +767,16 @@ extern "C" {
     uint8_t *out_buf, std::size_t buf_cap
   );
   int vibe_client_send_clipboard_utf8(uint64_t client_handle, const char *utf8_text);
+  int vibe_client_send_clipboard_payload(
+    uint64_t client_handle, const char *mime_type, const uint8_t *data, std::size_t len
+  );
   int32_t vibe_client_clipboard_subscribe(uint64_t client_handle, int32_t enable);
   // wait=0 is a one-time read. wait=1 blocks for an event until unsubscribed.
   char *vibe_client_receive_clipboard(uint64_t client_handle, int32_t wait);
+  int32_t vibe_client_receive_clipboard_payload(
+    uint64_t client_handle, int32_t wait, VibeClipboardPayload *out_payload
+  );
+  void vibe_free_clipboard_payload(VibeClipboardPayload *payload);
   // Standalone one-shot, no media takeover. nullptr text reads. Free *out_text
   // using vibe_free_string. Only -1 (pre-request transport failure) may retry.
   int32_t vibe_clipboard_transfer_once(

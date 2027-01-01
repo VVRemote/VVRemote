@@ -515,6 +515,41 @@ pub unsafe extern "C" fn vibe_client_send_clipboard_utf8(
     })
 }
 
+/// # Safety
+/// `mime_type` must be a valid NUL-terminated UTF-8 string and `data` must point
+/// to at least `len` readable bytes for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vibe_client_send_clipboard_payload(
+    client_handle: u64,
+    mime_type: *const c_char,
+    data: *const u8,
+    len: usize,
+) -> c_int {
+    ffi_catch!(-1, || {
+        if mime_type.is_null() || data.is_null() || len == 0 {
+            return -1;
+        }
+        let Some(client) = get_client(client_handle) else {
+            return -1;
+        };
+        let Some(mime_type) = (unsafe { crate::ffi_clipboard::cstr_to_mime(mime_type) }) else {
+            return -1;
+        };
+        if len > crate::clipboard_sync::MAX_IMAGE_PNG_BYTES {
+            return -1;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
+        let payload = crate::clipboard_sync::ClipboardPayload {
+            mime_type,
+            data: bytes,
+        };
+        match ffi_block_on(client.write_clipboard_payload(&payload)) {
+            Ok(()) => 0,
+            Err(_) => -1,
+        }
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn vibe_client_send_gamepad_state(
     client_handle: u64,
