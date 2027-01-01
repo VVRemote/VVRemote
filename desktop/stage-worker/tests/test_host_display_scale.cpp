@@ -1,6 +1,9 @@
 #include "host_display_scale.h"
 #include "virtual_mode_change.h"
 #include "virtual_display_start.h"
+#if defined(_WIN32)
+#include "win_virtual_mode.h"
+#endif
 #include "virtual_display_path.h"
 #include "host_cursor.h"
 #include <cstdio>
@@ -61,31 +64,82 @@ static bool virtual_startup() {
 
   VirtualModeStability stable;
   using Check = VirtualModeStability::Step;
-  stable.begin(t);
-  if (stable.inspect(t+250ms,false) != Check::Verify || stable.inspect(t+400ms,true) != Check::Accept ||
-      stable.inspect(t+900ms,false) != Check::Verify || stable.inspect(t+1050ms,false) != Check::Repair ||
-      stable.inspect(t+1200ms,true) != Check::Accept || stable.inspect(t+2s,false) != Check::Verify ||
-      stable.inspect(t+2200ms,false) != Check::Failed) return false;
-  stable.begin(t+3s);
-  if (stable.inspect(t+7s,false) != Check::Accept) return false;
+  const DisplaySize tablet {3200,2136}, saved {3840,2160}, game {2560,1440};
+  stable.begin(t,tablet);
+  if (stable.inspect(t+100ms,game,false,false)!=Check::Accept ||
+      stable.inspect(t+250ms,saved,true,true)!=Check::Accept ||
+      stable.inspect(t+500ms,tablet,false,false)!=Check::Accept) return false;
+  // Independent restores re-arm even after the old three-second startup window.
+  for (int n=0; n<10; ++n) {
+    const auto at=t+10s+n*2s;
+    if (stable.inspect(at,saved,true,false)!=Check::Verify ||
+        stable.inspect(at+149ms,saved,true,false)!=Check::Verify ||
+        stable.inspect(at+150ms,saved,true,false)!=Check::Repair) return false;
+    stable.attempted(at+150ms);
+    if (stable.stats().restored!=unsigned(n) || stable.stats().warning) return false;
+    if (stable.inspect(at+500ms,tablet,false,false)!=Check::Accept ||
+        stable.stats().restored!=unsigned(n+1) ||
+        stable.inspect(at+1s,tablet,false,false)!=Check::Accept) return false;
+  }
+  // A transition, a different mode, or fullscreen takeover cancels the evidence.
+  if (stable.inspect(t+1min,saved,true,false)!=Check::Verify ||
+      stable.inspect(t+1min+150ms,game,false,false)!=Check::Accept ||
+      stable.inspect(t+1min+300ms,saved,true,false)!=Check::Verify ||
+      stable.inspect(t+1min+450ms,saved,true,true)!=Check::Accept ||
+      stable.inspect(t+1min+600ms,saved,true,false)!=Check::Verify) return false;
+  stable.interrupt();
+  if (stable.inspect(t+1min+800ms,saved,true,false)!=Check::Verify ||
+      stable.inspect(t+1min+950ms,tablet,false,false)!=Check::Accept) return false;
 
-  // 3200 x 2136 session, Windows restores its saved 4K mode minutes later.
-  const StreamViewport saved {0,0,3840,2160}, game {0,0,2560,1440};
-  stable.begin(t, saved.width, saved.height);
-  if (stable.saved_mode(game) || !stable.saved_mode(saved) ||
-      stable.inspect(t+10s,false,stable.saved_mode(game)) != Check::Accept ||
-      stable.inspect(t+30s,false,true) != Check::Verify ||
-      stable.inspect(t+30150ms,true) != Check::Accept ||
-      stable.inspect(t+3min,false,true) != Check::Verify ||
-      stable.inspect(t+3min+150ms,false,true) != Check::Repair) return false;
-  for (int i=1; i<=120; ++i)
-    if (stable.inspect(t+3min+i*500ms,false,true) != Check::Accept) return false;
-  stable.begin(t+5min, saved.width, saved.height);
-  if (stable.inspect(t+6min,false,true) != Check::Verify ||
-      stable.inspect(t+6min+150ms,false,false) != Check::Accept ||
-      stable.inspect(t+7min,false,true) != Check::Verify ||
-      stable.inspect(t+7min+150ms,false,true) != Check::Repair) return false;
+  // An external writer that immediately undoes every change must not
+  // continuously flicker the screen, even when each first readback matches.
+  stable.begin(t,tablet);
+  for (int i=0; i<3; ++i) {
+    const auto start=t+i*700ms;
+    if (stable.inspect(start,saved,true,false)!=Check::Verify ||
+        stable.inspect(start+160ms,saved,true,false)!=Check::Repair) return false;
+    stable.attempted(start+160ms);
+    stable.confirmed(start+160ms);
+  }
+  if (stable.inspect(t+2100ms,saved,true,false)!=Check::Verify ||
+      stable.inspect(t+2260ms,saved,true,false)!=Check::Failed || stable.stats().attempts!=3 ||
+      stable.inspect(t+3s,tablet,false,false)!=Check::Accept ||
+      stable.inspect(t+4s,tablet,false,false)!=Check::Accept ||
+      stable.inspect(t+5s,saved,true,false)!=Check::Verify ||
+      stable.inspect(t+5200ms,saved,true,false)!=Check::Repair) return false;
+
+  // Rejected writes: bounded retries, non-terminal warning, then a new
+  // independent departure after a verified return to the requested size.
+  stable.begin(t,tablet);
+  auto at=t+3min;
+  if (stable.inspect(at,saved,true,false)!=Check::Verify) return false;
+  for (int i=0; i<3; ++i) {
+    at=stable.next_check(at);
+    if (stable.inspect(at,saved,true,false)!=Check::Repair) return false;
+    stable.attempted(at);
+    if (stable.inspect(at+100ms,saved,true,false)!=Check::Verify) return false;
+  }
+  for (int i=1;i<=120;++i)
+    if (stable.inspect(at+i*1s,saved,true,false)!=Check::Failed) return false;
+  if (stable.stats().attempts!=3 || stable.stats().exhausted!=1 ||
+      stable.stats().restored || !stable.stats().warning) return false;
+  if (stable.inspect(at+121s,tablet,false,false)!=Check::Accept || stable.stats().warning ||
+      stable.inspect(at+122s,saved,true,false)!=Check::Verify ||
+      stable.inspect(at+123s,saved,true,false)!=Check::Repair) return false;
 #if defined(_WIN32)
+  // A healthy stream cannot run the repair callback or query the
+  // application/desktop checks. No real screen is touched by this test.
+  VirtualModeMonitor monitor;
+  monitor.begin(t,L"",3200,2136);
+  StreamViewport live_area {0,0,3200,2136};
+  auto check_at=t;
+  unsigned queries=0;
+  for (int i=0;i<10000;++i) {
+    if (monitor.check(t+i*500ms,true,144,L"",live_area,check_at,
+                      [&] { ++queries; return VirtualOutput{}; },
+                      [&] { ++queries; return true; }) != Check::Accept) return false;
+  }
+  if (queries || monitor.stats().attempts) return false;
   VirtualTarget target {{4,5},7};
   DISPLAYCONFIG_MODE_INFO source {};
   DISPLAYCONFIG_PATH_INFO path {};
@@ -116,7 +170,7 @@ static bool virtual_modes() {
     VirtualOutput result;
     int tests = 0, writes = 0, pauses = 0;
     bool allow = true, rename = false, cancel = false, no_commit = false;
-    auto run = [&](uint32_t width, uint32_t height, uint32_t hz) {
+    auto run = [&](uint32_t width, uint32_t height, uint32_t hz, bool deferred = false) {
       auto change = [&](const std::wstring &name, bool test, uint32_t frequency) {
         if (name != live.name) return false;
         if (test) {
@@ -134,7 +188,7 @@ static bool virtual_modes() {
         return true;
       };
       return switch_virtual_mode(exclusive, width, height, hz, result, [&]{return live;},
-                                 change, [&]{return allow;}, [&]{++pauses;});
+                                 change, [&]{return allow;}, [&]{++pauses;}, deferred);
     };
     if (run(1280,720,60) != ModeChange::Applied || writes || tests) return false;
     if (run(2560,1600,120) != ModeChange::Applied || writes != 1 || result.area.height != 1600) return false;
@@ -158,8 +212,10 @@ static bool virtual_modes() {
     if (run(1600,900,120) != ModeChange::Recreate || writes != 33) return false;
     no_commit = true;
     if (run(1280,720,60) != ModeChange::Recreate || !pauses || writes != 34) return false;
+    pauses = 0;
+    if (run(1280,720,60,true) != ModeChange::Wait || pauses || writes != 35) return false;
     cancel = true;
-    if (run(1280,720,60) != ModeChange::Cancelled || writes != 34) return false;
+    if (run(1280,720,60) != ModeChange::Cancelled || writes != 35) return false;
   }
   return true;
 }

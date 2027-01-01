@@ -267,7 +267,7 @@ if(TARGET PkgConfig::PULSE_AUDIO)
     target_link_libraries(vibe_host_video PRIVATE PkgConfig::PULSE_AUDIO)
 endif()
 if(WIN32)
-    target_link_libraries(vibe_host_video PRIVATE cfgmgr32 ole32 user32 gdi32 dwmapi d3dcompiler wtsapi32)
+    target_link_libraries(vibe_host_video PRIVATE cfgmgr32 ole32 user32 gdi32 dwmapi d3dcompiler wtsapi32 shell32)
     # Keep shader compilation out of the first scroll's frame budget.
     set(scroll_hlsl "${CMAKE_CURRENT_SOURCE_DIR}/src/d3d11_scroll.hlsl")
     set(scroll_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")

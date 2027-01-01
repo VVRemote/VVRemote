@@ -17,6 +17,7 @@ final class GameDisplayTransition {
     private static final long MAX_SWITCH_MS = 2800;
     private long expires, initialOutputs;
     private boolean prepared, expected;
+    private long warnedHandle;
     private volatile boolean waitingForWindows;
     private View indicator;
     private final Runnable hide = this::checkProgress;
@@ -48,6 +49,26 @@ final class GameDisplayTransition {
     }
 
     boolean creating() { return prepared && expected; }
+
+    // Reuse the one-second foreground tick. This reads only the local
+    // session flags; a mode warning must not start video recovery.
+    void checkSizeWarning(long handle) {
+        if (handle <= 0 || !VibeQuicNativeBridge.isNativeLoaded() || game.prefConfig == null
+                || game.prefConfig.disableWarnings || game.isHidingOverlays) return;
+        if (shouldWarnSize(handle, VibeQuicNativeBridge.nativeHostDisplayMode(handle))) {
+            android.widget.Toast.makeText(game, R.string.vibe_display_mismatch, android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    boolean shouldWarnSize(long handle, long mode) {
+        if ((mode & VibeProtocolConstants.HOST_DISPLAY_MISMATCH) == 0) {
+            warnedHandle = 0;
+            return false;
+        }
+        if (handle == warnedHandle || (mode & VibeProtocolConstants.HOST_DISPLAY_WAIT) != 0) return false;
+        warnedHandle = handle;
+        return true;
+    }
 
     static boolean waiting(long handle) {
         return handle > 0 && VibeQuicNativeBridge.isNativeLoaded() &&

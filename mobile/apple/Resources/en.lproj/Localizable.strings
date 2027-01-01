@@ -274,6 +274,7 @@
 "live.keepCurtainWarning" = "The curtain will stay requested, but people nearby may see system alerts or hear audio. Your choice will be saved for this computer.";
 "live.release" = "Turn off";
 "live.curtainVisible" = "The computer reports that the curtain is visible.";
+"live.displayMismatch" = "Couldn’t restore the virtual display resolution. If you see black bars, try switching resolutions in the stream menu.";
 "live.curtainMissing" = "Curtain requested. The computer reports that the screen is still uncovered.";
 "live.curtainOff" = "The computer reports that the curtain is off.";
 "live.curtainUnknown" = "The computer has not confirmed whether the curtain is visible.";

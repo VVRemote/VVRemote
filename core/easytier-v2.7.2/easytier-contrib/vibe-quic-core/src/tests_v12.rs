@@ -563,6 +563,11 @@ fn test_ffi_privacy_screen_lock_unlock_and_abrupt_drop_grace() {
         assert_eq!(crate::ffi::vibe_server_report_display_wait(srv_h, sid + 1, true), -1);
         assert_eq!(crate::ffi::vibe_server_report_display_wait(srv_h, sid, true), 0);
         wait_report(0b110100);
+        assert_eq!(crate::ffi::vibe_server_report_display_mismatch(srv_h, sid + 1, true), -1);
+        assert_eq!(crate::ffi::vibe_server_report_display_mismatch(srv_h, sid, true), 0);
+        wait_report(0b1110100);
+        assert_eq!(crate::ffi::vibe_server_report_display_mismatch(srv_h, sid, false), 0);
+        wait_report(0b110100);
         // The first feedback datagram for a static picture can be lost or
         // throttled. A renewed display wait must repeat only real progress.
         let client = crate::get_client(cli_h).unwrap();

@@ -640,6 +640,10 @@ pub(crate) fn spawn_client_rx_tasks(ctx: ClientRxContext) {
                         microphone.receive_stop(&notice.extra_payload);
                         return;
                     }
+                    if notice.kind == crate::protocol::NOTICE_HOST_DISPLAY_MISMATCH {
+                        privacy.receive_display_mismatch(&notice.extra_payload, Instant::now());
+                        return;
+                    }
                     if notice.kind == crate::protocol::NOTICE_HOST_DISPLAY_WAIT {
                         // A static desktop may not produce another decoder callback.
                         // Repeat the last real receipt on renewal without requesting

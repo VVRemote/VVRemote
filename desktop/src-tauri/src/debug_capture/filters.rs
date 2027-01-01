@@ -172,6 +172,8 @@ pub(super) fn sample(input: &Value) -> Value {
         "sample_id age_ms capture_us encode_us active_fps requested_fps video_frames
         damage_compare_us damage_map_us scroll_check_us motion_fast_frames
         wake_late_us late_starts combined_snapshots
+        requested_width requested_height observed_width observed_height mismatch_width mismatch_height
+        mode_attempts mode_restored mode_exhausted mode_yielded mode_change_ms mode_repair_ms mode_warning
         keyframes patches budget_misses video_saved_in_slot peak_video_overrun_us
         source_changes encode_failures recovery_requests
         display_rebinds capture_failures late_frames send_failures directive_kbps codec width

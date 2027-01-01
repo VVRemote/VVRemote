@@ -154,6 +154,7 @@ namespace vibe::stage {
     microphone_allowed_ = false;
     client_ = 0U;
     quality_ = 0;
+    size_warning_ = false;
     pending_route_profile_sync_ = false;
     route_retries_ = 0;
     awaiting_ = false;
@@ -183,6 +184,7 @@ namespace vibe::stage {
     pending_route_profile_sync_ = false;
     route_retries_ = 0;
     quality_ = 0;
+    size_warning_ = false;
     if (client_ == 0U) {
       clipboard_.rebind(0U, false);
       return;
@@ -335,6 +337,8 @@ namespace vibe::stage {
     }
     if (now - sample_time_ < 1s) return false;
     const auto before = quality_, previous_route = route_;
+    const bool old_size_warning = size_warning_;
+    size_warning_ = client_ && prefs_.stream_warnings && (host_mode_ & VSP_HOST_DISPLAY_MISMATCH);
     route_ = client_ ? vibe_client_active_route_cost(client_) : -1;
     // The transport monitors the OS route even when the displayed route
     // tier stays P2P. Consent changes and a healthy LAN need no handover.
@@ -362,7 +366,7 @@ namespace vibe::stage {
       else { timing_[0] = 0; notice_.clear(); }
     }
     if (panel_visible || prefs_.stats) network_sample_ = vibe_client_network_timing(client_);
-    if (!prefs_.stats) return debug_changed || quality_ != before || previous_route != route_;
+    if (!prefs_.stats) return old_size_warning != size_warning_ || debug_changed || quality_ != before || previous_route != route_;
     const auto net = network_sample_;
     char rtt[32]="â€”", jitter[32]="â€”";
     if (net >= 0) {
@@ -425,8 +429,8 @@ namespace vibe::stage {
   }
 
   void StageControls::draw_summary(int width, int height, bool allow_hint) {
-    if (allow_hint && quality_) {
-      const char *message = quality_ == 1 ? ::vv::ui::warn_network() :
+    if (allow_hint && (size_warning_ || quality_)) {
+      const char *message = size_warning_ ? ::vv::ui::display_mismatch() : quality_ == 1 ? ::vv::ui::warn_network() :
                             quality_ == 3 ? ::vv::ui::warn_decoder() :
                             ::vv::ui::warn_gaps();
       ImGui::SetNextWindowPos(ImVec2(width * .5f, 42.f), ImGuiCond_Always, ImVec2(.5f, 0));

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include "host_display_scale.h"
+#include "virtual_mode_stability.h"
 #if defined(_WIN32)
 #include "virtual_display_guard.h"
 #endif
@@ -142,6 +143,7 @@ namespace vibe::host_daemon {
     unsigned render_request_status() const noexcept;
     static bool waiting_for_desktop() noexcept;
     uint64_t driver_failures() const noexcept;
+    const ModeRecoveryStats &mode_recovery() const noexcept;
     uint32_t recreates() const noexcept { return recreates_; }
 #endif
 #if defined(__APPLE__)

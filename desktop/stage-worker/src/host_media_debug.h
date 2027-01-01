@@ -1,6 +1,7 @@
 #pragma once
 
 #include "host_display_diagnostics.h"
+#include "virtual_mode_stability.h"
 #include "host_gpu_catalog.h"
 #include "stream_telemetry.h"
 #include <chrono>
@@ -10,6 +11,7 @@ namespace vibe::host_daemon {
   struct MediaCounters {
     uint64_t source_changes = 0, encode_failures = 0, recovery_requests = 0;
     uint64_t display_rebinds = 0, capture_failures = 0, late_frames = 0, send_failures = 0;
+    ModeRecoveryStats mode {};
     uint64_t driver_failures = 0, selected_adapter = 0, capture_adapter = 0, encoder_adapter = 0;
     uint32_t recreates = 0, directive_kbps = 0;
     unsigned render_request = 0;
@@ -50,6 +52,13 @@ namespace vibe::host_daemon {
         {"width",b.coded_width},{"height",b.coded_height},{"video_frames",b.video_frames},
         {"keyframes",b.idrs},{"patches",b.patch_count},{"budget_misses",b.missed},
         {"video_saved_in_slot",b.video_saved_in_slot},{"peak_video_overrun_us",b.peak_video_overrun_us},
+        {"requested_width",e.mode.requested.width},{"requested_height",e.mode.requested.height},
+        {"observed_width",e.mode.observed.width},{"observed_height",e.mode.observed.height},
+        {"mismatch_width",e.mode.last_mismatch.width},{"mismatch_height",e.mode.last_mismatch.height},
+        {"mode_attempts",e.mode.attempts},{"mode_restored",e.mode.restored},
+        {"mode_exhausted",e.mode.exhausted},{"mode_yielded",e.mode.yielded},
+        {"mode_change_ms",e.mode.last_change_ms},{"mode_repair_ms",e.mode.last_repair_ms},
+        {"mode_warning",unsigned(e.mode.warning)},
         {"source_changes",e.source_changes},{"encode_failures",e.encode_failures},
         {"recovery_requests",e.recovery_requests},{"display_rebinds",e.display_rebinds},
         {"capture_failures",e.capture_failures},{"late_frames",e.late_frames},

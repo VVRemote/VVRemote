@@ -17,6 +17,7 @@
 #include "host_win_session.h"
 #include "virtual_display_path.h"
 #include "win_render_adapter.h"
+#include "win_virtual_mode.h"
 #include "src/platform/windows/win32_display_recovery.h"
 #else
 #include "host_unix_display.h"
@@ -262,7 +263,7 @@ namespace vibe::host_daemon {
     bool isolated = false;
     bool inherited_layout = false;
     VirtualDisplayGuard guard;
-    VirtualModeStability stability;
+    VirtualModeMonitor stability;
     Topology original;
     std::chrono::steady_clock::time_point next_check {};
 
@@ -293,15 +294,6 @@ namespace vibe::host_daemon {
         }
       }
     }
-    void watch_mode(std::chrono::steady_clock::time_point now, const std::wstring &device) {
-      DEVMODEW saved {};
-      saved.dmSize = sizeof(saved);
-      if (!device.empty() && EnumDisplaySettingsW(device.c_str(), ENUM_REGISTRY_SETTINGS, &saved))
-        stability.begin(now, int(saved.dmPelsWidth), int(saved.dmPelsHeight));
-      else
-        stability.begin(now);
-    }
-
     VirtualOutput observe_output() const {
       VirtualOutput out;
       StreamViewport source {};
@@ -319,17 +311,7 @@ namespace vibe::host_daemon {
       return switch_virtual_mode(isolated, w, h, hz, out,
         [this] { return observe_output(); },
         [=](const std::wstring &name, bool test, uint32_t frequency) {
-          DEVMODEW mode {};
-          mode.dmSize = sizeof(mode);
-          mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
-          mode.dmPelsWidth = w;
-          mode.dmPelsHeight = h;
-          if (frequency) {
-            mode.dmFields |= DM_DISPLAYFREQUENCY;
-            mode.dmDisplayFrequency = frequency;
-          }
-          return ChangeDisplaySettingsExW(name.c_str(), &mode, nullptr, test ? CDS_TEST : 0, nullptr)
-                 == DISP_CHANGE_SUCCESSFUL;
+          return write_virtual_mode(name, w, h, frequency, test);
         },
         [&] { return (!still_active || still_active()) && win_session::is_current_session_wts_active(); },
         [] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); });
@@ -456,7 +438,7 @@ namespace vibe::host_daemon {
               );
             }
             guard.created(now);
-            watch_mode(now, name);
+            stability.begin(now, name, w, h);
             next_check = now + 200ms;
             return true;
           case Step::Wait: break;
@@ -513,6 +495,10 @@ namespace vibe::host_daemon {
   uint64_t HostSessionDisplay::selected_adapter() const noexcept { return driver_ ? driver_->selected_adapter : 0; }
   unsigned HostSessionDisplay::render_request_status() const noexcept {
     return driver_ ? static_cast<unsigned>(driver_->render_status) : 0;
+  }
+  const ModeRecoveryStats &HostSessionDisplay::mode_recovery() const noexcept {
+    static const ModeRecoveryStats none {};
+    return driver_ ? driver_->stability.stats() : none;
   }
   uint64_t HostSessionDisplay::driver_failures() const noexcept {
     return previous_failures_ + (driver_ ? driver_->failures : 0);
@@ -582,6 +568,7 @@ namespace vibe::host_daemon {
     if (!driver_) return;
     driver_->next_check = {};
     // Windows can reuse the same GDI name for a different target after wake.
+    driver_->stability.interrupt();
     driver_->guard.revalidate(std::chrono::steady_clock::now());
 #else
     display_refresh_at_ = {};
@@ -774,7 +761,7 @@ namespace vibe::host_daemon {
         area_.fit(int(w), int(h), stretch);
         const auto changed_at = std::chrono::steady_clock::now();
         driver_->guard.created(changed_at);
-        driver_->watch_mode(changed_at, device_);
+        driver_->stability.begin(changed_at, device_, w, h);
         driver_->next_check = changed_at + std::chrono::milliseconds(200);
         return true;
       }
@@ -798,6 +785,7 @@ namespace vibe::host_daemon {
         driver_->next_check = now + std::chrono::milliseconds(500);
         const bool responsive = driver_->control(0x888);
         if (!win_session::is_current_session_wts_active()) {
+          driver_->stability.interrupt();
           driver_->guard.revalidate(now);
           return false;
         }
@@ -836,27 +824,22 @@ namespace vibe::host_daemon {
           }
         }
         if (!waiting_for_target && (state == Observation::Renamed || state == Observation::Present)) {
-          // A driver reset can restore the registry timing well after startup.
-          const bool matching = area.width == int(w) && area.height == int(h);
+          // Do not query the shell, registry or driver on the steady path.
+          // Windows can restore the saved mode many times in a single lease.
+          const auto hz = (area.width == int(w) && area.height == int(h)) ? fps :
+            std::max(15U, (limit_virtual_display_millihertz(fps, h, windows_build_number()) + 500U) / 1000U);
+          const auto check = driver_->stability.check(now, driver_->isolated, hz, name, area,
+            driver_->next_check, [&] { return driver_->observe_output(); }, [&] {
+              return (!still_active || still_active()) && ordinary_desktop() &&
+                     win_session::is_current_session_wts_active();
+            });
           using Check = VirtualModeStability::Step;
-          const bool restored = !matching && driver_->stability.saved_mode(area) && ordinary_desktop();
-          const auto check = driver_->stability.inspect(now, matching, restored);
-          if (check != Check::Accept) {
-            state = Observation::Reconfiguring;
-            driver_->next_check = now + std::chrono::milliseconds(150);
-            if (check == Check::Repair && ordinary_desktop()) {
-              VirtualOutput confirmed;
-              const auto rc = driver_->change_mode(w, h, fps, confirmed, still_active);
-              if (rc == ModeChange::Applied) {
-                area = confirmed.area;
-                name = std::move(confirmed.name);
-                state = Observation::Renamed;
-              }
-            } else if (check == Check::Failed && ordinary_desktop()) {
-              virtual_failed_ = mode_pending_ = true;
-              return false;
-            }
-          }
+          if (check == Check::Verify) state = Observation::Reconfiguring;
+          if (check == Check::Repair) state = Observation::Renamed;
+          // On exhaustion keep a valid, correctly mapped desktop available.
+          // The client receives a warning instead of a terminal display error.
+        } else {
+          driver_->stability.interrupt();
         }
         if (driver_->guard.expired(state, now, state == Observation::Reconfiguring && ordinary_desktop())) {
           virtual_failed_ = true;

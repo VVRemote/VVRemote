@@ -151,6 +151,7 @@ final class GameConnectionLifecycleHelper {
             if (networkHandoverCoordinator == null || game.timerHandler == null || game.sessionTornDown
                     || game.isFinishing() || game.conn != null || game.streamBackgrounded) return;
             if (game.connected && game.vibeSessionCoordinator != null) {
+                game.displayTransition.checkSizeWarning(game.vibeSessionCoordinator.getActiveVspClientHandle());
                 game.overlaySidebarHelper.networkDebug.poll(game.vibeSessionCoordinator);
                 if (!game.relayConsent.poll(game.vibeSessionCoordinator.getActiveVspClientHandle()))
                     game.bootstrapHelper.syncActiveRouteProfileIfNeeded();

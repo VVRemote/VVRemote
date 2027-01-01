@@ -11,4 +11,5 @@
     <string name="vibe_warn_network">网络波动较大，画面持续缺帧\n试试降低码率或切换到 5 GHz Wi-Fi</string>
     <string name="vibe_warn_delivery">画面持续缺帧，可尝试降低码率\n使用热点时，建议选择 5 GHz 频段</string>
     <string name="vibe_warn_decoder">解码或显示跟不上当前画面\n试试降低帧率或分辨率</string>
+    <string name="vibe_display_mismatch">虚拟屏分辨率恢复失败。若画面有黑边，请尝试在串流菜单中切换分辨率。</string>
 </resources>
