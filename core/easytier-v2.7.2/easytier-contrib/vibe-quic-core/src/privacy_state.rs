@@ -20,8 +20,32 @@ struct Report {
 struct State {
     current: Report,
     early: Option<Report>,
-    wait_revision: u64,
-    wait_until: Option<Instant>,
+    wait: DisplayHint,
+    mismatch: DisplayHint,
+}
+
+#[derive(Default)]
+struct DisplayHint {
+    revision: u64,
+    until: Option<Instant>,
+}
+
+impl DisplayHint {
+    fn active(&self, now: Instant) -> bool {
+        self.until.is_some_and(|until| now < until)
+    }
+
+    fn receive(&mut self, session: u64, payload: &[u8], now: Instant) -> bool {
+        let Ok(raw) = <&[u8; 17]>::try_from(payload) else { return false };
+        let revision = u64::from_le_bytes(raw[8..16].try_into().unwrap());
+        if session == 0 || session.to_le_bytes() != raw[..8] || raw[16] > 1 || revision <= self.revision {
+            return false;
+        }
+        let renew = self.active(now);
+        self.revision = revision;
+        self.until = (raw[16] == 1).then(|| now + Duration::from_secs(3));
+        renew && self.until.is_some()
+    }
 }
 
 #[derive(Default)]
@@ -38,8 +62,8 @@ impl ClientPrivacy {
     pub(crate) fn begin(&self, session: u64, locked: bool) {
         let mut state = self.0.lock().unwrap();
         if state.current.session != session || session == 0 {
-            state.wait_until = None;
-            state.wait_revision = 0;
+            state.wait = DisplayHint::default();
+            state.mismatch = DisplayHint::default();
         }
         state.current = state
             .early
@@ -77,31 +101,24 @@ impl ClientPrivacy {
 
     fn bits_at(&self, now: Instant) -> u64 {
         let state = self.0.lock().unwrap();
-        let waiting = state.wait_until.is_some_and(|until| now < until);
-        (u64::from(state.current.flags) << 48) | (u64::from(waiting) << 53)
+        (u64::from(state.current.flags) << 48)
+            | (u64::from(state.wait.active(now)) << 53)
+            | (u64::from(state.mismatch.active(now)) << 54)
     }
 
     // No pre-session hint is trusted. The host renews once a second. If
     // the connection dies, clients return to their normal timeouts.
     // A renewal can request another decoder receipt for a static picture.
     pub(crate) fn receive_display_wait(&self, payload: &[u8], now: Instant) -> bool {
-        let Ok(raw) = <&[u8; 17]>::try_from(payload) else {
-            return false;
-        };
-        let session = u64::from_le_bytes(raw[..8].try_into().unwrap());
-        let revision = u64::from_le_bytes(raw[8..16].try_into().unwrap());
         let mut state = self.0.lock().unwrap();
-        if session == 0
-            || session != state.current.session
-            || raw[16] > 1
-            || revision <= state.wait_revision
-        {
-            return false;
-        }
-        let renew = state.wait_until.is_some_and(|until| now < until);
-        state.wait_revision = revision;
-        state.wait_until = (raw[16] == 1).then(|| now + Duration::from_secs(3));
-        renew && state.wait_until.is_some()
+        let session = state.current.session;
+        state.wait.receive(session, payload, now)
+    }
+
+    pub(crate) fn receive_display_mismatch(&self, payload: &[u8], now: Instant) {
+        let mut state = self.0.lock().unwrap();
+        let session = state.current.session;
+        state.mismatch.receive(session, payload, now);
     }
 
     pub(crate) fn receive(&self, payload: &[u8]) {
@@ -158,6 +175,11 @@ pub extern "C" fn vibe_server_report_display_wait(server: u64, session: u64, wai
         crate::protocol::NOTICE_HOST_DISPLAY_WAIT,
         u8::from(waiting),
     )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_report_display_mismatch(server: u64, session: u64, mismatch: bool) -> i32 {
+    report(server, session, crate::protocol::NOTICE_HOST_DISPLAY_MISMATCH, u8::from(mismatch))
 }
 
 fn report(server: u64, session: u64, kind: u32, flags: u8) -> i32 {
@@ -250,6 +272,28 @@ mod tests {
         p.begin(8, false);
         push(5, 9, 1, 8);
         assert_eq!(p.bits_at(start + Duration::from_secs(8)), 0);
+    }
+
+    #[test]
+    fn size_hint_does_not_change_readiness_or_survive_a_session() {
+        let p = ClientPrivacy::default();
+        let start = Instant::now();
+        let mut msg = Vec::from(17u64.to_le_bytes());
+        msg.extend_from_slice(&2u64.to_le_bytes());
+        msg.push(1);
+        p.begin(17, true);
+        p.receive_display_mismatch(&msg, start);
+        assert_eq!(p.bits_at(start), (1 << 48) | (1 << 54));
+        assert!(!p.receive_display_wait(&msg, start));
+        assert_eq!(p.bits_at(start), (1 << 48) | (1 << 53) | (1 << 54));
+        msg[8] = 1;
+        msg[16] = 0;
+        p.receive_display_mismatch(&msg, start);
+        assert_ne!(p.bits_at(start) & (1 << 54), 0);
+        assert_eq!(p.bits_at(start + Duration::from_secs(3)), 1 << 48);
+        p.begin(18, false);
+        p.receive_display_mismatch(&msg, start);
+        assert_eq!(p.bits_at(start), 0);
     }
 
     #[test]

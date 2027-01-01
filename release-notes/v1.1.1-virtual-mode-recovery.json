@@ -1,0 +1,8 @@
+[
+  [
+    "修复 Windows 虚拟屏多次切回系统分辨率后，串流画面持续出现黑边的问题。",
+    "Fixed persistent black bars when a Windows virtual display repeatedly reverted to its saved resolution during a stream.",
+    "fixes",
+    "windows"
+  ]
+]

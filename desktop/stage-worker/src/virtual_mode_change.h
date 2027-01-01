@@ -32,7 +32,7 @@ namespace vibe::host_daemon {
   template<class Read, class Change, class Active, class Pause>
   ModeChange switch_virtual_mode(bool exclusive, uint32_t w, uint32_t h, uint32_t hz,
                                  VirtualOutput &observed, Read read, Change change,
-                                 Active active, Pause pause) {
+                                 Active active, Pause pause, bool deferred_check = false) {
     if (!active()) return ModeChange::Cancelled;
     observed = read();
     if (!observed.ready(exclusive)) return ModeChange::Wait;
@@ -61,6 +61,8 @@ namespace vibe::host_daemon {
       if (!active()) return ModeChange::Cancelled;
       observed = read();
       if (observed.ready(exclusive) && observed.matches(w, h, hz)) return ModeChange::Applied;
+      // Automatic repair uses the next topology check for delayed readback.
+      if (deferred_check && written) return ModeChange::Wait;
       if (!written || i == 19) break;
       pause();
     }

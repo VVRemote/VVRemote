@@ -45,6 +45,7 @@ namespace vibe::stage {
     double presented_fps_ = -1.;
     int64_t network_sample_ = -1;
     int quality_ = 0;
+    bool size_warning_ = false;
     int route_ = -1;
     bool pending_route_profile_sync_ = false;
     unsigned route_retries_ = 0;
@@ -66,7 +67,7 @@ namespace vibe::stage {
     StageControls(VspStreamTransport &transport, const StageLaunchConfig &launch);
     bool debug() const { return debug_; }
     bool stats() const { return prefs_.stats; }
-    bool has_quality_hint() const { return quality_ != 0 || debug_log_.active(); }
+    bool has_quality_hint() const { return size_warning_ || quality_ != 0 || debug_log_.active(); }
     bool privacy_screen() const { return prefs_.privacy_screen; }
     bool display_controls_available() const { return (host_mode_ & (1ULL << 49)) == 0; }
     bool route_known() const { return route_ >= 0 && route_ <= 3; }

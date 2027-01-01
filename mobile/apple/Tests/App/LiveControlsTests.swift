@@ -89,6 +89,10 @@ final class LiveControlsTests: XCTestCase {
         let known = UInt64(1) << 50
         let visible = UInt64(1) << 51
         let requested = UInt64(1) << 52
+        let mismatch = UInt64(1) << 54
+        XCTAssertFalse(VVHostPrivacy(UInt64(1) << 53).displayMismatch)
+        XCTAssertTrue(VVHostPrivacy(locked | known | mismatch).displayMismatch)
+        XCTAssertEqual(VVHostPrivacy(known | visible | mismatch).curtainVisible, true)
         XCTAssertFalse(VVHostPrivacy(0).supported)
         XCTAssertFalse(VVHostPrivacy(locked | limited).canRecover(awaiting: true, route: .lan))
         XCTAssertFalse(VVHostPrivacy(known | visible).canRecover(awaiting: true, route: .lan))

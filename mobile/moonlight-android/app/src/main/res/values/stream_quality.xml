@@ -11,4 +11,5 @@
     <string name="vibe_warn_network">Network fluctuations are interrupting video.\nTry lowering the bitrate or using 5 GHz Wi-Fi.</string>
     <string name="vibe_warn_delivery">Video frames are missing repeatedly.\nTry lowering the bitrate. For hotspots, try 5 GHz.</string>
     <string name="vibe_warn_decoder">Video decoding or display is falling behind.\nTry a lower frame rate or resolution.</string>
+    <string name="vibe_display_mismatch">Couldn’t restore the virtual display resolution. If you see black bars, try switching resolutions in the stream menu.</string>
 </resources>

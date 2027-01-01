@@ -12,7 +12,9 @@ fn raw() -> Raw {
                 "samples":[{"sample_id":42,"age_ms":50,"keyframes":12,"driver_failures":2,
                     "video_saved_in_slot":7,"peak_video_overrun_us":525,"gpu_input":1,"id":"PRIVATE",
                     "damage_compare_us":312,"damage_map_us":229,"scroll_check_us":18,"motion_fast_frames":40,
-                    "wake_late_us":421,"late_starts":2,"combined_snapshots":38}]}}),
+                    "wake_late_us":421,"late_starts":2,"combined_snapshots":38,
+                    "requested_width":3200,"requested_height":2136,"mismatch_width":3840,"mismatch_height":2160,
+                    "mode_attempts":4,"mode_restored":3,"mode_exhausted":0,"mode_warning":0,"mode_repair_ms":177}]}}),
         ),
         telemetry: Some(json!({"encode_dur_us":33000,"video_saved_in_slot":7,
             "peak_video_overrun_us":525,"private":"PRIVATE"})),
@@ -49,6 +51,9 @@ fn only_current_measurements_are_included_once() {
     assert!(gpu.contains("\"wake_late_us\":421"));
     assert!(gpu.contains("\"late_starts\":2"));
     assert!(gpu.contains("\"combined_snapshots\":38"));
+    assert!(gpu.contains("\"mismatch_width\":3840"));
+    assert!(gpu.contains("\"mode_restored\":3"));
+    assert!(gpu.contains("\"mode_repair_ms\":177"));
     for log in [gpu, entry("03_media/frame_metrics.jsonl")] {
         assert!(log.contains("\"video_saved_in_slot\":7"));
         assert!(log.contains("\"peak_video_overrun_us\":525"));

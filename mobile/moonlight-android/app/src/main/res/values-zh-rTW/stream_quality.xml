@@ -11,4 +11,5 @@
     <string name="vibe_warn_network">網路波動較大，畫面持續掉幀\n試試降低位元率或切換至 5 GHz Wi-Fi</string>
     <string name="vibe_warn_delivery">畫面持續掉幀，可嘗試降低位元率\n使用熱點時，建議選擇 5 GHz 頻段</string>
     <string name="vibe_warn_decoder">解碼或顯示跟不上目前的畫面\n試試降低幀率或解析度</string>
+    <string name="vibe_display_mismatch">虛擬螢幕無法恢復原本的解析度。若畫面出現黑邊，請嘗試在串流選單中切換解析度。</string>
 </resources>

@@ -274,6 +274,7 @@
 "live.keepCurtainWarning" = "会保留幕布请求，但电脑旁的人仍可能看到系统提示或听到声音。此选择会保存到这台设备。";
 "live.release" = "确认关闭";
 "live.curtainVisible" = "电脑已确认幕布正在显示。";
+"live.displayMismatch" = "虚拟屏分辨率恢复失败。若画面有黑边，请尝试在串流菜单中切换分辨率。";
 "live.curtainMissing" = "已请求幕布，但电脑报告当前未遮挡。";
 "live.curtainOff" = "电脑报告当前未显示幕布。";
 "live.curtainUnknown" = "电脑尚未报告幕布状态，无法确认是否已遮挡。";

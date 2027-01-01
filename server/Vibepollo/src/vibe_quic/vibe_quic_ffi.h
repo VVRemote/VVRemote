@@ -134,6 +134,7 @@ inline constexpr uint64_t VSP_HOST_CURTAIN_REPORTED = 1ULL << 50;
 inline constexpr uint64_t VSP_HOST_CURTAIN_VISIBLE = 1ULL << 51;
 inline constexpr uint64_t VSP_HOST_CURTAIN_REQUESTED = 1ULL << 52;
 inline constexpr uint64_t VSP_HOST_DISPLAY_WAIT = 1ULL << 53;
+inline constexpr uint64_t VSP_HOST_DISPLAY_MISMATCH = 1ULL << 54;
 
 // Cursor shape wire taxonomy (`channels.rs` `CURSOR_KIND_*` parity).
 inline constexpr uint32_t VSP_CURSOR_KIND_ARROW = 1U;
@@ -394,6 +395,7 @@ extern "C" {
   int32_t vibe_server_report_privacy_curtain(uint64_t server_handle, uint64_t session_id,
                                              bool requested, bool visible);
   int32_t vibe_server_report_display_wait(uint64_t server_handle, uint64_t session_id, bool waiting);
+  int32_t vibe_server_report_display_mismatch(uint64_t server_handle, uint64_t session_id, bool mismatch);
   int vibe_server_active_client_ed25519_hex(
     uint64_t server_handle, char *out_hex65, uint8_t *out_last_disconnect_was_graceful
   );
@@ -433,7 +435,7 @@ extern "C" {
   int32_t vibe_server_control_network_debug(uint64_t server, uint64_t session, uint8_t enabled);
   // 0 healthy/suppressed, 1 network, 2 frame gaps, 3 decoder backlog.
   int vibe_client_stream_quality(uint64_t client);
-  // Bits 48..53: lock, unsupported, overlay report known, visible, requested, display waiting.
+  // Bits 48..54: lock, unsupported, overlay report known, visible, requested, display waiting, size warning.
   uint64_t vibe_client_host_display_mode(uint64_t client);
   // Optional pair of desktop pixel dimensions from this reply. Both are zero if unavailable.
   uint64_t vibe_client_display_scale(uint64_t client, int32_t percent, uint32_t output, uint32_t *desktop_size);

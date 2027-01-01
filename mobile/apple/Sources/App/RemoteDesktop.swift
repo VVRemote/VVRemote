@@ -120,10 +120,12 @@ struct RemoteDesktop: View {
                 }
             }
             if connection.ready, scenePhase == .active, !controls, !connection.observing,
-               let live = connection.live, live.wantsCurtain, live.privacy.curtainVisible != true,
+               let live = connection.live,
+               (live.wantsCurtain && live.privacy.curtainVisible != true) || live.privacy.displayMismatch,
                connection.linkHealth == .healthy,
                connection.capabilities.routeTier != .relayBlocked {
-                let warning: LocalizedStringKey = live.curtainMissing ? "live.curtainMissing" : "live.curtainUnknown"
+                let warning: LocalizedStringKey = live.wantsCurtain && live.privacy.curtainVisible != true
+                    ? (live.curtainMissing ? "live.curtainMissing" : "live.curtainUnknown") : "live.displayMismatch"
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(.white)
                     .padding(12).background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 12))

@@ -268,6 +268,9 @@ namespace {
           },
           s.force_virtual
         );
+#if defined(_WIN32)
+        s.report_size_warning(srv, session, persistent_display.mode_recovery().warning);
+#endif
         if (!persistent_display.capture_ready() || (s.force_virtual && !persistent_display.is_exclusive())) {
 #if defined(_WIN32)
           if (s.display_bound || s.captured.width) {

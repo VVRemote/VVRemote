@@ -7,12 +7,14 @@ struct VVHostPrivacy: Equatable {
     let locked: Bool
     let curtainVisible: Bool?
     let curtainRequested: Bool
+    let displayMismatch: Bool
 
     init(_ mode: UInt64) {
         supported = mode != 0 && mode & (1 << 49) == 0
         locked = mode & (1 << 48) != 0
         curtainVisible = mode & (1 << 50) == 0 ? nil : mode & (1 << 51) != 0
         curtainRequested = mode & (1 << 52) != 0
+        displayMismatch = mode & (1 << 54) != 0
     }
 
     func canRecover(awaiting: Bool, route: VVRouteTier) -> Bool {

@@ -37,6 +37,19 @@ public class GameDisplayScaleTest {
                 | (virtual ? 1L << 30 : 0) | (ok ? 1L << 31 : 0) | ((long) output << 32));
     }
 
+    @Test public void sizeWarningIsOncePerIncidentAndDoesNotOverrideDisplayWait() {
+        GameDisplayTransition transition = new GameDisplayTransition(null);
+        long waiting = VibeProtocolConstants.HOST_DISPLAY_WAIT;
+        long mismatch = VibeProtocolConstants.HOST_DISPLAY_MISMATCH;
+        assertFalse(transition.shouldWarnSize(1, waiting));
+        assertFalse(transition.shouldWarnSize(1, waiting | mismatch));
+        assertTrue(transition.shouldWarnSize(1, mismatch));
+        assertFalse(transition.shouldWarnSize(1, mismatch));
+        assertTrue(transition.shouldWarnSize(2, mismatch));
+        assertFalse(transition.shouldWarnSize(2, 0));
+        assertTrue(transition.shouldWarnSize(2, mismatch));
+    }
+
     @Test public void desktopSizeComesFromTheSameOutputAndRejectsPartialValues() {
         long packed = (42L << 32) | (3L << 30) | (250L << 20) | (125L << 10) | 150L;
         HostScaleState scale = HostScaleState.unpack(packed, 2560, 1600);

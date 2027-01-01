@@ -80,7 +80,19 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     const HostOsBridge *os_bridge = nullptr;
     HostGpuUpload upload;
-    DisplayWaitReporter display_wait;
+    DisplayWaitReporter display_wait, size_warning;
+    std::chrono::steady_clock::time_point size_warning_until {};
+    bool size_warning_active = false;
+
+    void report_size_warning(uint64_t server, uint64_t session, bool mismatch) {
+      if (!mismatch && !size_warning_active && !size_warning.waiting()) return;
+      const auto now = std::chrono::steady_clock::now();
+      if (mismatch && !size_warning_active) size_warning_until = now + std::chrono::seconds(5);
+      size_warning_active = mismatch;
+      size_warning.update(mismatch && now < size_warning_until, now, [&](bool value) {
+        return vibe_server_report_display_mismatch(server, session, value) == 0;
+      });
+    }
     // Close input before the encoder and capture devices start tearing down.
     DisplayInputRecovery input_recovery;
     UacAutoExitCoordinator uac_recovery;
@@ -250,6 +262,7 @@ namespace vibe::host_daemon {
                          capturer.owns_input(captured);
       events.driver_failures = display.driver_failures();
       events.recreates = display.recreates();
+      events.mode = display.mode_recovery();
 #endif
       media.record(captured.capture_dur_us, encoded.encode_dur_us, captured.backend_name,
                    encoder.active_encoder_name(), metrics(), events, sent);
