@@ -30,12 +30,15 @@ final class MeshInvitation {
             KEY_USE_PUBLIC_SERVER, KEY_PEER_URLS, KEY_SERVER_RELAY_RULES };
     final String ip, room, secret, request;
     final List<String> servers;
+    final List<RelayBundleCodec.ServerPin> serverPins;
 
-    private MeshInvitation(String ip, String room, String secret, List<String> servers, String request) {
+    private MeshInvitation(String ip, String room, String secret, List<String> servers,
+                           List<RelayBundleCodec.ServerPin> serverPins, String request) {
         this.ip = ip;
         this.room = room;
         this.secret = secret;
         this.servers = servers;
+        this.serverPins = serverPins;
         this.request = request;
     }
 
@@ -49,25 +52,52 @@ final class MeshInvitation {
     }
 
     static MeshInvitation parse(String raw) {
+        return parse(raw, null);
+    }
+
+    static MeshInvitation parse(String raw, String passphrase) {
         if (raw.length() > 8192) throw new IllegalArgumentException();
         Uri uri = Uri.parse(raw.trim());
         if (!uri.isHierarchical()) throw new IllegalArgumentException();
-        if (!uri.getQueryParameterNames().contains("mesh") && !uri.getQueryParameterNames().contains("room")
-                && !uri.getQueryParameterNames().contains("secret") && !uri.getQueryParameterNames().contains("peers")) return null;
+        java.util.Set<String> names = uri.getQueryParameterNames();
+        boolean hasBundle = names.contains("bundle");
+        boolean hasLegacy = names.contains("mesh") || names.contains("room")
+                || names.contains("secret") || names.contains("peers");
+        if (!hasBundle && !hasLegacy) return null;
+        if (hasBundle && hasLegacy) throw new IllegalArgumentException();
         if (!"vsp".equals(uri.getScheme()) || !"pair".equals(uri.getAuthority()) || uri.getFragment() != null)
             throw new IllegalArgumentException();
         String host = field(uri, "host", 300);
         int port = VibeNetworkPolicy.parseExplicitPort(host);
         String fp = field(uri, "fp", 64), token = field(uri, "token", 32);
-        String ip = field(uri, "mesh", 15);
-        String room = field(uri, "room", 128).trim(), secret = field(uri, "secret", 512);
-        if (port < 1 || !VibeEd25519IdentityManager.isValidHex64(fp) || !token.matches("[a-fA-F0-9]{32}")
-                || room.isEmpty() || !ip.equals(EasyTierInputNormalizer.normalizeUnicastIpv4(ip))
+        if (port < 1 || !VibeEd25519IdentityManager.isValidHex64(fp) || !token.matches("[a-fA-F0-9]{32}"))
+            throw new IllegalArgumentException();
+
+        final String ip, room, secret;
+        final List<String> rawPeers;
+        final List<RelayBundleCodec.ServerPin> serverPins;
+        if (hasBundle) {
+            String bundle = field(uri, "bundle", 4096);
+            RelayBundleCodec.Payload decoded = RelayBundleCodec.decode(bundle, passphrase);
+            ip = decoded.mesh == null ? "" : decoded.mesh;
+            room = decoded.room == null ? "" : decoded.room.trim();
+            secret = decoded.secret == null ? "" : decoded.secret;
+            rawPeers = decoded.peers;
+            serverPins = decoded.servers;
+        } else {
+            ip = field(uri, "mesh", 15);
+            room = field(uri, "room", 128).trim();
+            secret = field(uri, "secret", 512);
+            rawPeers = java.util.Arrays.asList(field(uri, "peers", 1400).split(",", -1));
+            serverPins = java.util.Collections.emptyList();
+        }
+        if (room.isEmpty() || room.length() > 128 || secret.length() > 512
+                || room.matches("(?s).*\\p{Cntrl}.*") || secret.matches("(?s).*\\p{Cntrl}.*")
+                || !ip.equals(EasyTierInputNormalizer.normalizeUnicastIpv4(ip))
                 || !(ip.startsWith("10.144.") || ip.startsWith("10.126."))) throw new IllegalArgumentException();
-        String[] entries = field(uri, "peers", 1400).split(",", -1);
-        if (entries.length > 8) throw new IllegalArgumentException();
+        if (rawPeers.isEmpty() || rawPeers.size() > 8) throw new IllegalArgumentException();
         List<String> servers = new ArrayList<>();
-        for (String entry : entries) {
+        for (String entry : rawPeers) {
             String value = entry.trim();
             if (value.isEmpty() || !value.contains("://") || value.matches(".*[\\s@#?\\\\].*"))
                 throw new IllegalArgumentException();
@@ -78,7 +108,7 @@ final class MeshInvitation {
         String request = new Uri.Builder().scheme("vsp").authority("pair")
                 .appendQueryParameter("host", ip + ":" + port)
                 .appendQueryParameter("fp", fp).appendQueryParameter("token", token).build().toString();
-        return new MeshInvitation(ip, room, secret, servers, request);
+        return new MeshInvitation(ip, room, secret, servers, serverPins, request);
     }
 
     boolean matches(EasyTierConfig old) {

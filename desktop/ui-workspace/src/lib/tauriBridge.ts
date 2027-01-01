@@ -351,13 +351,8 @@ export function validateEasyTierUrisLocal(rawInput: string): EasyTierUriValidati
     const host = m[2].toLowerCase();
     const clean = host.replace(/^\[|\]$/g, '');
     if (
-      clean === 'localhost' ||
-      clean.startsWith('127.') ||
-      clean === '::1' ||
-      clean === '0.0.0.0' ||
-      clean.startsWith('198.19.254.') ||
-      clean.startsWith('fd56:5350:0100:') ||
-      clean.startsWith('fd56:5350:100:')
+      clean === 'localhost' || clean.startsWith('127.') || clean === '::1' || clean === '0.0.0.0'
+      || clean.startsWith('198.19.254.') || clean.startsWith('fd56:5350:0100:') || clean.startsWith('fd56:5350:100:')
     ) {
       stripped_loopback_or_synthetic.push(tok);
       continue;
@@ -366,12 +361,9 @@ export function validateEasyTierUrisLocal(rawInput: string): EasyTierUriValidati
       valid_uris.push(`${scheme}://${host}`);
       continue;
     }
-    const defPort =
-      scheme === 'ws' || scheme === 'http'
-        ? 80
-        : scheme === 'wss' || scheme === 'https'
-          ? 443
-          : DEFAULT_EASYTIER_LISTENER_PORT;
+    const defPort = (scheme === 'ws' || scheme === 'http') ? 80
+      : (scheme === 'wss' || scheme === 'https') ? 443
+        : DEFAULT_EASYTIER_LISTENER_PORT;
     const port = m[3] ? Number(m[3]) : defPort;
     if ((port < 1024 || port > 65534) && port !== 80 && port !== 443) {
       rejected_entries.push(tok);

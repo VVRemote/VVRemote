@@ -239,6 +239,53 @@ it('matches default-port wss latency, mixed-case 1.0.2 relay rules, and wss/user
   });
 });
 
+it('validates 64-lowercase-hex server_pubkey_hex and imports encrypted bundles with allowRelay=false', async () => {
+  const validKey = '0123456789abcdef'.repeat(4);
+  const custom = 'wss://pinned.example:4443';
+  const commit = vi.fn(async (_patch: Record<string, unknown>) => {});
+  useWorkbenchStore.setState({
+    hostConfig: { easytier_peers: seed },
+    validateBootstrapUris: async raw => validateEasyTierUrisLocal(raw),
+    commitScopedConfigPatch: commit,
+  });
+  render(<JoinMeshNetworkModal open {...props} initialPeers={seed} />);
+  fireEvent.click(screen.getByRole('button', { name: '添加服务器' }));
+  fireEvent.change(screen.getByLabelText('EasyTier 服务器地址'), { target: { value: custom } });
+  const keyInput = screen.getByLabelText('服务器 Ed25519 公钥（选填）');
+  fireEvent.change(keyInput, { target: { value: 'NOT-VALID-HEX' } });
+  expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+  fireEvent.change(keyInput, { target: { value: validKey } });
+  expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  expect(screen.getByRole('img', { name: '已固定 Ed25519 公钥' })).toBeInTheDocument();
+
+  // Import canonical encrypted bundle and verify allowRelay stays false
+  const rustVector =
+    'vsp-relay://enc1/AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHKGBjJIP53e4-M6gfCtMT8TUD-1apjqLi3h1NxFsWKPa5mncDFltYqEJ-tSljqrP5iuPpmRC53soDZfMgp9emTkmGG8Tp_O7UX4aF_c0CzvVQZ6Lwl7AQ6Wzzn2nyna-BFYsR-J1ci_ZafGyNVhbbjCcIb2D-u7pOVJ9rMvgwfWNUmOx8XTzLdGLSVoDo5FYeUZYd7NscK6jjy5P5CNt8i_aAnj7stG6NZNVDGDhMYWM_RjDMf8jYFmPIk3dnQWgAMoA8H6137ulKo9OKLiFCtBnaBMZhUK4cpRw1VL_7P6aD13tK-fT13DD288KcrgiCVDrSa8A11pAmx1y3n9JM5whVQ_X2s5uU4fgfp6PW_-8vxS8FpI2nTNgbAMXobVV0gLYB-UDWM5CTShqGJnVj9Vt5y13_VySq5U_';
+  fireEvent.click(screen.getByRole('button', { name: '导入配置包' }));
+  fireEvent.change(screen.getByLabelText('加密配置包'), { target: { value: rustVector } });
+  fireEvent.change(screen.getByLabelText('分享口令'), { target: { value: 'K7M9-P2Q4-R8T6' } });
+  const importButtons = screen.getAllByRole('button', { name: '导入配置包' });
+  fireEvent.click(importButtons[importButtons.length - 1]);
+  await waitFor(() => expect(screen.getByText('Self-Hosted Relay')).toBeInTheDocument());
+
+  fireEvent.click(screen.getByRole('button', { name: '加入组网' }));
+  await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+  const patch = commit.mock.calls[0][0];
+  expect(patch.easytier_enable_relay).toBe(false);
+  expect(patch.easytier_p2p_only).toBe(true);
+  expect(patch.easytier_network_name).toBe('studio room');
+  expect(patch.easytier_network_secret).toBe('A+B &#=s3cr3t');
+  const saved = patch.easytier_saved_servers as Array<Record<string, unknown>>;
+  expect(saved.find(s => s.uri === 'wss://relay.example:4443')).toMatchObject({
+    name: 'Self-Hosted Relay',
+    uri: 'wss://relay.example:4443',
+    enabled: true,
+    allowRelay: false,
+    serverPubkeyHex: validKey,
+  });
+});
+
 it('validates TCP/WSS relay availability before saving tcp_ws_only and saves Force-Relay', async () => {
   const udpRelay = 'udp://udp-only.example:11010';
   const wssRelay = 'wss://relay.example:443';

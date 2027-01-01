@@ -90,6 +90,7 @@ mod reasm_feedback;
 mod reasm_frame_bucket;
 mod reasm_order_gate;
 pub mod reassembler;
+pub mod relay_bundle;
 pub mod relay_gate;
 pub mod rs_fec;
 pub mod seq_arith;

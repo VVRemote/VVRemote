@@ -1,5 +1,5 @@
 import { DEFAULT_TARGET_MAX_BITRATE_KBPS } from '@/generated/vspConstants';
-import type { MeshJoinProgress } from '@/lib/meshInvitation';
+import type { MeshInvitePairOptions } from '@/lib/meshInvitation';
 import type { NetworkSnapshot } from '@/lib/networkPreferences';
 import type { DisplayError } from '@/lib/uiErrors';
 import {
@@ -185,7 +185,10 @@ export interface WorkbenchStore {
   registerRemoteHost: (displayName: string, endpoint: string, ed25519PubkeyHex: string) => Promise<FleetDeviceCard>;
   removeRemoteHost: (deviceId: string) => Promise<void>;
   pairRemoteDevice: (
-    deviceId: string, endpoint: string, pinCode: string, onProgress?: (progress: MeshJoinProgress) => void,
+    deviceId: string,
+    endpoint: string,
+    pinCode: string,
+    options?: MeshInvitePairOptions,
   ) => Promise<PairRemoteHostResult>;
   probeMeshNodes: (deviceId?: string) => Promise<MeshProbeResponse>;
   pickTransferDirectory: (currentDir: string) => Promise<{ ok: boolean; cancelled: boolean; path: string }>;

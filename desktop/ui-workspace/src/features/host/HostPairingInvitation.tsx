@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy } from 'lucide-react';
-import { Badge, Button } from '@/components/ui/Primitives';
+import { Check, Copy, RefreshCw } from 'lucide-react';
+import { Badge, Button, Input, Switch } from '@/components/ui/Primitives';
 import { tr } from '@/i18n';
-import { type MeshInvite, withMesh } from '@/lib/meshInvitation';
+import { buildEncryptedMeshInvite, type MeshInvite } from '@/lib/meshInvitation';
 import { buildPairingQrCells } from '@/lib/qrMatrixSvg';
 import type { ArmedPairingTicket } from '@/lib/tauriBridge';
 
@@ -10,14 +10,52 @@ function secondsLeft(deadline: number) {
   return Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
 }
 
-export function HostPairingInvitation({ ticket, mesh, active }: {
+export function HostMeshShareControls({
+  shareMesh,
+  onToggleShareMesh,
+  sharePassphrase,
+  onChangePassphrase,
+}: {
+  shareMesh: boolean;
+  onToggleShareMesh: (checked: boolean) => void;
+  sharePassphrase: string;
+  onChangePassphrase: (value: string) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-vd-fg">{tr('host.includeRoom')}</span>
+        <Switch checked={shareMesh} ariaLabel={tr('host.includeRoom')} onCheckedChange={onToggleShareMesh}
+          aria-describedby={shareMesh ? 'share-room-warning' : undefined} />
+      </div>
+      {shareMesh && (
+        <>
+          <label className="flex flex-col gap-1 text-xs text-vd-muted">
+            <span>{tr('host.sharePassphrase')}</span>
+            <Input value={sharePassphrase} maxLength={128} autoComplete="off" spellCheck={false}
+              onChange={(e) => onChangePassphrase(e.target.value)}
+              placeholder={tr('host.passphrasePlaceholder')} className="font-mono text-xs" />
+          </label>
+          <p role="alert" id="share-room-warning" className="text-xs text-vd-muted">{tr('host.shareRoomWarning')}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function HostPairingInvitation({ ticket, mesh, passphrase = '', onRegeneratePassphrase, active }: {
   ticket: ArmedPairingTicket;
   mesh: MeshInvite | null;
+  passphrase?: string;
+  onRegeneratePassphrase?: () => void;
   active: boolean;
 }) {
   const deadline = useMemo(() => ticket.expiresAt ?? Date.now() + ticket.ttl_seconds * 1000, [ticket]);
   const [remainingTtl, setRemainingTtl] = useState(() => secondsLeft(deadline));
   const [keyCopy, setKeyCopy] = useState<'copied' | 'failed' | null>(null);
+  const [passCopy, setPassCopy] = useState<'copied' | 'failed' | null>(null);
+  const [encryptedUri, setEncryptedUri] = useState('');
+  const [encrypting, setEncrypting] = useState(false);
 
   useEffect(() => {
     const initial = secondsLeft(deadline);
@@ -31,7 +69,23 @@ export function HostPairingInvitation({ ticket, mesh, active }: {
     return () => window.clearInterval(timer);
   }, [deadline, active]);
 
-  const invitation = remainingTtl > 0 ? withMesh(ticket.enrollment_uri, mesh) : '';
+  const trimmedPassphrase = passphrase.trim();
+  useEffect(() => {
+    if (!mesh || remainingTtl <= 0 || !trimmedPassphrase) {
+      setEncryptedUri('');
+      setEncrypting(false);
+      return;
+    }
+    let cancelled = false;
+    setEncrypting(true);
+    void buildEncryptedMeshInvite(ticket.enrollment_uri, mesh, trimmedPassphrase)
+      .then((uri) => { if (!cancelled) setEncryptedUri(uri); })
+      .catch(() => { if (!cancelled) setEncryptedUri(''); })
+      .finally(() => { if (!cancelled) setEncrypting(false); });
+    return () => { cancelled = true; };
+  }, [ticket.enrollment_uri, mesh, trimmedPassphrase, remainingTtl > 0]);
+
+  const invitation = remainingTtl > 0 ? (mesh ? encryptedUri : ticket.enrollment_uri) : '';
   const qrMatrix = useMemo(() => {
     const matrix = buildPairingQrCells(invitation);
     if (!matrix) return null;
@@ -45,6 +99,11 @@ export function HostPairingInvitation({ ticket, mesh, active }: {
     const timer = window.setTimeout(() => setKeyCopy(null), 1800);
     return () => window.clearTimeout(timer);
   }, [keyCopy]);
+  useEffect(() => {
+    if (passCopy !== 'copied') return;
+    const timer = window.setTimeout(() => setPassCopy(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [passCopy]);
 
   return (
     <div className="rounded-[6px] border border-vd-border bg-vd-lowest p-3.5 flex flex-wrap items-center gap-4">
@@ -70,12 +129,53 @@ export function HostPairingInvitation({ ticket, mesh, active }: {
             <span role="status" className="empty:sr-only">{remainingTtl === 0 && tr('host.expired')}</span>
           </Badge>
         </div>
+        {mesh && (
+          <div className="rounded-[6px] border border-vd-border bg-vd-container p-2.5 flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[0.6875rem] font-medium text-vd-muted">{tr('host.sharePassphrase')}</span>
+              <div className="flex items-center gap-1">
+                {onRegeneratePassphrase && (
+                  <Button variant="outline" size="xs" onClick={onRegeneratePassphrase} aria-label={tr('host.regeneratePassphrase')}>
+                    <RefreshCw className="h-3 w-3" />
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  size="xs"
+                  disabled={!trimmedPassphrase}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(trimmedPassphrase);
+                      setPassCopy('copied');
+                    } catch {
+                      setPassCopy('failed');
+                    }
+                  }}
+                >
+                  {passCopy === 'copied' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  {passCopy === 'copied' ? tr('host.copied') : tr('host.copyPassphrase')}
+                </Button>
+              </div>
+            </div>
+            <code className="font-mono text-xs font-semibold tracking-wider text-vd-fg select-all">
+              {trimmedPassphrase || '—'}
+            </code>
+          </div>
+        )}
         <div>
-          {remainingTtl > 0 && !qrMatrix && <p role="alert" className="mb-2 text-xs text-vd-muted">{tr('host.copyInstead')}</p>}
+          {mesh && remainingTtl > 0 && !trimmedPassphrase && (
+            <p role="alert" className="mb-2 text-xs text-vd-error">{tr('host.passphraseRequired')}</p>
+          )}
+          {mesh && remainingTtl > 0 && encrypting && (
+            <p role="status" className="mb-2 text-xs text-vd-muted">{tr('host.encryptingInvite')}</p>
+          )}
+          {remainingTtl > 0 && !encrypting && (!mesh || trimmedPassphrase) && !qrMatrix && (
+            <p role="alert" className="mb-2 text-xs text-vd-muted">{tr('host.copyInstead')}</p>
+          )}
           <Button
             variant="secondary"
             size="sm"
-            disabled={!invitation}
+            disabled={!invitation || encrypting}
             aria-live="polite"
             onClick={async () => {
               if (!secondsLeft(deadline)) {

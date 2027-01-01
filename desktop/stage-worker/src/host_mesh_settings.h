@@ -88,6 +88,40 @@ namespace vibe::host_daemon {
     return eligible;
   }
 
+  inline bool is_valid_server_pubkey_hex(std::string_view hex) {
+    if (hex.size() != 64) return false;
+    for (char ch : hex) {
+      if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return false;
+    }
+    return true;
+  }
+
+  inline nlohmann::json active_server_pubkeys(
+    const nlohmann::json &config, const std::vector<std::string> &active
+  ) {
+    nlohmann::json pins = nlohmann::json::object();
+    const auto saved = config.find("easytier_saved_servers");
+    if (saved == config.end() || !saved->is_array()) return pins;
+    for (const auto &entry : *saved) {
+      if (!entry.is_object()) continue;
+      const std::string raw_uri = entry.value("uri", std::string{});
+      if (raw_uri.empty() || official_mesh_server(raw_uri)) continue;
+      const std::string canon = canonical_mesh_rule_uri(raw_uri);
+      std::string matched;
+      for (const auto &u : active) {
+        if (!official_mesh_server(u) && canonical_mesh_rule_uri(u) == canon) {
+          matched = u;
+          break;
+        }
+      }
+      if (matched.empty()) continue;
+      std::string hex = entry.value("serverPubkeyHex", std::string{});
+      if (hex.empty()) hex = entry.value("server_pubkey_hex", std::string{});
+      if (is_valid_server_pubkey_hex(hex)) pins[matched] = hex;
+    }
+    return pins;
+  }
+
   // 1.0.2 kept all servers in one list. A saved catalog signals that the
   // user has already made a choice in the newer per-server editor.
   inline constexpr int mesh_defaults_version = 2;

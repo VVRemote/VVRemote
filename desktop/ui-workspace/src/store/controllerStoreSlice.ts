@@ -1,7 +1,7 @@
 import { tr } from '@/i18n';
 export { stageResult } from './stageSessions';
 import type { StateCreator } from 'zustand';
-import { hasMeshInvite, pairMeshInvitation } from '@/lib/meshInvitation';
+import { hasMeshInvite } from '@/lib/meshInvitationDetect';
 import { pendingPreferences } from './controllerPreferences';
 import {
   type ClipboardSyncResult,
@@ -71,7 +71,7 @@ export const createControllerActionsSlice: StateCreator<
     await get().bootstrap('changed');
   },
 
-  pairRemoteDevice: async (deviceId, endpoint, pinCode, onProgress) => {
+  pairRemoteDevice: async (deviceId, endpoint, pinCode, options) => {
     await pendingPreferences();
     const pair = (address: string, key: string, meshOnly = false) =>
       invokeDesktopCommand<PairRemoteHostResult>('pair_remote_host', {
@@ -79,7 +79,7 @@ export const createControllerActionsSlice: StateCreator<
       });
     const invite = hasMeshInvite(pinCode) ? pinCode : endpoint;
     const res = hasMeshInvite(invite)
-      ? await pairMeshInvitation(get, invite, clean => pair(clean, clean, true), onProgress)
+      ? await (await import('@/lib/meshInvitation')).pairMeshInvitation(get, invite, clean => pair(clean, clean, true), options)
       : await pair(endpoint, pinCode);
     if (res.ok) await get().bootstrap('changed');
     return res;

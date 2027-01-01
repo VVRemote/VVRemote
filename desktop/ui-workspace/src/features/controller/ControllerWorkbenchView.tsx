@@ -1,12 +1,19 @@
 import { tr } from '@/i18n';
 import { RemovalDialog } from '@/components/ui/RemovalDialog';
-import { formatMeshJoinProgress, hasMeshInvite, type MeshJoinProgress } from '@/lib/meshInvitation';
+import {
+  formatMeshJoinProgress,
+  hasMeshInvite,
+  isEncryptedMeshInvite,
+  isLegacyPlaintextMeshInvite,
+  type MeshInvitePairOptions,
+} from '@/lib/meshInvitationDetect';
+import { KeyPairModal, MeshInviteFields, type PairNotice } from './MeshInviteFields';
 import { lazy, Suspense, useState } from 'react';
 import { LayoutGrid, LayoutList, Loader2, Play, SlidersHorizontal, Zap } from 'lucide-react';
 import { Badge, Button, Card, Input, LiveNotice, ModalDialog } from '@/components/ui/Primitives';
 import { ActiveSessionsBar } from '@/features/controller/ActiveSessionsBar';
 import { ErrorBanner } from '@/components/ui/ErrorBanner';
-import { fromCommandError, toDisplayError, type DisplayError } from '@/lib/uiErrors';
+import { fromCommandError, toDisplayError } from '@/lib/uiErrors';
 import {
   FleetCardsGrid, FleetCompactGrid, isPhysicalLanDevice, formatResolutionShort,
 } from '@/features/controller/FleetCardsAndWall';
@@ -33,8 +40,6 @@ function normalizeQuickTarget(raw: string): string {
   return trimmed.includes(':') ? trimmed : `${trimmed}:47999`;
 }
 
-type PairNotice = { text: string; isError: boolean; error?: DisplayError };
-
 export function ControllerWorkbenchView() {
   const fleet = useWorkbenchStore(s => s.fleet);
   const fleetViewMode = useWorkbenchStore(s => s.fleetViewMode);
@@ -53,9 +58,13 @@ export function ControllerWorkbenchView() {
   } = useWorkbenchStore.getState();
 
   const [quickInput, setQuickInput] = useState('');
+  const [quickPassphrase, setQuickPassphrase] = useState('');
+  const [quickLegacyConfirmed, setQuickLegacyConfirmed] = useState(false);
   const [defaultsOpen, setDefaultsOpen] = useState(false);
   const [keyPairTarget, setKeyPairTarget] = useState<FleetDeviceCard | null>(null);
   const [pairingKeyInput, setPairingKeyInput] = useState('');
+  const [keyPassphrase, setKeyPassphrase] = useState('');
+  const [keyLegacyConfirmed, setKeyLegacyConfirmed] = useState(false);
   const [pinPairSession, setPinPairSession] = useState<{
     device: FleetDeviceCard;
     pin: string;
@@ -79,9 +88,9 @@ export function ControllerWorkbenchView() {
     deviceId: string,
     endpoint: string,
     input: string,
-    onProgress?: (progress: MeshJoinProgress) => void,
+    options?: MeshInvitePairOptions,
   ) =>
-    pairRemoteDevice(deviceId, endpoint, input, onProgress).catch(() => ({ ok: false, message: tr('connection.failed') }));
+    pairRemoteDevice(deviceId, endpoint, input, options).catch(() => ({ ok: false, message: tr('connection.failed') }));
   const requestPin = (device: FleetDeviceCard) => {
     const pin = generateRandomPin6();
     setPairStatusMsg(null);
@@ -98,6 +107,8 @@ export function ControllerWorkbenchView() {
   const requestKey = (device: FleetDeviceCard) => {
     setKeyPairTarget(device);
     setPairingKeyInput('');
+    setKeyPassphrase('');
+    setKeyLegacyConfirmed(false);
     setPairStatusMsg(null);
   };
   const FleetGrid = fleetViewMode === 'cards' ? FleetCardsGrid : FleetCompactGrid;
@@ -119,12 +130,18 @@ export function ControllerWorkbenchView() {
             if (!target || quickLaunching) return;
             if (target.startsWith('vsp://')) {
               if (hasMeshInvite(target)) setManualSaveNotice({ text: tr('connection.meshJoining'), isError: false });
-              const res = await pair('', target, target, progress => {
-                setManualSaveNotice({ text: formatMeshJoinProgress(progress), isError: false });
+              const res = await pair('', target, target, {
+                passphrase: quickPassphrase.trim() || undefined,
+                allowLegacyPlaintext: quickLegacyConfirmed,
+                onProgress: progress => {
+                  setManualSaveNotice({ text: formatMeshJoinProgress(progress), isError: false });
+                },
               });
               if (res.ok) {
                 setManualSaveNotice({ text: res.message, isError: false });
                 setQuickInput('');
+                setQuickPassphrase('');
+                setQuickLegacyConfirmed(false);
               } else {
                 const display = fromCommandError(res, 'pair.connectFailed');
                 setManualSaveNotice({ text: display.message, isError: true, error: display });
@@ -156,20 +173,40 @@ export function ControllerWorkbenchView() {
             value={quickInput}
             type={quickInput.trim().startsWith('vsp://') ? 'password' : 'text'}
             autoComplete="off"
-            onChange={(e) => { setQuickInput(e.target.value); setManualSaveNotice(null); }}
+            onChange={(e) => {
+              setQuickInput(e.target.value);
+              setQuickLegacyConfirmed(false);
+              setManualSaveNotice(null);
+            }}
             placeholder={tr('connection.addressHint')}
             textSize="xs"
             widthClass="flex-1 min-w-[240px]"
             className="font-mono"
           />
-          <Button type="submit" variant="primary" disabled={!quickInput.trim() || quickLaunching}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={
+              !quickInput.trim()
+              || Boolean(quickLaunching)
+              || (isEncryptedMeshInvite(quickInput) && !quickPassphrase.trim())
+              || (isLegacyPlaintextMeshInvite(quickInput) && !quickLegacyConfirmed)
+            }
+          >
             {quickLaunching ? (
               <><Loader2 className="h-4 w-4 animate-spin" />{tr('connection.connecting')}</>
             ) : (
               <><Play className="h-4 w-4" />{tr('connection.connect')}</>
             )}</Button>
         </form>
-        {hasMeshInvite(quickInput) && <p id="address-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
+        <MeshInviteFields
+          raw={quickInput}
+          idPrefix="address"
+          passphrase={quickPassphrase}
+          onPassphraseChange={setQuickPassphrase}
+          legacyConfirmed={quickLegacyConfirmed}
+          onLegacyConfirmedChange={setQuickLegacyConfirmed}
+        />
         <LiveNotice id={manualSaveNotice?.error ? undefined : 'address-result'} isError={manualSaveNotice?.isError}>
           {manualSaveNotice?.error ? undefined : manualSaveNotice?.text}
         </LiveNotice>
@@ -297,59 +334,20 @@ export function ControllerWorkbenchView() {
         )}
       </ModalDialog>
 
-      <ModalDialog
-        open={Boolean(keyPairTarget)}
-        title={tr('connection.keyTitle', keyPairTarget?.display_name ?? '')}
+      <KeyPairModal
+        target={keyPairTarget}
+        pairingKeyInput={pairingKeyInput}
+        onPairingKeyChange={setPairingKeyInput}
+        passphrase={keyPassphrase}
+        onPassphraseChange={setKeyPassphrase}
+        legacyConfirmed={keyLegacyConfirmed}
+        onLegacyConfirmedChange={setKeyLegacyConfirmed}
+        statusMsg={pairStatusMsg}
+        onStatusMsgChange={setPairStatusMsg}
         onClose={() => setKeyPairTarget(null)}
-        footer={
-          <>
-            <Button variant="outline" size="sm" onClick={() => setKeyPairTarget(null)}>{tr('stream.cancel')}</Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!pairingKeyInput.trim().startsWith('vsp://')}
-              onClick={() => {
-                if (!keyPairTarget) return;
-                if (hasMeshInvite(pairingKeyInput)) setPairStatusMsg({ text: tr('connection.meshJoining'), isError: false });
-                void pair(
-                  keyPairTarget.device_id,
-                  keyPairTarget.endpoint,
-                  pairingKeyInput.trim(),
-                  progress => setPairStatusMsg({ text: formatMeshJoinProgress(progress), isError: false }),
-                ).then((res) => {
-                  if (res.ok) {
-                    setManualSaveNotice({ text: res.message, isError: false });
-                    setKeyPairTarget(null);
-                  } else {
-                    const display = fromCommandError(res, 'pair.connectFailed');
-                    setPairStatusMsg({ text: display.message, isError: true, error: display });
-                  }
-                });
-              }}
-            >{tr('connection.confirm')}</Button>
-          </>
-        }
-      >
-        <Input
-          aria-label={tr('connection.key')}
-          required aria-invalid={pairStatusMsg?.isError}
-          aria-describedby={hasMeshInvite(pairingKeyInput) ? 'pair-room pair-result' : 'pair-result'}
-          maxLength={8192}
-          type="password"
-          autoComplete="off"
-          value={pairingKeyInput}
-          onChange={(e) => { setPairingKeyInput(e.target.value.trim()); setPairStatusMsg(null); }}
-          placeholder={tr('connection.pasteKey')}
-          textSize="xs"
-          className="font-mono"
-        />
-        {hasMeshInvite(pairingKeyInput) && <p id="pair-room" className="text-xs text-vd-muted">{tr('connection.meshNotice')}</p>}
-        {pairStatusMsg?.isError && pairStatusMsg.error ? (
-          <ErrorBanner id="pair-result" error={pairStatusMsg.error} />
-        ) : (
-          <LiveNotice id="pair-result" isError={pairStatusMsg?.isError}>{pairStatusMsg?.text}</LiveNotice>
-        )}
-      </ModalDialog>
+        onPaired={(message) => setManualSaveNotice({ text: message, isError: false })}
+        pair={pair}
+      />
 
       <ModalDialog
         open={defaultsOpen}

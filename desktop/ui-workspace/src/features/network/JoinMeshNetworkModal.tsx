@@ -16,7 +16,9 @@ import {
 } from '@/generated/vspConstants';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
+import { isValidServerPubkeyHex, type RelayBundlePayload } from '@/lib/relayBundle';
 import { isOfficial, loadServers, MeshServers, MeshServerEditor, type MeshServer } from './MeshServers';
+import { ExportRelayBundleModal, ImportRelayBundleModal, mergeBundleServers } from './MeshBundleModals';
 
 interface MeshFormProps {
   onClose: () => void;
@@ -48,6 +50,7 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
   );
   const [servers, setServers] = useState(() => loadServers(hostConfig, initialPeers));
   const [editing, setEditing] = useState<MeshServer | null>(null);
+  const [bundleModal, setBundleModal] = useState<'export' | 'import' | null>(null);
   const [original] = useState(servers);
   const activeSession = useWorkbenchStore(s => s.hostStatus?.client_connected ||
     s.stageStatus?.phase === 'streaming_zero_webview');
@@ -116,7 +119,10 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
     if (!canSubmit || submitting) return;
     setSubmitting(true);
     try {
-      const saved = servers.map(({id, name, uri, enabled, allowRelay}) => ({id, name, uri, enabled, allowRelay}));
+      const saved = servers.map(({id, name, uri, enabled, allowRelay, serverPubkeyHex}) => ({
+        id, name, uri, enabled, allowRelay,
+        ...(serverPubkeyHex && isValidServerPubkeyHex(serverPubkeyHex) ? { serverPubkeyHex } : {}),
+      }));
       const grants = (rows: MeshServer[]) => rows.filter(row => row.enabled && row.allowRelay)
         .map(row => row.uri).sort().join('\n');
       const metadataOnly = initialPeers === joinedDraftUris && grants(original) === grants(servers) &&
@@ -202,6 +208,14 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
     }
   };
 
+  const handleImportBundle = (payload: RelayBundlePayload) => {
+    setSubmitError(null);
+    if (payload.room?.trim()) setMeshNameDraft(payload.room.trim());
+    if (payload.secret != null) { setMeshSecretDraft(payload.secret); setSecretTouched(true); }
+    if ((payload.peers ?? []).some(isOfficial)) setOfficialEnabled(true);
+    setServers(prev => mergeBundleServers(prev, payload));
+  };
+
   return (
     <ModalDialog
       open
@@ -269,6 +283,8 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
         <div role="group" aria-label={tr('join.servers')} aria-describedby={submitError ? `${id}-server-error` : undefined}>
           <MeshServers servers={servers} official={officialEnabled}
             toggleOfficial={on => { setSubmitError(null); setOfficialEnabled(on); }} edit={setEditing}
+            onExportBundle={() => setBundleModal('export')}
+            onImportBundle={() => setBundleModal('import')}
             change={rows => { setSubmitError(null); setServers(rows); }} />
         </div>
         <div className="flex flex-wrap gap-1.5 pt-1">
@@ -343,40 +359,23 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
             <div id={`${id}-advanced`} className="border-t border-vd-border px-3 py-2.5 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-3">
                 <label htmlFor={`${id}-port`} className="text-xs text-vd-muted">{tr('join.port', VSP_PORT_MIN, EASYTIER_LISTENER_PORT_MAX)}</label>
-                <Input
-                  id={`${id}-port`} required aria-invalid={!portValid}
-                  aria-describedby={!portValid ? `${id}-port-error` : undefined}
-                  type="number"
-                  min={VSP_PORT_MIN}
-                  max={EASYTIER_LISTENER_PORT_MAX}
-                  value={listenPortDraft}
-                  onChange={(e) => setListenPortDraft(e.target.value)}
-                  size="sm"
-                  widthClass="w-28"
-                  surfaceClass="bg-vd-low text-vd-fg"
-                  className="font-mono text-right tabular-nums"
-                />
+                <Input id={`${id}-port`} required aria-invalid={!portValid} aria-describedby={!portValid ? `${id}-port-error` : undefined}
+                  type="number" min={VSP_PORT_MIN} max={EASYTIER_LISTENER_PORT_MAX} value={listenPortDraft}
+                  onChange={(e) => setListenPortDraft(e.target.value)} size="sm" widthClass="w-28"
+                  surfaceClass="bg-vd-low text-vd-fg" className="font-mono text-right tabular-nums" />
               </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-vd-muted">{tr('join.directFirst')}</span>
-                <Switch ariaLabel={tr('join.directFirst')} checked={directRequired || needP2pDraft} disabled={directRequired} onCheckedChange={setNeedP2pDraft} />
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-vd-muted">{tr('join.symmetric')}</span>
-                <Switch ariaLabel={tr('join.symmetric')} checked={symHolePunchDraft} onCheckedChange={setSymHolePunchDraft} />
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-vd-muted">{tr('join.ipv6')}</span>
-                <Switch ariaLabel={tr('join.ipv6')} checked={enableIpv6Draft} onCheckedChange={setEnableIpv6Draft} />
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-vd-muted">{tr('join.upnp')}</span>
-                <Switch ariaLabel={tr('join.upnp')} checked={enableUpnpDraft} onCheckedChange={setEnableUpnpDraft} />
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-vd-muted">{tr('join.lowLatency')}</span>
-                <Switch ariaLabel={tr('join.lowLatency')} checked={latencyFirstDraft} onCheckedChange={setLatencyFirstDraft} />
-              </div>
+              {([
+                [tr('join.directFirst'), directRequired || needP2pDraft, setNeedP2pDraft, directRequired],
+                [tr('join.symmetric'), symHolePunchDraft, setSymHolePunchDraft, false],
+                [tr('join.ipv6'), enableIpv6Draft, setEnableIpv6Draft, false],
+                [tr('join.upnp'), enableUpnpDraft, setEnableUpnpDraft, false],
+                [tr('join.lowLatency'), latencyFirstDraft, setLatencyFirstDraft, false],
+              ] as const).map(([label, checked, onChange, disabled]) => (
+                <div key={label} className="flex items-center justify-between gap-3">
+                  <span className="text-xs text-vd-muted">{label}</span>
+                  <Switch ariaLabel={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -390,6 +389,9 @@ function MeshForm({ onClose, initialMeshName, initialPeers }: MeshFormProps) {
         if (next) { setSubmitError(null); setServers(next); }
         setEditing(null);
       }} />}
+      <ExportRelayBundleModal open={bundleModal === 'export'} onClose={() => setBundleModal(null)}
+        meshName={meshNameDraft} meshSecret={meshSecretDraft} servers={servers} officialEnabled={officialEnabled} />
+      <ImportRelayBundleModal open={bundleModal === 'import'} onClose={() => setBundleModal(null)} onImport={handleImportBundle} />
     </ModalDialog>
   );
 }

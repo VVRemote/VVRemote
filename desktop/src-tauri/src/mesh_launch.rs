@@ -49,7 +49,6 @@ pub(crate) fn stage_mesh(host_cfg: &Value, name: &str) -> String {
             })
             .cloned()
             .collect();
-
         let policy = host_cfg
             .get("easytier_transport_policy")
             .and_then(Value::as_str)
@@ -97,6 +96,30 @@ pub(crate) fn stage_mesh(host_cfg: &Value, name: &str) -> String {
         } else {
             (uri_rep.valid_uris, relay_peers)
         };
+        let mut server_pubkeys = serde_json::Map::new();
+        if let Some(saved) = host_cfg.get("easytier_saved_servers").and_then(Value::as_array) {
+            for entry in saved {
+                let Some(raw_uri) = entry.get("uri").and_then(Value::as_str) else { continue };
+                let Some(norm_uri) = validate_easytier_bootstrap_uris(raw_uri).valid_uris.into_iter().next() else {
+                    continue;
+                };
+                if !effective_bootstrap_peers.iter().any(|u| u == &norm_uri)
+                    || crate::ssot_constants::official_mesh_only(std::slice::from_ref(&norm_uri))
+                    || crate::ssot_constants::is_official_mesh_domain(&norm_uri)
+                {
+                    continue;
+                }
+                let raw_key = entry
+                    .get("serverPubkeyHex")
+                    .or_else(|| entry.get("server_pubkey_hex"))
+                    .and_then(Value::as_str);
+                if let Some(hex) = raw_key
+                    && vibe_quic_core::relay_bundle::validate_server_pubkey_hex(hex).is_ok()
+                {
+                    server_pubkeys.insert(norm_uri, Value::String(hex.to_string()));
+                }
+            }
+        }
         let relay_transport_mode = if tcp_ws_only { "tcp_ws_only" } else { "auto" };
         let need_p2p = if force_relay || tcp_ws_only {
             false
@@ -123,6 +146,7 @@ pub(crate) fn stage_mesh(host_cfg: &Value, name: &str) -> String {
             "network_secret": host_cfg.get("easytier_network_secret").and_then(Value::as_str).unwrap_or(""),
             "bootstrap_peers": effective_bootstrap_peers,
             "relay_peers": effective_relay_peers,
+            "server_pubkeys": server_pubkeys,
             "listen_port": 0,
             "enable_ipv6": host_cfg.get("easytier_enable_ipv6").and_then(Value::as_bool).unwrap_or(true),
             "enable_upnp": !force_relay && host_cfg.get("easytier_enable_upnp").and_then(Value::as_bool) == Some(true),
@@ -145,14 +169,25 @@ mod tests {
         let official = crate::ssot_constants::DEFAULT_EASYTIER_BOOTSTRAP_PEER;
         let active = "udp://server.example:11010";
         let inactive = "tcp://inactive.example:11010";
+        let valid_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         let mut config = json!({"easytier_enabled":true,"easytier_network_name":"unit",
             "easytier_peers":format!("{official}, {active}"),
             "easytier_server_relay_rules":{(official):true,(active):true,(inactive):true},
-            "easytier_saved_servers":[{"uri":inactive,"enabled":false,"allowRelay":true}]});
+            "easytier_saved_servers":[
+                {"uri":official,"enabled":true,"allowRelay":true,"serverPubkeyHex":valid_key},
+                {"uri":active,"enabled":true,"allowRelay":true,"serverPubkeyHex":valid_key},
+                {"uri":inactive,"enabled":false,"allowRelay":true,"serverPubkeyHex":valid_key}
+            ]});
         let wire: Value = serde_json::from_str(&stage_mesh(&config, "stage")).unwrap();
         assert_eq!(wire["bootstrap_peers"], json!([official, active]));
         assert_eq!(wire["relay_peers"], json!([active]));
         assert_eq!(wire["relay_transport_mode"], "auto");
+        assert_eq!(wire["server_pubkeys"], json!({(active): valid_key}));
+        config["easytier_saved_servers"] = json!([
+            {"uri":active,"enabled":true,"allowRelay":true,"serverPubkeyHex":"UPPERCASE_INVALID"}
+        ]);
+        let wire_bad: Value = serde_json::from_str(&stage_mesh(&config, "stage")).unwrap();
+        assert_eq!(wire_bad["server_pubkeys"], json!({}));
         config["easytier_peers"] = json!(official);
         let wire: Value = serde_json::from_str(&stage_mesh(&config, "stage")).unwrap();
         assert_eq!(wire["strict_p2p_only"], true);

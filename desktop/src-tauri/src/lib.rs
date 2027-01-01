@@ -34,6 +34,8 @@ mod macos_instance;
 pub mod network_settings;
 pub mod peer_cache;
 pub mod quit;
+#[cfg(feature = "desktop-shell")]
+pub mod relay_bundle_commands;
 pub mod ssot_constants;
 pub mod stage_supervisor;
 pub mod tray;
@@ -170,6 +172,7 @@ pub fn run_desktop_daemon() {
     use commands::tauri_commands::*;
     use network_settings::{get_controller_network, save_controller_network, test_controller_network};
     use peer_cache::{cached_controller_fleet, refresh_controller_fleet, refresh_device_apps, prewarm_controller_peers};
+    use relay_bundle_commands::{decode_relay_bundle, encode_relay_bundle};
     use stage_supervisor::{parse_direct_connect_cli, StageLaunchRequest};
     use tauri::RunEvent;
     use tray::tauri_tray::install_system_tray;
@@ -330,6 +333,8 @@ pub fn run_desktop_daemon() {
             host_recover_virtual_display,
             host_capture_preview,
             validate_easytier_uris,
+            encode_relay_bundle,
+            decode_relay_bundle,
             generate_direct_shortcut,
             launch_controller_stage,
             set_keep_workbench_open,

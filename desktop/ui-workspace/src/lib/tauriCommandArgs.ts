@@ -1,4 +1,5 @@
 import type { NetworkPreferences } from '@/lib/networkPreferences';
+import type { RelayBundlePayload } from '@/lib/relayBundle';
 import type { HostAppEntry, RemoteAppTile, StageLaunchRequest } from '@/lib/tauriBridge';
 import type { Channel } from '@tauri-apps/api/core';
 
@@ -38,7 +39,9 @@ export interface DesktopCommandArgs {
   dismiss_stage_security_banner: EmptyArgs;
   cancel_stage_launch: { sessionId?: string };
   create_remote_folder: { deviceId: string; path: string; name: string };
+  decode_relay_bundle: { bundle: string; passphrase: string };
   download_remote_file: { deviceId: string; path: string; directory: boolean; transferId: string };
+  encode_relay_bundle: { payload: RelayBundlePayload; passphrase: string };
   ensure_local_host_daemon: EmptyArgs;
   focus_stage_session: { sessionId: string };
   generate_direct_shortcut: {
