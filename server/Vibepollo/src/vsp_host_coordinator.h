@@ -38,6 +38,20 @@
 
 namespace vibe::coordinator {
 
+  struct EncoderLtrCapability {
+    bool supports_explicit_ltr = false;
+    uint8_t max_ltr_slots = 0;
+    bool supports_rfi_fallback = false;
+    uint32_t dpb_depth = 0;
+  };
+
+  struct EncodedVideoLtrMetadata {
+    bool ltr_marked = false;
+    uint8_t ltr_slot = 0;
+    bool is_ltr_repair = false;
+    uint8_t repair_ltr_slot = 0;
+  };
+
   struct VspCoordinatorStatusSnapshot {
     bool quic_running = false;
     uint16_t quic_bound_port = 0;
@@ -200,10 +214,15 @@ namespace vibe::coordinator {
       const uint8_t *rgba_ptr = nullptr, std::size_t rgba_len = 0
     ) noexcept;
 
+    void register_encoder_ltr_capability(EncoderLtrCapability cap) noexcept;
+
+    [[nodiscard]] EncoderLtrCapability encoder_ltr_capability() const noexcept;
+
     int on_encoded_video_access_unit(
       uint8_t track_id, uint32_t frame_id, bool is_idr, bool after_ref_frame_invalidation,
       const uint8_t *payload, std::size_t len,
-      const vibe::telemetry::HostFrameStageTimings *stage_timings = nullptr
+      const vibe::telemetry::HostFrameStageTimings *stage_timings = nullptr,
+      const EncodedVideoLtrMetadata *ltr_meta = nullptr
     ) noexcept;
 
     int64_t on_encoded_audio_packet(
@@ -256,6 +275,10 @@ namespace vibe::coordinator {
     std::atomic<uint32_t> active_client_perms_ {0U};
     std::atomic<bool> desktop_idle_sleeping_ {false};
     std::atomic<bool> pending_idle_wake_flag_ {false};
+    std::atomic<bool> encoder_supports_explicit_ltr_ {false};
+    std::atomic<uint8_t> encoder_max_ltr_slots_ {0U};
+    std::atomic<bool> encoder_supports_rfi_fallback_ {false};
+    std::atomic<uint32_t> encoder_dpb_depth_ {0U};
     std::string active_bind_address_;
     std::string tracked_client_ed25519_hex_;
     bool had_connected_client_ = false;

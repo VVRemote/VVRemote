@@ -280,6 +280,13 @@ namespace video {
     uint32_t flags;
   };
 
+  struct encoder_ltr_capability_t {
+    bool supports_explicit_ltr = false;
+    uint8_t max_ltr_slots = 0;
+    bool supports_rfi_fallback = false;
+    uint32_t dpb_depth = 0;
+  };
+
   struct encode_session_t {
     virtual ~encode_session_t() = default;
 
@@ -298,6 +305,25 @@ namespace video {
 
     // Returns false when invalidation falls back to a requested IDR.
     virtual bool invalidate_ref_frames(int64_t first_frame, int64_t last_frame) = 0;
+
+    /**
+     * @brief Reports the active encoder's authoritative Long-Term Reference (LTR) capability.
+     */
+    virtual encoder_ltr_capability_t ltr_capability() const {
+      return {};
+    }
+
+    /**
+     * @brief Requests an LTR-directed repair frame referencing the acknowledged pinned slot/frame.
+     * @return `true` if the encoder accepted the directed repair; `false` when falling back to IDR.
+     */
+    virtual bool request_ltr_repair(uint8_t /*ltr_slot*/, int64_t repair_ltr_frame_id, int64_t current_frame_nr) {
+      if (current_frame_nr > repair_ltr_frame_id) {
+        return invalidate_ref_frames(repair_ltr_frame_id + 1, current_frame_nr);
+      }
+      request_idr_frame();
+      return false;
+    }
 
     /**
      * @brief Apply a new encoder bitrate to the live encoder without rebuilding it.
@@ -369,6 +395,10 @@ namespace video {
     std::vector<replace_t> *replacements = nullptr;
     void *channel_data = nullptr;
     bool after_ref_frame_invalidation = false;
+    bool ltr_marked = false;
+    uint8_t ltr_slot = 0;
+    bool is_ltr_repair = false;
+    uint8_t repair_ltr_slot = 0;
     // Pacing/scheduled timestamp used for transport timing.
     /// PyroWave record framing: frame bytes through the coarsest wavelet level, whose
     /// packets stream.cpp protects with parity and announces; 0 when unknown.

@@ -2418,12 +2418,19 @@ namespace stream {
         vsp_stage_timings.sampled = true;
         vsp_stage_ptr = &vsp_stage_timings;
       }
+      const vibe::coordinator::EncodedVideoLtrMetadata vsp_ltr_meta {
+        packet->ltr_marked,
+        packet->ltr_slot,
+        packet->is_ltr_repair,
+        packet->repair_ltr_slot,
+      };
       session->video.vsp_sender.submit(
         media_session, packet->is_idr(), packet_pop_timestamp,
         [&] {
           return coordinator.on_encoded_video_access_unit(
             0U, vsp_frame_id, packet->is_idr(), packet->after_ref_frame_invalidation,
-            reinterpret_cast<const uint8_t *>(payload.data()), payload.size(), vsp_stage_ptr
+            reinterpret_cast<const uint8_t *>(payload.data()), payload.size(), vsp_stage_ptr,
+            &vsp_ltr_meta
           );
         },
         [&] { session->video.idr_events->raise(true); }

@@ -525,6 +525,37 @@ namespace nvenc {
       L0_option = NV_ENC_NUM_REF_FRAMES_1;
     };
 
+    encoder_params.ltr_enabled = false;
+    encoder_params.ltr_slots = 0;
+    encoder_state.ltr_slots_valid.fill(false);
+    encoder_state.ltr_slot_frame_index.fill(0);
+    encoder_state.next_ltr_slot = 0;
+    encoder_state.pending_ltr_repair = false;
+    encoder_state.pending_repair_ltr_slot = 0;
+    encoder_state.pending_repair_ltr_frame_id = 0;
+
+    auto configure_explicit_ltr = [&](auto &format_config) {
+      if (encoder_params.ref_frames_in_dpb < 2U) {
+        return;
+      }
+      if (!get_encoder_cap(NV_ENC_CAPS_SUPPORT_LTR_FRAMES)) {
+        return;
+      }
+      const uint8_t slots = static_cast<uint8_t>(
+        std::min<uint32_t>(2U, std::min<uint32_t>(encoder_params.ref_frames_in_dpb - 1U, kMaxNvencLtrSlots))
+      );
+      if (slots == 0U) {
+        return;
+      }
+      format_config.enableLTR = 1;
+      format_config.ltrNumFrames = slots;
+      format_config.ltrTrustMode = 0;
+      encoder_params.ltr_enabled = true;
+      encoder_params.ltr_slots = slots;
+      BOOST_LOG(info) << "NvEnc: enabled explicit LTR with " << static_cast<unsigned>(slots)
+                      << " slots (DPB=" << encoder_params.ref_frames_in_dpb << ")";
+    };
+
     auto set_minqp_if_enabled = [&](int value) {
       if (config.enable_min_qp) {
         enc_config.rcParams.enableMinQP = 1;
@@ -604,6 +635,7 @@ namespace nvenc {
           }
 #endif
           set_ref_frames(format_config.maxNumRefFrames, format_config.numRefL0, 5);
+          configure_explicit_ltr(format_config);
           set_minqp_if_enabled(config.min_qp_h264);
           fill_h264_hevc_vui(format_config.h264VUIParameters);
           if (client_config.enableIntraRefresh == 1) {
@@ -639,6 +671,7 @@ namespace nvenc {
           }
 #endif
           set_ref_frames(format_config.maxNumRefFramesInDPB, format_config.numRefL0, 5);
+          configure_explicit_ltr(format_config);
           set_minqp_if_enabled(config.min_qp_hevc);
           fill_h264_hevc_vui(format_config.hevcVUIParameters);
 #if NVENCAPI_MAJOR_VERSION >= 13
@@ -987,6 +1020,39 @@ namespace nvenc {
     pic_params.outputBitstream = output_bitstream;
     pic_params.completionEvent = async_event_handle;
 
+    bool frame_ltr_marked = false;
+    uint8_t frame_ltr_slot = 0;
+    bool frame_is_ltr_repair = false;
+    uint8_t frame_repair_ltr_slot = 0;
+
+    if (encoder_params.ltr_enabled && encoder_params.ltr_slots > 0U &&
+        (encoder_params.video_format == 0 || encoder_params.video_format == 1)) {
+      auto apply_ltr_pic_params = [&](auto &codec_pic_params) {
+        if (force_idr) {
+          codec_pic_params.ltrMarkFrame = 1;
+          codec_pic_params.ltrMarkFrameIdx = 0;
+          frame_ltr_marked = true;
+          frame_ltr_slot = 0;
+        } else if (encoder_state.pending_ltr_repair) {
+          codec_pic_params.ltrUseFrames = 1;
+          codec_pic_params.ltrUseFrameBitmap = static_cast<uint32_t>(1U << encoder_state.pending_repair_ltr_slot);
+          frame_is_ltr_repair = true;
+          frame_repair_ltr_slot = encoder_state.pending_repair_ltr_slot;
+        } else if ((frame_index % kNvencLtrMarkStrideFrames) == 0U) {
+          const uint8_t mark_slot = static_cast<uint8_t>(encoder_state.next_ltr_slot % encoder_params.ltr_slots);
+          codec_pic_params.ltrMarkFrame = 1;
+          codec_pic_params.ltrMarkFrameIdx = mark_slot;
+          frame_ltr_marked = true;
+          frame_ltr_slot = mark_slot;
+        }
+      };
+      if (encoder_params.video_format == 0) {
+        apply_ltr_pic_params(pic_params.codecPicParams.h264PicParams);
+      } else {
+        apply_ltr_pic_params(pic_params.codecPicParams.hevcPicParams);
+      }
+    }
+
 #if NVENCAPI_MAJOR_VERSION >= 13
     CONTENT_LIGHT_LEVEL content_light_level {};
     MASTERING_DISPLAY_INFO mastering_display {};
@@ -1055,12 +1121,43 @@ namespace nvenc {
     }
 
     auto data_pointer = (uint8_t *) lock_bitstream.bitstreamBufferPtr;
+    const bool is_idr_pic = lock_bitstream.pictureType == NV_ENC_PIC_TYPE_IDR;
     nvenc_encoded_frame encoded_frame {
       {data_pointer, data_pointer + lock_bitstream.bitstreamSizeInBytes},
       lock_bitstream.outputTimeStamp,
-      lock_bitstream.pictureType == NV_ENC_PIC_TYPE_IDR,
-      encoder_state.rfi_needs_confirmation,
+      is_idr_pic,
+      encoder_state.rfi_needs_confirmation || frame_is_ltr_repair,
+      frame_ltr_marked,
+      frame_ltr_slot,
+      !is_idr_pic && frame_is_ltr_repair,
+      frame_repair_ltr_slot,
     };
+
+    if (encoder_params.ltr_enabled && encoder_params.ltr_slots > 0U) {
+      if (is_idr_pic) {
+        encoder_state.ltr_slots_valid.fill(false);
+        encoder_state.ltr_slot_frame_index.fill(0);
+        encoder_state.pending_ltr_repair = false;
+        if (frame_ltr_marked && frame_ltr_slot < encoder_params.ltr_slots) {
+          encoder_state.ltr_slots_valid[frame_ltr_slot] = true;
+          encoder_state.ltr_slot_frame_index[frame_ltr_slot] = frame_index;
+          encoder_state.next_ltr_slot = (encoder_params.ltr_slots > 1U) ? 1U : 0U;
+        }
+      } else if (frame_is_ltr_repair) {
+        for (uint8_t i = 0; i < encoder_params.ltr_slots; ++i) {
+          if (i != frame_repair_ltr_slot && encoder_state.ltr_slots_valid[i] &&
+              encoder_state.ltr_slot_frame_index[i] > encoder_state.pending_repair_ltr_frame_id) {
+            encoder_state.ltr_slots_valid[i] = false;
+            encoder_state.ltr_slot_frame_index[i] = 0;
+          }
+        }
+        encoder_state.pending_ltr_repair = false;
+      } else if (frame_ltr_marked && frame_ltr_slot < encoder_params.ltr_slots) {
+        encoder_state.ltr_slots_valid[frame_ltr_slot] = true;
+        encoder_state.ltr_slot_frame_index[frame_ltr_slot] = frame_index;
+        encoder_state.next_ltr_slot = static_cast<uint8_t>((frame_ltr_slot + 1U) % encoder_params.ltr_slots);
+      }
+    }
 
     if (encoder_state.rfi_needs_confirmation) {
       // Invalidation request has been fulfilled, and video network packet will be marked as such
@@ -1111,6 +1208,27 @@ namespace nvenc {
     encoder_state.last_rfi_range = {first_frame, last_frame};
 
     if (last_frame - first_frame + 1 >= encoder_params.ref_frames_in_dpb) {
+      if (encoder_params.ltr_enabled && encoder_params.ltr_slots > 0U) {
+        int best_slot = -1;
+        uint64_t best_frame = 0;
+        for (uint8_t i = 0; i < encoder_params.ltr_slots; ++i) {
+          if (encoder_state.ltr_slots_valid[i] && encoder_state.ltr_slot_frame_index[i] < first_frame) {
+            if (best_slot < 0 || encoder_state.ltr_slot_frame_index[i] > best_frame) {
+              best_slot = static_cast<int>(i);
+              best_frame = encoder_state.ltr_slot_frame_index[i];
+            }
+          }
+        }
+        if (best_slot >= 0) {
+          encoder_state.pending_ltr_repair = true;
+          encoder_state.pending_repair_ltr_slot = static_cast<uint8_t>(best_slot);
+          encoder_state.pending_repair_ltr_frame_id = best_frame;
+          BOOST_LOG(debug) << "NvEnc: span exceeds DPB (" << (last_frame - first_frame + 1)
+                           << " >= " << encoder_params.ref_frames_in_dpb
+                           << "); repairing via pinned LTR slot " << best_slot << " (frame " << best_frame << ")";
+          return true;
+        }
+      }
       BOOST_LOG(debug) << "NvEnc: rfi request too large, generating IDR";
       return false;
     }
@@ -1123,6 +1241,47 @@ namespace nvenc {
     }
 
     return true;
+  }
+
+  bool nvenc_base::request_ltr_repair(
+    uint8_t ltr_slot, uint64_t repair_ltr_frame_id, uint64_t current_frame_nr
+  ) {
+    if (!encoder) {
+      return false;
+    }
+    if (encoder_params.ltr_enabled && encoder_params.ltr_slots > 0U) {
+      if (ltr_slot < encoder_params.ltr_slots &&
+          encoder_state.ltr_slots_valid[ltr_slot] &&
+          encoder_state.ltr_slot_frame_index[ltr_slot] == repair_ltr_frame_id) {
+        encoder_state.pending_ltr_repair = true;
+        encoder_state.pending_repair_ltr_slot = ltr_slot;
+        encoder_state.pending_repair_ltr_frame_id = repair_ltr_frame_id;
+        return true;
+      }
+      for (uint8_t i = 0; i < encoder_params.ltr_slots; ++i) {
+        if (encoder_state.ltr_slots_valid[i] &&
+            encoder_state.ltr_slot_frame_index[i] == repair_ltr_frame_id) {
+          encoder_state.pending_ltr_repair = true;
+          encoder_state.pending_repair_ltr_slot = i;
+          encoder_state.pending_repair_ltr_frame_id = repair_ltr_frame_id;
+          return true;
+        }
+      }
+      return false;
+    }
+    if (current_frame_nr > repair_ltr_frame_id) {
+      return invalidate_ref_frames(repair_ltr_frame_id + 1, current_frame_nr);
+    }
+    return false;
+  }
+
+  video::encoder_ltr_capability_t nvenc_base::ltr_capability() const noexcept {
+    video::encoder_ltr_capability_t cap {};
+    cap.supports_explicit_ltr = encoder_params.ltr_enabled && encoder_params.ltr_slots > 0U;
+    cap.max_ltr_slots = cap.supports_explicit_ltr ? encoder_params.ltr_slots : 0U;
+    cap.supports_rfi_fallback = encoder_params.rfi;
+    cap.dpb_depth = encoder_params.ref_frames_in_dpb;
+    return cap;
   }
 
   bool nvenc_base::set_bitrate(int bitrate_kbps) {

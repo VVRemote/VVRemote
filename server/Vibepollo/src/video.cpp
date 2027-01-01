@@ -1245,6 +1245,15 @@ namespace video {
       return false;
     }
 
+    encoder_ltr_capability_t ltr_capability() const override {
+      return {};
+    }
+
+    bool request_ltr_repair(uint8_t /*ltr_slot*/, int64_t /*repair_ltr_frame_id*/, int64_t /*current_frame_nr*/) override {
+      request_idr_frame();
+      return false;
+    }
+
     void set_hdr_metadata(const SS_HDR_METADATA &metadata) override {
       if (!device || !device->frame) {
         return;
@@ -1345,6 +1354,28 @@ namespace video {
       return true;
     }
 
+    encoder_ltr_capability_t ltr_capability() const override {
+      if (!device || !device->nvenc) {
+        return {};
+      }
+      return device->nvenc->ltr_capability();
+    }
+
+    bool request_ltr_repair(uint8_t ltr_slot, int64_t repair_ltr_frame_id, int64_t current_frame_nr) override {
+      if (!device || !device->nvenc || repair_ltr_frame_id < 0 || current_frame_nr < 0) {
+        force_idr = true;
+        return false;
+      }
+      if (!device->nvenc->request_ltr_repair(
+            ltr_slot,
+            static_cast<uint64_t>(repair_ltr_frame_id),
+            static_cast<uint64_t>(current_frame_nr))) {
+        force_idr = true;
+        return false;
+      }
+      return true;
+    }
+
     bool set_bitrate(int bitrate_kbps) override {
       if (!device || !device->nvenc) {
         return false;
@@ -1432,6 +1463,28 @@ namespace video {
       }
 
       if (!device->amf->invalidate_ref_frames(first_frame, last_frame)) {
+        force_idr = true;
+        return false;
+      }
+      return true;
+    }
+
+    encoder_ltr_capability_t ltr_capability() const override {
+      if (!device || !device->amf) {
+        return {};
+      }
+      return device->amf->ltr_capability();
+    }
+
+    bool request_ltr_repair(uint8_t ltr_slot, int64_t repair_ltr_frame_id, int64_t current_frame_nr) override {
+      if (!device || !device->amf || repair_ltr_frame_id < 0 || current_frame_nr < 0) {
+        force_idr = true;
+        return false;
+      }
+      if (!device->amf->request_ltr_repair(
+            ltr_slot,
+            static_cast<uint64_t>(repair_ltr_frame_id),
+            static_cast<uint64_t>(current_frame_nr))) {
         force_idr = true;
         return false;
       }
@@ -3777,6 +3830,10 @@ namespace video {
     auto packet = std::make_unique<packet_raw_generic>(std::move(encoded_frame.data), encoded_frame.frame_index, encoded_frame.idr);
     packet->channel_data = channel_data;
     packet->after_ref_frame_invalidation = encoded_frame.after_ref_frame_invalidation;
+    packet->ltr_marked = encoded_frame.ltr_marked;
+    packet->ltr_slot = encoded_frame.ltr_slot;
+    packet->is_ltr_repair = encoded_frame.is_ltr_repair;
+    packet->repair_ltr_slot = encoded_frame.repair_ltr_slot;
     packet->frame_timestamp = frame_timestamp;
     packet->capture_timestamp = capture_timestamp ? capture_timestamp : frame_timestamp;
     packet->host_processing_timestamp = host_processing_timestamp;
@@ -3817,6 +3874,10 @@ namespace video {
       auto packet = std::make_unique<packet_raw_generic>(std::move(encoded_frame.data), encoded_frame.frame_index, encoded_frame.idr);
       packet->channel_data = channel_data;
       packet->after_ref_frame_invalidation = encoded_frame.after_ref_frame_invalidation;
+      packet->ltr_marked = encoded_frame.ltr_marked;
+      packet->ltr_slot = encoded_frame.ltr_slot;
+      packet->is_ltr_repair = encoded_frame.is_ltr_repair;
+      packet->repair_ltr_slot = encoded_frame.repair_ltr_slot;
       packet->frame_timestamp = ts.frame_timestamp;
       packet->capture_timestamp = ts.capture_timestamp ? ts.capture_timestamp : ts.frame_timestamp;
       packet->host_processing_timestamp = ts.host_processing_timestamp;
@@ -3872,10 +3933,12 @@ namespace video {
     return 0;
   }
 
-  static bool vsp_requires_rebuild(encode_session_t &session, config_t &config, int ceiling_kbps, void *channel_data) {
+  static bool vsp_requires_rebuild(
+    encode_session_t &session, config_t &config, int ceiling_kbps, void *channel_data, int64_t frame_nr
+  ) {
     if (!channel_data) return false;
     const auto directive = vibe::coordinator::VspHostCoordinator::instance().consume_pending_encoder_directive();
-    if (!directive || !vibe::standalone::requires_encoder_rebuild(session, config.bitrate, ceiling_kbps, *directive)) {
+    if (!directive || !vibe::standalone::requires_encoder_rebuild(session, config.bitrate, ceiling_kbps, *directive, frame_nr)) {
       return false;
     }
     BOOST_LOG(info) << "Rebuilding encoder to apply VSP bitrate "sv << config.bitrate << " kbps"sv;
@@ -4781,12 +4844,26 @@ namespace video {
     if (gate_contended_out) *gate_contended_out = false;
     bool operation_cancelled = false;
     bool gate_contended = false;
+    auto register_vsp_ltr_cap = [](const std::unique_ptr<encode_session_t> &s) {
+      if (!s) return;
+      const auto cap = s->ltr_capability();
+      vibe::coordinator::VspHostCoordinator::instance().register_encoder_ltr_capability({
+        cap.supports_explicit_ltr,
+        cap.max_ltr_slots,
+        cap.supports_rfi_fallback,
+        cap.dpb_depth,
+      });
+    };
     if (dynamic_cast<platf::avcodec_encode_device_t *>(encode_device.get())) {
       auto avcodec_encode_device = boost::dynamic_pointer_cast<platf::avcodec_encode_device_t>(std::move(encode_device));
-      return make_avcodec_encode_session(disp, encoder, config, width, height, std::move(avcodec_encode_device));
+      auto session = make_avcodec_encode_session(disp, encoder, config, width, height, std::move(avcodec_encode_device));
+      register_vsp_ltr_cap(session);
+      return session;
     } else if (dynamic_cast<platf::nvenc_encode_device_t *>(encode_device.get())) {
       auto nvenc_encode_device = boost::dynamic_pointer_cast<platf::nvenc_encode_device_t>(std::move(encode_device));
-      return make_nvenc_encode_session(config, std::move(nvenc_encode_device));
+      auto session = make_nvenc_encode_session(config, std::move(nvenc_encode_device));
+      register_vsp_ltr_cap(session);
+      return session;
     } else if (dynamic_cast<platf::amf_encode_device_t *>(encode_device.get())) {
       auto amf_encode_device = boost::dynamic_pointer_cast<platf::amf_encode_device_t>(std::move(encode_device));
       amf::lifecycle::initialization_failure_e failure;
@@ -4794,6 +4871,7 @@ namespace video {
         config, std::move(amf_encode_device), initialization_deadline, cancelled,
         operation_cancelled, gate_contended, failure);
       if (failure_out) *failure_out = failure;
+      register_vsp_ltr_cap(session);
       if (operation_cancelled_out) *operation_cancelled_out = operation_cancelled;
       if (gate_contended_out) *gate_contended_out = gate_contended;
       return session;
@@ -5752,7 +5830,7 @@ namespace video {
         continue;
       }
 
-      if (vsp_requires_rebuild(*session, config, bitrate_ceiling_kbps, channel_data)) {
+      if (vsp_requires_rebuild(*session, config, bitrate_ceiling_kbps, channel_data, frame_nr)) {
         break;
       }
       if (encode(frame_nr++, *session, packets, channel_data, frame_timestamp, capture_timestamp, host_processing_timestamp)) {
@@ -6349,7 +6427,7 @@ namespace video {
             continue;
           }
 
-          if (vsp_requires_rebuild(*pos->session, ctx->config, ctx->bitrate_ceiling_kbps, ctx->channel_data)) {
+          if (vsp_requires_rebuild(*pos->session, ctx->config, ctx->bitrate_ceiling_kbps, ctx->channel_data, ctx->frame_nr)) {
             ec = platf::capture_e::reinit;
             return false;
           }

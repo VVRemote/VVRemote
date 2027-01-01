@@ -675,6 +675,76 @@ int main() {
       sample_nal, sizeof(sample_nal), &st) > 0);
     receive_desktop(31);
 
+    // 5D-LTR: Encoder-driven LTR capability registration, exact slot matching, and non-LTR downgrade.
+    const auto receive_video_frame = [&](uint32_t expected_fid) {
+      std::ptrdiff_t n = 0;
+      for (int iter = 0; iter < 40 && n <= 0; ++iter) {
+        n = vibe_client_pop_video_frame(sess2, &wake_tid, &wake_fid, &wake_flags, &wake_ltr, wake_buf, sizeof(wake_buf));
+        if (n < 0 || (n == 0 && vibe_client_wait_video(sess2, 5) < 0)) break;
+      }
+      assert(n == static_cast<std::ptrdiff_t>(sizeof(sample_nal)));
+      assert(wake_fid == expected_fid);
+    };
+
+    // Non-LTR backend (avcodec / stage-worker): even if ltr_meta claims LTR mark/repair, wire flags stay 0.
+    host_coord.register_encoder_ltr_capability({false, 0U, false, 0U});
+    const vibe::coordinator::EncodedVideoLtrMetadata bogus_ltr_meta {true, 0U, true, 0U};
+    assert(host_coord.on_encoded_video_access_unit(0, 32, false, true, sample_nal, sizeof(sample_nal), &st, &bogus_ltr_meta) > 0);
+    receive_desktop(32);
+
+    // Register LTR-capable hardware encoder (2 slots, e.g. NVENC / AMF).
+    host_coord.register_encoder_ltr_capability({true, 2U, true, 5U});
+    assert(host_coord.encoder_ltr_capability().supports_explicit_ltr);
+    assert(host_coord.encoder_ltr_capability().max_ltr_slots == 2U);
+
+    // IDR and stride-30 frames without encoder ltr_marked MUST NOT set VSP_VIDEO_FLAG_LTR_MARK.
+    const vibe::coordinator::EncodedVideoLtrMetadata unpinned_meta {false, 0U, false, 0U};
+    assert(host_coord.on_encoded_video_access_unit(0, 59, true, false, sample_nal, sizeof(sample_nal), &st, &unpinned_meta) > 0);
+    receive_video_frame(59);
+    assert((wake_flags & VSP_VIDEO_FLAG_KEYFRAME) != 0U);
+    assert((wake_flags & VSP_VIDEO_FLAG_LTR_MARK) == 0U && wake_ltr == -1);
+
+    assert(host_coord.on_encoded_video_access_unit(0, 60, false, false, sample_nal, sizeof(sample_nal), &st, &unpinned_meta) > 0);
+    receive_video_frame(60);
+    assert((wake_flags & (VSP_VIDEO_FLAG_LTR_MARK | VSP_VIDEO_FLAG_LTR_REPAIR)) == 0U && wake_ltr == -1);
+
+    // Encoder pins slot 1 explicitly -> client receives VSP_VIDEO_FLAG_LTR_MARK with exact slot 1.
+    const vibe::coordinator::EncodedVideoLtrMetadata pin_slot1 {true, 1U, false, 0U};
+    assert(host_coord.on_encoded_video_access_unit(0, 61, false, false, sample_nal, sizeof(sample_nal), &st, &pin_slot1) > 0);
+    receive_video_frame(61);
+    assert((wake_flags & VSP_VIDEO_FLAG_LTR_MARK) != 0U);
+    assert((wake_flags & VSP_VIDEO_FLAG_LTR_REPAIR) == 0U);
+    assert(wake_ltr == 1);
+    assert(vibe_client_confirm_ltr_decoded(sess2, 0, 1, 61) == 0);
+
+    // Encoder pins slot 0 explicitly -> client receives VSP_VIDEO_FLAG_LTR_MARK with exact slot 0.
+    const vibe::coordinator::EncodedVideoLtrMetadata pin_slot0 {true, 0U, false, 0U};
+    assert(host_coord.on_encoded_video_access_unit(0, 62, false, false, sample_nal, sizeof(sample_nal), &st, &pin_slot0) > 0);
+    receive_video_frame(62);
+    assert((wake_flags & VSP_VIDEO_FLAG_LTR_MARK) != 0U);
+    assert((wake_flags & VSP_VIDEO_FLAG_LTR_REPAIR) == 0U);
+    assert(wake_ltr == 0);
+
+    // Encoder confirms LTR-directed P-frame repair referencing slot 1 -> wire carries LTR_REPAIR.
+    const vibe::coordinator::EncodedVideoLtrMetadata repair_slot1 {false, 0U, true, 1U};
+    assert(host_coord.on_encoded_video_access_unit(0, 63, false, true, sample_nal, sizeof(sample_nal), &st, &repair_slot1) > 0);
+    receive_video_frame(63);
+    assert((wake_flags & VSP_VIDEO_FLAG_LTR_REPAIR) != 0U);
+    assert((wake_flags & VSP_VIDEO_FLAG_LTR_MARK) == 0U);
+    assert(wake_ltr == -1);
+
+    // Out-of-range encoder slot (>= max_ltr_slots) is suppressed instead of leaking invalid wire slot.
+    const vibe::coordinator::EncodedVideoLtrMetadata out_of_range_slot {true, 3U, false, 0U};
+    assert(host_coord.on_encoded_video_access_unit(0, 64, false, false, sample_nal, sizeof(sample_nal), &st, &out_of_range_slot) > 0);
+    receive_video_frame(64);
+    assert((wake_flags & (VSP_VIDEO_FLAG_LTR_MARK | VSP_VIDEO_FLAG_LTR_REPAIR)) == 0U && wake_ltr == -1);
+
+    // Reset back to non-LTR backend before tearing down.
+    host_coord.register_encoder_ltr_capability({false, 0U, false, 0U});
+    assert(!host_coord.encoder_ltr_capability().supports_explicit_ltr);
+    assert(host_coord.on_encoded_video_access_unit(0, 65, false, false, sample_nal, sizeof(sample_nal), &st, &pin_slot1) > 0);
+    receive_desktop(65);
+
     vibe_client_close(sess2);
     host_coord.uplink_mic_sink().set_frame_consumer({});
     host_coord.stop();

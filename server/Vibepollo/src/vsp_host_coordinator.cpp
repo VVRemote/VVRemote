@@ -333,7 +333,14 @@ namespace vibe::coordinator {
     stop_under_lifecycle_lock();
 
     auto rt = std::make_shared<vibe::quic::VspServerRuntime>(cfg);
-    if (!rt->start()) return false;
+    const uint8_t registered_ltr_slots =
+      encoder_supports_explicit_ltr_.load(std::memory_order_acquire)
+        ? encoder_max_ltr_slots_.load(std::memory_order_acquire)
+        : 0U;
+    if (!rt->start(registered_ltr_slots > 0U)) return false;
+    if (registered_ltr_slots > 0U) {
+      (void) rt->set_encoder_ltr_slots(registered_ltr_slots);
+    }
     auto br = std::make_unique<vibe::bridge::VspSessionBridge>(*rt, std::move(host_sinks));
 
     {
@@ -643,18 +650,48 @@ namespace vibe::coordinator {
     }
   }
 
+  void VspHostCoordinator::register_encoder_ltr_capability(EncoderLtrCapability cap) noexcept {
+    const uint8_t clamped_slots = cap.supports_explicit_ltr
+      ? std::min<uint8_t>(cap.max_ltr_slots, 4U)
+      : 0U;
+    const bool explicit_ltr = cap.supports_explicit_ltr && clamped_slots > 0U;
+    encoder_max_ltr_slots_.store(clamped_slots, std::memory_order_release);
+    encoder_supports_rfi_fallback_.store(cap.supports_rfi_fallback, std::memory_order_release);
+    encoder_dpb_depth_.store(cap.dpb_depth, std::memory_order_release);
+    encoder_supports_explicit_ltr_.store(explicit_ltr, std::memory_order_release);
+    if (const auto rt = runtime_snapshot_.load(std::memory_order_acquire); rt != nullptr && rt->is_running()) {
+      (void) rt->set_encoder_ltr_slots(clamped_slots);
+    }
+  }
+
+  EncoderLtrCapability VspHostCoordinator::encoder_ltr_capability() const noexcept {
+    EncoderLtrCapability cap {};
+    cap.supports_explicit_ltr = encoder_supports_explicit_ltr_.load(std::memory_order_acquire);
+    cap.max_ltr_slots = cap.supports_explicit_ltr
+      ? encoder_max_ltr_slots_.load(std::memory_order_acquire)
+      : 0U;
+    cap.supports_rfi_fallback = encoder_supports_rfi_fallback_.load(std::memory_order_acquire);
+    cap.dpb_depth = encoder_dpb_depth_.load(std::memory_order_acquire);
+    return cap;
+  }
+
   std::optional<vibe::abr::EncoderReconfigureDirective>
   VspHostCoordinator::consume_pending_encoder_directive() noexcept {
     if (!active_.load(std::memory_order_relaxed)) return std::nullopt;
     std::lock_guard<std::mutex> dlock(directive_mutex_);
     auto out = pending_directive_;
     pending_directive_.reset();
-    // A zero-slot session can request rolling intra refresh. Neither desktop
-    // encoder path implements that operation or directed slot selection.
     if (out && out->recovery_kind != vibe::abr::RecoveryDirectiveKind::None) {
-      out->recovery_kind = vibe::abr::RecoveryDirectiveKind::ColdStartIdr;
-      out->repair_ltr_slot = 0;
-      out->repair_ltr_frame_id = 0;
+      const bool explicit_ltr = encoder_supports_explicit_ltr_.load(std::memory_order_acquire);
+      const uint8_t max_slots = encoder_max_ltr_slots_.load(std::memory_order_acquire);
+      const bool can_use_ltr_repair =
+        out->recovery_kind == vibe::abr::RecoveryDirectiveKind::LtrDirectedPFrame &&
+        explicit_ltr && max_slots > 0U && out->repair_ltr_slot < max_slots;
+      if (!can_use_ltr_repair) {
+        out->recovery_kind = vibe::abr::RecoveryDirectiveKind::ColdStartIdr;
+        out->repair_ltr_slot = 0;
+        out->repair_ltr_frame_id = 0;
+      }
     }
     return out;
   }
@@ -679,23 +716,38 @@ namespace vibe::coordinator {
   int VspHostCoordinator::on_encoded_video_access_unit(
     uint8_t track_id, uint32_t frame_id, bool is_idr, bool /*after_ref_frame_invalidation*/,
     const uint8_t *payload, std::size_t len,
-    const vibe::telemetry::HostFrameStageTimings *stage_timings
+    const vibe::telemetry::HostFrameStageTimings *stage_timings,
+    const EncodedVideoLtrMetadata *ltr_meta
   ) noexcept {
     if (!active_.load(std::memory_order_relaxed) || !payload || len == 0) return 0;
     const auto rt = runtime_snapshot_.load(std::memory_order_acquire);
     if (!rt || !rt->is_running()) return 0;
+    const bool explicit_ltr = encoder_supports_explicit_ltr_.load(std::memory_order_acquire);
+    const uint8_t max_slots = explicit_ltr ? encoder_max_ltr_slots_.load(std::memory_order_acquire) : 0U;
 
-    // Neither periodic frame numbers nor reference invalidation establish
-    // which reference the encoder actually retained or used for prediction.
+    // Stamp LTR wire flags solely from authoritative per-frame encoder metadata.
     uint8_t flags = VSP_VIDEO_FLAG_END_OF_FRAME;
     if (is_idr) flags |= VSP_VIDEO_FLAG_KEYFRAME;
+    std::optional<uint8_t> explicit_mark_slot;
+    std::optional<uint8_t> explicit_ref_slot;
+    if (max_slots > 0U && ltr_meta != nullptr) {
+      if (ltr_meta->ltr_marked && ltr_meta->ltr_slot < max_slots) {
+        flags |= VSP_VIDEO_FLAG_LTR_MARK;
+        explicit_mark_slot = ltr_meta->ltr_slot;
+      }
+      if (!is_idr && ltr_meta->is_ltr_repair && ltr_meta->repair_ltr_slot < max_slots) {
+        flags |= VSP_VIDEO_FLAG_LTR_REPAIR;
+        explicit_ref_slot = ltr_meta->repair_ltr_slot;
+      }
+    }
     if (pending_idle_wake_flag_.exchange(false, std::memory_order_acq_rel)) {
       flags |= VSP_VIDEO_FLAG_DESKTOP_IDLE_WAKE;
     }
     const uint8_t fec_pct = fec_target(rt->latest_recommended_fec_pct());
-    const uint8_t min_parity = (fec_pct > 0U && is_idr) ? 1U : 0U;
-    return rt->send_video_frame_packetized_ex(
-      track_id, frame_id, flags, std::nullopt, fec_pct, min_parity, payload, len, stage_timings
+    const uint8_t min_parity = (fec_pct > 0U && (is_idr || explicit_ref_slot.has_value())) ? 1U : 0U;
+    return rt->send_video_frame_packetized_ltr(
+      track_id, frame_id, flags, explicit_mark_slot, explicit_ref_slot,
+      fec_pct, min_parity, payload, len, stage_timings
     );
   }
 

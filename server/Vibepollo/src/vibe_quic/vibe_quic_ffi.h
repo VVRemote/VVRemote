@@ -467,6 +467,15 @@ extern "C" {
     uint32_t capture_dur_us, uint32_t encode_queue_us, uint32_t encode_dur_us, uint32_t pacer_hold_us,
     const uint8_t *frame_ptr, std::size_t frame_len
   );
+  int vibe_server_set_encoder_ltr_slots(uint64_t server_handle, uint8_t max_ltr_slots);
+  int vibe_server_send_video_frame_packetized_ltr(
+    uint64_t server_handle, uint8_t track_id, uint32_t frame_id, uint8_t frame_flags,
+    uint8_t has_explicit_mark_slot, uint8_t explicit_mark_slot,
+    uint8_t has_explicit_ref_slot, uint8_t explicit_ref_slot,
+    uint8_t fec_pct, uint8_t min_parity_shards,
+    uint32_t capture_dur_us, uint32_t encode_queue_us, uint32_t encode_dur_us, uint32_t pacer_hold_us,
+    const uint8_t *frame_ptr, std::size_t frame_len
+  );
   int vibe_server_send_video_shard(
     uint64_t server_handle, uint32_t frame_id, uint16_t shard_idx, uint16_t data_shards,
     uint8_t flags, uint8_t mark_as_ltr, const uint8_t *payload_ptr, std::size_t payload_len

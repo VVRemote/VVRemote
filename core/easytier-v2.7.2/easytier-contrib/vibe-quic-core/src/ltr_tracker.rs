@@ -174,6 +174,20 @@ impl LtrSlotTracker {
         slot
     }
 
+    /// Records an LTR anchor emitted in the exact slot pinned by the host encoder.
+    pub fn record_server_ltr_emitted_in_slot(&mut self, slot: u8, frame_id: u32) -> u8 {
+        if self.active_slots == 0 {
+            return 0;
+        }
+        let slot = if slot < self.active_slots {
+            slot
+        } else {
+            slot % self.active_slots
+        };
+        self.record_admitted_slot(frame_id, slot);
+        slot
+    }
+
     // Feedback may change the preferred slot while packetization is in
     // progress. Commit exactly the slot in the admitted header.
     pub(crate) fn record_admitted_slot(&mut self, frame_id: u32, slot: u8) {

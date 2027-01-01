@@ -158,6 +158,7 @@ namespace {
       if (streaming_session != session || last_server != srv) {
         privacy_uac_recovery.reset();
         // Cached textures, references and delayed packets belong to one launch.
+        coord.register_encoder_ltr_capability({false, 0U, false, 0U});
         stream.emplace(backend.os_bridge());
 #if defined(_WIN32)
         stream->uac_recovery.bind(srv, session, backend, coord, persistent_display, g_daemon_stop);

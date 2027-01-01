@@ -615,7 +615,18 @@ impl VibeQuicServer {
         )
         .map_err(|e| format!("QUIC hybrid server bind failed: {}", e))?;
 
-        let gcc = VibeGccController::new(50_000, 3_000, 12_000, 0);
+        let mut gcc = VibeGccController::new(50_000, 3_000, 12_000, 0);
+        let initial_ltr_slots = if initial_bootstrap.capabilities.ltr_frame_repair_capable {
+            initial_bootstrap
+                .capabilities
+                .media_catalog
+                .as_ref()
+                .map(|c| c.max_ltr_slots.min(crate::ltr_tracker::MAX_LTR_SLOTS as u32) as u8)
+                .unwrap_or(crate::ltr_tracker::DEFAULT_LTR_SLOTS)
+        } else {
+            0
+        };
+        gcc.ltr_tracker.set_active_slots(initial_ltr_slots);
         let init_abr = gcc.current_decision(LossRecoveryAction::None);
         let (presence_tx, _) = broadcast::channel(64);
 

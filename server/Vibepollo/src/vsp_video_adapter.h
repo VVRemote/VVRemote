@@ -47,7 +47,8 @@ namespace vibe::standalone {
   // encoder constructor, which always starts with an IDR.
   template<class Encoder>
   [[nodiscard]] bool requires_encoder_rebuild(Encoder &encoder, int &bitrate_kbps, int ceiling_kbps,
-                                              const abr::EncoderReconfigureDirective &directive) {
+                                              const abr::EncoderReconfigureDirective &directive,
+                                              std::int64_t frame_nr = 0) {
     if (directive.update_bitrate && directive.new_bitrate_kbps && ceiling_kbps > 0) {
       const auto target = static_cast<int>(std::min<std::uint32_t>(directive.new_bitrate_kbps, ceiling_kbps));
       if (target != bitrate_kbps) {
@@ -55,8 +56,24 @@ namespace vibe::standalone {
         if (!encoder.set_bitrate(target)) return true;
       }
     }
-    // The coordinator normalizes unsupported LTR/rolling repairs to an IDR.
-    if (directive.recovery_kind != abr::RecoveryDirectiveKind::None) {
+    if (directive.recovery_kind == abr::RecoveryDirectiveKind::LtrDirectedPFrame) {
+      if constexpr (requires {
+        encoder.request_ltr_repair(
+          directive.repair_ltr_slot,
+          static_cast<std::int64_t>(directive.repair_ltr_frame_id),
+          frame_nr
+        );
+      }) {
+        if (!encoder.request_ltr_repair(
+              directive.repair_ltr_slot,
+              static_cast<std::int64_t>(directive.repair_ltr_frame_id),
+              frame_nr)) {
+          encoder.request_idr_frame();
+        }
+      } else {
+        encoder.request_idr_frame();
+      }
+    } else if (directive.recovery_kind != abr::RecoveryDirectiveKind::None) {
       encoder.request_idr_frame();
     }
     return false;

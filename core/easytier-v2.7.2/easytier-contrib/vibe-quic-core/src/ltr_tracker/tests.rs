@@ -72,3 +72,26 @@ fn secondary_mask_cannot_reconfirm_a_revoked_slot_across_wrap() {
     assert_eq!(tracker.acked_slot(), Some((0, u32::MAX)));
     assert_eq!(tracker.confirmed_frame_for_slot(1), None);
 }
+
+#[test]
+fn explicit_encoder_slot_marking_stays_synchronized_with_acks() {
+    let mut tracker = LtrSlotTracker::with_max_slots(2);
+    // Encoder explicitly pins slot 1 first (e.g. out-of-order relative to default slot 0).
+    assert_eq!(tracker.record_server_ltr_emitted_in_slot(1, 100), 1);
+    assert_eq!(tracker.emitted_frame_for_slot(1), Some(100));
+    assert_eq!(tracker.emitted_frame_for_slot(0), None);
+    tracker.apply_authoritative_client_ltr_state_with_mask(true, 1, 100, 0b10);
+    assert_eq!(tracker.acked_slot(), Some((1, 100)));
+
+    // Encoder pins slot 0 next; slot 1 remains confirmed.
+    assert_eq!(tracker.record_server_ltr_emitted_in_slot(0, 130), 0);
+    assert_eq!(tracker.emitted_frame_for_slot(0), Some(130));
+    assert_eq!(tracker.acked_slot(), Some((1, 100)));
+
+    // Overwriting slot 1 with a new frame invalidates its previous confirmation until ACKed.
+    assert_eq!(tracker.record_server_ltr_emitted_in_slot(1, 160), 1);
+    assert_eq!(tracker.confirmed_frame_for_slot(1), None);
+    assert_eq!(tracker.emitted_frame_for_slot(1), Some(160));
+    tracker.apply_authoritative_client_ltr_state_with_mask(true, 1, 160, 0b10);
+    assert_eq!(tracker.acked_slot(), Some((1, 160)));
+}

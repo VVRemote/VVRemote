@@ -111,38 +111,147 @@ pub unsafe extern "C" fn vibe_server_send_video_frame_packetized_ex(
         };
         let mark_ltr = (frame_flags & VIDEO_FLAG_LTR_MARK) != 0;
         let explicit_ref = (has_explicit_ref_slot != 0).then_some(explicit_ref_slot & 0x03);
-        let keyframe_floor = usize::from(fec_pct > 0 && (frame_flags & VIDEO_FLAG_KEYFRAME) != 0);
-        let min_parity = usize::from(min_parity_shards).max(keyframe_floor);
-        let timing = VideoE2eTimingExt {
-            host_capture_dur_us: capture_dur_us,
-            host_encode_queue_us: encode_queue_us,
-            host_encode_dur_us: encode_dur_us,
-            host_pacer_hold_us: pacer_hold_us,
-        };
-        match srv.send_video_frame_packetized_with_fec(
+        send_video_frame_packetized_impl(
+            &srv,
             track_id,
             frame_id,
             frame_flags,
             mark_ltr,
+            None,
             explicit_ref,
-            Some(fec_pct),
-            min_parity,
-            Some(timing),
-            &[],
-            &[slice],
-        ) {
-            // Superseded reliable frames are not valid decoder references.
-            Ok((_slot, stats)) if stats.total_wire_bytes == 0 => 0,
-            Ok((_slot, stats)) => {
-                let extra = if stats.used_uni_stream {
-                    min_parity
-                } else {
-                    stats.total_parity_shards
-                };
-                (stats.total_data_shards + extra) as c_int
-            }
-            Err(_) => -1,
+            fec_pct,
+            min_parity_shards,
+            capture_dur_us,
+            encode_queue_us,
+            encode_dur_us,
+            pacer_hold_us,
+            slice,
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_video_frame_packetized_impl(
+    srv: &crate::server::VibeQuicServer,
+    track_id: u8,
+    frame_id: u32,
+    frame_flags: u8,
+    mark_ltr: bool,
+    explicit_mark_slot: Option<u8>,
+    explicit_ref: Option<u8>,
+    fec_pct: u8,
+    min_parity_shards: u8,
+    capture_dur_us: u32,
+    encode_queue_us: u32,
+    encode_dur_us: u32,
+    pacer_hold_us: u32,
+    slice: &[u8],
+) -> c_int {
+    let keyframe_floor = usize::from(fec_pct > 0 && (frame_flags & VIDEO_FLAG_KEYFRAME) != 0);
+    let min_parity = usize::from(min_parity_shards).max(keyframe_floor);
+    let timing = VideoE2eTimingExt {
+        host_capture_dur_us: capture_dur_us,
+        host_encode_queue_us: encode_queue_us,
+        host_encode_dur_us: encode_dur_us,
+        host_pacer_hold_us: pacer_hold_us,
+    };
+    match srv.send_video_frame_packetized_with_ltr(
+        track_id,
+        frame_id,
+        frame_flags,
+        mark_ltr,
+        explicit_mark_slot,
+        explicit_ref,
+        Some(fec_pct),
+        min_parity,
+        Some(timing),
+        &[],
+        &[slice],
+    ) {
+        // Superseded reliable frames are not valid decoder references.
+        Ok((_slot, stats)) if stats.total_wire_bytes == 0 => 0,
+        Ok((_slot, stats)) => {
+            let extra = if stats.used_uni_stream {
+                min_parity
+            } else {
+                stats.total_parity_shards
+            };
+            (stats.total_data_shards + extra) as c_int
         }
+        Err(_) => -1,
+    }
+}
+
+/// Synchronizes server advertised and active LTR slot capacity with the active host encoder.
+#[unsafe(no_mangle)]
+pub extern "C" fn vibe_server_set_encoder_ltr_slots(
+    server_handle: u64,
+    max_ltr_slots: u8,
+) -> c_int {
+    ffi_catch!(-1, || {
+        let Some(srv) = get_server(server_handle) else {
+            return -1;
+        };
+        srv.set_encoder_ltr_slots(max_ltr_slots);
+        0
+    })
+}
+
+/// Encoder-synchronized video frame packetizer passing explicit encoder-reported mark and repair LTR slots.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn vibe_server_send_video_frame_packetized_ltr(
+    server_handle: u64,
+    track_id: u8,
+    frame_id: u32,
+    frame_flags: u8,
+    has_explicit_mark_slot: u8,
+    explicit_mark_slot: u8,
+    has_explicit_ref_slot: u8,
+    explicit_ref_slot: u8,
+    fec_pct: u8,
+    min_parity_shards: u8,
+    capture_dur_us: u32,
+    encode_queue_us: u32,
+    encode_dur_us: u32,
+    pacer_hold_us: u32,
+    frame_ptr: *const u8,
+    frame_len: usize,
+) -> c_int {
+    ffi_catch!(-1, || {
+        if frame_len > isize::MAX as usize {
+            return VIBE_ERR_EINVAL;
+        }
+        if frame_ptr.is_null() && frame_len > 0 {
+            return -1;
+        }
+        let Some(srv) = get_server(server_handle) else {
+            return -1;
+        };
+        let slice = if frame_len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(frame_ptr, frame_len) }
+        };
+        let mark_ltr = (frame_flags & VIDEO_FLAG_LTR_MARK) != 0;
+        let explicit_mark = (has_explicit_mark_slot != 0).then_some(explicit_mark_slot);
+        let explicit_ref = (has_explicit_ref_slot != 0).then_some(explicit_ref_slot);
+        send_video_frame_packetized_impl(
+            &srv,
+            track_id,
+            frame_id,
+            frame_flags,
+            mark_ltr,
+            explicit_mark,
+            explicit_ref,
+            fec_pct,
+            min_parity_shards,
+            capture_dur_us,
+            encode_queue_us,
+            encode_dur_us,
+            pacer_hold_us,
+            slice,
+        )
     })
 }
 

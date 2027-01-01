@@ -159,29 +159,45 @@ impl VibeQuicServer {
         frame_id: u32,
         base_flags: &mut u8,
         mark_as_ltr: bool,
+        explicit_mark_slot: Option<u8>,
         explicit_ref_slot: Option<u8>,
     ) -> Result<(u8, u8, u8), &'static str> {
         let want_ltr = mark_as_ltr || (*base_flags & VIDEO_FLAG_LTR_MARK) != 0;
         // A mark is optional metadata. A directed repair depends on an
         // agreed reference buffer and cannot be relabelled as a normal P frame.
         *base_flags &= !VIDEO_FLAG_LTR_MARK;
+        let is_repair = (*base_flags & VIDEO_FLAG_LTR_REPAIR) != 0;
         let gcc = self.state.gcc.lock().unwrap();
         let active_slots = gcc.ltr_tracker.active_slots();
-        if active_slots == 0 && (*base_flags & VIDEO_FLAG_LTR_REPAIR) != 0 {
-            return Err("LTR repair requires a negotiated slot");
+        if is_repair {
+            if active_slots == 0 {
+                return Err("LTR repair requires a negotiated slot");
+            }
+            if let Some(slot) = explicit_ref_slot
+                && slot >= active_slots
+            {
+                return Err("LTR repair slot exceeds active negotiated slots");
+            }
         }
 
         if active_slots == 0 {
             return Ok((0, 0, 0));
         }
-        if want_ltr {
+        let valid_explicit_mark = explicit_mark_slot.filter(|&slot| slot < active_slots);
+        let mark_allowed =
+            want_ltr && (explicit_mark_slot.is_none() || valid_explicit_mark.is_some());
+        if mark_allowed {
             *base_flags |= VIDEO_FLAG_LTR_MARK;
         }
         let plan = |tracker: &LtrSlotTracker| {
             let r_slot = explicit_ref_slot
                 .or_else(|| tracker.acked_slot().map(|(s, _)| s))
                 .unwrap_or(0);
-            let m_slot = if want_ltr { tracker.planned_slot(frame_id) } else { 0 };
+            let m_slot = if mark_allowed {
+                valid_explicit_mark.unwrap_or_else(|| tracker.planned_slot(frame_id))
+            } else {
+                0
+            };
             (m_slot, r_slot, active_slots)
         };
         if track_id == 0 {
@@ -194,7 +210,33 @@ impl VibeQuicServer {
                 return Ok(plan(&ts.ltr_tracker));
             }
         }
-        Ok((0, explicit_ref_slot.unwrap_or(0), active_slots))
+        Ok((
+            if mark_allowed { valid_explicit_mark.unwrap_or(0) } else { 0 },
+            explicit_ref_slot.unwrap_or(0),
+            active_slots,
+        ))
+    }
+
+    pub fn set_encoder_ltr_slots(&self, max_ltr_slots: u8) {
+        let clamped = max_ltr_slots.min(crate::ltr_tracker::MAX_LTR_SLOTS as u8);
+        {
+            let mut boot = self.state.bootstrap.write().unwrap();
+            boot.capabilities.ltr_frame_repair_capable = clamped > 0;
+            if let Some(catalog) = boot.capabilities.media_catalog.as_mut() {
+                catalog.max_ltr_slots = u32::from(clamped);
+            }
+        }
+        let next_writable = {
+            let mut gcc = self.state.gcc.lock().unwrap();
+            gcc.ltr_tracker.set_active_slots(clamped);
+            gcc.ltr_tracker.choose_next_writable_slot()
+        };
+        for entry in self.state.track_states.iter() {
+            entry.value().lock().unwrap().ltr_tracker.set_active_slots(clamped);
+        }
+        if let Ok(mut abr) = self.state.latest_abr.write() {
+            abr.next_ltr_mark_slot = next_writable;
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -229,8 +271,38 @@ impl VibeQuicServer {
         &self,
         track_id: u8,
         frame_id: u32,
+        base_flags: u8,
+        mark_as_ltr: bool,
+        explicit_ref_slot: Option<u8>,
+        fec_pct_override: Option<u8>,
+        min_parity_shards: usize,
+        host_timing: Option<VideoE2eTimingExt>,
+        sideband_tlvs: &[VideoSidebandTlv],
+        raw_slices: &[&[u8]],
+    ) -> Result<(u8, PacketizeFrameStats), String> {
+        self.send_video_frame_packetized_with_ltr(
+            track_id,
+            frame_id,
+            base_flags,
+            mark_as_ltr,
+            None,
+            explicit_ref_slot,
+            fec_pct_override,
+            min_parity_shards,
+            host_timing,
+            sideband_tlvs,
+            raw_slices,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_video_frame_packetized_with_ltr(
+        &self,
+        track_id: u8,
+        frame_id: u32,
         mut base_flags: u8,
         mark_as_ltr: bool,
+        explicit_mark_slot: Option<u8>,
         explicit_ref_slot: Option<u8>,
         fec_pct_override: Option<u8>,
         min_parity_shards: usize,
@@ -251,6 +323,7 @@ impl VibeQuicServer {
             frame_id,
             &mut base_flags,
             mark_as_ltr,
+            explicit_mark_slot,
             explicit_ref_slot,
         )?;
 

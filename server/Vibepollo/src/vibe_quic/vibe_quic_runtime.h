@@ -174,6 +174,8 @@ namespace vibe::quic {
     [[nodiscard]] bool is_wire_observability_enabled() const noexcept;
     bool set_observability(bool enable_wire_timestamps, uint32_t sample_interval_frames = 1) noexcept;
 
+    bool set_encoder_ltr_slots(uint8_t max_ltr_slots) noexcept;
+
     int send_video_frame_packetized(
       uint8_t track_id, uint32_t frame_id, uint8_t frame_flags, uint8_t fec_pct,
       const uint8_t *frame_ptr, std::size_t frame_len
@@ -182,6 +184,14 @@ namespace vibe::quic {
     int send_video_frame_packetized_ex(
       uint8_t track_id, uint32_t frame_id, uint8_t frame_flags,
       std::optional<uint8_t> explicit_ref_slot, uint8_t fec_pct, uint8_t min_parity_shards,
+      const uint8_t *frame_ptr, std::size_t frame_len,
+      const vibe::telemetry::HostFrameStageTimings *stage_timings = nullptr
+    ) noexcept;
+
+    int send_video_frame_packetized_ltr(
+      uint8_t track_id, uint32_t frame_id, uint8_t frame_flags,
+      std::optional<uint8_t> explicit_mark_slot, std::optional<uint8_t> explicit_ref_slot,
+      uint8_t fec_pct, uint8_t min_parity_shards,
       const uint8_t *frame_ptr, std::size_t frame_len,
       const vibe::telemetry::HostFrameStageTimings *stage_timings = nullptr
     ) noexcept;
