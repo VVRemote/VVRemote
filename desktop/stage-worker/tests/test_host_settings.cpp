@@ -19,7 +19,15 @@ int main() {
     return std::find(keys.begin(), keys.end(), key) != keys.end();
   };
   const auto defaults = host_default_config("Example");
-  CHECK(windows.keys().size() == 26);
+  CHECK(windows.keys().size() == 29);
+  CHECK(available(windows, "capture_target_mode") && available(windows, "capture_window_hwnd") &&
+        available(windows, "capture_window_title"));
+  CHECK(!available(linux_host, "capture_target_mode") && !available(mac, "capture_target_mode"));
+  CHECK(valid_host_setting("capture_target_mode", "window", windows) &&
+        !valid_host_setting("capture_target_mode", "invalid", windows));
+  CHECK(valid_host_setting("capture_window_hwnd", 4660, windows) &&
+        !valid_host_setting("capture_window_hwnd", -1, windows));
+  CHECK(valid_host_setting("capture_window_title", "Visual Studio Code", windows));
   CHECK(available(windows, "render_gpu") && !available(linux_host, "render_gpu"));
   auto multi = windows;
   multi.gpus = {{"gpu-a", "Adapter A", 41,0,0,0,{"qsv"},3,"PCI 00:02.0"},

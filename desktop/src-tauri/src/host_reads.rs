@@ -20,6 +20,7 @@ pub(crate) fn read_key(method: &str, params: &Value) -> Option<&'static str> {
         "host.get_telemetry",
         "host.get_config",
         "host.list_apps",
+        "host.list_windows",
         "host.easytier_probe_peers",
     ]
     .into_iter()

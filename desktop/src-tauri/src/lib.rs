@@ -329,6 +329,7 @@ pub fn run_desktop_daemon() {
             host_delete_app,
             host_recover_virtual_display,
             host_capture_preview,
+            host_list_windows,
             validate_easytier_uris,
             generate_direct_shortcut,
             launch_controller_stage,

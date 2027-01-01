@@ -26,6 +26,7 @@
 #include "host_os_bridge.h"
 #include "host_win_session.h"
 #include "host_screen_capture.h"
+#include "host_window_ipc.h"
 #if defined(VIBE_HAS_X11)
   #include "host_x11_capture.h"
 #elif defined(__APPLE__)
@@ -182,23 +183,17 @@ namespace vibe::host_daemon {
     [[nodiscard]] const std::filesystem::path &config_dir() const noexcept { return config_dir_; }
 
     HostInteraction interaction;
-    StreamCaptureOptions capture_options(bool gpu, bool system, uint32_t flags) const noexcept {
-      return {capture_.load(), target_fps(), gpu && direct_input_.load(), system, flags};
+    StreamCaptureOptions capture_options(bool gpu, bool system, uint32_t flags) const {
+      StreamCaptureOptions opts {capture_.load(), target_fps(), gpu && direct_input_.load(), system, flags};
+      window_capture_.fill(opts);
+      return opts;
     }
-
     HostMediaDebug media;
 
     void apply_session_reconfigure(const VibeCReconfigureEvent &ev) {
-      if (ev.width >= 320U && ev.height >= 240U) {
-        stream_width_.store(ev.width, std::memory_order_release);
-        stream_height_.store(ev.height, std::memory_order_release);
-      }
-      if (ev.fps_x100 >= 1500U) {
-        stream_fps_.store((std::min(ev.fps_x100, 24000U) + 50U) / 100U, std::memory_order_release);
-      }
-      if (ev.target_max_bitrate_kbps >= 1500U) {
-        stream_bitrate_kbps_.store(std::min(ev.target_max_bitrate_kbps, 250000U), std::memory_order_release);
-      }
+      if (ev.width >= 320U && ev.height >= 240U) { stream_width_.store(ev.width, std::memory_order_release); stream_height_.store(ev.height, std::memory_order_release); }
+      if (ev.fps_x100 >= 1500U) stream_fps_.store((std::min(ev.fps_x100, 24000U) + 50U) / 100U, std::memory_order_release);
+      if (ev.target_max_bitrate_kbps >= 1500U) stream_bitrate_kbps_.store(std::min(ev.target_max_bitrate_kbps, 250000U), std::memory_order_release);
     }
 
     void sync_authorized_clients_periodic() {
@@ -312,6 +307,7 @@ namespace vibe::host_daemon {
       std::lock_guard<std::mutex> lock(mtx_);
       support.encoder_codecs = encoder_codecs_.load();
       auto next = merge_host_settings(config_store_, patch, support);
+      normalize_window_capture_config(next);
       const bool rebind = next.at("vsp_quic_port") != config_store_.at("vsp_quic_port");
       const bool was_enabled = host_enabled_;
       config_store_.swap(next);
@@ -578,6 +574,7 @@ namespace vibe::host_daemon {
       if (auto et_rpc = handle_easytier_controller_rpc(method, params); et_rpc.has_value()) {
         return et_rpc;
       }
+      if (method == "host.list_windows") return list_capturable_windows_rpc();
       if (method == "host.capture_preview") {
         const uint32_t max_w = std::clamp(params.value("max_width", 320U), 64U, 960U);
         const uint32_t max_h = std::clamp(params.value("max_height", 180U), 48U, 540U);
@@ -833,6 +830,7 @@ namespace vibe::host_daemon {
       const uint32_t target_fps = std::clamp(config_store_.value("minimum_fps_target", 60U), 15U, 240U);
 #if defined(_WIN32)
       capture_.store(parse_capture_preference(host_setting_text(config_store_, "capture")));
+      window_capture_.apply(config_store_);
       direct_input_.store(config_store_.value("wgc_direct_encoder_input", true));
 #endif
       // Saving a switch cannot overwrite the active client's negotiated rate.
@@ -984,6 +982,7 @@ namespace vibe::host_daemon {
     std::atomic<bool> prefer_hevc_ {false};
     std::atomic<bool> stream_audio_ {true};
     std::atomic<CapturePreference> capture_ {CapturePreference::Auto};
+    WindowCaptureConfigState window_capture_;
     std::atomic<bool> direct_input_ {true};
   };
 

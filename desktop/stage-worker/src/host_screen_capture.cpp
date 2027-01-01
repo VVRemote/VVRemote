@@ -10,6 +10,7 @@
 #include "frame_reuse.h"
 #include "d3d11_sdr.h"
 #include "wgc_capture.h"
+#include "host_window_capture.h"
 #include "host_winlogon_capture.h"
 #include "host_win_session.h"
 
@@ -34,43 +35,14 @@
 
 namespace vibe::host_daemon {
 
+  namespace detail {
+    void render_synthetic_fallback_bgra(uint32_t tick, CapturedDesktopFrame &out_frame);
+  }  // namespace detail
+
   namespace {
     uint64_t now_steady_us() noexcept {
       using namespace std::chrono;
       return static_cast<uint64_t>(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
-    }
-
-    std::string base64_encode(const uint8_t *data, std::size_t len) {
-      static constexpr char kTable[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-      std::string out;
-      out.reserve(((len + 2U) / 3U) * 4U);
-      for (std::size_t i = 0; i < len; i += 3U) {
-        const uint32_t b0 = data[i], b1 = (i + 1U < len) ? data[i + 1U] : 0U;
-        const uint32_t b2 = (i + 2U < len) ? data[i + 2U] : 0U;
-        const uint32_t triple = (b0 << 16U) | (b1 << 8U) | b2;
-        out.push_back(kTable[(triple >> 18U) & 0x3FU]);
-        out.push_back(kTable[(triple >> 12U) & 0x3FU]);
-        out.push_back((i + 1U < len) ? kTable[(triple >> 6U) & 0x3FU] : '=');
-        out.push_back((i + 2U < len) ? kTable[triple & 0x3FU] : '=');
-      }
-      return out;
-    }
-
-    void render_synthetic_fallback_bgra(uint32_t tick, CapturedDesktopFrame &out_frame) {
-      constexpr uint32_t w = 1280U, h = 720U;
-      out_frame.width = w; out_frame.height = h; out_frame.stride_bytes = w * 4U;
-      out_frame.is_duplicate_idle = false; out_frame.backend_name = "headless-synthetic";
-      out_frame.bgra_pixels.resize(static_cast<std::size_t>(w) * h * 4U);
-      for (uint32_t y = 0; y < h; ++y) {
-        uint8_t *row = out_frame.bgra_pixels.data() + static_cast<std::size_t>(y) * out_frame.stride_bytes;
-        for (uint32_t x = 0; x < w; ++x) {
-          row[x * 4U + 0U] = static_cast<uint8_t>((x + tick * 4U) & 0xFFU);
-          row[x * 4U + 1U] = static_cast<uint8_t>((y + tick * 2U) & 0xFFU);
-          row[x * 4U + 2U] = static_cast<uint8_t>(((x ^ y) + tick) & 0x7FU);
-          row[x * 4U + 3U] = 0xFFU;
-        }
-      }
     }
   }  // namespace
 
@@ -112,6 +84,9 @@ namespace vibe::host_daemon {
     FrameReuse reuse;
     WgcCapture wgc;
     WinlogonSharedCapturer winlogon;
+    uint64_t active_window_hwnd = 0;
+    StreamViewport window_viewport {};
+    bool has_window_viewport = false;
     bool duplicate_wake = false;
     MonitorColor color {};
     ScRgbToSdr sdr;
@@ -146,6 +121,9 @@ namespace vibe::host_daemon {
     void reset_dxgi() noexcept {
       wgc.close();
       winlogon.reset();
+      active_window_hwnd = 0;
+      window_viewport = {};
+      has_window_viewport = false;
       cursor = {};
       duplicate_wake = false;
       color = {};
@@ -169,9 +147,9 @@ namespace vibe::host_daemon {
       dupl_h = 0;
     }
 
-    bool create_device(Microsoft::WRL::ComPtr<IDXGIOutput> &output, HMONITOR monitor, bool for_wgc) {
+    bool create_device(Microsoft::WRL::ComPtr<IDXGIOutput> &output, HMONITOR monitor, bool for_wgc, bool window_mode = false) {
       Microsoft::WRL::ComPtr<IDXGIAdapter1> owner;
-      if ((monitor || !device_name.empty()) && !binding.resolve(target(), monitor, owner, output)) {
+      if (!window_mode && (monitor || !device_name.empty()) && !binding.resolve(target(), monitor, owner, output)) {
         // An indirect display may expose a valid HMONITOR only. WGC can
         // open that exact monitor; DDA must never pick an unrelated output.
         MONITORINFOEXW mi {};
@@ -500,34 +478,74 @@ namespace vibe::host_daemon {
       out_frame.height = dupl_h;
       out_frame.stride_bytes = dupl_w * 4U;
       out_frame.is_duplicate_idle = false;
-      backend_label = from_wgc ? (gpu ? "wgc-d3d11" : "wgc-cpu") : (gpu ? "dxgi-d3d11" : "dxgi-dd");
+      const bool window_wgc = from_wgc && previous.target_mode == CaptureTargetMode::Window;
+      backend_label = from_wgc
+        ? (window_wgc ? (gpu ? "wgc-window-d3d11" : "wgc-window-cpu")
+                      : (gpu ? "wgc-d3d11" : "wgc-cpu"))
+        : (gpu ? "dxgi-d3d11" : "dxgi-dd");
       if (hdr) backend_label += "-sdr";
       out_frame.backend_name = backend_label;
       return true;
     }
 
-    bool capture_wgc(CapturedDesktopFrame &out, StreamCaptureOptions options) {
+    bool clear_window_standby() noexcept {
+      wgc.close();
+      active_window_hwnd = 0;
+      has_window_viewport = false;
+      have_snapshot = false;
+      pending_reset = true;
+      backend_label = "standby";
+      return false;
+    }
+
+    bool capture_wgc(CapturedDesktopFrame &out, const StreamCaptureOptions &options) {
+      const bool window_mode = options.target_mode == CaptureTargetMode::Window;
       if (!wgc.active()) {
-        const POINT center {viewport.x + viewport.width / 2, viewport.y + viewport.height / 2};
-        const auto monitor = MonitorFromPoint(center, MONITOR_DEFAULTTONULL);
-        MONITORINFOEXW mi {};
-        mi.cbSize = sizeof(mi);
-        if (!monitor || !GetMonitorInfoW(monitor, &mi) ||
-            !capture_monitor_matches(target(), mi.szDevice, mi.rcMonitor)) return false;
-        color = monitor_color(monitor);
-        Microsoft::WRL::ComPtr<IDXGIOutput> output;
-        if (!create_device(output, monitor, true) ||
-            !wgc.open(d3d_dev.Get(), monitor, options.fps, color.hdr, options.composite_cursor)) return false;
+        if (window_mode) {
+          uint64_t resolved_hwnd = 0;
+          StreamViewport win_vp {};
+          if (!resolve_live_window_target(options.target_window_hwnd, options.target_window_title, resolved_hwnd, win_vp)) {
+            return clear_window_standby();
+          }
+          HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(resolved_hwnd));
+          const auto monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+          color = monitor ? monitor_color(monitor) : MonitorColor {};
+          Microsoft::WRL::ComPtr<IDXGIOutput> output;
+          if (!create_device(output, monitor, true, true) ||
+              !wgc.open_window(d3d_dev.Get(), hwnd, options.fps, color.hdr, options.composite_cursor)) {
+            return clear_window_standby();
+          }
+          active_window_hwnd = resolved_hwnd;
+          window_viewport = win_vp;
+          has_window_viewport = true;
+          pending_reset = true;
+        } else {
+          const POINT center {viewport.x + viewport.width / 2, viewport.y + viewport.height / 2};
+          const auto monitor = MonitorFromPoint(center, MONITOR_DEFAULTTONULL);
+          MONITORINFOEXW mi {};
+          mi.cbSize = sizeof(mi);
+          if (!monitor || !GetMonitorInfoW(monitor, &mi) ||
+              !capture_monitor_matches(target(), mi.szDevice, mi.rcMonitor)) return false;
+          color = monitor_color(monitor);
+          Microsoft::WRL::ComPtr<IDXGIOutput> output;
+          if (!create_device(output, monitor, true) ||
+              !wgc.open(d3d_dev.Get(), monitor, options.fps, color.hdr, options.composite_cursor)) return false;
+        }
+      } else if (window_mode) {
+        StreamViewport live_vp {};
+        if (!query_window_viewport(active_window_hwnd, live_vp)) return clear_window_standby();
+        window_viewport = live_vp;
+        has_window_viewport = true;
       }
       ID3D11Texture2D *tex = nullptr;
       const auto result = wgc.acquire(tex, out.changed_bounds, 0, &out.regions);
-      if (result == WgcCapture::Result::Lost) return false;
+      if (result == WgcCapture::Result::Lost) return window_mode ? clear_window_standby() : false;
       duplicate_wake = false;
       if (result == WgcCapture::Result::Idle) {
         out.is_duplicate_idle = true;
         if (have_snapshot && !options.allow_gpu && out.gpu_bgra) {
           if (!readback(gpu_cache.Get(), out)) return false;
-          out.backend_name = backend_label = "wgc-cpu";
+          out.backend_name = backend_label = window_mode ? "wgc-window-cpu" : "wgc-cpu";
           out.is_duplicate_idle = false;
         }
         return true;
@@ -535,8 +553,15 @@ namespace vibe::host_daemon {
       struct Release { WgcCapture &source; ~Release() { source.release(); } } release {wgc};
       D3D11_TEXTURE2D_DESC desc {};
       tex->GetDesc(&desc);
-      if (!target().accepts_frame(desc.Width, desc.Height)) return false;
-      if (have_snapshot && (dupl_w != desc.Width || dupl_h != desc.Height)) return false;
+      if (!window_mode && !target().accepts_frame(desc.Width, desc.Height)) return false;
+      if (have_snapshot && (dupl_w != desc.Width || dupl_h != desc.Height)) {
+        if (window_mode) {
+          wgc.close();
+          have_snapshot = false;
+          pending_reset = true;
+        }
+        return false;
+      }
       dupl_w = desc.Width;
       dupl_h = desc.Height;
       const auto &r = out.changed_bounds;
@@ -631,7 +656,7 @@ namespace vibe::host_daemon {
 
 #if defined(__APPLE__) || defined(VIBE_HAS_X11)
   bool HostScreenCapturer::self_test_frame(CapturedDesktopFrame &out) {
-    render_synthetic_fallback_bgra(0, out);
+    detail::render_synthetic_fallback_bgra(0, out);
     return true;
   }
 #endif
@@ -649,22 +674,6 @@ namespace vibe::host_daemon {
     return impl_->backend_label == "win32-gdi" ? 0 : impl_->adapter_id;
   }
 #endif
-
-  std::pair<uint32_t, uint32_t> HostScreenCapturer::query_primary_screen_extent() {
-#if defined(_WIN32)
-    const int w = GetSystemMetrics(SM_CXSCREEN);
-    const int h = GetSystemMetrics(SM_CYSCREEN);
-    if (w > 0 && h > 0) {
-      return {static_cast<uint32_t>(w), static_cast<uint32_t>(h)};
-    }
-#elif defined(__APPLE__)
-    return AppleScreenCapture::extent();
-#elif defined(VIBE_HAS_X11)
-    const auto mode = HostSessionDisplay::physical_mode();
-    if (mode[0] && mode[1]) return {mode[0], mode[1]};
-#endif
-    return {1920U, 1080U};
-  }
 
   bool HostScreenCapturer::capture_next_frame(uint32_t display_index, CapturedDesktopFrame &out_frame) {
     const uint64_t t0 = now_steady_us();
@@ -690,7 +699,7 @@ namespace vibe::host_daemon {
     (void) display_index;
 #endif
     if (!ok) {
-      render_synthetic_fallback_bgra(++impl_->synthetic_tick, out_frame);
+      detail::render_synthetic_fallback_bgra(++impl_->synthetic_tick, out_frame);
       impl_->backend_label = out_frame.backend_name;
     }
     out_frame.capture_dur_us = static_cast<uint32_t>(std::max<uint64_t>(1U, now_steady_us() - t0));
@@ -720,6 +729,9 @@ namespace vibe::host_daemon {
 #if defined(_WIN32)
     if (impl_->desktop == DesktopState::System && impl_->winlogon.has_viewport()) {
       return impl_->winlogon.viewport();
+    }
+    if (impl_->previous.target_mode == CaptureTargetMode::Window && impl_->has_window_viewport) {
+      return impl_->window_viewport;
     }
 #elif defined(VIBE_HAS_X11)
     return impl_->x11.viewport();
@@ -797,7 +809,11 @@ namespace vibe::host_daemon {
     const auto state = Impl::current_desktop(&direct);
     if (state != c.desktop && on_desktop_change) on_desktop_change();
     c.direct_desktop = direct;
-    const bool reconfigure = options.preference != c.previous.preference ||
+    const bool target_changed =
+      options.target_mode != c.previous.target_mode ||
+      options.target_window_hwnd != c.previous.target_window_hwnd ||
+      options.target_window_title != c.previous.target_window_title;
+    const bool reconfigure = target_changed || options.preference != c.previous.preference ||
       options.composite_cursor != c.previous.composite_cursor ||
       options.allow_gpu != c.previous.allow_gpu || options.fps != c.previous.fps;
     // Keep ownership of the live output and D3D11 device across an option
@@ -807,7 +823,7 @@ namespace vibe::host_daemon {
       c.reuse = {};
     }
     const bool hotplug = state == DesktopState::Ordinary && c.binding.stale();
-    if (hotplug || options.preference != c.previous.preference) c.policy = {};
+    if (hotplug || target_changed || options.preference != c.previous.preference) c.policy = {};
     c.previous = options;
     const auto now = std::chrono::steady_clock::now();
     const auto source = c.policy.select(state, options, now);
@@ -824,10 +840,19 @@ namespace vibe::host_daemon {
     out.changed_permille = 1000;
     out.changed_bounds = {};
     bool ok = false;
+    const bool window_mode = options.target_mode == CaptureTargetMode::Window && state == DesktopState::Ordinary;
     if (source == CaptureSource::Wgc) {
       if (c.capture_wgc(out, options)) {
         if (!c.have_snapshot) return false;
         ok = true;
+      } else if (window_mode) {
+        // Privacy isolation: never fall back to full-desktop DDA or GDI when
+        // single-window capture loses, minimizes, or cannot resolve its HWND.
+        c.reset_dxgi();
+        out = {};
+        c.backend_label = "standby";
+        out.backend_name = "standby";
+        return false;
       } else {
         c.policy.wgc_failed();
         c.transition(CaptureSource::Dda, state, out);
@@ -918,8 +943,9 @@ namespace vibe::host_daemon {
 
   bool HostScreenCapturer::can_publish(const CapturedDesktopFrame &frame, bool allow_system) const {
 #if defined(_WIN32)
-    if (!impl_->target().accepts_frame(frame.width, frame.height)) return false;
-    if (!frame.system_desktop && impl_->binding.stale()) return false;
+    const bool window_frame = !frame.system_desktop && impl_->previous.target_mode == CaptureTargetMode::Window;
+    if (!window_frame && !impl_->target().accepts_frame(frame.width, frame.height)) return false;
+    if (!frame.system_desktop && !window_frame && impl_->binding.stale()) return false;
     const auto state = Impl::current_desktop();
     return frame.system_desktop ? (allow_system && state == DesktopState::System)
                                 : state == DesktopState::Ordinary;
@@ -934,36 +960,6 @@ namespace vibe::host_daemon {
     (void)allow_system;
     return true;
 #endif
-  }
-
-  std::string HostScreenCapturer::encode_preview_bmp_data_uri(
-    const CapturedDesktopFrame &frame, uint32_t max_width, uint32_t max_height
-  ) {
-    if (frame.width == 0U || frame.height == 0U || frame.bgra_pixels.empty()) return {};
-    const uint32_t dst_w = std::max(16U, std::min(frame.width, max_width));
-    const uint32_t dst_h = std::max(16U, std::min(frame.height, max_height));
-    const uint32_t row_padded = ((dst_w * 3U) + 3U) & ~3U;
-    const uint32_t pixel_bytes = row_padded * dst_h, total_bytes = 54U + pixel_bytes;
-    std::vector<uint8_t> bmp(total_bytes, 0U);
-    bmp[0] = 'B'; bmp[1] = 'M';
-    auto put_u32 = [&bmp](std::size_t off, uint32_t v) {
-      for (std::size_t k = 0; k < 4U; ++k) bmp[off + k] = static_cast<uint8_t>((v >> (k * 8U)) & 0xFFU);
-    };
-    put_u32(2U, total_bytes); put_u32(10U, 54U); put_u32(14U, 40U);
-    put_u32(18U, dst_w); put_u32(22U, dst_h);
-    bmp[26] = 1U; bmp[28] = 24U; put_u32(34U, pixel_bytes);
-    for (uint32_t y = 0; y < dst_h; ++y) {
-      const uint32_t src_y = ((dst_h - 1U - y) * frame.height) / dst_h;
-      const uint8_t *src_row = frame.bgra_pixels.data() + static_cast<std::size_t>(src_y) * frame.stride_bytes;
-      uint8_t *dst_row = bmp.data() + 54U + static_cast<std::size_t>(y) * row_padded;
-      for (uint32_t x = 0; x < dst_w; ++x) {
-        const uint32_t src_x = (x * frame.width) / dst_w;
-        dst_row[x * 3U + 0U] = src_row[src_x * 4U + 0U];
-        dst_row[x * 3U + 1U] = src_row[src_x * 4U + 1U];
-        dst_row[x * 3U + 2U] = src_row[src_x * 4U + 2U];
-      }
-    }
-    return "data:image/bmp;base64," + base64_encode(bmp.data(), bmp.size());
   }
 
 }  // namespace vibe::host_daemon

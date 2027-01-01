@@ -1,14 +1,18 @@
 import { JoinMeshNetworkModal } from '@/features/network/JoinMeshNetworkModal';
 import { DEFAULT_EASYTIER_BOOTSTRAP_PEER } from '@/generated/vspConstants';
 import { renderUiText, tr, useI18n, type UiText } from '@/i18n';
-import { useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Power, RotateCcw, Save, Search, ShieldAlert } from 'lucide-react';
 import { Badge, Button, Card, Input, LiveNotice, SelectField, Switch } from '@/components/ui/Primitives';
+import { HostWindowPickerControl } from '@/features/host/HostWindowPickerControl';
 import {
   getVibepolloDesktopSettingsCatalog,
   type DesktopSettingCategory,
   type DesktopSettingField,
+  type HostCapturableWindow,
+  type HostWindowListResponse,
 } from '@/features/host/vibepolloSettingsCatalog';
+import { invokeDesktopCommand } from '@/lib/tauriBridge';
 import { cn } from '@/lib/utils';
 import { useWorkbenchStore } from '@/store/useWorkbenchStore';
 
@@ -33,10 +37,38 @@ export function HostAdvancedCatalogPanel() {
   const [showConfigKeys, setShowConfigKeys] = useState(false);
   const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({});
   const [rangeErrors, setRangeErrors] = useState<Record<string, UiText>>({});
+  const [capturableWindows, setCapturableWindows] = useState<HostCapturableWindow[]>([]);
+  const [loadingWindows, setLoadingWindows] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const effectiveValue = (key: string): unknown =>
     key in dirtyConfigPatch ? dirtyConfigPatch[key] : hostConfig[key];
+  const windowModeActive = String(effectiveValue('capture_target_mode') ?? 'monitor') === 'window';
+
+  const refreshCapturableWindows = useCallback(async () => {
+    if (!mountedRef.current) return;
+    setLoadingWindows(true);
+    try {
+      const res = await invokeDesktopCommand<HostWindowListResponse>('host_list_windows');
+      if (mountedRef.current) setCapturableWindows(Array.isArray(res?.windows) ? res.windows : []);
+    } catch {
+      if (mountedRef.current) setCapturableWindows([]);
+    } finally {
+      if (mountedRef.current) setLoadingWindows(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if ((!platform || platform === 'windows') && activeCatId === 'display' && windowModeActive) {
+      void refreshCapturableWindows();
+    }
+  }, [platform, activeCatId, windowModeActive, refreshCapturableWindows]);
 
   const dirtyCount = Object.keys(dirtyConfigPatch).length;
   const hasRangeError = Object.keys(rangeErrors).length > 0;
@@ -45,7 +77,13 @@ export function HostAdvancedCatalogPanel() {
     const q = searchQuery.trim().toLowerCase();
     if (!q) {
       const cat = catalog.find((c) => c.id === activeCatId);
-      return cat ? cat.groups : [];
+      if (!cat) return [];
+      if (windowModeActive) return cat.groups;
+      return cat.groups.map((grp) =>
+        grp.id === 'sec-display-window'
+          ? { ...grp, fields: grp.fields.filter((f) => f.key === 'capture_target_mode') }
+          : grp,
+      );
     }
     return catalog.flatMap((cat) =>
       cat.groups
@@ -62,7 +100,7 @@ export function HostAdvancedCatalogPanel() {
         }))
         .filter((grp) => grp.fields.length > 0),
     );
-  }, [catalog, activeCatId, searchQuery]);
+  }, [catalog, activeCatId, searchQuery, windowModeActive]);
 
   const handleNumberChange = (field: DesktopSettingField, raw: string) => {
     setNumberDrafts((prev) => ({ ...prev, [field.key]: raw }));
@@ -105,6 +143,23 @@ export function HostAdvancedCatalogPanel() {
     const hint = `${id}-hint-${field.key}`;
     if (field.key === 'easytier_peers') {
       return <Button variant="outline" size="sm" aria-describedby={hint} onClick={() => setMeshOpen(true)}>{tr('join.manageServers')}</Button>;
+    }
+    if (field.key === 'capture_window_hwnd') {
+      return (
+        <HostWindowPickerControl
+          label={field.label}
+          hintId={hint}
+          currentHwnd={Number(val ?? 0) || 0}
+          currentTitle={String(effectiveValue('capture_window_title') ?? '')}
+          windows={capturableWindows}
+          loading={loadingWindows}
+          onSelectWindow={(hwnd, title) => {
+            stageConfigField('capture_window_hwnd', hwnd);
+            if (title) stageConfigField('capture_window_title', title);
+          }}
+          onRefresh={() => void refreshCapturableWindows()}
+        />
+      );
     }
     switch (field.kind) {
       case 'boolean':

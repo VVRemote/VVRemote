@@ -7,6 +7,24 @@ import { getVibepolloSystemAndIoCategories } from '@/features/host/vibepolloSyst
 
 export type SettingControlKind = 'boolean' | 'number' | 'text' | 'select';
 
+export interface HostCapturableWindow {
+  hwnd: number;
+  hwnd_hex: string;
+  title: string;
+  class_name: string;
+  process_name: string;
+  pid: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface HostWindowListResponse {
+  ok: boolean;
+  windows: HostCapturableWindow[];
+}
+
 export interface DesktopSettingField {
   key: string;
   label: string;
@@ -57,6 +75,39 @@ function desktopFields(): DesktopSettingCategory[] {
             max: VDD_GRACE_MAX_SEC,
             step: 10,
             keywords: tr('display.retentionKeywords'),
+          },
+        ],
+      },
+      {
+        id: 'sec-display-window',
+        title: tr('display.windowCapture'),
+        subtitle: tr('display.windowCaptureHint'),
+        fields: [
+          {
+            key: 'capture_target_mode',
+            label: tr('display.windowMode'),
+            description: tr('display.windowModeHint'),
+            kind: 'select',
+            keywords: tr('display.windowModeKeywords'),
+            options: [
+              { value: 'monitor', label: tr('display.windowModeMonitor') },
+              { value: 'window', label: tr('display.windowModeWindow') },
+            ],
+          },
+          {
+            key: 'capture_window_hwnd',
+            label: tr('display.windowHandle'),
+            description: tr('display.windowHandleHint'),
+            kind: 'number',
+            min: 0,
+            keywords: tr('display.windowHandleKeywords'),
+          },
+          {
+            key: 'capture_window_title',
+            label: tr('display.windowTitle'),
+            description: tr('display.windowTitleHint'),
+            kind: 'text',
+            keywords: tr('display.windowTitleKeywords'),
           },
         ],
       },
@@ -247,7 +298,14 @@ export function getVibepolloDesktopSettingsCatalog(
   platform?: string,
 ): DesktopSettingCategory[] {
   const support = config.vv_host_settings as Record<string, unknown> | undefined;
-  const legacyWindowsKeys = ['capture', 'wgc_direct_encoder_input', 'vsp_vdd_disconnect_grace_sec'];
+  const legacyWindowsKeys = [
+    'capture',
+    'capture_target_mode',
+    'capture_window_hwnd',
+    'capture_window_title',
+    'wgc_direct_encoder_input',
+    'vsp_vdd_disconnect_grace_sec',
+  ];
   const fallback = !platform || platform === 'windows' ? [...legacyKeys, ...legacyWindowsKeys] : legacyKeys;
   const allowed = new Set(Array.isArray(support?.keys) ? strings(support.keys) : fallback);
   const vendors = strings(support?.encoders);

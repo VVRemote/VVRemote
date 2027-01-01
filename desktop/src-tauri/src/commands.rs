@@ -494,6 +494,17 @@ pub mod tauri_commands {
     }
 
     #[tauri::command]
+    pub async fn host_list_windows(
+        state: State<'_, AppDaemonState>,
+    ) -> Result<Value, String> {
+        let _ = state.host_daemon_sup.ensure_running(&state.host_ipc).await;
+        Ok(state
+            .host_ipc
+            .call_or_shadow("host.list_windows", json!({}))
+            .await)
+    }
+
+    #[tauri::command]
     pub fn validate_easytier_uris(raw_uris: String) -> EasyTierUriValidationReport {
         validate_easytier_bootstrap_uris(&raw_uris)
     }

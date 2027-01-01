@@ -77,6 +77,22 @@ namespace vibe::host_daemon {
       (void)backend;
 #endif
     }
+    template<class Bridge>
+    StreamViewport sync_live_viewport(const HostSessionDisplay &display, const StreamCaptureOptions &capture,
+                                      uint32_t width, uint32_t height, Bridge &bridge) const {
+#if defined(_WIN32)
+      const bool win_mode = capture.target_mode == CaptureTargetMode::Window;
+      auto vp = (captured.system_desktop || win_mode) ? capturer.active_capture_viewport() : display.viewport();
+      if (vp.width > 0 && vp.height > 0) {
+        vp.fit(int(width), int(height), stretch);
+        if (captured.source_changed || win_mode) bridge.set_stream_viewport(vp);
+      }
+      return vp;
+#else
+      (void)capture; (void)width; (void)height; (void)bridge;
+      return display.viewport();
+#endif
+    }
 #if defined(_WIN32)
     const HostOsBridge *os_bridge = nullptr;
     HostGpuUpload upload;

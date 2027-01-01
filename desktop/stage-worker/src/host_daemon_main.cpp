@@ -410,16 +410,12 @@ namespace {
 #endif
       s.copy_bytes_saved += s.captured.avoided_copy_bytes;
       s.reduced_full_damage += s.captured.reduced_full_damage;
+      const auto live_vp = s.sync_live_viewport(persistent_display, capture, width, height, backend.os_bridge());
       if (s.captured.source_changed) {
         ++s.events.source_changes;
         s.budget.source_changed(deadline);
 #if defined(_WIN32)
         s.upload.reset();
-        auto active_vp = s.captured.system_desktop
-          ? s.capturer.active_capture_viewport()
-          : persistent_display.viewport();
-        active_vp.fit(int(width), int(height), s.stretch);
-        backend.os_bridge().set_stream_viewport(active_vp);
 #elif defined(VIBE_HAS_X11)
         // The same physical-pixel origin drives capture, input and both cursor modes.
         backend.os_bridge().set_stream_viewport(s.capturer.active_capture_viewport());
@@ -480,8 +476,8 @@ namespace {
                           s.captured.changed_permille && s.patch.eligible(s.features);
       if ((update || detail) && vibe_server_desktop_patch_limit(srv, session) &&
           deadline.admits(Clock::now()) &&
-          (detail ? s.patch.prepare_detail(s.captured, persistent_display.viewport(), s.features)
-                  : s.patch.prepare(s.captured, persistent_display.viewport(), s.features)) &&
+          (detail ? s.patch.prepare_detail(s.captured, live_vp, s.features)
+                  : s.patch.prepare(s.captured, live_vp, s.features)) &&
           s.capturer.can_publish(s.captured, false)) {
         const auto now = Clock::now();
         const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(deadline.expires() - now);

@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace vibe::host_daemon {
   enum class CapturePreference : uint8_t { Auto, Dda, Wgc };
+  enum class CaptureTargetMode : uint8_t { Monitor = 0, Window = 1 };
   enum class DesktopState : uint8_t { Ordinary, System, Inaccessible };
   enum class CaptureSource : uint8_t { Blocked, Dda, Wgc };
 
@@ -14,6 +16,11 @@ namespace vibe::host_daemon {
     if (value == "ddx" || value == "dxgi" || value == "dda") return CapturePreference::Dda;
     if (value == "wgc") return CapturePreference::Wgc;
     return CapturePreference::Auto;
+  }
+
+  inline CaptureTargetMode parse_capture_target_mode(std::string_view value) noexcept {
+    if (value == "window") return CaptureTargetMode::Window;
+    return CaptureTargetMode::Monitor;
   }
 
   // CPU wall time inside capture, including any synchronization with the driver.
@@ -32,6 +39,9 @@ namespace vibe::host_daemon {
     bool find_scroll = false;
     bool composite_cursor = false;
     bool recheck_idle_source = false;
+    CaptureTargetMode target_mode = CaptureTargetMode::Monitor;
+    uint64_t target_window_hwnd = 0;
+    std::string target_window_title;
     bool sustained_motion = false;
 #if defined(_WIN32)
     class HostVideoEncoder *snapshot_encoder = nullptr;
@@ -106,7 +116,7 @@ namespace vibe::host_daemon {
 
     // A switch changes sources even if the selected API itself stays DDA.
     // The owner invalidates all old frame storage on a desktop change.
-    CaptureSource select(DesktopState desktop, StreamCaptureOptions options, Time now) noexcept {
+    CaptureSource select(DesktopState desktop, const StreamCaptureOptions &options, Time now) noexcept {
       if (desktop != DesktopState::Ordinary) {
         normal_ = false;
         return desktop == DesktopState::System && options.allow_system
@@ -116,6 +126,11 @@ namespace vibe::host_daemon {
         normal_ = true;
         wgc_failed_ = dda_failed_ = false;
         hold_until_ = now + std::chrono::milliseconds(750);
+      }
+      // Single-window capture is strictly WGC-only so private desktop
+      // content can never leak through a silent DDA or GDI fallback.
+      if (options.target_mode == CaptureTargetMode::Window) {
+        return CaptureSource::Wgc;
       }
       if (options.preference == CapturePreference::Dda || wgc_failed_ || now < hold_until_)
         return CaptureSource::Dda;

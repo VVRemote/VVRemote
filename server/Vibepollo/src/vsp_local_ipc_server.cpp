@@ -83,6 +83,9 @@ namespace vibe::local_ipc {
           {"dd_use_sunshine_virtual_display_driver", true},
           {"dd_config_revert_on_disconnect", true},
           {"capture", "auto"},
+          {"capture_target_mode", "monitor"},
+          {"capture_window_hwnd", 0},
+          {"capture_window_title", ""},
           {"encoder", "auto"},
           {"hevc_mode", "3"},
           {"av1_mode", "3"},
@@ -205,6 +208,22 @@ namespace vibe::local_ipc {
             policy::clamp_vdd_disconnect_grace_sec(config_store_["vsp_vdd_disconnect_grace_sec"].get<int>());
           config_store_["vsp_vdd_disconnect_grace_sec"] = clamped;
           config::easytier_vsp.vsp_vdd_disconnect_grace_sec = static_cast<int>(clamped);
+        }
+        const std::string target_mode = config_store_.value("capture_target_mode", std::string("monitor"));
+        config_store_["capture_target_mode"] = target_mode == "window" ? "window" : "monitor";
+        if (config_store_.contains("capture_window_hwnd")) {
+          const auto &raw_hwnd = config_store_["capture_window_hwnd"];
+          if (raw_hwnd.is_number_integer()) {
+            const auto signed_val = raw_hwnd.get<int64_t>();
+            config_store_["capture_window_hwnd"] = signed_val > 0 ? static_cast<uint64_t>(signed_val) : 0U;
+          } else if (!raw_hwnd.is_number_unsigned()) {
+            config_store_["capture_window_hwnd"] = 0U;
+          }
+        } else {
+          config_store_["capture_window_hwnd"] = 0U;
+        }
+        if (!config_store_.contains("capture_window_title") || !config_store_["capture_window_title"].is_string()) {
+          config_store_["capture_window_title"] = "";
         }
         if (config_store_.contains("vsp_external_wan_host") && config_store_["vsp_external_wan_host"].is_string()) {
           config::easytier_vsp.vsp_external_wan_host = config_store_["vsp_external_wan_host"].get<std::string>();
@@ -669,6 +688,9 @@ namespace vibe::local_ipc {
       }
       if (auto custom = backend_->dispatch_custom_rpc(method, params); custom.has_value()) {
         return make_ok(std::move(*custom));
+      }
+      if (method == kMethodListWindows) {
+        return make_ok({{"ok", true}, {"windows", nlohmann::json::array()}});
       }
       return make_err(kRpcErrMethodNotFound, "Unknown local IPC RPC method");
     } catch (const std::exception &ex) {

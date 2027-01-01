@@ -125,6 +125,9 @@ impl Default for OfflineHostShadowState {
                 "dd_config_revert_on_disconnect": true,
                 "dd_virtual_display_scale": "100",
                 "capture": "auto",
+                "capture_target_mode": "monitor",
+                "capture_window_hwnd": 0,
+                "capture_window_title": "",
                 "encoder": "auto",
                 "hevc_mode": "0",
                 "av1_mode": "0",
@@ -418,6 +421,7 @@ impl HostIpcClient {
             }
             "host.list_clients" => json!({ "clients": st.clients }),
             "host.list_apps" => json!({ "apps": st.apps }),
+            "host.list_windows" => json!({ "ok": true, "windows": [] }),
             "host.get_telemetry" => json!({
                 "capture_dur_us": 0,
                 "encode_queue_us": 0,
@@ -500,4 +504,39 @@ async fn offline_host_mutations_return_err_and_leave_shadow_state_unchanged() {
     assert_eq!(ipc.call_or_shadow("host.get_config", json!({})).await, config_before);
     assert_eq!(ipc.call_or_shadow("host.list_clients", json!({})).await, clients_before);
     assert_eq!(ipc.call_or_shadow("host.list_apps", json!({})).await, apps_before);
+}
+
+#[tokio::test]
+async fn window_capture_config_and_list_windows_shadow_defaults() {
+    let ipc = HostIpcClient::new("/nonexistent/vvremote-test/ctrl.sock");
+    let listed = ipc.call_or_shadow("host.list_windows", json!({})).await;
+    assert_eq!(listed["ok"], true);
+    assert_eq!(listed["windows"], json!([]));
+
+    let cfg = ipc.call_or_shadow("host.get_config", json!({})).await;
+    assert_eq!(cfg["capture_target_mode"], "monitor");
+    assert_eq!(cfg["capture_window_hwnd"], 0);
+    assert_eq!(cfg["capture_window_title"], "");
+
+    let params = json!({
+        "config": {
+            "capture_target_mode": "window",
+            "capture_window_hwnd": 4660,
+            "capture_window_title": "Visual Studio Code",
+        }
+    });
+    let err = ipc
+        .call_live_mutation("host.save_config", params.clone())
+        .await
+        .expect_err("offline host.save_config must fail when IPC socket is unreachable");
+    assert_eq!(err, crate::ui_language::start_host());
+
+    let fallback = ipc.call_or_shadow("host.save_config", params).await;
+    assert_eq!(fallback["ok"], false);
+    assert_eq!(fallback["ipc_connected"], false);
+
+    let after = ipc.call_or_shadow("host.get_config", json!({})).await;
+    assert_eq!(after["capture_target_mode"], "monitor");
+    assert_eq!(after["capture_window_hwnd"], 0);
+    assert_eq!(after["capture_window_title"], "");
 }

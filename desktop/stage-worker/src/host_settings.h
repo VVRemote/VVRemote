@@ -16,6 +16,9 @@ namespace vibe::host_daemon {
         {"sunshine_name", default_host_name},
         {"locale", "system"},
         {"capture", "auto"},
+        {"capture_target_mode", "monitor"},
+        {"capture_window_hwnd", 0},
+        {"capture_window_title", ""},
         {"render_gpu", "auto"},
         {"wgc_direct_encoder_input", true},
         {"encoder", "auto"},
@@ -80,7 +83,11 @@ namespace vibe::host_daemon {
         "easytier_enabled", "easytier_network_name", "easytier_listener_port", "easytier_peers",
       };
       if (platform == "windows") {
-        result.insert(result.end(), {"vsp_vdd_disconnect_grace_sec", "capture", "native_pen_touch"});
+        result.insert(result.end(), {
+          "vsp_vdd_disconnect_grace_sec", "capture",
+          "capture_target_mode", "capture_window_hwnd", "capture_window_title",
+          "native_pen_touch",
+        });
         if (video) {
           result.push_back("wgc_direct_encoder_input");
           result.push_back("render_gpu");
@@ -199,6 +206,17 @@ namespace vibe::host_daemon {
     const auto capture = host_setting_text(stored, "capture");
     if (capture == "dxgi" || capture == "dda") view["capture"] = "ddx";
     else if (capture != "wgc" && capture != "ddx") view["capture"] = "auto";
+    const auto target_mode = host_setting_text(stored, "capture_target_mode");
+    view["capture_target_mode"] = target_mode == "window" ? "window" : "monitor";
+    if (const auto it = stored.find("capture_window_hwnd"); it != stored.end()) {
+      if (it->is_number_unsigned()) view["capture_window_hwnd"] = it->get<uint64_t>();
+      else if (it->is_number_integer() && it->get<int64_t>() > 0)
+        view["capture_window_hwnd"] = static_cast<uint64_t>(it->get<int64_t>());
+      else view["capture_window_hwnd"] = 0U;
+    } else {
+      view["capture_window_hwnd"] = 0U;
+    }
+    view["capture_window_title"] = host_setting_text(stored, "capture_window_title");
     return view;
   }
 
@@ -234,6 +252,11 @@ namespace vibe::host_daemon {
     }
     if (key == "amd_quality") return value == "speed" || value == "balanced" || value == "quality";
     if (key == "capture") return value == "auto" || value == "ddx" || value == "wgc";
+    if (key == "capture_target_mode") return value == "monitor" || value == "window";
+    if (key == "capture_window_hwnd") {
+      return value.is_number_unsigned() || (value.is_number_integer() && value.get<int64_t>() >= 0);
+    }
+    if (key == "capture_window_title") return value.is_string();
     if (key == "output_name") return value == "" || (value.is_string() &&
         std::find(support.outputs.begin(), support.outputs.end(), value.get<std::string>()) != support.outputs.end());
     if (key == "sunshine_name") return value.is_string() &&

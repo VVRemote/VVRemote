@@ -59,6 +59,7 @@ export interface DesktopCommandArgs {
   host_debug_capture_status: EmptyArgs;
   host_delete_app: { id: string };
   host_kick_active_session: EmptyArgs;
+  host_list_windows: EmptyArgs;
   host_push_files_to_controller: { paths: string[] };
   host_recover_virtual_display: { mode: string };
   host_rename_client: { ed25519PubkeyHex: string; deviceName: string };
