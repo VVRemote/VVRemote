@@ -45,6 +45,7 @@ HARNESS_CPP = r'''
 #include "input_context_types.h"
 #include "src/input_packet_buffer.h"
 #include "src/input_scroll_policy.h"
+#include "src/platform/windows/vsp_dxgi_cursor_bridge.h"
 #include "src/platform/windows/win32_clipboard_safe.h"
 #include "src/platform/windows/win32_input_builder.h"
 #include "src/vibe_abr/vibe_target_abr.cpp"
@@ -55,7 +56,6 @@ HARNESS_CPP = r'''
 #include "src/vsp_session_bridge.cpp"
 #include "src/vsp_host_coordinator.cpp"
 #include "src/cbs_sps_policy.h"
-#include "src/platform/windows/vsp_dxgi_cursor_bridge.h"
 
 static_assert(VSP_VIDEO_FLAG_KEYFRAME == 0x01U);
 static_assert(VSP_VIDEO_FLAG_END_OF_FRAME == 0x02U);
@@ -595,64 +595,26 @@ int main() {
     const auto reconf_dir = coord.consume_pending_encoder_directive();
     assert(reconf_dir.has_value() && reconf_dir->recovery_kind == vibe::abr::RecoveryDirectiveKind::ColdStartIdr);
 
-    // 6D. `vibe_server_push_cursor_shape` + `platf::dxgi::forward_dxgi_pointer_shape_to_vsp` (BGRA -> RGBA & hidden):
-    g_pushed_cursors_mock.clear();
-    assert(coord.on_cursor_shape(0x1234ULL, VSP_CURSOR_KIND_IBEAM, true, 0, 0, 0, 0, nullptr, 0));
-    assert(g_pushed_cursors_mock.size() == 1 && g_pushed_cursors_mock[0].standard_kind == VSP_CURSOR_KIND_IBEAM);
-
-    // 2x1 DXGI BGRA pixel `[B=0x11, G=0x22, R=0x33, A=0xFF, B=0x44, G=0x55, R=0x66, A=0x80]` -> RGBA `[0x33,0x22,0x11,0xFF, ...]`:
-    const std::array<uint8_t, 8> dxgi_bgra {0x11, 0x22, 0x33, 0xFF, 0x44, 0x55, 0x66, 0x80};
-    assert(platf::dxgi::forward_dxgi_pointer_shape_to_vsp(
-      platf::dxgi::kDxgiPtrTypeColor, 2, 1, 8, 1, 0, dxgi_bgra.data(), dxgi_bgra.size(), true
-    ));
-    assert(g_pushed_cursors_mock.size() == 2);
-    assert(g_pushed_cursors_mock[1].standard_kind == VSP_CURSOR_KIND_CUSTOM_RGBA && g_pushed_cursors_mock[1].visible);
-    assert(g_pushed_cursors_mock[1].rgba.size() == 8 &&
-           g_pushed_cursors_mock[1].rgba[0] == 0x33 && g_pushed_cursors_mock[1].rgba[1] == 0x22 &&
-           g_pushed_cursors_mock[1].rgba[2] == 0x11 && g_pushed_cursors_mock[1].rgba[3] == 0xFF);
-    assert(platf::dxgi::forward_dxgi_pointer_shape_to_vsp(
-      platf::dxgi::kDxgiPtrTypeColor, 2, 1, 8, 1, 0, dxgi_bgra.data(), dxgi_bgra.size(), false
-    ));
-    assert(g_pushed_cursors_mock.size() == 3 &&
-           g_pushed_cursors_mock[2].standard_kind == VSP_CURSOR_KIND_HIDDEN && !g_pushed_cursors_mock[2].visible);
-
     // 6D-2. DXGI pointer gate: mouse moves with PointerShapeBufferSize == 0 and unchanged visibility must NOT forward:
     {
-      g_pushed_cursors_mock.clear();
       std::optional<bool> last_vsp_visible;
-      auto maybe_forward = [&](uint32_t shape_buf_size, bool mouse_updated, bool visible) {
-        if (platf::dxgi::should_forward_dxgi_pointer_update(shape_buf_size, mouse_updated, visible, last_vsp_visible)) {
-          if (platf::dxgi::forward_dxgi_pointer_shape_to_vsp(
-                platf::dxgi::kDxgiPtrTypeColor, 2, 1, 8, 1, 0, dxgi_bgra.data(), dxgi_bgra.size(), visible
-              )) {
-            last_vsp_visible = visible;
-          }
-        }
-      };
-      // Initial shape arrival forwards and records visible=true.
-      maybe_forward(8U, true, true);
-      assert(g_pushed_cursors_mock.size() == 1);
+      // Initial shape arrival forwards.
+      assert(platf::dxgi::should_forward_dxgi_pointer_update(8U, true, true, last_vsp_visible));
+      last_vsp_visible = true;
       // Repeated plain mouse moves with PointerShapeBufferSize == 0 and visible=true must not forward.
-      for (int i = 0; i < 64; ++i) {
-        maybe_forward(0U, true, true);
-      }
-      assert(g_pushed_cursors_mock.size() == 1);
+      assert(!platf::dxgi::should_forward_dxgi_pointer_update(0U, true, true, last_vsp_visible));
+      assert(!platf::dxgi::should_forward_dxgi_pointer_update(0U, false, true, last_vsp_visible));
       // Visibility transition true -> false must forward hidden cursor.
-      maybe_forward(0U, true, false);
-      assert(g_pushed_cursors_mock.size() == 2 && !g_pushed_cursors_mock[1].visible);
+      assert(platf::dxgi::should_forward_dxgi_pointer_update(0U, true, false, last_vsp_visible));
+      last_vsp_visible = false;
       // Repeated moves while hidden must not forward.
-      for (int i = 0; i < 16; ++i) {
-        maybe_forward(0U, true, false);
-      }
-      assert(g_pushed_cursors_mock.size() == 2);
+      assert(!platf::dxgi::should_forward_dxgi_pointer_update(0U, true, false, last_vsp_visible));
       // Visibility transition false -> true must forward shape again.
-      maybe_forward(0U, true, true);
-      assert(g_pushed_cursors_mock.size() == 3 && g_pushed_cursors_mock[2].visible);
+      assert(platf::dxgi::should_forward_dxgi_pointer_update(0U, true, true, last_vsp_visible));
+      last_vsp_visible = true;
       // New shape buffer while already visible must forward.
-      maybe_forward(8U, false, true);
-      assert(g_pushed_cursors_mock.size() == 4);
+      assert(platf::dxgi::should_forward_dxgi_pointer_update(8U, false, true, last_vsp_visible));
     }
-
     // 6E. Zero-Tax Dynamic FEC propagation & legacy RTP isolation across `VspHostCoordinator::step_once`:
     coord.configure_feature_flags(true, true, true);
     g_mock_active_client_ed25519_hex.clear();

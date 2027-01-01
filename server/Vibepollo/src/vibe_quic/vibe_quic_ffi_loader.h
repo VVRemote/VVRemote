@@ -39,9 +39,6 @@ extern "C" {
   __attribute__((weak)) int vibe_server_set_manual_wan_endpoint(const char *, uint16_t, uint16_t);
   __attribute__((weak)) int vibe_server_query_mapped_wan_endpoint(char *, std::size_t);
   __attribute__((weak)) int vibe_probe_direct_stun_endpoint(const char *, int, uint32_t, char *, std::size_t);
-  __attribute__((weak)) int vibe_server_push_cursor_shape(
-    uint64_t, uint64_t, uint32_t, bool, uint32_t, uint32_t, int32_t, int32_t, const uint8_t *, std::size_t
-  );
   __attribute__((weak)) int vibe_client_set_privacy_curtain(uint64_t, bool);
   __attribute__((weak)) int vibe_client_set_privacy_screen(uint64_t, bool, bool);
   __attribute__((weak)) void vibe_client_drop_abrupt(uint64_t);
@@ -128,9 +125,6 @@ namespace vibe::quic {
       using FnSetManualWanEndpoint = int (*)(const char *, uint16_t, uint16_t);
       using FnQueryMappedWanEndpoint = int (*)(char *, std::size_t);
       using FnProbeDirectStunEndpoint = int (*)(const char *, int, uint32_t, char *, std::size_t);
-      using FnPushCursor = int (*)(
-        uint64_t, uint64_t, uint32_t, bool, uint32_t, uint32_t, int32_t, int32_t, const uint8_t *, std::size_t
-      );
       using FnIsPrivacyScreenLocked = int (*)(uint64_t);
       using FnClearPrivacyScreenLock = int (*)(uint64_t);
 
@@ -144,7 +138,6 @@ namespace vibe::quic {
       FnSetManualWanEndpoint set_manual_wan_endpoint = nullptr;
       FnQueryMappedWanEndpoint query_mapped_wan_endpoint = nullptr;
       FnProbeDirectStunEndpoint probe_direct_stun_endpoint = nullptr;
-      FnPushCursor push_cursor_shape = nullptr;
       FnIsPrivacyScreenLocked is_privacy_screen_locked = nullptr;
       FnClearPrivacyScreenLock clear_privacy_screen_lock = nullptr;
 
@@ -183,9 +176,6 @@ namespace vibe::quic {
           out.probe_direct_stun_endpoint = resolve_dynamic_ffi_symbol<FnProbeDirectStunEndpoint>(
             "vibe_probe_direct_stun_endpoint", &vibe_probe_direct_stun_endpoint
           );
-          out.push_cursor_shape = resolve_dynamic_ffi_symbol<FnPushCursor>(
-            "vibe_server_push_cursor_shape", &vibe_server_push_cursor_shape
-          );
           out.is_privacy_screen_locked = resolve_dynamic_ffi_symbol<FnIsPrivacyScreenLocked>(
             "vibe_server_is_privacy_screen_locked", &vibe_server_is_privacy_screen_locked
           );
@@ -210,7 +200,6 @@ namespace vibe::quic {
             resolve_dynamic_ffi_symbol<FnQueryMappedWanEndpoint>("vibe_server_query_mapped_wan_endpoint");
           out.probe_direct_stun_endpoint =
             resolve_dynamic_ffi_symbol<FnProbeDirectStunEndpoint>("vibe_probe_direct_stun_endpoint");
-          out.push_cursor_shape = resolve_dynamic_ffi_symbol<FnPushCursor>("vibe_server_push_cursor_shape");
           out.is_privacy_screen_locked =
             resolve_dynamic_ffi_symbol<FnIsPrivacyScreenLocked>("vibe_server_is_privacy_screen_locked");
           out.clear_privacy_screen_lock =

@@ -8,8 +8,8 @@ pub mod tauri_commands {
     use crate::AppDaemonState;
     use crate::autostart::{AutostartStatus, autostart_status};
     use crate::host_audio_driver::{
-        HostAudioDriverInstallResult, install_valve_virtual_audio_driver,
-        audio_status_from_diagnostics,
+        HostAudioDriverInstallResult, audio_status_from_diagnostics,
+        install_valve_virtual_audio_driver,
     };
     use crate::controller_net::{
         PickedFileEntry, is_endpoint_owned_by_local_machine,

@@ -98,40 +98,6 @@ pub unsafe extern "C" fn vibe_idle_gate_step(
     acked_ltr_slot: u8,
     out_decision: *mut VibeCIdleGateDecision,
 ) -> c_int {
-    unsafe {
-        vibe_idle_gate_step_with_capture_health(
-            handle,
-            now_us,
-            dirty_rect_count,
-            srtt_us,
-            client_has_decoded,
-            client_last_decoded_frame_id,
-            loss_repair_requested,
-            has_acked_ltr_slot,
-            acked_ltr_slot,
-            DesktopCaptureHealth::Healthy as u8,
-            std::ptr::null_mut(),
-            out_decision,
-        )
-    }
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn vibe_idle_gate_step_with_capture_health(
-    handle: u64,
-    now_us: u64,
-    dirty_rect_count: u32,
-    srtt_us: u64,
-    client_has_decoded: u8,
-    client_last_decoded_frame_id: u32,
-    loss_repair_requested: u8,
-    has_acked_ltr_slot: u8,
-    acked_ltr_slot: u8,
-    capture_health: u8,
-    out_privilege_blocked_kind: *mut u8,
-    out_decision: *mut VibeCIdleGateDecision,
-) -> c_int {
     ffi_catch!(-1, || {
         if out_decision.is_null() {
             return -1;
@@ -147,12 +113,9 @@ pub unsafe extern "C" fn vibe_idle_gate_step_with_capture_health(
             client_last_decoded_frame_id,
             loss_repair_requested: loss_repair_requested != 0,
             acked_ltr_slot: (has_acked_ltr_slot != 0).then_some(acked_ltr_slot & 0x03),
-            capture_health: DesktopCaptureHealth::from_u8(capture_health),
+            capture_health: DesktopCaptureHealth::Healthy,
         });
         unsafe {
-            if !out_privilege_blocked_kind.is_null() {
-                *out_privilege_blocked_kind = out.privilege_blocked_kind;
-            }
             *out_decision = VibeCIdleGateDecision {
                 phase: out.phase as u8,
                 should_encode_frame: u8::from(out.should_encode_frame),
@@ -238,7 +201,6 @@ pub const CONNECT_ERR_KIND_TIMEOUT: i32 = 4;
 pub const CONNECT_ERR_KIND_REFUSED_OR_UNREACHABLE: i32 = 5;
 pub const CONNECT_ERR_KIND_PRIVACY_UNAVAILABLE: i32 = 6;
 pub const CONNECT_ERR_KIND_OTHER: i32 = 7;
-
 std::thread_local! {
     static LAST_CONNECT_SECURITY_REJECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LAST_CONNECT_SELF_LOOPBACK_REJECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -671,24 +633,37 @@ pub fn attach_tunnel_to_server_handle(
 #[test]
 fn idle_gate_basic_call_matches_healthy_capture() {
     let basic = vibe_idle_gate_create(120_000);
-    let extended = vibe_idle_gate_create(120_000);
-    for handle in [basic, extended] {
-        assert_eq!(vibe_idle_gate_notify_emitted(handle, 10, 1), 0);
-    }
+    let mut direct = DesktopIdleGate::new(120_000);
+    assert_eq!(vibe_idle_gate_notify_emitted(basic, 10, 1), 0);
+    direct.notify_frame_emitted(10, true);
     for (now, dirty, repair) in [(1, 1, 0), (200_000, 0, 0), (400_000, 0, 1)] {
         let mut a = VibeCIdleGateDecision::default();
-        let mut b = VibeCIdleGateDecision::default();
-        let mut blocked = u8::MAX;
         unsafe {
             assert_eq!(vibe_idle_gate_step(basic, now, dirty, 10_000, 1, 10, repair, 1, 3, &mut a), 0);
-            assert_eq!(vibe_idle_gate_step_with_capture_health(
-                extended, now, dirty, 10_000, 1, 10, repair, 1, 3,
-                DesktopCaptureHealth::Healthy as u8, &mut blocked, &mut b,
-            ), 0);
         }
-        assert_eq!(blocked, 0);
+        let out = direct.step(IdleGateTickInput {
+            now_us: now,
+            dirty_rect_count: dirty,
+            srtt_us: 10_000,
+            client_has_decoded: true,
+            client_last_decoded_frame_id: 10,
+            loss_repair_requested: repair != 0,
+            acked_ltr_slot: Some(3),
+            capture_health: DesktopCaptureHealth::Healthy,
+        });
+        let b = VibeCIdleGateDecision {
+            phase: out.phase as u8,
+            should_encode_frame: u8::from(out.should_encode_frame),
+            wakeup_from_deep_sleep: u8::from(out.wakeup_from_deep_sleep),
+            force_ltr_repair_pto: u8::from(out.force_ltr_repair_pto),
+            has_pto_ref_ltr_slot: u8::from(out.pto_ref_ltr_slot.is_some()),
+            pto_ref_ltr_slot: out.pto_ref_ltr_slot.unwrap_or(0),
+            force_intra_fallback: u8::from(out.force_intra_fallback),
+            min_parity_shards: out.min_parity_shards,
+            anchor_still_frame_id: out.anchor_still_frame_id.unwrap_or(0),
+            latest_emitted_frame_id: out.latest_emitted_frame_id.unwrap_or(0),
+        };
         assert_eq!(a, b);
     }
     vibe_idle_gate_destroy(basic);
-    vibe_idle_gate_destroy(extended);
 }

@@ -47,13 +47,14 @@ use crate::protocol::{
 use crate::transport_overlay::AtomicPeerEpochFilter;
 use crate::transport_ula::{is_tunnel_control_sentinel_epoch, normalize_tunnel_epoch};
 use crate::{
-    VIBE_ERR_EINVAL, VibeCReconfigureEvent, VibeCServerGamepadEvent, VibeCUplinkMicInfo,
-    vibe_client_close, vibe_client_connect_and_launch_with_catalog, vibe_client_reconfigure_session_ex,
-    vibe_client_send_quick_input, vibe_client_send_uplink_mic,
-    vibe_client_send_uplink_mic_with_flags, vibe_free_string, vibe_identity_destroy,
-    vibe_identity_generate, vibe_server_active_client_permissions, vibe_server_authorize_ed25519,
-    vibe_server_pop_gamepad_event, vibe_server_pop_reconfigure_event, vibe_server_pop_uplink_mic,
-    vibe_server_push_cursor_shape, vibe_server_start, vibe_server_stop,
+    SERVERS, VibeCReconfigureEvent, VibeCServerGamepadEvent, VibeCUplinkMicInfo,
+    vibe_client_close, vibe_client_connect_and_launch_with_catalog,
+    vibe_client_reconfigure_session_ex, vibe_client_send_gamepad_state,
+    vibe_client_send_uplink_mic, vibe_client_send_uplink_mic_with_flags,
+    vibe_client_set_cursor_mode, vibe_free_string, vibe_identity_destroy, vibe_identity_generate,
+    vibe_server_active_client_permissions, vibe_server_authorize_ed25519,
+    vibe_server_cursor_event, vibe_server_pop_gamepad_event, vibe_server_pop_reconfigure_event,
+    vibe_server_pop_uplink_mic, vibe_server_start, vibe_server_stop,
 };
 
 fn build_r10_bootstrap() -> HostBootstrapSnapshot {
@@ -483,36 +484,37 @@ async fn test_p1_4_cpace_short_pin_vs_128bit_token_burn_and_phase2_c_abi_exports
     );
     assert_eq!((rcfg.width, rcfg.height, rcfg.host_dpi_scale_percent), (2560, 1440, 150));
 
-    // Gamepad event + Cursor shape push + VM G.711 mic flag:
-    assert_eq!(vibe_client_send_quick_input(cli_h, 1, 0x0010, -1234, 5678), 0);
+    // Gamepad event + Cursor shape push via active `vibe_server_cursor_event` + VM G.711 mic flag:
+    assert_eq!(
+        vibe_client_send_gamepad_state(cli_h, 0, 1, 0x0010, 0, 0, -1234, 5678, 0, 0),
+        0
+    );
+    assert_eq!(vibe_client_set_cursor_mode(cli_h, 1), 0);
+    let media_session_id = SERVERS
+        .get(&srv_h)
+        .and_then(|s| s.state.streaming_client())
+        .map(|c| c.media_session_id.load(std::sync::atomic::Ordering::Acquire))
+        .expect("streaming client session id must exist");
+    let invalid_cursor_meta: [i32; 11] = [0, CURSOR_KIND_HAND as i32, 1, 0, 0, 2, 2, 0xABCD, 0, -1, -1];
     assert_eq!(
         unsafe {
-            vibe_server_push_cursor_shape(
+            vibe_server_cursor_event(
                 srv_h,
-                0xABCD,
-                CURSOR_KIND_HAND,
-                true,
-                2,
-                2,
-                0,
-                0,
+                media_session_id,
+                &invalid_cursor_meta,
                 [255u8; 16].as_ptr(),
-                15, // mismatched byte count != 2*2*4 -> VIBE_ERR_EINVAL!
+                15, // mismatched byte count != 2*2*4 -> rejected
             )
         },
-        VIBE_ERR_EINVAL
+        -1
     );
+    let valid_cursor_meta: [i32; 11] = [0, CURSOR_KIND_HAND as i32, 1, 1, 2, 0, 0, 0xABCD, 0, -1, -1];
     assert_eq!(
         unsafe {
-            vibe_server_push_cursor_shape(
+            vibe_server_cursor_event(
                 srv_h,
-                0xABCD,
-                CURSOR_KIND_HAND,
-                true,
-                0,
-                0,
-                1,
-                2,
+                media_session_id,
+                &valid_cursor_meta,
                 ptr::null(),
                 0,
             )

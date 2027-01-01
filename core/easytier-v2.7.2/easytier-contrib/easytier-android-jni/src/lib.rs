@@ -16,11 +16,11 @@ mod tests;
 mod tests_round4_jni;
 
 pub use easytier_ffi::{
-    DIAG_LEVEL_INFO, KeyValuePair, clear_diagnostic_events, collect_diagnostic_events,
-    collect_network_infos, easytier_pipe_bind_vsp_server, easytier_pipe_start_json,
-    easytier_pipe_status_json, easytier_pipe_stop, easytier_pipe_validate_json, free_string,
-    get_error_msg, get_last_error_json, init_native_diagnostics, refresh_network_routes,
-    retain_network_instance, set_error_msg, set_system_dns_servers,
+    DIAG_LEVEL_INFO, KeyValuePair, collect_diagnostic_events, collect_network_infos,
+    easytier_pipe_bind_vsp_server, easytier_pipe_start_json, easytier_pipe_status_json,
+    easytier_pipe_stop, easytier_pipe_validate_json, free_string, get_error_msg,
+    get_last_error_json, init_native_diagnostics, refresh_network_routes, retain_network_instance,
+    set_error_msg, set_system_dns_servers,
 };
 #[cfg(feature = "kotlin-vpn")]
 pub use easytier_ffi::{parse_config, run_network_instance, set_tun_fd};

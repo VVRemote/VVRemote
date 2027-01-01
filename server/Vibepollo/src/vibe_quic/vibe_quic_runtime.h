@@ -163,12 +163,6 @@ namespace vibe::quic {
     std::optional<TouchFramePacket> pop_touch_frame() noexcept;
     std::optional<ImeEventPacket> pop_ime_event() noexcept;
 
-    bool push_cursor_shape(
-      uint64_t shape_hash, uint32_t standard_kind, bool visible,
-      uint32_t width, uint32_t height, int32_t hotspot_x, int32_t hotspot_y,
-      const uint8_t *rgba_ptr, std::size_t rgba_len
-    ) noexcept;
-
     void publish_presence_change(uint32_t event_kind) noexcept;
 
     [[nodiscard]] bool is_wire_observability_enabled() const noexcept;

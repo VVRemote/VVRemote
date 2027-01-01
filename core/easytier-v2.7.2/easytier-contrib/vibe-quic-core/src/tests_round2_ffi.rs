@@ -19,8 +19,8 @@ use crate::{
     CLIENTS, SERVERS, VIBE_ERR_EINVAL, VIBE_ERR_ENOSPC, VibeCKeyStateSync, VibeCTouchContact,
     VibeCTouchFrameInfo, vibe_client_close, vibe_client_confirm_ltr_decoded,
     vibe_client_connect_and_launch, vibe_client_notify_path_handover_ex,
-    vibe_client_pop_video_frame, vibe_client_send_pointer_key_and_wheel,
-    vibe_client_send_quick_input, vibe_client_send_touch_frame, vibe_free_string,
+    vibe_client_pop_video_frame, vibe_client_send_gamepad_state,
+    vibe_client_send_pointer_key_and_wheel, vibe_client_send_touch_frame, vibe_free_string,
     vibe_identity_destroy, vibe_identity_generate, vibe_server_authorize_ed25519,
     vibe_server_pop_input_event, vibe_server_pop_key_sync, vibe_server_pop_touch_frame,
     vibe_server_send_video_frame_packetized_ex, vibe_server_send_video_shard,
@@ -261,7 +261,7 @@ fn test_ula_tunnel_peer_id_auto_extract_and_all_ssot_c_abi_exports() {
             .unwrap();
     });
     assert_eq!(
-        vibe_client_send_quick_input(cli_h, 10, 0x0001_0000, 1200, -800),
+        vibe_client_send_gamepad_state(cli_h, 0, 10, 0x0001_0000, 0, 0, 1200, -800, 0, 0),
         0
     );
     assert_eq!(

@@ -335,18 +335,6 @@ namespace vibe::quic {
     }
   }
 
-  bool VspServerRuntime::push_cursor_shape(
-    uint64_t shape_hash, uint32_t standard_kind, bool visible,
-    uint32_t width, uint32_t height, int32_t hotspot_x, int32_t hotspot_y,
-    const uint8_t *rgba_ptr, std::size_t rgba_len
-  ) noexcept {
-    std::shared_lock<std::shared_mutex> slock(ffi_rw_mutex_);
-    const uint64_t srv = server_handle_.load(std::memory_order_acquire);
-    const auto fn = detail::Phase2ExtFfiTable::instance().push_cursor_shape;
-    if (srv == 0 || fn == nullptr) return false;
-    return fn(srv, shape_hash, standard_kind, visible, width, height, hotspot_x, hotspot_y, rgba_ptr, rgba_len) == 0;
-  }
-
   std::optional<KeyStateSyncPacket> VspServerRuntime::pop_key_sync() noexcept {
     std::shared_lock<std::shared_mutex> slock(ffi_rw_mutex_);
     const uint64_t srv = server_handle_.load(std::memory_order_acquire);
@@ -647,9 +635,6 @@ namespace vibe::quic {
   std::optional<VibeCServerGamepadEvent> VspServerRuntime::pop_gamepad_event() noexcept { return std::nullopt; }
   std::optional<VibeCReconfigureEvent> VspServerRuntime::pop_reconfigure_event() noexcept { return std::nullopt; }
   std::optional<bool> VspServerRuntime::pop_privacy_curtain_event() noexcept { return std::nullopt; }
-  bool VspServerRuntime::push_cursor_shape(
-    uint64_t, uint32_t, bool, uint32_t, uint32_t, int32_t, int32_t, const uint8_t *, std::size_t
-  ) noexcept { return false; }
   std::optional<KeyStateSyncPacket> VspServerRuntime::pop_key_sync() noexcept { return std::nullopt; }
   std::optional<TouchFramePacket> VspServerRuntime::pop_touch_frame() noexcept { return std::nullopt; }
   std::optional<ImeEventPacket> VspServerRuntime::pop_ime_event_unlocked(uint64_t) noexcept { return std::nullopt; }

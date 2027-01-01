@@ -253,8 +253,6 @@ int main() {
   server.set_desktop_idle(true);
   server.set_desktop_idle(false);
   assert(!server.is_wire_observability_enabled());
-  VibeCE2eDiagnostic diag {};
-  assert(vibe_client_analyze_e2e_frame(client_session, 0, 3, 300, 1500, 8333, &diag) == 0);
 
   assert(vibe_client_set_observability(client_session, 1, 1) == 0);
   server.tick(50000);
@@ -262,9 +260,6 @@ int main() {
   vibe::telemetry::HostFrameStageTimings hot_timings {1100, 350, 15200, 200, true};
   assert(server.send_video_datagram_shard(3, 0, 1, 0x02, false, sample_nal, sizeof(sample_nal), &hot_timings) >= 0);
   std::this_thread::sleep_for(50ms);
-  assert(vibe_client_analyze_e2e_frame(client_session, 0, 3, 300, 1500, 8333, &diag) == 1);
-  assert(diag.frame_id == 3 && diag.host_encode_dur_us == 15200 &&
-         diag.host_pacer_hold_us == 200 && diag.bottleneck_origin == 2);
 
   // Verify Strict `downlink_audio_seq` Isolation + Duplex Mic AEC:
   const uint8_t opus_pkt[] = {0xF8, 0xFF, 0xFE, 0x11};
@@ -287,8 +282,8 @@ int main() {
   assert(vibe_client_reconfigure_session_ex(client_session, 0, 1440, 2560, 12000, 0, 1, 3, 225, 70000, 1, &tier) == 2 && tier == 2);
   assert(vibe_client_reconfigure_session_ex(client_session, 0, 3840, 2160, 12000, 2, 0, 1, 150, 90000, 5, &tier) == 3 && tier == 3);
 
-  assert(vibe_client_send_pointer_and_key(client_session, 0, 1, 500, 400, 0, 1, 1, 0x57) == 0);
-  assert(vibe_client_send_pointer_and_key(client_session, 0, 3, 590, 355, 0, 0, 2, 0x57) == 0);
+  assert(vibe_client_send_pointer_key_and_wheel(client_session, 0, 1, 500, 400, 0, 0, 0, 0, 1, 1, 1, 0x57) == 0);
+  assert(vibe_client_send_pointer_key_and_wheel(client_session, 0, 3, 590, 355, 0, 0, 0, 0, 1, 0, 2, 0x57) == 0);
   assert(vibe_client_send_key_all_up_sync(client_session, 0, 1) == 0);
   assert(vibe_client_send_ime_commit(client_session, "Vibepollo VSP/1 v1.2 路线 A+ 全链路验证通过") == 0);
   std::this_thread::sleep_for(60ms);
@@ -425,14 +420,11 @@ int main() {
     uint64_t raw_ig = vibe_idle_gate_create(50000ULL);
     assert(vibe_idle_gate_notify_emitted(raw_ig, 7, 1) == 0);
     VibeCIdleGateDecision ig_dec {};
-    uint8_t priv_kind = 0;
     assert(
-      vibe_idle_gate_step_with_capture_health(
-        raw_ig, 300000ULL, 0, 15000ULL, 1, 7, 0, 1, 0,
-        1U /*AccessLostSecureDesktop*/, &priv_kind, &ig_dec
+      vibe_idle_gate_step(
+        raw_ig, 300000ULL, 0, 15000ULL, 1, 7, 0, 1, 0, &ig_dec
       ) == 0
     );
-    assert(ig_dec.phase == 0 && priv_kind == 1);
     vibe_idle_gate_destroy(raw_ig);
 
     static_assert(platf::winlogon_broker::kBrokerWireVersion == 3);
@@ -702,7 +694,7 @@ int main() {
     assert(session != 0);
     await([&] { return host_coord.is_client_connected() && host_coord.active_client_permissions(); });
     host_coord.notify_desktop_idle_state(true);
-    assert(vibe_client_send_pointer_and_key(session, 0, 1, 0, 0, 0U, 1U, 1U, 0x57U) == 0);
+    assert(vibe_client_send_pointer_key_and_wheel(session, 0, 1, 0, 0, 0, 0, 0, 0U, 1U, 1U, 1U, 0x57U) == 0);
     await([&] { return edges.load() == 1 && !host_coord.is_desktop_idle_sleeping(); });
     // No monitor was created by this headless transport fixture. Explicitly
     // model the media worker's successful attachment and first submission.
@@ -863,10 +855,10 @@ int main() {
     assert(vibe_probe_direct_stun_endpoint(nullptr, 0, 50, nullptr, 0U) < 0);
     assert(vibe_probe_direct_stun_endpoint(nullptr, 0, -25, nullptr, 0U) < 0);
 
-    assert(vibe_client_send_pointer_and_key(r5_sess, 0, 1, 0, 0, 0U, 1U, 1U, 0x0213U) == 0);
-    assert(vibe_client_send_pointer_and_key(r5_sess, 0, 2, 0, 0, 0U, 0U, 2U, 0x0213U) == 0);
-    assert(vibe_client_send_pointer_and_key(r5_sess, 0, 3, 0, 0, 0U, 1U, 3U, 0x012EU) == 0);
-    assert(vibe_client_send_pointer_and_key(r5_sess, 0, 4, 0, 0, 0U, 0U, 4U, 0x012EU) == 0);
+    assert(vibe_client_send_pointer_key_and_wheel(r5_sess, 0, 1, 0, 0, 0, 0, 0, 0U, 1U, 1U, 1U, 0x0213U) == 0);
+    assert(vibe_client_send_pointer_key_and_wheel(r5_sess, 0, 2, 0, 0, 0, 0, 0, 0U, 1U, 0U, 2U, 0x0213U) == 0);
+    assert(vibe_client_send_pointer_key_and_wheel(r5_sess, 0, 3, 0, 0, 0, 0, 0, 0U, 1U, 1U, 3U, 0x012EU) == 0);
+    assert(vibe_client_send_pointer_key_and_wheel(r5_sess, 0, 4, 0, 0, 0, 0, 0, 0U, 1U, 0U, 4U, 0x012EU) == 0);
     for (int i = 0; i < 40 && r5_keys.size() < 4U; ++i) {
       std::this_thread::sleep_for(5ms);
       host_coord.step_once(2'000'000ULL + static_cast<uint64_t>(i) * 5000ULL);
@@ -884,7 +876,7 @@ int main() {
     r5_keys.clear();
 
     // Hold key 0x57 ('W') + Left Mouse Button DOWN over live QUIC, then close gracefully.
-    assert(vibe_client_send_pointer_and_key(r5_sess, 0, 5, 0, 0, 0x01U, 1U, 5U, 0x57U) == 0);
+    assert(vibe_client_send_pointer_key_and_wheel(r5_sess, 0, 5, 0, 0, 0, 0, 0, 0x01U, 1U, 1U, 5U, 0x57U) == 0);
     for (int i = 0; i < 40 && r5_keys.empty(); ++i) {
       std::this_thread::sleep_for(5ms);
       host_coord.step_once(2'250'000ULL + static_cast<uint64_t>(i) * 5000ULL);

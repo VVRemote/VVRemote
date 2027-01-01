@@ -439,30 +439,33 @@ mod tests {
         let sid = crate::NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
         crate::SERVERS.insert(sid, server.clone());
 
-        let push = move |hash: u64, hotspot: i32, pixels: &[u8]| unsafe {
-            crate::ffi_phase2_ext::vibe_server_push_cursor_shape(
-                sid,
-                hash,
-                CURSOR_KIND_CUSTOM_RGBA,
-                true,
-                2,
-                2,
-                hotspot,
-                1,
-                if pixels.is_empty() {
-                    std::ptr::null()
-                } else {
-                    pixels.as_ptr()
+        let session_id = owner.media_session_id.load(Ordering::Acquire);
+        let push_owner = owner.clone();
+        let push = move |hash: u64, hotspot: i32, pixels: &[u8]| {
+            push_owner.enqueue_cursor(
+                session_id,
+                false,
+                CursorShapeMessage {
+                    track_id: 0,
+                    shape_hash: hash,
+                    standard_kind: CURSOR_KIND_CUSTOM_RGBA,
+                    visible: true,
+                    width: 2,
+                    height: 2,
+                    hotspot_x: hotspot,
+                    hotspot_y: 1,
+                    pixels_rgba: pixels.to_vec(),
+                    position: None,
                 },
-                pixels.len(),
             )
         };
         // Stall the channel. A hash-only follow-up must keep the latest unsent bitmap.
         let cursor_lock = owner.cursor.stream.lock().await;
+        let push_bg = push.clone();
         let writes = tokio::task::spawn_blocking(move || {
-            assert_eq!(push(0x1111, 0, &[0xaa; 16]), 0);
-            assert_eq!(push(0x2222, 1, &[0xbb; 16]), 0);
-            assert_eq!(push(0x2222, 1, &[]), 0);
+            assert_eq!(push_bg(0x1111, 0, &[0xaa; 16]), 0);
+            assert_eq!(push_bg(0x2222, 1, &[0xbb; 16]), 0);
+            assert_eq!(push_bg(0x2222, 1, &[]), 0);
         });
         tokio::time::timeout(Duration::from_millis(200), writes)
             .await

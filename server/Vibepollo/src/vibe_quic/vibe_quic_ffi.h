@@ -439,11 +439,6 @@ extern "C" {
   uint64_t vibe_client_host_display_mode(uint64_t client);
   // Optional pair of desktop pixel dimensions from this reply. Both are zero if unavailable.
   uint64_t vibe_client_display_scale(uint64_t client, int32_t percent, uint32_t output, uint32_t *desktop_size);
-  int vibe_server_push_cursor_shape(
-    uint64_t server_handle, uint64_t shape_hash, uint32_t standard_kind, bool visible,
-    uint32_t width, uint32_t height, int32_t hotspot_x, int32_t hotspot_y,
-    const uint8_t *rgba_ptr, std::size_t rgba_len
-  );
   int vibe_server_pop_key_sync(
     uint64_t server_handle, VibeCKeyStateSync *out_meta, uint32_t *out_pressed_vks, std::size_t pressed_vks_cap
   );
@@ -527,7 +522,6 @@ extern "C" {
   int vibe_server_is_privacy_screen_locked(uint64_t server_handle);
   int vibe_server_clear_privacy_screen_lock(uint64_t server_handle);
   int vibe_server_restore_update_privacy(uint64_t server_handle);
-  int vibe_client_notify_path_handover(uint64_t client_handle, uint64_t network_generation_hint);
   // Desktop: a nonzero ticket means a confirmed OS route change left a tunnel
   // without ACK progress. Pass (client, 0, ticket, nullptr) to _ex once.
   uint32_t vibe_client_pending_network_handover(uint64_t client_handle);
@@ -569,18 +563,7 @@ extern "C" {
   static_assert(sizeof(VibeDeliveryMetrics) == 64);
   int64_t vibe_client_video_stage(uint64_t client, uint8_t track, uint32_t frame, uint8_t phase, uint32_t duration_us);
   int vibe_client_live_delivery(uint64_t client, VibeCE2eDiagnostic *diag, VibeDeliveryMetrics *metrics);
-  int vibe_client_analyze_e2e_frame(
-    uint64_t client_handle, uint8_t track_id, uint32_t frame_id, uint32_t client_decode_queue_us, uint32_t client_decode_dur_us,
-    uint32_t target_frame_budget_us, VibeCE2eDiagnostic *out_diag
-  );
   int vibe_client_send_ime_commit(uint64_t client_handle, const char *utf8_text);
-  int vibe_client_send_quick_input(
-    uint64_t client_handle, uint32_t seq, uint32_t buttons, int16_t lx, int16_t ly
-  );
-  int vibe_client_send_pointer_and_key(
-    uint64_t client_handle, uint8_t track_id, uint32_t seq, int32_t accum_mouse_x, int32_t accum_mouse_y,
-    uint32_t button_flags, uint8_t edge_is_down, uint8_t edge_gen, uint16_t edge_vk_code
-  );
   int vibe_client_send_pointer_key_and_wheel(
     uint64_t client_handle, uint8_t track_id, uint32_t seq, int32_t x_or_dx, int32_t y_or_dy,
     uint8_t pointer_mode_flags, int16_t wheel_v_120, int16_t wheel_h_120, uint32_t button_flags,
@@ -609,12 +592,6 @@ extern "C" {
     uint64_t handle, uint64_t now_us, uint32_t dirty_rect_count, uint64_t srtt_us,
     uint8_t client_has_decoded, uint32_t client_last_decoded_frame_id, uint8_t loss_repair_requested,
     uint8_t has_acked_ltr_slot, uint8_t acked_ltr_slot, VibeCIdleGateDecision *out_decision
-  );
-  int vibe_idle_gate_step_with_capture_health(
-    uint64_t handle, uint64_t now_us, uint32_t dirty_rect_count, uint64_t srtt_us,
-    uint8_t client_has_decoded, uint32_t client_last_decoded_frame_id, uint8_t loss_repair_requested,
-    uint8_t has_acked_ltr_slot, uint8_t acked_ltr_slot, uint8_t capture_health,
-    uint8_t *out_privilege_blocked_kind, VibeCIdleGateDecision *out_decision
   );
   std::ptrdiff_t vibe_build_roi_qp_map(
     uint32_t frame_width, uint32_t frame_height, uint32_t block_size, uint8_t has_cursor,

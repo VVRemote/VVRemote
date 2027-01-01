@@ -12,6 +12,7 @@
 #include "stage_p2p_diagnostics.h"
 #include "stage_preferences.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -222,6 +223,35 @@ namespace vibe::stage {
       std::span<const uint8_t> encoded_payload
     ) noexcept;
 
+    /// Non-blocking path handover notification (matches Android/Apple VSP/1 migration path).
+    [[nodiscard]] int notify_path_handover(
+      uint64_t generation,
+      uint32_t epoch,
+      const char *new_addr = nullptr
+    ) noexcept {
+#if defined(VIBE_WITH_VSP_QUIC_FFI)
+      if (client_handle_ != 0U) {
+        return vibe_client_notify_path_handover_ex(client_handle_, generation, epoch, new_addr);
+      }
+#else
+      (void)generation;
+      (void)epoch;
+      (void)new_addr;
+#endif
+      return -1;
+    }
+
+    /// Rate-limited path handover notification on link stall (2s cooldown).
+    [[nodiscard]] int notify_path_handover_if_due() noexcept {
+      const auto now = std::chrono::steady_clock::now();
+      if (last_handover_at_ != std::chrono::steady_clock::time_point {} &&
+          now - last_handover_at_ < std::chrono::seconds(2)) {
+        return 0;
+      }
+      last_handover_at_ = now;
+      return notify_path_handover(++handover_generation_, ++handover_epoch_);
+    }
+
     /// Sends graceful `VSP_NOTICE_CLIENT_TEARDOWN (5)` and releases client handles.
     void teardown() noexcept;
 
@@ -309,6 +339,9 @@ namespace vibe::stage {
     HdrMetadataSink hdr_sink_;
     ConnectProgressCallback progress_cb_;
     P2pStartupDiagnostic last_p2p_diagnostic_ {};
+    uint64_t handover_generation_ = 0;
+    uint32_t handover_epoch_ = 0;
+    std::chrono::steady_clock::time_point last_handover_at_ {};
 
     void teardown_impl(bool abrupt) noexcept;
   };

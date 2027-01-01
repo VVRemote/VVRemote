@@ -14,9 +14,8 @@ use crate::protocol::{
 use crate::server_input::{ServerInputEventQueue, TrackInputAccumulator, VibeCServerInputEvent};
 use crate::{
     CachePadded, VibeCAbrDecision, VibeCE2eDiagnostic, VibeCImeEvent, VibeCKeyStateSync,
-    VibeCTouchContact, VibeCTouchFrameInfo, VibeCUplinkMicInfo, vibe_client_close,
-    vibe_client_connect_and_launch, vibe_client_analyze_e2e_frame,
-    vibe_client_send_pointer_and_key, vibe_client_send_pointer_key_and_wheel,
+    VibeCTouchContact, VibeCTouchFrameInfo, VibeCUplinkMicInfo, get_client, vibe_client_close,
+    vibe_client_connect_and_launch, vibe_client_send_pointer_key_and_wheel,
     vibe_client_set_observability, vibe_free_string, vibe_identity_destroy, vibe_identity_generate,
     vibe_server_authorize_ed25519, vibe_server_latest_pointer_delta, vibe_server_pop_input_event,
     vibe_server_send_video_frame_packetized_ex, vibe_server_start, vibe_server_stop,
@@ -191,7 +190,7 @@ fn test_inp_r3_02_zero_wheel_return_inp_r3_03_single_consumer_and_14arg_e2e_prob
         0
     );
     assert_eq!(
-        vibe_client_send_pointer_and_key(cli_h, 0, 3, 40, 10, 0, 0, 0, 0),
+        vibe_client_send_pointer_key_and_wheel(cli_h, 0, 3, 40, 10, 0, 0, 0, 0, 0, 0, 0, 0),
         0
     );
 
@@ -241,11 +240,11 @@ fn test_inp_r3_02_zero_wheel_return_inp_r3_03_single_consumer_and_14arg_e2e_prob
     );
     assert_eq!((dx, dy), (0, 0));
 
-    let mut diag = VibeCE2eDiagnostic::default();
-    assert_eq!(
-        unsafe { vibe_client_analyze_e2e_frame(cli_h, 0, 4, 300, 1_200, 16_666, &mut diag) },
-        1
-    );
+    let diag: VibeCE2eDiagnostic = get_client(cli_h)
+        .unwrap()
+        .analyze_timed_video_shard(0, 4, 300, 1_200, 16_666)
+        .expect("timed video shard diagnostic must be present")
+        .into();
     assert_eq!(
         (
             diag.frame_id,

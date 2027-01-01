@@ -325,16 +325,6 @@ extern "C" {
     if (g_mock_reconf_q.empty()) return 0;
     *out = g_mock_reconf_q.front(); g_mock_reconf_q.pop_front(); return 1;
   }
-  inline int vibe_server_push_cursor_shape(
-    uint64_t, uint64_t shape_hash, uint32_t standard_kind, bool visible,
-    uint32_t width, uint32_t height, int32_t hotspot_x, int32_t hotspot_y,
-    const uint8_t *rgba_ptr, std::size_t rgba_len
-  ) {
-    MockPushedCursorShape item {shape_hash, standard_kind, visible, width, height, hotspot_x, hotspot_y, {}};
-    if (rgba_ptr && rgba_len > 0) item.rgba.assign(rgba_ptr, rgba_ptr + rgba_len);
-    g_pushed_cursors_mock.push_back(std::move(item));
-    return 0;
-  }
   inline int vibe_server_pop_key_sync(uint64_t, VibeCKeyStateSync *out_meta, uint32_t *out_vks, std::size_t cap) {
     if (g_mock_key_sync_q.empty()) return 0;
     const auto &front = g_mock_key_sync_q.front();

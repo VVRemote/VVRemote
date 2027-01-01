@@ -2,16 +2,14 @@
 //! - `vibe_server_pop_gamepad_event`
 //! - `vibe_server_pop_reconfigure_event`
 //! - `vibe_server_active_client_permissions`
-//! - `vibe_server_push_cursor_shape`
 //! - `vibe_client_send_uplink_mic_with_flags`
-//! Strictly `<= 200` lines, 100% `ffi_catch!` & `isize::MAX` / `MAX_CURSOR_LRU_BYTES` guarded.
+//! Strictly `<= 200` lines, 100% `ffi_catch!` & `isize::MAX` guarded.
 
 use std::ffi::c_int;
 
 use crate::audio_duplex::{
     AudioUplinkMicHeader, MIC_FLAG_CODEC_G711_VM, is_vm_mulaw_uplink_packet,
 };
-use crate::channels::{CursorShapeMessage, MAX_CURSOR_LRU_BYTES};
 use crate::ffi_server_io::VIBE_ERR_EINVAL;
 use crate::ffi_types::{VibeCReconfigureEvent, VibeCServerGamepadEvent};
 use crate::{ffi_catch, get_client, get_server};
@@ -90,63 +88,6 @@ pub unsafe extern "C" fn vibe_server_active_client_permissions(
                 0
             }
         }
-    })
-}
-
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn vibe_server_push_cursor_shape(
-    server_handle: u64,
-    shape_hash: u64,
-    standard_kind: u32,
-    visible: bool,
-    width: u32,
-    height: u32,
-    hotspot_x: i32,
-    hotspot_y: i32,
-    rgba_ptr: *const u8,
-    rgba_len: usize,
-) -> c_int {
-    ffi_catch!(-1, || {
-        if rgba_len > MAX_CURSOR_LRU_BYTES
-            || rgba_len > isize::MAX as usize
-            || (rgba_len > 0 && rgba_ptr.is_null())
-            || width > 1024
-            || height > 1024
-        {
-            return VIBE_ERR_EINVAL;
-        }
-        if rgba_len > 0 {
-            let expected = (width as usize)
-                .saturating_mul(height as usize)
-                .saturating_mul(4);
-            if expected != rgba_len {
-                return VIBE_ERR_EINVAL;
-            }
-        }
-        let Some(srv) = get_server(server_handle) else {
-            return -1;
-        };
-        let pixels_rgba = if rgba_len == 0 {
-            Vec::new()
-        } else {
-            unsafe { std::slice::from_raw_parts(rgba_ptr, rgba_len) }.to_vec()
-        };
-        let msg = CursorShapeMessage {
-            shape_hash,
-            standard_kind,
-            visible,
-            width,
-            height,
-            hotspot_x,
-            hotspot_y,
-            pixels_rgba,
-            track_id: 0,
-            position: None,
-        };
-        let Some(owner) = srv.state.streaming_client() else { return -1; };
-        let session = owner.media_session_id.load(std::sync::atomic::Ordering::Acquire);
-        owner.enqueue_cursor(session, false, msg)
     })
 }
 

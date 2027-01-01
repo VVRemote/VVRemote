@@ -194,12 +194,6 @@ namespace vibe::coordinator {
 
     void on_session_reconfigure_event(const VibeCReconfigureEvent &ev) noexcept;
 
-    bool on_cursor_shape(
-      uint64_t shape_hash, uint32_t standard_kind, bool visible,
-      uint32_t width, uint32_t height, int32_t hotspot_x, int32_t hotspot_y,
-      const uint8_t *rgba_ptr = nullptr, std::size_t rgba_len = 0
-    ) noexcept;
-
     int on_encoded_video_access_unit(
       uint8_t track_id, uint32_t frame_id, bool is_idr, bool after_ref_frame_invalidation,
       const uint8_t *payload, std::size_t len,

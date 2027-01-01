@@ -749,6 +749,7 @@ namespace vibe::stage {
           const bool now_stalled = (wrc == VSP_WAIT_LINK_STALLED);
           if (now_stalled != link_stalled) {
             link_stalled = now_stalled;
+            if (now_stalled) (void)transport.notify_path_handover_if_due();
             redraw = true;
           }
           return true;
